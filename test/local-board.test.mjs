@@ -141,6 +141,10 @@ test('a question asked and answered through the CLI lands on the board; its answ
     const placed = await tellingsOf({ kind: 'question', verb: 'answer', id: 'Q7', head: { label: 'Q7', session: 's1' }, by: 'user:s9', seq: 3,
       changes: { chosen: [null, 'a'], outcome: [null, 'here'], created: [null, made] } }, { question: async () => ({ session: 's1' }), holder: () => null });
     assert.deepEqual([placed.lines[0].line.outcome, placed.lines[0].line.created], ['here', made]);
+    /* pressed in the asking session, a placement answer on a track another session holds now is told to the asker alone */
+    const onTrack = await tellingsOf({ kind: 'question', verb: 'answer', id: 'Q8', head: { label: 'Q8', session: 's1' }, by: 'user:s1', seq: 4,
+      changes: { chosen: [null, 'a'], outcome: [null, 'here'], created: [null, made] } }, { question: async () => ({ session: 's1', track: 'TR-1', labels: ['placement'] }), holder: () => 's2' });
+    assert.deepEqual(onTrack.lines.map((l) => l.session), ['s1']);
     assert.equal(inbox(dir, 's1').at(-1).id, later.id, 'the asker still hears the answer');
     assert.ok(!lb.alerts.flatMap((t) => t.questions).some((t) => t.kind === 'closed' && t.id === later.id), 'no closed alert from snoozed');
     /* the user's press in a session on this PC draws no tray popup (the mod toasted it); a web answer does */

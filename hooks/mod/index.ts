@@ -2322,10 +2322,10 @@ async function readInboxes($: any, verb: 'take' | 'peek', carried?: any[]): Prom
     if (!held.length) return null
   }
   const all: any[] = (j && Array.isArray(j.events) ? j.events : []).map((e: any) => { const box = e.box || sid; return { ...e, key: box + '|' + e.key, box, orig: e } })
-  /* a take-over written by one of this process's own ids is its own /clear move, not news to it */
+  /* a line one of this process's own ids wrote (its /clear take-over, a note or step on a task it
+     follows, told into an earlier id's box) is not news to it: never counted, acked at the take */
   const own = [sid, ...mem.lineage]
-  const selfMove = (e: any) => !!(e.raw && /-edit$/.test(String(e.raw.kind)) && /^taken over/.test(String(e.raw.detail || ''))
-    && own.includes(String(e.raw.by || '').replace(/^session:/, '')))
+  const selfMove = (e: any) => !!(e.raw && /^session:/.test(String(e.raw.by || '')) && own.includes(String(e.raw.by).slice(8)))
   if (verb === 'take') ack(all.filter((e: any) => selfMove(e) || toldByTool(e)))
   const got: any[] = all.filter((e: any) => !selfMove(e) && !toldByTool(e)).concat(held)
   if (!got.length) return []
@@ -5611,7 +5611,10 @@ async function drawnTool($: any, input: any): Promise<any> {
 async function bandFace($: any, e: any, next: any): Promise<any> {
   const tree = await bandSite($, e, next)
   const live = e.surface === 'desktop' && hasKey(tree, AGENTS_COUNT)
+  const first = !bandFaces.has(e.surface)
   bandFaces.set(e.surface, { e, sig: bandSig($, e, live), live })
+  /* the desktop's first band takes the row off a hint line that drew it */
+  if (first && e.surface === 'desktop' && hintFaces.has('desktop')) siteRedraw($, ['hint'])
   return tree
 }
 /* a drawing holds a node keyed `key` (a live Client's), found without writing the tree out */
@@ -5994,9 +5997,8 @@ const secondPhase = (now: number): number => now - (nextSecond(now) - 1000)
 
 const guardToggle = ($: any) => () => { void guardPress($).catch(() => {}) }
 
-/* At the hint line's end, the meters before the first load too (drawn always). A desktop's
-   Code tab has no hint line (the band draws it there) and a cloud session no band, so
-   the line draws wherever the app asks for it. */
+/* At the hint line's end, the meters before the first load too (drawn always). A desktop that
+   draws the band carries the row there (hintFace cedes), and a cloud session has no band. */
 async function statusDraw($: any, e: any, next: any, m: any = statusOf($)): Promise<any> {
   if (!m) return next(e)
   return handedKeys(statusKeptTree('hint', liveEls($.ui.resolve(e), e), m, await next(e), { columns: e.viewport && e.viewport.columns, surface: e.surface, ...statusPresses($) }), e.surface)
@@ -6030,10 +6032,18 @@ function statusKeptTree(site: string, els: any, m: any, hint: any, given: any): 
 /* the status row's model as last drawn per surface, so the flight tick asks a draw only when the row's
    model moved, with no tree built; live: its agents drew as Clients, which turn over by themselves */
 const hintFaces = new Map<string, { sig: string; live: boolean }>()
-/* the surfaces a hint draw started on: the desktop's Code tab draws none, so nothing there moves */
+/* the surfaces a hint draw started on */
 const hintOn = new Set<string>()
+/* a desktop with a band carries the row there, so its hint line keeps only the app's own hint;
+   a cloud session draws no band and keeps the row on its hint line */
+const HINT_CEDED = 'ceded'
+const hintCedes = (surface: string): boolean => surface === 'desktop' && bandFaces.has('desktop')
 async function hintFace($: any, e: any, next: any): Promise<any> {
   hintOn.add(e.surface)
+  if (hintCedes(e.surface)) {
+    hintFaces.set(e.surface, { sig: HINT_CEDED, live: false })
+    return next(e)
+  }
   const m = statusOf($)
   const tree = await statusDraw($, e, next, m)
   const live = e.surface === 'desktop' && hasKey(tree, AGENTS_COUNT)
@@ -6045,7 +6055,10 @@ async function hintMoved($: any): Promise<boolean> {
   if ([...hintOn].some((s) => !hintFaces.has(s))) return true
   if (!hintFaces.size) return false
   const m = statusOf($)
-  for (const d of [...hintFaces.values()]) if (hintSig(m, d.live) !== d.sig) return true
+  for (const [s, d] of [...hintFaces]) {
+    if (hintCedes(s) !== (d.sig === HINT_CEDED)) return true
+    if (d.sig !== HINT_CEDED && hintSig(m, d.live) !== d.sig) return true
+  }
   return false
 }
 /* the model less what a live surface draws inside its agents' Clients (status.tsx: the count, the card's

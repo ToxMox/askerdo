@@ -161,11 +161,17 @@ describe('the status line', () => {
     const desk = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'PromptHint', props: HINT })
     expect(await desk.find({ key: 'engine-hint' })).toBeDefined()
     expect(await desk.find({ key: 'status-context' })).toBeDefined()
+    /* a desktop that draws the band asks the hint line too: the row stays on the band, the app's hint alone below */
+    const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: BAND })
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    expect([await desk.find({ key: 'engine-hint' }) !== undefined, await desk.find({ key: 'status-context' })]).toEqual([true, undefined])
+    await band.unmount()
     await desk.unmount()
   })
 
-  /* the desktop's Code tab has no hint line, so the segments are
-     the band's last row there, read from the band alone, their cards in the theme's colors */
+  /* on a desktop with a band the segments are
+     the band's last row, read from the band alone, their cards in the theme's colors */
   test('on the desktop the line is the band\'s last row, its reads asked from the band, its cards in theme colors', async ($: any, on: any) => {
     const w = world(on)
     /* Q107 on this session's track draws on the band; Q106, another's, only in the mark */

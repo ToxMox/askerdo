@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.8.24 - 2026-11-27
+
+- A SESSION'S OWN WRITES NEVER WAIT ON ITS BAND, AND A HANDED-OFF SESSION ASKS TRACKLESS. A note or checklist step any of the session's own ids wrote is never counted on its band or relayed back to it, whichever of its boxes holds it; only its own /clear take-over was dropped before. A session whose handoff handed its track on, or whose track another session holds now, files and asks as a trackless session, and a placement answer reaches the asking session alone, never the track's new holder. One handed-off session had shown three of its own writes as updates waiting, and its placement answer had drawn on the next holder's band.
+- THE DESKTOP'S STATUS ROW STAYS ON THE BAND. The desktop Code tab draws the hint line under the composer, where the status row printed its hover cards as plain text beside blank icons. On a desktop that draws the band, the hint line keeps only the app's own hint, and the band's first draw clears a row the hint line already drew; a cloud session, with no band, keeps the row on its hint line.
+
 ## 0.8.23 - 2026-11-25
 
 - SEARCH AND LIST REACH A PROJECT'S KNOWLEDGE. `search` takes `--kind` and `--project`, and `search --ws` and `list --workstream` include the knowledge records of the workstream's project. A search holds every word, across a record's body and its notes, or a quoted phrase as one term, and the board's search page gives the same hits; `list --kind knowledge --json` carries each record's body. The board protocol is 6, since an older board ignores these inputs and answers with other records: update the board and every PC in one sitting. One session had exported 1150 records and read 218 to answer a question one call answers.

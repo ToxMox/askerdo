@@ -72,14 +72,21 @@ const leaseOfSession = (db, session) => (session ? db.stmt('SELECT track, sessio
 /* The user's own command (--user) is never asked. */
 export const isUserCall = (c) => /^user(?::|$)/.test(String((c && c.by) || ''));
 /* The lease the rule polices a session by: the one it holds, else (an implementation choice) the
-   newest track it held that is still open, so parking or handing the track on is no way round; null if none is open. */
+   newest track it held that is still open, so parking is no way round; null if none is open. */
 function policedLease(db, session) {
   const l = leaseOfSession(db, session);
   if (l || !session) return l;
   /* a fresh track taken and finished frees nothing */
   const row = db.stmt(`SELECT a.record FROM activity a JOIN records r ON r.key = a.record WHERE r.kind = 'track'
     AND coalesce(r.status, '') NOT IN (${CLOSED.map(() => '?').join(', ')}) AND json_extract(a.diff, '$.session[1]') = ? ORDER BY a.seq DESC LIMIT 1`).get(...CLOSED, session);
-  return row ? { track: row.record, session, released: true } : null;
+  if (!row) return null;
+  /* a track its handoff handed on, or another session holds now, is no longer its own: it files and asks trackless */
+  const holder = leaseOf(db, row.record);
+  if (holder && holder.session !== session) return null;
+  const out = db.stmt(`SELECT json_extract(line, '$.note') AS note FROM activity WHERE record = ? AND kind = 'track'
+    AND json_extract(diff, '$.session[0]') = ? ORDER BY seq DESC LIMIT 1`).get(row.record, session);
+  if (out && /^handed off at /.test(String(out.note || ''))) return null;
+  return { track: row.record, session, released: true };
 }
 /* The track a session's own call is policed against; null for the user, no session or no track held. */
 export function policedHeld(db, c) {

@@ -542,6 +542,11 @@ test('a filing lands where its tier says, before the closing review, and a tier 
   const own = t.newTrack(db, { name: 'Own', workstream: 'WS-1', session: 's1' }, S);
   t.finishTrack(db, { track: own.id }, S);
   assert.ok(file({ tier: 3, track: other.id, whyElsewhere: why, here: { before: [two.id] } }).asked, 'asked after a fresh track finished');
+  /* a track its handoff handed on polices it no longer: it files trackless, and no question attaches to that track */
+  runVerb(db, 'acquireLease', { track: line.id, session: 's1' }, S);
+  runVerb(db, 'writeHandoff', { track: line.id, focus: 'Go on.', state: 'The state.', verify: [{ path: 'C:/repo' }], session: 's1' }, S);
+  const free = file({ tier: 3, track: other.id, whyElsewhere: why });
+  assert.deepEqual([free.asked, free.track], [undefined, other.id]);
   runVerb(db, 'acquireLease', { track: line.id, session: 's1' }, S);
   /* parked on the held track's own end, the line also says why it cannot start sooner */
   const before = db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'task'").get().n;

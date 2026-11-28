@@ -155,12 +155,15 @@ describe('answer delivery', () => {
     await start($, w)
     await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { id: 'sess-1' } })
     w.sid = 'sess-2'
-    w.inbox['sess-1'] = [w.event('Q110', 'a')]
+    /* a note the new id wrote, told into the old id's box as the task's holder, is its own and rides nothing */
+    const own = { key: 'seq:77', line: 'T-14 (wire it) was given a note in another session: own words.', raw: { at: AT, kind: 'task-note', id: 'T-14', name: 'wire it', by: 'session:sess-2', seq: 77, detail: 'own words' } }
+    w.inbox['sess-1'] = [w.event('Q110', 'a'), own]
     await $.prompt.submit({ text: 'carry on' })
     await w.clock.settle()
     expect(w.last('resume').args).toEqual(['resume', 'TR-3', '--take-over', '--continues', 'sess-1', '--session', 'sess-2', '--json'])
     expect(noted(w).length).toBe(1)
     expect(noted(w)[0]).toContain('Q110')
+    expect(noted(w)[0]).not.toContain('own words')
   })
 
   test('a handed-off session\'s band stays as last drawn and says why; what waits rides a prompt typed there', async ($: any, on: any) => {
