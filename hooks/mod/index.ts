@@ -1050,7 +1050,7 @@ const VERIFY_ENTRY = {
 /* the places a filing names, as place, a close's leftovers and a handoff's take them: a real place on the held track lands, any other asks */
 const TIER_LINES = 'tier 2: the track this session holds, at a real place: after is what it needs and before the tasks on it that must not finish without it; it files at once. '
   + 'One whose after reaches the work at the track\'s end (open work nothing there follows but the closing review) needs no before and files at once as the end. '
-  + 'Asking to put it last on that track (last, with why), on another track or a parked one an event opens (tier 3: track, or unparkWhen with newTrack), '
+  + 'Asking to put it last on that track (last, with why), ready now with only its closing review after it (before naming that review alone), on another track or a parked one an event opens (tier 3: track, or unparkWhen with newTrack), '
   + 'in another workstream or project (tier 4: workstream with a track there, or wake for its inbox; a date wake says why that date in unplaced), '
   + 'or for a later session (wake next-session) creates nothing: it asks the user, with the reason and with here naming the real place on the held track it would otherwise take (left out when nothing there waits on it), and their press creates it or not.'
 const PLACE_ANSWER = {
@@ -1060,10 +1060,10 @@ const PLACE_ANSWER = {
   unparkWhen: { type: 'string', description: 'Tier 3: the event that opens a new parked track, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"' },
   newTrack: { type: 'string', description: 'With unparkWhen: the parked track\'s name (left out, the work\'s name)' },
   wake: { type: 'string', description: 'next-session at tier 2, at tier 3 with a track or at tier 4 with a track there: it waits on that track for a session other than this one. '
-    + 'Tier 4 with no track: the event that brings it back in that workstream\'s inbox; a date YYYY-MM-DD (tier 2 or 4) only with unplaced' },
+    + 'Tier 4 with no track: the event that brings it back in that workstream\'s inbox; a date YYYY-MM-DD (tier 2 or 4) with unplaced saying why that date; a workstream with no open track also takes today, unplaced optional: its next track places it, and each kickoff on the project names it as due till then' },
   unplaced: { type: 'string', description: 'With a date wake: why that date, one line' },
   whyElsewhere: { type: 'string', description: 'Tier 3 or 4 from a session that holds a track: why the held track\'s real place does not fit, one line, shown to the user in the placement question' },
-  last: { type: 'string', description: 'Tier 2: asks to put it last on the held track (before its closing review), with why nothing there needs it sooner, one line, shown to the user in the placement question; here still names the real place, when one waits' },
+  last: { type: 'string', description: 'Tier 2: asks to put it last on the held track (before its closing review), with why nothing there needs it sooner, one line, shown to the user in the placement question, which also offers ready now, with only the closing review waiting on it; here still names the real place, when one waits' },
   here: { type: 'object', additionalProperties: false, description: 'With a place that asks (last, tier 3 or 4, a wake): the real place on the held track the work would otherwise take, '
     + 'after what it needs and before the tasks that must not finish without it; the question offers it beside the place asked for. Left out when nothing on the held track waits on the work: the question then has no do-it-on-this-track press',
     properties: { after: { type: 'array', items: { type: 'string' } }, before: { type: 'array', items: { type: 'string' } } } },
@@ -1176,7 +1176,9 @@ const toolsFor = (n: string) => [
   },
   {
     name: 'decide',
-    description: 'Record a ruling ' + n + ' made in chat, in the same turn: a title stating only what ' + n + ' chose, ' + n + '\'s words quoted whole, '
+    description: 'Record a ruling ' + n + ' made in chat, in the same turn: a choice meant to hold beyond the moment (how something is done, what something is). '
+      + 'An instruction for this turn, this day or one step is carried out, not recorded; one tied to a task goes as a note on that task, so it ends with the task. '
+      + 'Give a title stating only what ' + n + ' chose, ' + n + '\'s words quoted whole, '
       + 'never cut, and what it governs (tasks, files, commands); the session\'s own picks go in the body, each named as the session\'s pick. '
       + 'Words ending in a question back or a hedge (thoughts?, perhaps) leave the choice open: record only what they settle, or ask; '
       + 'the result warns when they do. Left out, the track and workstream are the ones this session holds and the project is this one. '
@@ -4076,11 +4078,11 @@ function statusPresses($: any): { guard: () => void; shelf: () => void; home: ()
 /* each pane section's fold, read once from $.store and saved there on every press;
    with nothing saved Parked is shut and every other section open. The saved `agentsOpen` still
    says Agents' fold until a press saves the new key. */
-type FoldKey = 'graph' | 'agents' | 'background' | 'pickup' | 'elsewhere' | 'parked' | 'asleep'
-const FOLD_KEYS: FoldKey[] = ['graph', 'agents', 'background', 'pickup', 'elsewhere', 'parked', 'asleep']
+type FoldKey = 'graph' | 'agents' | 'background' | 'activity' | 'pickup' | 'elsewhere' | 'parked' | 'asleep'
+const FOLD_KEYS: FoldKey[] = ['graph', 'agents', 'background', 'activity', 'pickup', 'elsewhere', 'parked', 'asleep']
 /* the Questions tab's Asleep group is shut too until pressed */
 const folds: { open: Record<FoldKey, boolean>; ready?: Promise<void>; read: boolean; early: boolean; pressed: Set<FoldKey> } = {
-  open: { graph: true, agents: true, background: true, pickup: true, elsewhere: true, parked: false, asleep: false }, read: false, early: false, pressed: new Set(),
+  open: { graph: true, agents: true, background: true, activity: true, pickup: true, elsewhere: true, parked: false, asleep: false }, read: false, early: false, pressed: new Set(),
 }
 /* the one read; a press made before it came back stands, and a draw that did not wait redraws */
 function foldRead($: any): Promise<void> {
@@ -4316,7 +4318,7 @@ function paneSig(m: any, live: PaneLive): string {
     body = [m.bandSig, ages, [...view.unfolded].sort(), m.sm ? hintSig(m.sm, live.count) : null,
       [m.rows, view.filter, view.filterSeed, m.wide, m.read && m.read.error, m.openQ],
       [picSig(m.gm), m.graphOpen, m.line],
-      [flightSig(m.am, live.rows, true), flightSig(m.bm, live.rows, false), folds.open.agents, folds.open.background, view.done, view.bgDone, view.bgMore, running],
+      [flightSig(m.am, live.rows, true), flightSig(m.bm, live.rows, false), folds.open.agents, folds.open.background, folds.open.activity, view.done, view.bgDone, view.bgMore, running],
       m.versions, m.drift]
   }
   return (m.sigs[lk] = JSON.stringify([head, body], sets))
@@ -4434,7 +4436,8 @@ function paneTreeOf($: any, e: any, m: any): any {
     return homeTree(els, copy, { rows: feed.rows, filter: view.filter, seed: view.filterSeed, wide: m.wide, error: read && read.error, more: feed.more }, (v: string) => {
       view.filter = String(v || '')
       qpaneRedraw($, PANE_ONLY)
-    }, surface, cols, graph, agents, openRow, m.versions, () => { view.tab = 'guide'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }, m.drift)
+    }, surface, cols, graph, agents, openRow, m.versions, () => { view.tab = 'guide'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }, m.drift,
+      { open: foldOpen($, 'activity'), toggle: () => foldSet($, 'activity', !foldOpen($, 'activity')) })
   }
   const wrap = (b: any) => handedKeys(askerdoPane(els, m.tab, m.counts, cardHref(m.link) || undefined, (t: PaneTab) => {
     drawCause('tab', t)
@@ -5611,10 +5614,7 @@ async function drawnTool($: any, input: any): Promise<any> {
 async function bandFace($: any, e: any, next: any): Promise<any> {
   const tree = await bandSite($, e, next)
   const live = e.surface === 'desktop' && hasKey(tree, AGENTS_COUNT)
-  const first = !bandFaces.has(e.surface)
   bandFaces.set(e.surface, { e, sig: bandSig($, e, live), live })
-  /* the desktop's first band takes the row off a hint line that drew it */
-  if (first && e.surface === 'desktop' && hintFaces.has('desktop')) siteRedraw($, ['hint'])
   return tree
 }
 /* a drawing holds a node keyed `key` (a live Client's), found without writing the tree out */
@@ -5997,8 +5997,8 @@ const secondPhase = (now: number): number => now - (nextSecond(now) - 1000)
 
 const guardToggle = ($: any) => () => { void guardPress($).catch(() => {}) }
 
-/* At the hint line's end, the meters before the first load too (drawn always). A desktop that
-   draws the band carries the row there (hintFace cedes), and a cloud session has no band. */
+/* At the hint line's end, the meters before the first load too (drawn always). The desktop
+   carries the row on the band (hintFace cedes). */
 async function statusDraw($: any, e: any, next: any, m: any = statusOf($)): Promise<any> {
   if (!m) return next(e)
   return handedKeys(statusKeptTree('hint', liveEls($.ui.resolve(e), e), m, await next(e), { columns: e.viewport && e.viewport.columns, surface: e.surface, ...statusPresses($) }), e.surface)
@@ -6030,24 +6030,24 @@ function statusKeptTree(site: string, els: any, m: any, hint: any, given: any): 
   return statusFrame(els, row, hint, opts)
 }
 /* the status row's model as last drawn per surface, so the flight tick asks a draw only when the row's
-   model moved, with no tree built; live: its agents drew as Clients, which turn over by themselves */
-const hintFaces = new Map<string, { sig: string; live: boolean }>()
+   model moved, with no tree built */
+const hintFaces = new Map<string, string>()
 /* the surfaces a hint draw started on */
 const hintOn = new Set<string>()
-/* a desktop with a band carries the row there, so its hint line keeps only the app's own hint;
-   a cloud session draws no band and keeps the row on its hint line */
+/* the desktop carries the row on the band, so its hint line keeps only the app's own hint: the Code tab
+   shows its hint row from the first draw with content to the session's end, empty or not */
 const HINT_CEDED = 'ceded'
-const hintCedes = (surface: string): boolean => surface === 'desktop' && bandFaces.has('desktop')
+const hintCedes = (surface: string): boolean => surface === 'desktop'
 async function hintFace($: any, e: any, next: any): Promise<any> {
   hintOn.add(e.surface)
   if (hintCedes(e.surface)) {
-    hintFaces.set(e.surface, { sig: HINT_CEDED, live: false })
+    hintFaces.set(e.surface, HINT_CEDED)
     return next(e)
   }
   const m = statusOf($)
   const tree = await statusDraw($, e, next, m)
-  const live = e.surface === 'desktop' && hasKey(tree, AGENTS_COUNT)
-  hintFaces.set(e.surface, { sig: hintSig(m, live), live })
+  /* only the terminal draws here, whose rows are never live Clients */
+  hintFaces.set(e.surface, hintSig(m, false))
   if (m) drawnLast.status = { at: Date.now(), cols: e.viewport && e.viewport.columns, surface: e.surface, site: 'hint', m, tree, fit: cardFitOf('hint', e.surface) }
   return tree
 }
@@ -6056,8 +6056,8 @@ async function hintMoved($: any): Promise<boolean> {
   if (!hintFaces.size) return false
   const m = statusOf($)
   for (const [s, d] of [...hintFaces]) {
-    if (hintCedes(s) !== (d.sig === HINT_CEDED)) return true
-    if (d.sig !== HINT_CEDED && hintSig(m, d.live) !== d.sig) return true
+    if (hintCedes(s) !== (d === HINT_CEDED)) return true
+    if (d !== HINT_CEDED && hintSig(m, false) !== d) return true
   }
   return false
 }
@@ -6443,7 +6443,7 @@ async function taskTool($: any, input: any, agentId?: string, useId?: string): P
   if (!j) {
     /* a leftover the ladder refused carries the call that fits, worded in the tool's fields */
     const said = placeRefusal(r.out, 'task_update', true)
-    if (said && agentId === undefined) refusedNow('the leftovers of ' + t.id + "'s close", said.call)
+    if (said && agentId === undefined) refusedNow('the leftovers of ' + t.id + "'s close", said.call, said.free)
     return { deny: said ? said.deny + ' Nothing was filed or closed.' : failed('task_update', r) }
   }
   /* the board's `hand` says a take or a let-go in words, as the CLI words it, and where each leftover of a close went */
@@ -6533,7 +6533,7 @@ async function placeTool($: any, input: any, useId?: string): Promise<any> {
   }
   if (!r.ok) {
     const said = placeRefusal(r.out)
-    refusedNow(p.work, said ? said.call : 'place with what the refusal names')
+    refusedNow(p.work, said ? said.call : 'place with what the refusal names', Boolean(said && said.free))
     return { deny: said ? said.deny : failed('place', r) }
   }
   const j = r.json || {}
@@ -8774,11 +8774,11 @@ function readContract($: any): Promise<any> {
    dispatches and commits, and whether a task was in hand as they ran or taken this turn. */
 const checks: { texts: string[]; agents: any[]; resume?: string; carry?: string; inbox?: { track: string; ids: string[]; due?: string[]; away?: string[]; more?: boolean }; dispatched: number; named: number; commits: number; holding: boolean
   /* the turn's refused filings not yet paired; the tasks its asks gate */
-  refused: { work: string; call: string }[]; gated: string[] } = {
+  refused: { work: string; call: string; free?: boolean }[]; gated: string[] } = {
   texts: [], agents: [], dispatched: 0, named: 0, commits: 0, holding: false, refused: [], gated: [],
 }
 /* the main loop's own filings only: a subagent files nothing */
-function refusedNow(work: string, call: string): void { checks.refused.push({ work, call }) }
+function refusedNow(work: string, call: string, free = false): void { checks.refused.push({ work, call, free }) }
 function landedNow(work?: string): void { checks.refused = pairRefused(checks.refused, work) }
 
 /* sessions running the onboard skill: the run writes nothing to the board before the

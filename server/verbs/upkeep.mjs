@@ -114,8 +114,9 @@ export function unparkWhenOf(db, raw, flag = '--unpark-when', also = '') {
 /* an unplaced task's wake, the park vocabulary or a day; none given, none
    (the filing verbs refuse a filing with none). A fired wake is refused with the way out: a refused
    filing (`via` create, capture) or close (finish, drop, with `track`) moved nothing, so the way out runs it again;
-   a closing task's leftover (`via` leftover) names its step's fields instead of a flag; `via` ladder gives the cause alone. */
-export function wakeOf(db, raw, day, task, via, track) {
+   a closing task's leftover (`via` leftover) names its step's fields instead of a flag; `via` ladder gives the cause alone.
+   `ws`, the inbox's workstream: one with no open track takes today, due at its next track's kickoff. */
+export function wakeOf(db, raw, day, task, via, track, ws) {
   if (raw === undefined || raw === null || raw === '') return undefined;
   if (isNextSession(raw)) {
     throw new TrackRefusal((via === 'leftover' || via === 'ladder' ? 'wake ' : '--wake ') + 'next-session waits on a track for another session to take it, and the inbox has no track: '
@@ -135,7 +136,7 @@ export function wakeOf(db, raw, day, task, via, track) {
   const d = typeof raw === 'object' ? raw.date : String(raw).trim();
   if (typeof d === 'string' && DAY_RE.test(d)) {
     if (addDays(d, 0) !== d) throw new TrackRefusal(flag + d + ' is no calendar day');
-    if (d <= day) throw new TrackRefusal(flag + d + ' has fired: that day ' + (d === day ? 'is today' : 'has passed') + ' (' + day + '), so ' + who + ' would be due at once.' + out);
+    if (d < day || (d === day && !tracklessWs(db, ws))) throw new TrackRefusal(flag + d + ' has fired: that day ' + (d === day ? 'is today' : 'has passed') + ' (' + day + '), so ' + who + ' would be due at once.' + out);
     return { date: d };
   }
   const m = typeof raw === 'object' ? null : /^\s*(track-ends|task-completes|question-answered)\s+(\S+)\s*$/i.exec(String(raw));
@@ -150,6 +151,9 @@ export function wakeOf(db, raw, day, task, via, track) {
   }
   return unparkWhenOf(db, raw, flag.trim(), ' or a date YYYY-MM-DD');
 }
+
+/* a workstream (key) with no open track, whose inbox no session reads until a track opens there */
+export const tracklessWs = (db, ws) => Boolean(ws) && !db.stmt("SELECT 1 FROM records WHERE kind = 'track' AND workstream = ? AND status = 'open' LIMIT 1").get(ws);
 
 export const wakeWords = (db, w) => (w && w.date ? w.date : isNextSession(w) ? 'the next session' : unparkWords(db, w));
 

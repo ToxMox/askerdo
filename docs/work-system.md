@@ -243,22 +243,30 @@ place does not fit; one parked on, or woken by, the held track's own
 end, task or question adds, after a semicolon, why it cannot start
 sooner), and `here` (`--here-before`, `--here-after`), the real place on
 the held track the work would otherwise take, checked as a real place,
-left out when nothing on the held track waits on the work.
+left out when nothing on the held track waits on the work. A `before`
+naming only the held track's closing review is asked too, and the board
+words its reason: with no `after`, the place asked reads ready now,
+before the closing review, and the reason says the work can start now;
+with an `after`, it reads after that work, before the closing review.
 
 Nothing is created while the user decides. The board registers a
 question labelled `placement` in the filing's own transaction, on the
 filing session and its held track, not blocking: its gist says what was
 found, why the session asks to move it, where it would sit on the held
 track and where the session asks to put it, by task name. Its options
-are fixed: a, do it on this track (created at `here`); b, put it where
+are, in order: do it on this track (created at `here`); put it where
 asked (the session's pick, created at the place asked for, making the
-parked track when that is the place); c, let's talk where it fits; d,
-drop it. A filing with no `here` has no do-it-on-this-track row: its
-options are a, put it where asked (the pick); b, let's talk; c, drop it,
-so no press adds a dependency nobody meant. The press creates the task with no model turn, as the filing
+parked track when that is the place); on a `last` on the held track,
+ready now, before the review (created on the held track waiting on no
+other task, before the closing review the question named when it was
+asked); let's talk where it fits; drop it. Letters run a, b, c in that
+order over the rows the question has. A filing with no `here` has no
+do-it-on-this-track row, so no press adds a dependency nobody meant:
+a last's options are then a, put it where asked (the pick); b, ready
+now; c, let's talk; d, drop it. The press creates the task with no model turn, as the filing
 session, and the new task's journal names the question and the press;
 the answer's inbox event tells the session the task's id and place, or
-the outcome. After a talk (c, or a note with no press) the session lays
+the outcome. After a talk (its press, or a note with no press) the session lays
 out the candidate places and files the settled one with `question`
 (`--question Q-n`) and the user's settling words (`words`, `--words`):
 the board lets one filing through for that question at the place sent.
@@ -266,7 +274,8 @@ A drop, the card's quiet drop, or a snooze creates nothing. If a task
 named in the pressed place has closed it is left out; with no open task
 left to wait on the work, or the track closed, the answer stands,
 nothing is created, and the outcome is `stale`, which the session treats
-as talk. Once a task was created an amend is refused, naming the task.
+as talk; a ready-now press whose closing review has closed since the
+question was asked is `stale` the same way. Once a task was created an amend is refused, naming the task.
 A track is not finished or dropped while a placement question of its
 work is open: `track finish` and `track drop` refuse, naming each.
 

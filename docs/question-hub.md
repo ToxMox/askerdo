@@ -586,28 +586,37 @@ track.
 
 A session that holds a track files found work at once only at a real
 place in that track's order (`work-system.md`, Creating). Last on the
-track, or anywhere off it, is asked: the filing call itself registers a
+track, before only its closing review, or anywhere off it, is asked: the filing call itself registers a
 question labelled `placement`, written by the board from the filing, on
 the filing session and its held track, not blocking, and creates
 nothing. Its gist says what was found, why the session asks to move it,
 where it would sit on the held track and where the session asks to put
-it. The options are a, do it on this track; b, put it where
-asked (the pick, since that is what the session asks for); c, let's talk
-where it fits; d, drop it. When nothing on the held track waits on the
+it. For a `before` naming only the closing review the board words the
+reason itself, and the place asked reads ready now, before the closing
+review, or with an `after`, after that work, before the closing review.
+The options, in order, are do it on this track; put it where asked (the
+pick, since that is what the session asks for); on a last on the held
+track, ready now, before the review; let's talk where it fits; drop it.
+Letters run a, b, c over the rows the question has, so a last with a
+`here` reads a to e. When nothing on the held track waits on the
 work (the filing names no `here`), the first row is left out: a, put it
-where asked (the pick); b, let's talk; c, drop it. The question's `placement` key carries the
-draft (or the task being moved), both places, where it came from, and
-after the answer `outcome` (`here`, `asked`, `talk`, `drop` or `stale`)
-and `created`.
+where asked (the pick); then b, ready now on a last; then let's talk and
+drop it. The question's `placement` key carries the
+draft (or the task being moved), both places, the closing review a
+ready-now press files before (`ready`, read when asked), where it came
+from, and after the answer `outcome` (`here`, `asked`, `ready`, `talk`,
+`drop` or `stale`) and `created`.
 
 The answer creates the task wherever it is given (the band, a card,
 `/askerdo 345b`, the `answer` tool, the CLI), with no model turn: do it
 on this track at the held track's place, put it where asked at the
-place asked for. Talk, drop, a quiet
+place asked for, ready now on the held track waiting on no other task,
+before the closing review the question named. Talk, drop, a quiet
 drop, a note with no press or a snooze creates nothing; after a talk
 the session files the settled place with `question` and the user's
 settling words, which the board lets through once. A place whose tasks
-have all closed answers `stale`, and the session treats it as talk. The
+have all closed (a ready-now press's closing review among them) answers
+`stale`, and the session treats it as talk. The
 answer's inbox event names the task created, or the outcome. A track
 is not finished or dropped while a placement question of its work is
 open.

@@ -5,7 +5,7 @@ import { RUN_BY_HINT, leftAtClose, runByOf, stepAt } from '../handoff-text.mjs';
 import { TrackRefusal, loadRecord } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
 import { LAID, askFiling, capture, inboxLacks, ladderPlace, landedTier, laterTrack, layOut, ownTrackLacks, parkTrack, policedHeld, realBefore, settlePlace } from './tracks.mjs';
-import { isNextSession, wakeOf } from './upkeep.mjs';
+import { isNextSession, tracklessWs, wakeOf } from './upkeep.mjs';
 import { editRecord } from './work.mjs';
 
 /* the task a step names is on the track: by its live holder, never an archived record that held the label */
@@ -142,11 +142,11 @@ function toInbox(db, home, s, at, actor, tier) {
   if (extra.length) throw new TrackRefusal(at + 'an inbox step does not take ' + extra.join(', ') + ' (it takes ' + INBOX_KEYS.join(', ') + ')');
   if (typeof s.unplaced !== 'string' || !s.unplaced.trim()) throw new TrackRefusal(at + 'unplaced is why no plan reaches the work, a line of text, and goes with its wake');
   const c = actorOf(actor);
-  const where = { via: 'leftover', track: home.track ? home.track.fields.id : null };
+  const where = { via: 'leftover', track: home.track ? home.track.fields.id : null, trackless: tracklessWs(db, home.workstream) };
   const no = inboxLacks(s.unplaced, s.wake, where) || ownTrackLacks(db, s.wake, c.session, where);
   if (no) throw new TrackRefusal(at + no);
   try {
-    wakeOf(db, s.wake, c.day, null, 'leftover');
+    wakeOf(db, s.wake, c.day, null, 'leftover', undefined, home.workstream);
     const r = capture(db, { workstream: home.workstream ? labelOf(db, home.workstream) : null, ...(s.task !== undefined ? { task: s.task.trim() } : { name: s.name }),
       description: s.description, priority: s.priority, unplaced: s.unplaced, wake: s.wake, ...(tier !== undefined ? { tier } : {}), ...(s.whyElsewhere !== undefined ? { whyElsewhere: s.whyElsewhere } : {}) }, actor);
     const runBy = runByOf(s.runBy);

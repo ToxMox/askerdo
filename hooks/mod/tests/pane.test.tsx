@@ -250,6 +250,7 @@ describe('the AskerDo pane', () => {
     ]
     w.near = (s: string, p: string, l: string) => ({ ...w.bandOf(s, p, l), graph: null })
     await start($, w)
+    const kept: Record<string, number> = {}
     for (const surface of SURFACES) {
       const ui = await mount($, surface, 'home')
       expect(await ui.find({ key: 'name-Q106' })).toBeDefined()
@@ -258,6 +259,14 @@ describe('the AskerDo pane', () => {
       expect(plain((await ui.find({ key: 'feed' }))!.text)).toMatch(/Today[\s\S]*T-54[\s\S]*now in progress/)
       expect((await ui.find({ key: 'feed' }))!.text).not.toContain('P-9')
       expect(plain((await ui.find({ key: 'feed' }))!.text)).toMatch(/the pane (longword )*longword…/)
+      kept[surface] = (plain((await ui.find({ key: 'feed' }))!.text).match(/longword/g) || []).length
+      /* the Activity chevron folds the filter and the rows away, the Guide line staying, and opens them again */
+      await ui.press({ key: 'feed-toggle' })
+      await w.clock.settle()
+      expect([await ui.find({ key: 'feed' }), await ui.find({ key: 'feed-filter' }), (await ui.find({ key: 'home-guide' })) !== undefined]).toEqual([undefined, undefined, true])
+      await ui.press({ key: 'feed-toggle' })
+      await w.clock.settle()
+      expect(await ui.find({ key: 'feed' })).toBeDefined()
       /* every row's id and name open its record: a page through the local server's sign-in route,
          an open question the Questions tab at its card */
       const feedTree = JSON.stringify(await ui.find({ key: 'feed' }))
@@ -362,6 +371,8 @@ describe('the AskerDo pane', () => {
       expect(links).toEqual([signed, signed + 'needs-you?repo=' + encodeURIComponent('github.com/owner/proj'), signed, signed])
       await ui.unmount()
     }
+    /* the desktop's proportional words fill more of the same columns than one cell a character */
+    expect(kept.desktop > kept.terminal).toBe(true)
     expect(w.last('activity --limit 50').args).toContain('--project')
     /* one too wide for the pane keeps a single wrapping group (with no 5 ring the row fits 30) */
     const narrow = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 24 })

@@ -397,7 +397,7 @@ export function createRecord(db, input = {}, actor) {
     if (kind === 'task') checkServes(p.serves, ws, '');
     /* an inbox task carries its wake; the filing verb (fileRecord) refuses one with none */
     const why = unplaced === undefined ? undefined : unplaced.replace(/\s+/g, ' ').trim();
-    const woke = wakeOf(db, wake, ctx.day, null, 'create');
+    const woke = wakeOf(db, wake, ctx.day, null, 'create', undefined, kind === 'task' ? p.workstream : null);
     const key = mintKey(db);
     const id = pickLabel(db, kind, ctx.day);
     const created = p.created || ctx.at;
@@ -451,7 +451,7 @@ export function fileRecord(db, input = {}, actor) {
     if (lad) {
       const { track, before, after, unplaced, wake, ...base } = rest;
       const ws = lad.inbox ? lad.inbox.ws : lad.park ? lad.park.ws : null;
-      if (lad.inbox) wakeOf(db, lad.inbox.wake, c.day, null, 'create');
+      if (lad.inbox) wakeOf(db, lad.inbox.wake, c.day, null, 'create', undefined, lad.inbox.ws);
       const r = createRecord(db, lad.track ? { ...base, track: lad.track.fields.id, before, after }
         : { ...base, workstream: labelOf(db, ws), ...(lad.inbox ? { unplaced: lad.inbox.unplaced || 'filed at tier ' + lad.tier + ' into the inbox of ' + labelOf(db, ws) + ' until its wake', wake: lad.inbox.wake } : {}) }, actor);
       const parked = lad.park ? landPlace(db, r.key, lad, actor) : null;

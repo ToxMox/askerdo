@@ -5,13 +5,11 @@ import { addNote, byOf, guardHeadings, logVerb } from '../records.mjs';
 import { UsageError, resolveRecord } from './labels.mjs';
 import { TrackRefusal, addItem } from './graph.mjs';
 import { editRecord, fileRecord } from './work.mjs';
-import { APPROVED, PLACEMENT_LABEL } from './placement-seam.mjs';
+import { readyBefore } from './tracks.mjs';
+import { APPROVED, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
 
 const ENDED_TASK = ['done', 'dropped'];
 const CLOSED_TRACK = ['done', 'dropped', 'folded'];
-const OUTCOME = { a: 'here', b: 'asked', c: 'talk', d: 'drop' };
-/* a question with no here has no do-it-here row, so its letters start at the place asked */
-const OUTCOME_NO_HERE = { a: 'asked', b: 'talk', c: 'drop' };
 const DRAFT_KEYS = ['name', 'description', 'intent', 'priority', 'labels'];
 const ASKED_KEYS = ['tier', 'track', 'workstream', 'newTrack', 'unparkWhen', 'wake', 'unplaced', 'last', 'whyElsewhere', 'after', 'before', 'onto'];
 
@@ -105,16 +103,20 @@ export function placementAnswered(db, q, answer, c) {
       + p.created + ' itself (task edit, or task update --status dropped)');
   }
   const pick = answer.drop ? null : answer.pick ? String(answer.pick).trim() : null;
-  const table = p.here ? OUTCOME : OUTCOME_NO_HERE;
+  const table = pressTable(p);
   /* a habitual letter the question lacks (d on three rows) is refused, never read as talk */
   if (pick && !table[pick]) throw new UsageError(front.id + ' has no option ' + pick + ': answer one of ' + Object.keys(table).join(', ') + ', or drop it; nothing was written');
   let outcome = answer.drop ? 'drop' : table[pick] || 'talk';
   let made = null;
   let why = null;
-  if (outcome === 'here' || outcome === 'asked') {
+  if (outcome === 'here' || outcome === 'asked' || outcome === 'ready') {
+    /* ready now waits on nothing, before the review the card named, so a closed review is stale;
+       a question stored before that (ready: true) reads the review now */
+    const ready = () => (p.ready && typeof p.ready === 'object' ? (given(p.ready.before) ? { before: p.ready.before } : {}) : readyBefore(db, p.track, p.task));
     const sent = outcome === 'here'
       ? { track: p.track, before: (p.here || {}).before, after: (p.here || {}).after }
-      : Object.fromEntries(ASKED_KEYS.filter((k) => given((p.asked || {})[k])).map((k) => [k, p.asked[k]]));
+      : outcome === 'ready' ? { track: p.track, ...ready() }
+        : Object.fromEntries(ASKED_KEYS.filter((k) => given((p.asked || {})[k])).map((k) => [k, p.asked[k]]));
     const live = livePlace(db, sent);
     const filer = { session: p.session, pc: c.pc, now: c.now };
     const tried = live.why ? live : attempt(db, () => create(db, q, p, live.place, filer));

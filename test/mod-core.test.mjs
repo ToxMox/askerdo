@@ -21,6 +21,7 @@ import {
   closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
   leftCalls, leftNote, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, hubRan,
   taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast, heldTrack, overrideCard, overrideTold,
+  pairRefused, placeRefusal, refusedLeft,
 } from '../lib/mod-core.mjs';
 import { overBudget, overLine, updateProblems } from '../lib/handoff-payload.mjs';
 import { freshBoard } from './helpers/board-db.mjs';
@@ -207,6 +208,26 @@ test('task_update maps to task update flags, the note riding the call, and refus
   assert.match(taskEditArgs({ id: 'WS-1', status: 'open' }).error, /id is a T-n id/);
   assert.match(taskEditArgs({ id: 'T-1' }).error, /nothing to change/);
   assert.equal(taskEditArgs({ id: 'T-1', note: 'only a note' }).starts, false);
+});
+
+/* an offer the board marks free (a bypass, no track held) never says the user is asked first */
+test('a refusal words a free offer with no ask of the user, and an asked one with it', () => {
+  const offer = { call: 'place', tier: 4, workstream: 'WS-11', wake: '2026-12-01', unplaced: 'no open track there' };
+  const said = (o) => placeRefusal(JSON.stringify({ refused: 'AskerDo: refused', offers: [o] })).call;
+  assert.ok(!/asks/.test(said({ ...offer, free: true })) && /unplaced/.test(said({ ...offer, free: true })));
+  assert.match(said(offer), /asks/);
+  /* the turn's end reminder drops its ask clause when every refusal left was free */
+  const free = placeRefusal(JSON.stringify({ refused: 'AskerDo: refused', offers: [{ ...offer, free: true }] }));
+  assert.ok(!/asks/.test(refusedLeft([{ work: 'Field bug', call: free.call, free: free.free }]).say));
+  assert.match(refusedLeft([{ work: 'Field bug', call: free.call }]).say, /asks/);
+});
+
+/* a filing that lands after refusals of the same work settles every one of them */
+test('a landed filing pairs every earlier refusal of the same work, else the oldest', () => {
+  const list = [{ work: 'Field bug', call: 'a' }, { work: 'Other', call: 'b' }, { work: 'field bug', call: 'c' }];
+  assert.deepEqual(pairRefused(list, 'Field bug').map((x) => x.work), ['Other']);
+  assert.equal(refusedLeft(pairRefused(list, 'Field bug')).say.includes('Field bug'), false);
+  assert.deepEqual(pairRefused(list).map((x) => x.call), ['b', 'c']);
 });
 
 test("a close, or a note, naming something left with no leftover filed is flagged, by tool or hub shell", () => {

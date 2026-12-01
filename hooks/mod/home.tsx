@@ -74,29 +74,33 @@ function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string;
    the agents, where we stand, then the activity, newest first, a dim heading per day. */
 /* open: a row's press into the pane's own view of its record, or null where the pane has none */
 export function homeTree(els: any, copy: any[], feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number, graph?: any, agents?: any,
-  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, drift?: { text: string; href?: string } | null): any {
+  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, drift?: { text: string; href?: string } | null,
+  fold?: { open: boolean; toggle: () => void }): any {
   const { Box } = els
   const parts: any[] = [
     ...homeTop(els, copy, versions && versions.behind, drift, surface),
     /* the agents draw above where we stand */
     agents || null,
     graph || null,
-    ...feedParts(els, feed, onFilter, surface, columns, open, versions, guide, feed.more || 0),
+    ...feedParts(els, feed, onFilter, surface, columns, open, versions, guide, feed.more || 0, fold),
   ]
   return <Box key="home" flexDirection="column" rowGap={1}>{parts}</Box>
 }
 
 /* Activity: its heading, the filter, the rows, the guide line and the versions */
 function feedParts(els: any, feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number,
-  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, more = 0): any[] {
+  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, more = 0,
+  fold?: { open: boolean; toggle: () => void }): any[] {
   const { Box, Text, Input, Button } = els
-  const parts: any[] = [
-    /* the heading stays whole; its note takes the narrow row's squeeze */
-    <Box key="feed-head" flexDirection="row" columnGap={2}>
-      <Box key="feed-title" flexShrink={0}><Text weight="semibold" size="heading">Activity</Text></Box>
-      <Box key="feed-note" flexShrink={1} minWidth={0}><Text dimColor>{feed.wide ? 'every project, newest first' : 'this project, newest first'}</Text></Box>
-    </Box>,
-  ]
+  const desk = surface === 'desktop'
+  /* the heading stays whole; its note takes the narrow row's squeeze */
+  const title = <Text weight="semibold" size="heading">Activity</Text>
+  const note = <Box key="feed-note" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate-end">{feed.wide ? 'every project, newest first' : 'this project, newest first'}</Text></Box>
+  const parts: any[] = [fold
+    ? foldHead(els, { key: 'feed-head', press: 'feed-toggle', open: fold.open, toggle: fold.toggle, desk, cols: Number(columns) > 0 ? Number(columns) : 200, line: HEAD_LINE, gap: 2, title, rest: [note] })
+    : <Box key="feed-head" flexDirection="row" columnGap={2}><Box key="feed-title" flexShrink={0}>{title}</Box>{note}</Box>]
+  /* shut, the filter and the rows fold away; the Guide line and the versions stay */
+  if (fold && !fold.open) return [...parts, ...feedTail(els, versions, guide)]
   /* a phone draws no field */
   if (Input) parts.push(<Input key="feed-filter" placeholder="filter by words, kind or id" value={feed.seed ?? feed.filter} onInput={onFilter} onSubmit={onFilter} />)
   const lines: any[] = []
@@ -108,10 +112,16 @@ function feedParts(els: any, feed: FeedView, onFilter: (v: string) => void, surf
   for (const r of feed.rows || []) lines.push(r.heading ? dayRow(els, r.heading) : feedRow(els, r, surface, columns, open))
   if (more > 0) lines.push(<Box key="feed-more"><Text dimColor wrap="wrap">{more + ' older rows are not drawn here; the filter finds them.'}</Text></Box>)
   parts.push(<Box key="feed" flexDirection="column" rowGap={1}>{lines}</Box>)
-  /* the one pointer at the Guide tab, beside the version it describes */
-  if (guide) parts.push(<Box key="home-guide" flexDirection="row"><Button key="home-guide-open" plain dimColor label="How it all works: the Guide tab" onPress={guide} /></Box>)
-  if (versions) parts.push(<Box key="home-versions"><Text dimColor wrap="wrap">{versions.pc + '; ' + versions.board}</Text></Box>)
-  return parts
+  return [...parts, ...feedTail(els, versions, guide)]
+}
+
+/* the one pointer at the Guide tab, beside the version it describes */
+function feedTail(els: any, versions?: { pc: string; board: string; behind: string }, guide?: () => void): any[] {
+  const { Box, Text, Button } = els
+  return [
+    guide ? <Box key="home-guide" flexDirection="row"><Button key="home-guide-open" plain dimColor label="How it all works: the Guide tab" onPress={guide} /></Box> : null,
+    versions ? <Box key="home-versions"><Text dimColor wrap="wrap">{versions.pc + '; ' + versions.board}</Text></Box> : null,
+  ].filter(Boolean)
 }
 
 /* the agents in flight, above Activity, drawn only while one runs. Shut, one
@@ -668,11 +678,12 @@ function feedRow(els: any, e: any, surface?: string, columns?: number, open?: (e
     : e.href ? (desk ? pressFace(els, 'fid-' + k, <Text color="suggestion">{e.id}</Text>, pressInside(els, 'fid-' + k + '-link', cellWidth(e.id), null, e.href))
       : wordLink(els, 'fid-' + k, e.href, e.id, desk)) : <Box key={'fid-' + k} flexShrink={0}><Text dimColor>{e.id}</Text></Box>
   /* a name past the pane's edge ends at a word with an ellipsis */
-  const room = Number(columns) > 0 ? Number(columns) - (icon ? ICON_CELLS : 0) - cellWidth(e.id) - cellWidth(e.time || '') - 2 - BOLD_SLACK : 0
-  const name = room > 0 ? clampWords(e.name, room, 1) : e.name
+  /* the desktop's text is proportional, so it measures the words' own width, never one cell a character */
+  const room = Number(columns) > 0 ? Number(columns) - (icon ? ICON_CELLS : 0) - (desk ? paneCells(e.id) : cellWidth(e.id)) - cellWidth(e.time || '') - 2 - (desk ? 0 : BOLD_SLACK) : 0
+  const name = room > 0 ? (desk ? fitWords(e.name, room, 600) : clampWords(e.name, room, 1)) : e.name
   /* the line below clamps too, or a long workstream name widens the row past the pane and cuts the time */
   const whatRoom = Number(columns) > 0 ? Number(columns) - (icon ? ICON_CELLS : 0) - 2 : 0
-  const what = whatRoom > 0 ? clampWords(e.what, whatRoom, 1) : e.what
+  const what = whatRoom > 0 ? (desk ? fitWords(e.what, whatRoom) : clampWords(e.what, whatRoom, 1)) : e.what
   return (
     <Box key={'feed-' + k} flexDirection="row" columnGap={1}>
       {icon}

@@ -217,7 +217,7 @@ const OFFERS_MAX = 10;
 export function offerOf(o) {
   if (o.call !== 'place') return o;
   const flags = ['--tier ' + o.tier, ...(o.track ? ['--track ' + o.track] : []), ...(o.workstream ? ['--workstream ' + o.workstream] : []),
-    ...(o.unparkWhen ? ['--unpark-when "' + o.unparkWhen + '"'] : []), ...(o.wake ? ['--wake "' + o.wake + '"'] : []),
+    ...(o.unparkWhen ? ['--unpark-when "' + o.unparkWhen + '"'] : []), ...(o.wake ? ['--wake "' + o.wake + '"'] : []), ...(o.unplaced ? ['--unplaced "' + o.unplaced + '"'] : []),
     ...(o.before ? ['--before ' + o.before] : []), ...(o.last ? ['--last "' + o.last + '"'] : []),
     ...(o.whyElsewhere ? ['--why-elsewhere "' + o.whyElsewhere + '"'] : [])];
   return { ...o, flags: flags.join(' ') };

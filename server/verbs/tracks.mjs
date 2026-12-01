@@ -12,7 +12,7 @@ import { holderWords } from '../web/feed.mjs';
 import { foundSummary, heldOffers, inboxOffers, isReview, offerOf, offersOfHint, placeRefusal, suggestTrack, withOffers, wordsOf } from './found.mjs';
 import { finishGate, reviewHead, trackReview } from './coverage.mjs';
 import { countsText, holdOn } from '../web/draw.mjs';
-import { BY as UPKEEP, NEXT_SESSION, enteredInbox, isNextSession, nextSessionWake, settleWakeAsk, thirdWake, unparkWhenOf, unparkWords, wakeOf, wakeState, wakeWords, whenText } from './upkeep.mjs';
+import { BY as UPKEEP, NEXT_SESSION, enteredInbox, isNextSession, nextSessionWake, settleWakeAsk, thirdWake, tracklessWs, unparkWhenOf, unparkWords, wakeOf, wakeState, wakeWords, whenText } from './upkeep.mjs';
 import {
   ENDED_TASK, TASK_KEYS, TrackRefusal, addEdge, bumpVersion, checkVersion, headOf, keyOf,
   loadRecord, logLine, needText, pathBetween, readTx, recordOf, trackGraph, writeFront,
@@ -172,14 +172,21 @@ export function askFiling(db, f, c, item, from, skip = new Set()) {
   if (Number(asked.tier) === 2 && !asked.track && !asked.onto) asked.track = heldRec.fields.id;
   /* the answer files as a session that may hold no track by then, so a new parked track keeps the held one's workstream */
   if (asked.unparkWhen && !asked.workstream) asked.workstream = labelOf(db, heldRec.fields.workstream);
-  const lacks = placementLacks(asked, heldRec.fields.id, item.task ? null : item.draft || {});
+  /* a before of the closing review alone asks that place, ready now, with the board's reason */
+  const reviewOnly = asked.track === heldRec.fields.id && !isGiven(asked.last) && isGiven(asked.before) && !isNextSession(asked.wake);
+  /* ready now only when it waits on nothing; with an after it is that after's next, before the review */
+  const reason = reviewOnly ? (isGiven(asked.after) ? '' : 'it can start now, and ') + 'only the closing review of ' + heldRec.fields.id + ' waits on it' : null;
+  const lacks = placementLacks(asked, heldRec.fields.id, item.task ? null : item.draft || {}, reason);
   if (lacks) throw new TrackRefusal(lacks + '. Nothing was filed.');
   const here = hereOf(db, f.here, heldRec, skip);
   /* a last on the held track names the tasks it will wait on, read now */
   const moved = item.task ? resolveRecord(db, String(item.task).trim(), { kinds: ['task'] }) : null;
   const lastAt = isGiven(asked.last) && asked.track === heldRec.fields.id && !isNextSession(asked.wake) ? lastPlace(db, heldRec.key, moved ? moved.key : null) : null;
   const lastWords = lastAt ? { after: lastAt.ends.map((e) => e.id), ...(lastAt.tail ? { before: lastAt.tail.id } : {}) } : null;
-  return { ...askPlacement(db, { track: heldRec.fields.id, ...(item.task ? { task: item.task } : { draft: draftOf(item.draft) }), here, asked, from, ...(lastWords ? { lastAt: lastWords } : {}) }, c), path: GO_PATH };
+  /* a last also offers ready now */
+  const ready = lastAt ? readyBefore(db, heldRec.fields.id, moved ? moved.label : null) : null;
+  return { ...askPlacement(db, { track: heldRec.fields.id, ...(item.task ? { task: item.task } : { draft: draftOf(item.draft) }), here, asked, from,
+    ...(lastWords ? { lastAt: lastWords } : {}), ...(ready ? { ready } : {}), ...(reviewOnly ? { readyAsked: true, reason } : {}) }, c), path: GO_PATH };
 }
 /* The talk filing: a filing naming a placement question settled in talk, with the user's words, is let
    through once; null when none is named. Refused for any other question. */
@@ -537,10 +544,11 @@ const NO_TRACK = [
 ];
 export const saysNoTrack = (why) => NO_TRACK.some((re) => re.test(String(why || '')));
 /* an inbox filing names its wake, whoever files it; what it lacks is the one
-   refusal (handoff-text.mjs inboxRefusal), null when it is whole. `at`: via, task, track, workstream. */
+   refusal (handoff-text.mjs inboxRefusal), null when it is whole. `at`: via, task, track, workstream,
+   trackless (the workstream has no open track, so saying so is true and no parked track is reachable). */
 export function inboxLacks(why, wake, at = {}) {
   const said = typeof why === 'string' ? why.replace(/\s+/g, ' ').trim() : '';
-  if (said && saysNoTrack(said)) {
+  if (said && !at.trackless && saysNoTrack(said)) {
     return inboxRefusal({ ...at, cause: 'unplaced "' + said + '" says no track carries this work, and work that starts later goes on a parked track that opens on its own event' });
   }
   if (wake === undefined || wake === null || wake === '') return inboxRefusal({ ...at, cause: (at.task || (at.via === 'leftover' ? 'the step' : 'this task')) + ' goes to the inbox with no wake' });
@@ -589,10 +597,10 @@ export function placeTask(db, taskKey, place, actor) {
     const was = row();
     if (!hasWhy && was) throw new TrackRefusal(task.fields.id + ' is on ' + labelOf(db, was.track) + ': a wake is for a task on no track, so name --unplaced "<why>" with it');
     const why = hasWhy ? needText(place.unplaced, 'unplaced', 'reason') : task.fields.unplaced;
-    const at = { via: 'edit', task: task.fields.id, workstream: task.fields.workstream ? labelOf(db, task.fields.workstream) : null };
+    const at = { via: 'edit', task: task.fields.id, workstream: task.fields.workstream ? labelOf(db, task.fields.workstream) : null, trackless: tracklessWs(db, task.fields.workstream) };
     const no = inboxLacks(hasWhy ? why : '', place.wake, at) || ownTrackLacks(db, place.wake, c.session, at);
     if (no) throw new TrackRefusal(no);
-    const wake = wakeOf(db, place.wake, c.day, task.fields.id);
+    const wake = wakeOf(db, place.wake, c.day, task.fields.id, undefined, undefined, task.fields.workstream);
     /* a third wake this inbox stay is stored as none: the user is asked where it goes;
        under a bypass the wake named lands */
     const held = was ? null : thirdWake(db, task, c, why, Boolean(bypassFor(db, c, policedHeld(db, c))));
@@ -636,6 +644,18 @@ const oneLineOf = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 const PARK_EVENT = /^(?:track-ends|task-completes|question-answered) \S+$/i;
 const eventLine = (v) => (typeof v === 'string' && PARK_EVENT.test(oneLineOf(v)) ? oneLineOf(v) : UNPARK_FORMS);
 const inboxWakeLine = (v) => (typeof v === 'string' && DAY_WAKE.test(v) ? v.trim() : eventLine(v) !== UNPARK_FORMS ? oneLineOf(v) : '<' + WAKE_FORMS + '>');
+/* until its own track opens, every kickoff on the project names it as due there */
+const bareWhy = (db, ws) => labelOf(db, ws) + ' has no open track, so its next track places this; until then each kickoff on the project names it as due there';
+/* an inbox offer passes every check sent as given: a fired day gives way and a day carries its why,
+   the board's own line for today in a workstream with no open track */
+function inboxOffer(db, base, wsKey, wake, why, day) {
+  const bare = tracklessWs(db, wsKey);
+  const given = typeof wake === 'string' && !isNextSession(wake) ? oneLineOf(wake) : '';
+  const fired = DAY_WAKE.test(given) && (given < day || (given === day && !bare));
+  const line = /^<[^<>]*>$/.test(given) ? given : bare && (!given || fired || given === day) ? day : inboxWakeLine(fired ? undefined : given || undefined);
+  const said = isGiven(why) && (bare || !saysNoTrack(why)) ? oneLineOf(why) : bare && line === day ? bareWhy(db, wsKey) : '<why that day>';
+  return { ...base, wake: line, ...(DAY_WAKE.test(line) || line === '<YYYY-MM-DD>' ? { unplaced: said } : {}) };
+}
 /* next-session waits on a track: the held one at tier 2, another at tier 3 */
 /* the held track's pair for a next-session filing keeps the wake, so the offer sent as printed still waits */
 const heldNext = (id, wake) => heldOffers(id).map((o) => (isNextSession(wake) ? { ...o, wake: NEXT_SESSION } : o));
@@ -645,11 +665,11 @@ const unfilled = (line) => line.split(';').some((s) => /^<[^<>]*>$/.test(s.trim(
 const TEMPLATE_WORDS = "; the line you sent is the offer's template in angle brackets, so say it in your own words";
 
 /* a leftover or a layout step sends the offer as its own fields, never as flags */
-const fieldWords = (o) => ['tier ' + o.tier, ...['track', 'workstream', 'unparkWhen', 'wake'].filter((k) => o[k]).map((k) => k + ' "' + o[k] + '"'),
+const fieldWords = (o) => ['tier ' + o.tier, ...['track', 'workstream', 'unparkWhen', 'wake', 'unplaced'].filter((k) => o[k]).map((k) => k + ' "' + o[k] + '"'),
   ...(o.before ? ['before ["' + o.before + '"]'] : []), ...(o.last ? ['last "' + o.last + '"'] : []), ...(o.whyElsewhere ? ['whyElsewhere "' + o.whyElsewhere + '"'] : [])].join(', ');
 const offerWords = (o) => (o.call === 'ask' ? "ask the user, since no open track here shares the work's words"
   : 'tier ' + o.tier + (o.track ? ' with track ' + o.track : '') + (o.workstream && !o.track ? ' in ' + o.workstream : '') + (o.unparkWhen ? ' with unparkWhen ' + o.unparkWhen : '')
-    + (o.wake ? ' with wake ' + o.wake : '') + (o.before ? ' with before ' + o.before : '') + (o.last ? ' with last, a last resort' : '') + (o.whyElsewhere ? ' with the line on why the held track does not cover it' : '') + ' (' + (o.step ? "the step's fields: " + fieldWords(o) : o.flags) + ')');
+    + (o.wake ? ' with wake ' + o.wake : '') + (o.unplaced ? ' with unplaced' : '') + (o.before ? ' with before ' + o.before : '') + (o.last ? ' with last, a last resort' : '') + (o.whyElsewhere ? ' with the line on why the held track does not cover it' : '') + ' (' + (o.step ? "the step's fields: " + fieldWords(o) : o.flags) + ')');
 function ladderRefusal(cause, offers, step = false, tail = '') {
   const list = offers.map((o) => offerOf(step && o.call === 'place' ? { ...o, step: true } : o));
   return new TrackRefusal(cause + ". The board's answer: " + list.map(offerWords).join('; or ') + '.' + (tail ? ' ' + tail : ''), { offer: list[0], offers: list, ...(tail ? { path: tail } : {}) });
@@ -676,21 +696,22 @@ function answerOffers(db, f, c, heldRec, wsKey) {
   if (isGiven(f.wake)) {
     const own = heldRec && (!wsKey || wsKey === heldRec.fields.workstream);
     if (isNextSession(f.wake)) return nextOffers(own ? heldRec : null);
-    if (own && DAY_WAKE.test(String(f.wake))) return [{ call: 'place', tier: 2, wake: String(f.wake).trim() }];
+    if (own && DAY_WAKE.test(String(f.wake))) return [inboxOffer(db, { call: 'place', tier: 2 }, heldRec.fields.workstream, f.wake, f.unplaced, c.day)];
     /* in the held track's workstream an event is a parked track it opens, or a step on the held track it ends */
     if (own) return ownTrackLacks(db, f.wake, c.session) ? heldOffers(heldRec.fields.id) : [{ call: 'place', tier: 3, unparkWhen: eventLine(f.wake) }];
-    return [{ call: 'place', tier: 4, workstream: wsKey ? labelOf(db, wsKey) : 'WS-n', wake: inboxWakeLine(f.wake) }];
+    return [wsKey ? inboxOffer(db, { call: 'place', tier: 4, workstream: labelOf(db, wsKey) }, wsKey, f.wake, f.unplaced, c.day)
+      : { call: 'place', tier: 4, workstream: 'WS-n', wake: inboxWakeLine(f.wake) }];
   }
   return heldRec ? heldOffers(heldRec.fields.id) : hintOffers(db, f, c, heldRec, wsKey);
 }
 
 /* An inbox filing that lacks its reason or wake: the ladder's calls, the held pair first, each line past the held track asked for */
-function inboxWays(db, heldRec, wsKey, wake, at) {
+function inboxWays(db, heldRec, wsKey, wake, at, unplaced, day) {
   const why = heldRec ? { whyElsewhere: '<why ' + heldRec.fields.id + ' does not cover it>' } : {};
   const given = typeof wake === 'string' && wake ? wake : null;
   /* the held track's own workstream takes inbox work at tier 2, with a date wake only */
-  const inbox = heldRec && heldRec.fields.workstream === wsKey ? { call: 'place', tier: 2, wake: given && DAY_WAKE.test(given) ? given.trim() : '<YYYY-MM-DD>' }
-    : { call: 'place', tier: 4, workstream: labelOf(db, wsKey), wake: inboxWakeLine(given), ...why };
+  const inbox = heldRec && heldRec.fields.workstream === wsKey ? inboxOffer(db, { call: 'place', tier: 2 }, wsKey, given && DAY_WAKE.test(given) ? given : '<YYYY-MM-DD>', unplaced, day)
+    : inboxOffer(db, { call: 'place', tier: 4, workstream: labelOf(db, wsKey), ...why }, wsKey, given, unplaced, day);
   return [...(heldRec ? heldOffers(heldRec.fields.id) : []), { call: 'place', tier: 3, track: 'TR-n', ...why }, { call: 'place', tier: 3, unparkWhen: UNPARK_FORMS, ...why }, inbox];
 }
 
@@ -701,6 +722,23 @@ function inboxWays(db, heldRec, wsKey, wake, at) {
    Null when no tier is named and none is owed; else { tier, track | inbox | park, before, after, filled, tell, whyElsewhere, ask }.
    `ask` marks a filing the board asks the user about rather than files ({ reason }). */
 export function ladderPlace(db, f, c, at = {}) {
+  try { return ladderPlaceOf(db, f, c, at); } catch (e) { throw freeOffers(db, f, c, at, e); }
+}
+/* where nothing would be asked (no track held, a bypass, an answered placement), each offer says so */
+function freeOffers(db, f, c, at, e) {
+  if (!(e instanceof TrackRefusal) || !e.data || !Array.isArray(e.data.offers)) return e;
+  const held = policedHeld(db, c);
+  if (held && !f[APPROVED] && !at.free && !bypassFor(db, c, held)) return e;
+  /* nothing is asked, so the why template is no line it needs: sent verbatim it would be stored as the reason */
+  const offers = e.data.offers.map((o) => {
+    if (!o || o.call !== 'place') return o;
+    const { whyElsewhere, ...rest } = o;
+    return { ...rest, ...(isGiven(whyElsewhere) && !unfilled(String(whyElsewhere)) ? { whyElsewhere } : {}), free: true };
+  });
+  e.data = { ...e.data, offers, offer: offers[0] };
+  return e;
+}
+function ladderPlaceOf(db, f, c, at = {}) {
   const lad = ladderRung(db, f, c, at);
   const heldRec = lad ? policedHeld(db, c) : null;
   if (!lad || !heldRec) return lad;
@@ -726,9 +764,10 @@ export function ladderPlace(db, f, c, at = {}) {
     if (held) return { ...lad, approved: true, bypass: true };
     const said = typeof f.last === 'string' ? oneLineOf(f.last) : '';
     if (said && !unfilled(said)) return { ...lad, ask: { reason: said } };
-    /* a blank before and blank last stays refused; a before of the closing review alone is last */
+    /* a before of the closing review alone is asked of the user as that place, ready now */
+    if (!isGiven(f.last) && isGiven(f.before)) return { ...lad, ask: { reason: 'only the closing review of ' + id + ' waits on it' } };
+    /* a blank before and blank last stays refused */
     throw ladderRefusal((isGiven(f.last) ? 'last says in one line why nothing on ' + id + ' needs the task sooner' + (said ? TEMPLATE_WORDS : '')
-      : isGiven(f.before) ? 'before names only the closing review of ' + id + ', which is last: say last with why nothing on ' + id + ' needs it sooner'
         : 'A step on ' + id + ', ' + youHold(heldRec) + ', names before: the tasks on it that must not finish without this one (a step after the work at its end, which nothing there follows, needs none)')
       + '. Only when nothing on ' + id + ' needs it sooner does it say last, with that line, and last is asked of the user with here, the real place it would otherwise take when a task there waits on it',
     heldNext(id, undefined), at.via === 'leftover');
@@ -818,19 +857,22 @@ function ladderRung(db, f, c, at = {}) {
   const own = heldRec ? heldRec.fields.workstream : null;
   const inbox = (ws) => {
     if (edges) throw new TrackRefusal('before and after order steps on a track, and an inbox task has none around it');
-    const ways = (keep = true) => inboxWays(db, heldRec, ws, keep ? wake : undefined, at);
-    if (dated && !why) throw refuse('A date wake says why that day in unplaced; work that waits on an event names the event instead', ways());
-    const where = { via: at.via, task: at.task || null, workstream: labelOf(db, ws), tier };
+    const ways = (keep = true) => inboxWays(db, heldRec, ws, keep ? wake : undefined, at, why, c.day);
+    /* a workstream with no open track takes today with no reason given: the board writes it */
+    const bare = tracklessWs(db, ws);
+    const today = bare && dated && String(wake) === c.day;
+    if (dated && !why && !today) throw refuse('A date wake says why that day in unplaced; work that waits on an event names the event instead', ways());
+    const where = { via: at.via, task: at.task || null, workstream: labelOf(db, ws), tier, trackless: bare };
     const lacks = inboxLacks(why || 'filed at tier ' + tier, wake, where);
     if (lacks) throw refuse(lacks, ways());
     const end = ownEndOf(db, wake, c.session);
     if (end) throw refuse(ownEndCause(end), heldOffers(end));
     /* a wake that has fired or names nothing is refused here, so its way out rides the offers */
-    try { wakeOf(db, wake, c.day, null, 'ladder'); } catch (e) {
+    try { wakeOf(db, wake, c.day, null, 'ladder', undefined, ws); } catch (e) {
       if (e instanceof TrackRefusal) throw refuse(e.message.replace(/[.\s]+$/, ''), ways(false));
       throw e;
     }
-    return { ...out, inbox: { ws, unplaced: why, wake } };
+    return { ...out, inbox: { ws, unplaced: why || (today ? bareWhy(db, ws) : undefined), wake } };
   };
   if (tier === 2) {
     if (later) throw refuse('newTrack and unparkWhen make a parked track, which is tier 3', [{ call: 'place', tier: 3, unparkWhen: eventLine(f.unparkWhen) }]);
@@ -841,10 +883,11 @@ function ladderRung(db, f, c, at = {}) {
       const offers = !isNextSession(wake) ? hints : [...hints.filter((o) => o.tier === 3 && o.track).map((o) => ({ ...o, wake: NEXT_SESSION })), ...nextOffers(null)];
       throw refuse('Tier 2 is a step on the track you hold, and this session holds none', offers);
     }
-    if (heldRec && T && T.key !== heldRec.key) {
+    /* an approved press files where it was asked, whichever track the filing session holds by then */
+    if (heldRec && T && T.key !== heldRec.key && !f[APPROVED]) {
       throw refuse(T.fields.id + ' is not ' + youHold(heldRec) + ' (' + heldRec.fields.id + ')', [nextOn({ call: 'place', tier: T.fields.workstream === own ? 3 : 4, track: T.fields.id }), ...heldNext(heldRec.fields.id, wake)]);
     }
-    const home = heldRec || T;
+    const home = f[APPROVED] && T ? T : heldRec || T;
     /* a step that waits for the next session stays on the track, waiting until another session takes it */
     if (isNextSession(wake)) {
       if (!c.session) throw new TrackRefusal('wake next-session waits for a session other than the one that files it, and this call names no session: file it with --session <own id>, or with no wake');
@@ -916,13 +959,15 @@ function ladderRung(db, f, c, at = {}) {
     if (next && !c.session) throw new TrackRefusal('wake next-session waits for a session other than the one that files it, and this call names no session: file it with --session <own id>, or with no wake');
     return { ...out, track: T, tell: true, ...(next ? { nextSession: true } : {}) };
   }
+  /* a workstream with no open track has no track to wait on, so its inbox with today is the call that fits */
+  const bare = tracklessWs(db, W.key) ? [{ call: 'place', tier: 4, workstream: W.label, wake: c.day, unplaced: bareWhy(db, W.key) }] : [];
   if (next) {
-    throw refuse('wake next-session waits on a track, and this filing names none in ' + W.label,
-      [...hintOffers(db, f, c, heldRec, W.key).filter((o) => o.track).map(nextOn), { call: 'place', tier: 4, workstream: W.label, track: 'TR-n', wake: NEXT_SESSION }]);
+    throw refuse('wake next-session waits on a track, and this filing names none in ' + W.label + (bare.length ? ', which has no open track' : ''),
+      bare.length ? bare : [...hintOffers(db, f, c, heldRec, W.key).filter((o) => o.track).map(nextOn), { call: 'place', tier: 4, workstream: W.label, track: 'TR-n', wake: NEXT_SESSION }]);
   }
   if (wake !== undefined) return inbox(W.key);
   throw refuse('Tier 4 names a track in ' + W.label + ' or the event that wakes the work in its inbox (wake), and this filing names neither',
-    [...hintOffers(db, f, c, heldRec, W.key).filter((o) => o.track), { call: 'place', tier: 4, workstream: W.label, wake: UNPARK_FORMS }]);
+    [...bare, ...hintOffers(db, f, c, heldRec, W.key).filter((o) => o.track), { call: 'place', tier: 4, workstream: W.label, wake: UNPARK_FORMS }]);
 }
 
 /* The tier a filing that named none took, from where it landed: the held track 2, another track 3 (4 in
@@ -1039,6 +1084,15 @@ export function lastPlace(db, trackKey, taskKey = null) {
   const tail = closing && !closing.running && !waiters(closing.key).length && !waits(taskKey, closing.key) ? closing : null;
   const ends = open.filter((o) => o !== tail && !waiters(o.key).some((t) => !tail || t !== tail.key) && !waits(o.key, taskKey));
   return { closing, tail, ends, stations };
+}
+
+/* the ready-now place, { before: [closing review] } when that review is not started and the task
+   does not reach it (fileLast's loop guard); {} otherwise. Track and task by id; read only. */
+export function readyBefore(db, trackRef, taskRef = null) {
+  const tr = resolveRecord(db, String(trackRef || ''), { kinds: ['track'] });
+  const task = taskRef ? resolveRecord(db, String(taskRef), { kinds: ['task'] }) : null;
+  const { closing } = tr ? closingOf(db, tr.key, task ? task.key : null) : {};
+  return closing && !closing.running && !(task && pathBetween(db, task.key, closing.key)) ? { before: [closing.id] } : {};
 }
 
 function fileLast(db, trackKey, task, said, actor) {
@@ -1314,7 +1368,7 @@ export function capture(db, input, actor) {
     if (lad && lad.ask) return { asked: askFiling(db, input, c, had ? { task: had.fields.id } : { draft: input }, { via: 'place', ...(had ? { task: had.fields.id } : {}) }, skip) };
     if (lad) {
       const home = lad.track ? null : labelOf(db, (lad.inbox || lad.park).ws);
-      if (!had && lad.inbox) wakeOf(db, lad.inbox.wake, c.day, null, 'capture');
+      if (!had && lad.inbox) wakeOf(db, lad.inbox.wake, c.day, null, 'capture', undefined, lad.inbox.ws);
       const r = captureOn(db, lad.track || null, { ...input, workstream: home || input.workstream }, actor, c);
       const placed = landPlace(db, r.key, lad, actor);
       if (placed && placed.asked) return { ...r, ...placed };
@@ -1325,15 +1379,16 @@ export function capture(db, input, actor) {
     const why = typeof input.unplaced === 'string' && input.unplaced.trim() ? input.unplaced : null;
     const wake = input.wake === undefined || input.wake === null || input.wake === '' ? undefined : input.wake;
     if (track && (why || wake !== undefined)) throw new TrackRefusal('a capture goes on a track or stays unplaced with its wake, not both');
-    const at = { via: input.task ? 'edit' : 'capture', task: input.task || null, workstream: input.workstream || null };
+    /* a workstream with no open track takes today, as task create does */
+    const wsKey = input.workstream ? workstreamOf(db, input.workstream) : had ? had.fields.workstream || null : null;
+    const at = { via: input.task ? 'edit' : 'capture', task: input.task || null, workstream: input.workstream || null, trackless: tracklessWs(db, wsKey) };
     if (!track && !why && c.session) {
-      const ws = input.workstream ? workstreamOf(db, input.workstream) : null;
-      throw new TrackRefusal(placeRefusal(input.task ? null : suggestTrack(db, { ...input, workstream: ws }, c.session), at));
+      throw new TrackRefusal(placeRefusal(input.task ? null : suggestTrack(db, { ...input, workstream: input.workstream ? wsKey : null }, c.session), at));
     }
     const no = track ? null : inboxLacks(why, wake, at) || ownTrackLacks(db, wake, c.session, at);
     if (no) throw new TrackRefusal(no);
     /* a new capture's fired wake is refused before the task is made, so the way out names no id */
-    if (!track && !input.task) wakeOf(db, wake, c.day, null, 'capture');
+    if (!track && !input.task) wakeOf(db, wake, c.day, null, 'capture', undefined, wsKey);
     const r = captureOn(db, track, input, actor, c);
     const placed = track ? null : placeTask(db, r.key, { ...(why ? { unplaced: why } : {}), wake }, actor);
     if (placed && placed.asked) return { ...r, ...placed };

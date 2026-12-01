@@ -462,8 +462,24 @@ test('a filing lands where its tier says, before the closing review, and a tier 
       layout: runVerb(db, 'layOut', { track: two.id, steps, session: 's6' }, S6).steps[0],
       close: runVerb(db, 'taskUpdate', { id: inHand.id, status: 'done', leftovers: [{ ...steps[0], name: 'Left by the close', tier: 2 }] }, S6).steps[0],
     })) assert.ok(made.id && !made.asked && g.readiness(db, mid.key).waitsOn.some((x) => x.includes(made.id)), via + ' ' + JSON.stringify(made));
-    assert.throws(() => runVerb(db, 'createRecord', { name: 'Found late', description: 'd', tier: 2, before: [closing.id] }, S6), (e) => e.data.offers.some((o) => o.last));
+    /* a before of the closing review alone is asked, and put it where asked files it there, waiting on nothing */
+    const sooner = runVerb(db, 'createRecord', { name: 'Found late', description: 'd', tier: 2, before: [closing.id] }, S6);
+    assert.ok(sooner.asked && !sooner.id, JSON.stringify(sooner));
+    const there = q.answer(db, { id: sooner.asked.id, pick: 'a' }, { user: 's6' }).placement.created;
+    assert.deepEqual([there.track, there.before, there.after], [two.id, [closing.id], []]);
+    /* a last's card offers ready now beside it; that press waits on no other task, and the closing review waits on it */
+    const lastQ = q.show(db, runVerb(db, 'createRecord', { name: 'Tidy soon', description: 'd', tier: 2, last }, S6).asked.id, null);
+    const readyRow = lastQ.options.find((o) => /ready now/i.test(o.option));
+    assert.ok(readyRow && lastQ.placement.ready && lastQ.pick !== readyRow.type, JSON.stringify(lastQ.options));
+    const ready = q.answer(db, { id: lastQ.id, pick: readyRow.type }, { user: 's6' }).placement;
+    assert.deepEqual([ready.outcome, ready.created.after, ready.created.before], ['ready', [], [closing.id]]);
+    assert.ok(g.readiness(db, closing.key).waitsOn.some((x) => x.includes(ready.created.id)));
     assert.equal(runVerb(db, 'createRecord', { name: 'Tidy', description: 'd', tier: 2, last, [APPROVED]: 'Q-1' }, S6).ladder.before, closing.id);
+    /* the ready press files before the review its card named; that review closed, the press is stale and creates nothing */
+    const lateQ = q.show(db, runVerb(db, 'createRecord', { name: 'Tidy late', description: 'd', tier: 2, last }, S6).asked.id, null);
+    w.taskUpdate(db, { id: closing.id, status: 'dropped', reason: 'not needed' }, 'cli');
+    const late = q.answer(db, { id: lateQ.id, pick: lateQ.options.find((o) => /ready now/i.test(o.option)).type }, { user: 's6' }).placement;
+    assert.deepEqual([late.outcome, late.created], ['stale', undefined]);
   }
   /* on the held track a marked blank (no before, no last line) is refused on every filing path, writing nothing, with both calls */
   const count = () => db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'task'").get().n;
@@ -491,10 +507,10 @@ test('a filing lands where its tier says, before the closing review, and a tier 
     /* a batch whose later step is blank writes none of it */
     if (via === 'close') blank(() => runVerb(db, 'taskUpdate', { id: open.id, status: 'done', ...mark, leftovers: [{ name: 'Good', description: 'd', runBy: 'fork', tier: 2, last, here: { before: [two.id] } }, { name: 'Left over', description: 'd', runBy: 'fork', tier: 2 }] }, S));
     /* last with other work open is asked of the user, with here, and every path creates nothing */
-    /* with no here nothing on the held track waits, so the question offers the place asked, talk and drop, no do-it-here press */
+    /* with no here nothing on the held track waits, so the question offers the place asked, ready now, talk and drop, no do-it-here press */
     const bare = q.show(db, go({ last }).asked.id, null);
-    assert.deepEqual([bare.options.map((o) => o.type).join(''), bare.pick, bare.placement.here, bare.options.some((o) => /this track/i.test(o.option))], ['abc', 'a', null, false], via);
-    if (via === 'create') assert.throws(() => q.answer(db, { id: bare.id, pick: 'd' }, { user: 's1' }), (e) => /no option d/.test(e.message), 'a letter the question lacks is refused, never read as talk');
+    assert.deepEqual([bare.options.map((o) => o.type).join(''), bare.pick, bare.placement.here, bare.options.some((o) => /this track/i.test(o.option))], ['abcd', 'a', null, false], via);
+    if (via === 'create') assert.throws(() => q.answer(db, { id: bare.id, pick: 'e' }, { user: 's1' }), (e) => /no option e/.test(e.message), 'a letter the question lacks is refused, never read as talk');
     if (via === 'create') assert.equal(q.answer(db, { id: bare.id, pick: 'a' }, { user: 's1' }).placement.created.track, line.id, 'its a creates it where asked');
     const had = count();
     const r = go({ last, here: { before: [two.id] } });
@@ -1002,6 +1018,34 @@ test('a tray switch lets an off-track filing land, and a session cannot press on
   runVerb(db, 'editRecord', { id: inboxed.id, wake: '2099-02-01' }, S);
   const third = runVerb(db, 'editRecord', { id: inboxed.id, wake: '2099-03-01' }, S);
   assert.deepEqual([third.placed.asked, third.placed.wake], [undefined, '2099-03-01']);
+});
+
+/* a workstream with no open track takes today's wake, and every offer a refusal names lands as sent, marked free under a bypass */
+test('a filing into a workstream with no open track lands with today as its wake, and the call a refusal offers lands as sent', () => {
+  const { db, S } = bypassLine();
+  for (const [key, id] of [['ws000002', 'WS-2'], ['ws000003', 'WS-3']]) putRecord(db, { key, kind: 'workstream', fields: { id, key, name: id, status: 'open', labelHistory: [id + ' 2026-10-25'] }, body: '' });
+  t.newTrack(db, { workstream: 'WS-2', name: 'Away line' }, 'cli');
+  runVerb(db, 'bypassPress', { act: 'on', scope: 'session', session: 's1', until: 'time', minutes: 15 }, { user: 'tray' });
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
+  const file = (p) => runVerb(db, 'createRecord', { name: 'Field bug', description: 'd', tier: 4, ...p }, S);
+  const offerOf = (p) => { let o; assert.throws(() => file(p), (e) => Boolean(o = e.data.offers.find((x) => x.tier === 4 && x.workstream === p.workstream && !x.track))); return o; };
+  const sent = ({ call: _c, flags: _f, free: _x, ...o }) => o;
+  /* next-session has no track to wait on there: the offer is the inbox with today, free under the bypass, and it lands */
+  const next = offerOf({ workstream: 'WS-3', wake: 'next-session' });
+  /* nothing is asked under the bypass, so the offer carries no why template to be stored as the reason */
+  assert.deepEqual([next.wake, Boolean(next.unplaced), next.free, next.whyElsewhere], [today, true, true, undefined]);
+  const landed = file(sent(next));
+  assert.deepEqual([landed.track, landed.wake, landed.asked], [undefined, today, undefined]);
+  /* the reason saying so is true there, and today with none gets the board's own */
+  assert.ok(file({ workstream: 'WS-3', wake: today, unplaced: 'WS-3 has no open track to take it' }).id);
+  assert.ok(file({ workstream: 'WS-3', wake: today }).unplaced);
+  /* a capture with no tier from a session holding no track takes today there as task create does */
+  assert.ok(runVerb(db, 'capture', { name: 'Captured bug', description: 'd', workstream: 'WS-3', unplaced: 'a reply due then', wake: today }, { session: 's-none' }).id);
+  /* a fired day is never offered back: a workstream with no track gets today, one with a track a day still to come */
+  const fired = offerOf({ workstream: 'WS-3', wake: yesterday, unplaced: 'a reply due then' });
+  assert.equal(file(sent(fired)).wake, today);
+  assert.throws(() => file({ workstream: 'WS-2', wake: today, unplaced: 'a reply due then' }), (e) => e.data.offers.every((o) => !o.wake || !/^\d{4}-/.test(o.wake) || o.wake > today));
 });
 
 test('Bypass times live at the default layer alone', () => {

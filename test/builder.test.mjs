@@ -359,6 +359,10 @@ test('the mod section carries the ask tool in hub mode only, and names its check
   assert.ok(hub.includes('at a real place') && hub.includes('let\'s talk where it fits') && !hub.includes('last resort'));
   /* the confirmed statement is carried, the words stay in the record */
   assert.ok(hub.includes('`confirmed`') && hub.includes('words stay in the record'));
+  /* a ruling is meant to last; a one-off instruction is carried out or noted on its task */
+  const rulings = hub.match(/\*\*Rulings are recorded[^\n]*/)[0];
+  assert.ok(rulings.includes('beyond the moment') && rulings.includes('this day or one step') && rulings.includes('not recorded'));
+  assert.ok(rulings.includes('`note` on that task') && rulings.includes('ends when the task does'));
   assert.ok(!buildModSection(modCases.defaults).includes('`ask` tool'));
   const off = buildModSection(modCases['ids-off']);
   assert.ok(!off.includes('em and en dashes'));

@@ -157,16 +157,10 @@ describe('the status line', () => {
     await w.clock.settle()
     expect(w.toasts.at(-1)).toContain('The agent guard is on for this project')
     await ui.unmount()
-    /* a cloud session asks for the hint line and has no band, so it draws there too */
+    /* the desktop's hint line keeps the app's hint alone, before the band's first draw too: the Code tab
+       keeps its hint row for the session once it drew content (desktop-capabilities) */
     const desk = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'PromptHint', props: HINT })
-    expect(await desk.find({ key: 'engine-hint' })).toBeDefined()
-    expect(await desk.find({ key: 'status-context' })).toBeDefined()
-    /* a desktop that draws the band asks the hint line too: the row stays on the band, the app's hint alone below */
-    const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: BAND })
-    await w.clock.advance(1000)
-    await w.clock.settle()
     expect([await desk.find({ key: 'engine-hint' }) !== undefined, await desk.find({ key: 'status-context' })]).toEqual([true, undefined])
-    await band.unmount()
     await desk.unmount()
   })
 
