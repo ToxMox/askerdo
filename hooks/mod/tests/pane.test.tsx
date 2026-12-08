@@ -445,6 +445,18 @@ describe('the AskerDo pane', () => {
     await ui.unmount()
   })
 
+  /* the session's font read failed for the first time since one worked: Home says so; a read that worked says nothing */
+  test("Home says once that the app's font could not be read", async ($: any, on: any) => {
+    const w = world(on)
+    w.font = { font: 'atkinson', read: false, why: 'gone', tell: true }
+    await start($, w, 'desktop')
+    const ui = await mount($, 'desktop', 'home')
+    await w.clock.settle()
+    expect(String(JSON.stringify(await ui.find({ key: 'home-font' })))).toContain('Atkinson')
+    expect(w.runs.filter((r: any) => r.script.endsWith('app-font.mjs')).length).toBe(1)
+    await ui.unmount()
+  })
+
   test("Home draws the held track's lines and switches to the whole workstream; a press selects, the next opens; its heading folds it, kept on this PC", async ($: any, on: any) => {
     /* Where we stand shut before a restart, as the store keeps it, which answers a moment late
        after the restart (registered before the world's, so it stands above that answer) */
@@ -484,7 +496,11 @@ describe('the AskerDo pane', () => {
     w.rightNow = { track: 'TR-3', road: [{ id: 'T-41', name: 'band row', is: 'running' }], cards: [{ id: 'T-41', key: 'kT-41', name: 'band row', status: 'open',
       summary: 'The band draws its row.', description: '', steps: [{ n: 1, text: 'Draw it beside T-50', done: false }], gate: { id: 'Q48', name: 'one pane' }, runs: [], commit: null },
       ...[43, 44, 45].map((n, i) => ({ id: 'T-' + n, key: 'kT-' + n, name: 'lane ' + n, status: 'open', summary: '', description: '', steps: [], gate: null,
-        runs: [{ run: 90 + i, worker: 'agent', agentId: 'ag-' + n, job: 'T-' + n + ' lane ' + n, session: 's1', stateNote: '', started: '2026-12-06T23:29:17Z', heard: '2026-12-06T23:29:17Z' }], commit: null }))] }
+        runs: [{ run: 90 + i, worker: 'agent', agentId: 'ag-' + n, job: 'T-' + n + ' lane ' + n, session: 's1', stateNote: '', started: '2026-12-06T23:29:17Z', heard: '2026-12-06T23:29:17Z' }], commit: null })),
+      /* a long-named agent on a nine-step task, eight done */
+      { id: 'T-46', key: 'kT-46', name: 'merge', status: 'open', summary: '', description: '', gate: null, commit: null,
+        steps: Array.from({ length: 9 }, (_, i) => ({ n: i + 1, text: 'Merge part ' + (i + 1), done: i < 8 })),
+        runs: [{ run: 93, worker: 'agent', agentId: 'ag-46', job: 'worker-merge-lane-one', session: 's1', stateNote: '', started: '2026-12-06T23:29:17Z', heard: '2026-12-06T23:29:17Z' }] }] }
     const pages = async (ui: any, ids: string[]) => { const got = (await ui.findAll({ type: 'Link' })).map((l: any) => String(l.props.href).split('/r/')[1]); return ids.filter((x) => !got.includes(x)) }
     await start($, w)
     const pic = async (ui: any) => (await ui.find({ key: 'graph-pic-0' }))!.children[0].props
@@ -515,11 +531,19 @@ describe('the AskerDo pane', () => {
     /* each row's time running counts from its run's start in the read */
     expect(await textOf(shut, 'rn-T-43-ag-43-ring')).toMatch(/\d/)
     await shut.unmount()
+    /* where room runs short the step meter folds into the grid and the time running stays */
+    const tight = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 47 })
+    await w.clock.settle()
+    expect([await textOf(tight, 'rn-T-46-ag-46-ring'), (await tight.find({ key: 'rn-T-46-ag-46-meterpic' }))!.children[0].props.alt])
+      .toEqual([expect.stringMatching(/\d/), expect.stringMatching(/^Step grid/)])
+    await tight.unmount()
     const again = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 110 })
     await w.clock.settle()
     expect(await again.find({ key: 'rn-T-41-self-more' })).toBeDefined()
     /* on a wide pane the gated row's question takes its room from the step's words, never the task's id */
     expect((await again.find({ key: 'rn-T-41-self-task' }))!.props.minWidth).toBeGreaterThan(4)
+    /* the question keeps its id and some of its words beside Answer */
+    expect((await again.find({ key: 'rn-T-41-self-gate' }))!.props.minWidth).toBeGreaterThan(12)
     /* with nothing in work the view names the track's next ready task on its tile */
     const was = w.rightNow
     w.rightNow = { ...was, cards: [], road: [{ id: 'T-60', name: 'write the tests', is: 'ready' }] }
@@ -642,7 +666,15 @@ describe('the AskerDo pane', () => {
   /* the folder and branch in the pane's title, and on the AskerDo button's card;
      the folder's name with its parent in brackets, fitted to the pane's width */
   test("an open pane's title takes the folder, its parent and the branch fitted to the width, retitled once when either changes and never when unchanged", async ($: any, on: any) => {
+    /* the session's font read answers late, after the pane has drawn */
+    let fontIn = () => {}
     const w = world(on)
+    w.font = { font: 'dyslexic', read: true }
+    const exec = w.exec
+    w.exec = async (via: any, script: string, ...rest: any[]) => {
+      if (String(script).endsWith('app-font.mjs')) await new Promise<void>((ok) => { fontIn = ok })
+      return exec(via, script, ...rest)
+    }
     w.questions = []
     w.root = 'C:/src/shop-cart-promo-fix2'
     w.open = [PANE_ID]
@@ -656,7 +688,7 @@ describe('the AskerDo pane', () => {
     const BS = String.fromCharCode(92)
     expect(opens().map((p: any) => [p.title.includes('shop-cart-promo-fix2 (C:' + BS + 'src)'), p.title.includes('cart/promo-v2'), p.title.includes(' · '), 'focus' in p])).toEqual([[true, true, false, false]])
     /* narrow, the brackets drop first, then the branch cuts; wide, the brackets again; a redraw at one width retitles nothing */
-    for (const bodyColumns of [55, 40, 40, 70]) await (await mount($, 'desktop', '', PANE_ID, { ...PANE, bodyColumns })).unmount()
+    for (const bodyColumns of [60, 50, 50, 70]) await (await mount($, 'desktop', '', PANE_ID, { ...PANE, bodyColumns })).unmount()
     await w.clock.settle()
     expect(opens().slice(1).map((p: any) => [p.title.includes('src'), p.title.includes('shop-cart-promo-fix2'), p.title.includes('cart/promo-v2'), p.title.endsWith('…'), 'focus' in p]))
       .toEqual([[false, true, true, false, false], [false, true, false, true, false], [true, true, true, false, false]])
@@ -671,6 +703,14 @@ describe('the AskerDo pane', () => {
     await turn(2)
     await turn(3)
     expect(opens().slice(seen).map((p: any) => [p.title.includes('shop-cart-promo-fix2'), p.title.includes('cart/promo-v2'), 'focus' in p])).toEqual([[true, true, false], [true, false, false]])
+    /* cut narrow while the font is unread, the title refits once the read lands, in OpenDyslexic's wider cells */
+    await (await mount($, 'desktop', '', PANE_ID, { ...PANE, bodyColumns: 30 })).unmount()
+    await w.clock.settle()
+    const before = opens().length
+    fontIn()
+    await w.clock.settle()
+    const [was, now] = opens().slice(before - 1).map((p: any) => p.title)
+    expect([opens().length - before, String(now).length > was.length, was.endsWith('…')]).toEqual([1, true, true])
   })
 
   test('a pane saved under an id from before the tabs draws the AskerDo pane, and opening the pane closes it', async ($: any, on: any) => {

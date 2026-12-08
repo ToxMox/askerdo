@@ -2,7 +2,7 @@
  * track this session holds as a card, then tiles for the tracks to pick up, the ones other
  * sessions hold and the parked ones under a fold. The facts are the track tooltip's rows
  * (status.tsx factGroup); drawn from mod-core tracksView alone; index.ts owns the writes. */
-import { cardHref, cellWidth, clampWords, statusPicture } from '../../lib/mod-core.mjs'
+import { cardHref, cellPx, cellWidth, clampWords, statusPicture } from '../../lib/mod-core.mjs'
 import { factGroup, factPart, linkLine, linkOver, pressFace, pressOver, tileLook } from './status.tsx'
 import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 
@@ -20,8 +20,7 @@ export type PaneView = { parked: boolean; pickup?: boolean; elsewhere?: boolean 
 
 const MID = ' · '
 /* a cell of the pane's 14 px Sans, and a lead's 20 px with the gap after it, in cells */
-const CELL = 8.45
-const LEAD = (20 + CELL) / CELL
+const lead = () => (20 + cellPx()) / cellPx()
 /* prose runs about 0.8 of a cell a letter, so a clamp counts this many letters a cell;
    one that runs long only wraps a row more */
 const PROSE = 1.2
@@ -29,7 +28,7 @@ const letters = (cells: number) => Math.max(8, Math.floor(cells * PROSE))
 /* the design's thresholds: full labels from 40 cells, two tiles to a row from 80, three from 140 */
 const NARROW = 40, WIDE = 80, WIDER = 140
 /* 12 px between tiles, as between rows */
-const TILE_GAP_X = 12 / CELL, TILE_GAP_Y = 0.6
+const tileGapX = () => 12 / cellPx(), TILE_GAP_Y = 0.6
 /* a tone's theme ink, as the tooltip's */
 const INK: Record<string, any> = { sky: { color: 'suggestion' }, amber: { color: 'warning' }, dim: { dimColor: true } }
 /* the terminal has no pictures: a lead is a glyph in its tone */
@@ -153,7 +152,7 @@ function heldCard(d: Draw, t: any): any {
   /* a fact line's room inside the border and padding (4 cells), the column gap when wide,
      less the 20 px lead and its one-cell gap */
   const column = wide ? (d.cols - 6) / 2 : d.cols - 4
-  const barPx = column * CELL - 20 - CELL
+  const barPx = column * cellPx() - 20 - cellPx()
   const [g1, g2, g3] = t.groups.map((g: any) => fitGroup(rowsCut(g, d.trim.rows), room, wide, barPx))
   const group = (g: any, gi: number) => factGroup(d.els, g, 'hf-', gi, factDraw(d))
   const body = wide
@@ -189,7 +188,7 @@ function foundRow(d: Draw, t: any): any {
   }
   parts.push({ text: f.elsewhere + ' on other tracks' + MID + f.here + ' here' + MID + 'askerdo track found ' + t.id, tone: 'dim' })
   const line = linkLine(d.els, parts, 'trk-found-line-' + t.id, d.desk)
-  return <Box key={'trk-found-' + t.id} paddingLeft={d.desk ? LEAD : 2}>{line || <Text wrap="wrap">{parts.map((p) => factPart(d.els, p))}</Text>}</Box>
+  return <Box key={'trk-found-' + t.id} paddingLeft={d.desk ? lead() : 2}>{line || <Text wrap="wrap">{parts.map((p) => factPart(d.els, p))}</Text>}</Box>
 }
 
 /* a shut section's names as links, as many whole as fit `room`, then "and N more"; none when
@@ -247,16 +246,17 @@ function section(d: Draw, key: string, title: string, tracks: any[], open: boole
 function grid(d: Draw, key: string, tracks: any[]): any {
   const { Box } = d.els
   const n = d.cols >= WIDER ? 3 : d.cols >= WIDE ? 2 : 1
-  const tileCols = Math.floor((d.cols - (n - 1) * TILE_GAP_X) / n)
+  const tileCols = Math.floor((d.cols - (n - 1) * tileGapX()) / n)
   /* a tile's bar by the held card's measure: the tile's px less border and padding (4 cells), the lead and its gap */
-  const barPx = (d.cols * CELL - (n - 1) * TILE_GAP_X * CELL) / n - 4 * CELL - 20 - CELL
+  const cell = cellPx()
+  const barPx = (d.cols * cell - (n - 1) * tileGapX() * cell) / n - 4 * cell - 20 - cell
   const tiles = tracks.map((t, i) => tile(d, t, tileCols, i, barPx))
   if (n === 1) return <Box key={'grid-' + key} flexDirection="column" rowGap={TILE_GAP_Y}>{tiles}</Box>
   const rows: any[] = []
   for (let r = 0; r * n < tiles.length; r++) {
     const cells = tiles.slice(r * n, r * n + n).map((x, i) => <Box key={'cell-' + key + '-' + (r * n + i)} width={0} flexGrow={1} flexDirection="column">{x}</Box>)
     while (cells.length < n) cells.push(<Box key={'cell-' + key + '-gap-' + cells.length} width={0} flexGrow={1} />)
-    rows.push(<Box key={'grid-' + key + '-' + r} flexDirection="row" columnGap={TILE_GAP_X}>{cells}</Box>)
+    rows.push(<Box key={'grid-' + key + '-' + r} flexDirection="row" columnGap={tileGapX()}>{cells}</Box>)
   }
   return <Box key={'grid-' + key} flexDirection="column" rowGap={TILE_GAP_Y}>{rows}</Box>
 }
@@ -298,7 +298,7 @@ function pressRow(d: Draw, t: any): any {
   const label = d.cols < NARROW ? p.short : p.label
   const run = (e: any) => (p.kind === 'copy' ? d.act.copy(t.id, p.command, t.name, e && e.surface) : d.act.resume(t.id, !!p.takeOver))
   return (
-    <Box key={'trk-act-' + t.id} flexDirection="row" paddingLeft={d.desk ? LEAD : 2}>
+    <Box key={'trk-act-' + t.id} flexDirection="row" paddingLeft={d.desk ? lead() : 2}>
       <Button key={'trk-press-' + t.id} label={label} {...(p.primary ? { variant: 'primary' } : {})} onPress={run} />
     </Box>
   )
@@ -381,7 +381,7 @@ function factDraw(d: Draw): any {
    its rows (`clamp` under 80 cells, `clampWide` from 80), the words before it on its line
    counted; a bar takes the room left beside its lead, `barPx` when the caller measured it. */
 function fitGroup(g: any[], room: number, wide: boolean, barPx?: number): any[] {
-  const px = Math.max(40, Math.floor(barPx ?? room * CELL))
+  const px = Math.max(40, Math.floor(barPx ?? room * cellPx()))
   return g.map((r) => ({
     ...r,
     lines: r.lines.map((l: any[]) => {

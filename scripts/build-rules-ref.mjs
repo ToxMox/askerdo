@@ -140,7 +140,7 @@ const CARDS = [
     text: [
       'Headings anchor wrap-ups and replies with several topics (status updates stay headerless): `#` is the loud anchor and `##` the quiet gray one, while `###` looks like bold body text, so there are two tiers. Tables hold enumerable facts with numeric columns right-aligned; a table spans the full pane, so two thin columns read as mostly whitespace. Every fenced block names its language, and one `> ⚠️` blockquote holds the load-bearing warning when there is one. Bold marks a bullet\'s lead noun, not emphasis mid-sentence, and `~~strikethrough~~` marks superseded content.',
       '',
-      'Code changes come as short `` ```diff `` snippets, since the diff viewer is the real review surface, and a pass or fail readout is a glyph-led list instead. Checkbox lists and footnotes render for real. Numbered lists are for true sequences. File paths are links, never pasted: one click opens the file pane, and the path is written from the working directory, since a `~/...` or absolute path does not resolve. HTML tags print literally.',
+      'Code changes come as short `` ```diff `` snippets, since the diff viewer is the real review surface, and a pass or fail readout is a glyph-led list instead. Checkbox lists and footnotes render for real. Numbered lists are for true sequences. File paths are links, never pasted: one click opens the file pane, and a path is written relative to the working directory, or absolute for a file outside it. HTML tags print literally.',
     ],
     example: [
       'As Claude writes it, each part rendered by the app:',

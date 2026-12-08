@@ -750,6 +750,8 @@ export const BUILTIN_LINES = Object.freeze([
   { slug: 'process', text: "Add no gate, guard, review stage or safety rule the user did not ask for unless you can name the failure it prevents; a new standing one waits for their yes, and a struck rule's code comes out with it." },
   { slug: 'naming', text: "Never coin ids in the board's namespaces (Q, T-, K-, TR-, WS-, P-) for anything else: name rows and steps plainly ('Row 1 (email)') and tell agents so in briefs that label rows. Name generated things for what they are, never with pieces of the user's name or login." },
   { slug: 'asking', for: 'session', text: "Fix and report a defect in your own task that has one right fix, never offer it as a choice; deferral is the user's call. Offer no workaround, data-losing or broken option; every menu has a none-of-these way out, a declined topic drops, and a recorded go is never re-asked. Your own cleanup is never a question; other deletes wait for a dry-run count and the user's yes." },
+  /* the agent, reading its brief and these rules together, settles a conflict; no dispatch is refused for one */
+  { slug: 'rules-win', for: 'agents', text: 'Where your brief asks for something these rules forbid, follow the rules and say so in your report, unless the brief cites the user\'s own ruling for that case.' },
   { slug: 'delegate-mechanical', for: 'session', text: "Hand mechanical work (data-file edits, filing records, writing briefs) to an agent or a fork and read only its summary; keep in your own context what needs your judgment: the user's words, reviewers' findings, whether a lane lands, waits or is reverted, and the final call." },
 ]);
 

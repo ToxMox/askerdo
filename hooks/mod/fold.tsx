@@ -4,11 +4,9 @@
 import { deskCells } from '../../lib/mod-core.mjs'
 import { pressOver } from './status.tsx'
 
-/* the ring's 24 px and a cell's gap before it, in the pane's 8.453 px cells (3.84, so 4) */
+/* the ring's 24 px and a cell's gap before it, in the pane's cells (3.84 at Anthropic Sans's 8.453 px, so 4) */
 export const FOLD_CELLS = 4
 const PX = 24
-/* a desktop cell in px (14 px Anthropic Sans, desktop-capabilities) */
-export const CELL = 8.453
 /* 1ch of the narrowest of the app's fonts (Segoe UI, desktop-capabilities): what must fit in
    cells whatever font the user picks counts them at this */
 export const CELL_NARROW = 7.547

@@ -161,7 +161,7 @@ Internal codes get the same treatment: a run id, a lane or agent handle, a revis
 
 Headings anchor wrap-ups and replies with several topics (status updates stay headerless): `#` is the loud anchor and `##` the quiet gray one, while `###` looks like bold body text, so there are two tiers. Tables hold enumerable facts with numeric columns right-aligned; a table spans the full pane, so two thin columns read as mostly whitespace. Every fenced block names its language, and one `> ⚠️` blockquote holds the load-bearing warning when there is one. Bold marks a bullet's lead noun, not emphasis mid-sentence, and `~~strikethrough~~` marks superseded content.
 
-Code changes come as short `` ```diff `` snippets, since the diff viewer is the real review surface, and a pass or fail readout is a glyph-led list instead. Checkbox lists and footnotes render for real. Numbered lists are for true sequences. File paths are links, never pasted: one click opens the file pane, and the path is written from the working directory, since a `~/...` or absolute path does not resolve. HTML tags print literally.
+Code changes come as short `` ```diff `` snippets, since the diff viewer is the real review surface, and a pass or fail readout is a glyph-led list instead. Checkbox lists and footnotes render for real. Numbered lists are for true sequences. File paths are links, never pasted: one click opens the file pane, and a path is written relative to the working directory, or absolute for a file outside it. HTML tags print literally.
 
 As Claude writes it, each part rendered by the app:
 
@@ -293,7 +293,7 @@ No time estimates and no time-of-day remarks; a reply frames the work on risk an
 The rules above are measured against the Claude Code desktop app ([what it draws](../desktop-capabilities.md)), and the contract adds these lines for it:
 
 - **The final message carries the load.** Anything load-bearing (an answer, a decision, a question, status) lives in or repeats in the text after the last tool call: text written between tool calls has gone unseen.
-- **Links reach past the working directory.** A `../` path resolves, so a scratchpad file links like a repo path; a link to a moved or deleted file opens a "couldn't read this file" card.
+- **Links reach past the working directory.** A file outside it, such as one in the scratchpad, links by its absolute path with forward slashes, which opens on any drive; a `../` path resolves only on the working directory's drive. A link to a moved or deleted file opens a "couldn't read this file" card.
 - **Markdown files in the file pane.** A relative link inside one moves the pane to its target, so a generated index works as a jump table; a `` ```bash `` fence inside one gets a play button that runs it in a terminal, so text meant for pasting is never tagged `bash` in a file.
 - **Local HTML files.** Opened from a reply link, one renders live in the Browser pane, scripts and all, but it is an island: links to sibling files and `#id` anchors go nowhere (navigate with script), and with `navigator.clipboard` undefined a copy button uses `document.execCommand('copy')` in a click handler.
 - **A pushed file is a card.** `SendUserFile` with `display:'render'` draws a click-to-open card, not the file, so link the path instead and keep the tool for pushing a deliverable.

@@ -92,6 +92,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     debugLogs: [] as string[],
     /* what scripts/mod-contract.mjs prints: no saved options unless a test sets them */
     contract: { section: null, checks: null } as any,
+    /* what scripts/app-font.mjs prints: no font read unless a test sets one */
+    font: { font: null, read: false } as any,
     /* what scripts/mod-alias.mjs prints from the saved options */
     alias: { alias: '' } as any,
     /* this PC's queued answers by session, as scripts/mod-queue.mjs keeps them in the data folder */
@@ -500,6 +502,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       return r ? { exitCode: 0, stdout: JSON.stringify(r) + '\n', stderr: '' } : { exitCode: 1, stdout: '', stderr: 'rules: none' }
     }
     if (String(script).endsWith('/drift.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.drift) + '\n', stderr: '' }
+    if (String(script).endsWith('app-font.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.font) + '\n', stderr: '' }
     if (String(script).endsWith('mod-alias.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.alias) + '\n', stderr: '' }
     if (String(script).endsWith('mod-queue.mjs')) {
       const at = (k: string) => { const i = args.indexOf(k); return i < 0 ? '' : args[i + 1] }

@@ -17,7 +17,7 @@ import {
   DEPTH_MARKER, MAIN_MARKS, agentDenyReason, agentNote, agentStage, agentTokens, deliveryText, depthReading,
   guardChip, guardOf, guardText, handoffAlert, handoffGate, isStateNoteCall, mainDepthNote, mainOf, marksCrossed, marksFor, parseGuard,
   projectName, readingFrom, rememberKeys, stateNoteFrom, whereNames,
-  agentChecks, dispatchRefusal, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
+  agentChecks, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
   closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, isHubBoardWrite, seamedEnv, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
   leftCalls, leftNote, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, hubRan,
   taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast, heldTrack, overrideCard, overrideTold,
@@ -1095,20 +1095,16 @@ test('agent checks: none with no rules in force, the state note and size rule by
   assert.ok(/before each commit/.test(tests(ran, 'thorough')[0].say));
   /* standard, the built-in default, defers to the project, so a brief's own run is the clause */
   assert.deepEqual([tests(ran + ' Run the full suite before each commit.', 'thorough'), tests(ran, 'off'), tests(ran, 'standard')], [[], [], []]);
-  /* a lean policy still refuses the full suite on repeat */
-  assert.deepEqual([' Then run the full suite twice to be sure.', ' If the full suite fails, fix it and run the full suite again.'].map((x) => tests(ran + x).filter((s) => s.block).map((s) => s.id)), [['rule tests.policy'], []]);
+  /* the injection carries the testing rule, so the reminder rides only a dispatch with it off */
+  assert.deepEqual(agentChecks({ prompt: ran }, { ...on, inject: true, rules: { ...on.rules, 'tests.policy': 'few' }, rows: policy('few') }), []);
   /* a lane that edits nothing keeps no state note, by its agent type or its brief's own say */
   assert.deepEqual(['Explore', 'Plan'].map((t) => agentChecks({ prompt: 'Find it.', subagent_type: t }, on).map((s) => s.id)), [['size'], ['size']]);
   assert.deepEqual(agentChecks({ prompt: 'A read-only inventory of the parts. Final response under 2000 characters.' }, on), []);
   assert.deepEqual(agentChecks({ prompt: 'The sandbox is read only to lanes. Final response under 2000 characters.' }, on).map((s) => s.id), ['state']);
-  /* a run count against a rule line that limits runs refuses; a negating line states the rule */
+  /* a brief line against a rule in force is the agent's to settle, so it dispatches with no slip */
   const rows = [...policy('few'), { rule: 'short-checks', text: 'Short checks. No proof run twice.' }];
   const ok2 = 'Keep x-state.md. Final response under 2000 characters. ';
-  const runs = (brief, rs = rows) => agentChecks({ prompt: ok2 + brief }, { ...on, rows: rs }).filter((s) => s.block).map((s) => s.id);
-  assert.deepEqual(['Prove the fix with several whole runs under load.', 'Timed mode passing twice.', 'It must pass 8 of 8.', 'Run the timed proof on the Quest build twice.', 'Run it once, never twice.', 'The card draws twice.'].map((b) => runs(b)),
-    [['rule short-checks'], ['rule short-checks'], ['rule short-checks'], ['rule short-checks'], [], []]);
-  assert.deepEqual(runs('Timed mode passing twice.', rows.slice(0, 1)), [], 'the testing line is not a limit on every run');
-  assert.match(dispatchRefusal('the fixer', agentChecks({ prompt: 'Timed mode passing twice.' }, { ...on, rows })), /No proof run twice[\s\S]*-state\.md/);
+  assert.deepEqual(['Solid costs three passes.', 'Run the gate twice.'].map((b) => agentChecks({ prompt: ok2 + b }, { ...on, rows })), [[], []]);
   /* a brief that only names a test session runs no tests */
   assert.deepEqual(agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. A walk waits for the desktop test session.' }, on), []);
   const slips = agentChecks({ prompt: 'Keep x-state.md.' }, on);
@@ -1628,7 +1624,14 @@ test("a track's bar draws a cell a task and stays inside the page's limit on an 
   assert.ok(long.length < 131072 && long.includes('f-rest') && long.includes('f-track'), 'both runs drawn, in few shapes');
 });
 
-import { liveLine, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, stepWindow, testCount } from '../lib/mod-core.mjs';
+import { liveLine, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, stepGridCells, stepWindow, testCount } from '../lib/mod-core.mjs';
+test('past 25 steps the grid stays 5 by 5, each cell covering neighbouring steps in its most telling state', () => {
+  const state = (n) => (n <= 5 || n === 17 ? 'done' : n === 6 ? 'current' : n === 11 ? 'claimed' : 'open');
+  const g = stepGridCells(Array.from({ length: 30 }, (_, i) => ({ n: i + 1, state: state(i + 1) })));
+  assert.deepEqual([g.side, g.cells.length, g.cells.flatMap((c) => c.steps)], [5, 25, Array.from({ length: 30 }, (_, i) => i + 1)]);
+  /* steps 5 and 6 (done, current), 11 and 12 (claimed, open), 17 and 18 (done, open) */
+  assert.deepEqual([4, 9, 14].map((i) => [g.cells[i].steps, g.cells[i].state]), [[[5, 6], 'current'], [[11, 12], 'claimed'], [[17, 18], 'open']]);
+});
 test('a commit subject naming a step claims it, and the window slides past the claimed step to the next open one', () => {
   const claims = stepClaims('T-12 steps 2 and 4, T-13 step 1-2: the meter');
   assert.deepEqual(claims, { 'T-12': [2, 4], 'T-13': [1, 2] });

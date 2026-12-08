@@ -90,6 +90,9 @@ test('resolution: built-in < default < project < workstream < track < task, the 
   const split = rulesBlock(eff(db, 'T-1'));
   assert.deepEqual([split.session.text.includes('wave note'), split.agents.text.includes('wave note'), split.text.includes('wave note'), split.agents.text.includes('Unity tests')],
     [true, false, false, true]);
+  /* every agent's block, never the session's, tells it the rules win over its brief unless the brief cites the user's ruling */
+  const rulesWin = /brief asks for something these rules forbid, follow the rules[^\n]*user's own ruling/;
+  assert.deepEqual([rulesWin.test(split.agents.text), rulesWin.test(split.session.text)], [true, false]);
   /* a line for one role's agents rides neither plain block, only a dispatch playing that role */
   pf.profileRule(db, { name: 'lean', op: 'add', slug: 'audit-ground', text: 'Read every account record first.', for: 'agents:Audit' }, actor);
   assert.throws(() => pf.profileRule(db, { name: 'lean', op: 'add', slug: 'x', text: 'X.', for: 'session:audit' }, actor), /agents:<role>/);

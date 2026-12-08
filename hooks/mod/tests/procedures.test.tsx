@@ -327,10 +327,11 @@ describe('/askerdo proc', () => {
 })
 
 describe('the testing check on a dispatch', () => {
-  test('with rules in force, a brief that runs tests without the rule is flagged, not blocked', async ($: any, on: any) => {
+  /* the injection carries the testing rule, so the flag rides a dispatch with it off */
+  test('with rules in force and the injection off, a brief that runs tests without the rule is flagged, not blocked', async ($: any, on: any) => {
     const w = world(on)
     w.contract = { section: 'The mod section.', checks: { emdash: true } }
-    w.rules = { record: 'TR-3', inject: true, revision: 'r1', text: 'Rules in force (AskerDo rev r1, for TR-3):\n- Few tests. [built in]', values: { 'tests.policy': 'few' },
+    w.rules = { record: 'TR-3', inject: false, revision: 'r1', text: 'Rules in force (AskerDo rev r1, for TR-3):\n- Few tests. [built in]', values: { 'tests.policy': 'few' },
       rows: [{ rule: 'tests.policy', text: 'Few tests. Run the quickest tests that catch a break, and the full suite only when a change reaches past them.' }] }
     on('tool.call', { tool: 'Agent' }, () => ({ result: 'spawned' }))
     await start($, w)

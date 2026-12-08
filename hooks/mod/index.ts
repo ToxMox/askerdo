@@ -16,11 +16,12 @@ import {
   USAGE, answerArgs, coverageArgs, parseAnswer, parseAskerdo, parseResume, parseTrack, reviewCoversArgs, shelfText, taskEditArgs, trackAlert, trackText,
   threadNameOf, token, unquote, validateAsk, validateHandoff, waitingKeys, waitingToast,
   commandLead, heldText, lostTrackNote,
-  AGENT_TOOLS, ASK_TOOL, agentChecks, dispatchRefusal, firstTellingCard, flagLine, flagNote, hubLands, isHubShell, movesTrack, namesBoardId, replyChecks,
+  AGENT_TOOLS, ASK_TOOL, agentChecks, firstTellingCard, flagLine, flagNote, hubLands, isHubShell, movesTrack, namesBoardId, replyChecks,
 } from '../../lib/mod-core.mjs'
 import { clashText, toldClash } from '../../lib/mod-core.mjs'
 import { closedFinished, inboxWaiting, withWaiting } from '../../lib/mod-core.mjs'
 import { withColumns } from '../../lib/mod-core.mjs'
+import { cellPx, fontReadLine, paneFontOf, setPaneFont } from '../../lib/mod-core.mjs'
 import { bandDropFacts, cutFact } from '../../lib/mod-core.mjs'
 import { ageText } from '../../lib/mod-core.mjs'
 import { receiptRow, receiptsOf } from '../../lib/mod-core.mjs'
@@ -90,9 +91,9 @@ const PLUGIN = 'askerdo'
 const SHOW_MAX = 8
 /* the cells a reply's text sits in from the left, after its bullet */
 const REPLY_INDENT = 2
-/* a desktop reply's viewport counts cells of the 13 px code font (7.8 px), a card's are its
-   14 px Anthropic Sans (8.45 px); measured with the app's fonts in headless Edge, 2026-10-27 */
-const DESK_CELL = 7.8 / 8.45
+/* a desktop reply's viewport counts cells of the 13 px code font (7.8 px), a card's are the pane's
+   (8.45 px in Anthropic Sans); measured with the app's fonts in headless Edge, 2026-10-27 */
+const deskCell = () => 7.8 / (paneFontOf() ? cellPx() : 8.45)
 /* the desktop band's left inset, in ch (about 4 px), so the mark
    sits over the composer's +; the right end already sits under the mic */
 const BAND_INSET = 0.5
@@ -808,6 +809,21 @@ async function readDrift($: any): Promise<void> {
     drift.checking = false
     if (drift.again) { drift.again = false; void readDrift($).catch(() => {}) }
   }
+}
+
+/* the app's interface font, read once a session off the start's path; the fits count in its widths
+   from the redraw on. line: Home's one line when this session's read was the first to fail since one worked */
+const appFont: { line: string } = { line: '' }
+async function fontRead($: any): Promise<void> {
+  const r = await spawn($, ['node', $.plugin.root + '/scripts/app-font.mjs'], { timeoutMs: 15000 }).catch(() => null)
+  let j: any = null
+  try { j = r && r.exitCode === 0 ? JSON.parse(String(r.stdout || '')) : null } catch {}
+  if (!j) return
+  const moved = setPaneFont(j.font)
+  if (j.tell) appFont.line = fontReadLine(paneFontOf())
+  if (moved || j.tell) qpaneRedraw($)
+  /* the title fits in the font's widths too */
+  if (moved) void retitle($).catch(() => {})
 }
 
 /* the doctor's run report sits on its card; a card with no run yet has nothing to open */
@@ -4317,7 +4333,7 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   if (view.picOf !== heldId) { view.picOf = heldId; view.pic = null; picPressed += 1 }
   try {
     gm = homeGraphKept({ graph: band.graph, overview: paneOverview($, foldOpen($, 'graph')), far: farGraph($), mine: band.mine, local: band.near ? band.local || true : false, view: view.pic,
-      looks: picLooks.got, icons: picIcons, boardUrl: band.views && band.views.home, columns: cols, draw: surface === 'desktop', pc: hereNow().pc, rightNow: !!(view.now && heldId) })
+      looks: picLooks.got, icons: picIcons, boardUrl: band.views && band.views.home, columns: cols, cell: cellPx(), draw: surface === 'desktop', pc: hereNow().pc, rightNow: !!(view.now && heldId) })
   } catch {
     /* the view that failed keeps the way back to the held track */
     gm = { lines: [], why: 'The picture could not be drawn from what the local board holds.',
@@ -4333,7 +4349,7 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   /* Right now on the desktop while chosen; on the terminal, which has no views pair, under the lines */
   if (graphOpen && heldId && (surface === 'desktop' ? view.now : true)) gm = { ...gm, now: nowModel($, (am && am.rows) || []) }
   return Object.assign(m, { b, bandSig: bandKept.sig, sm: statusOf($), wide, read, rows, openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
-    line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion), drift: driftHome() })
+    line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion), drift: driftHome(), font: appFont.line })
 }
 
 /* the Questions and Tracks tabs' models, which every tab's head counts from: they read no view, so a fold
@@ -4358,7 +4374,7 @@ function paneSig(m: any, live: PaneLive): string {
   const lk = (live.count ? 'c' : '') + (live.rows ? 'r' : '')
   if (m.sigs[lk]) return m.sigs[lk]
   const sets = (k: string, v: any) => (v instanceof Set ? [...v].sort() : v)
-  const head = [m.tab, m.counts, m.link, m.cols, m.surface, m.surface === 'desktop' ? [...handed].filter((k) => RING_PRESS.test(k)).sort() : null]
+  const head = [m.tab, m.counts, m.link, m.cols, paneFontOf(), m.surface, m.surface === 'desktop' ? [...handed].filter((k) => RING_PRESS.test(k)).sort() : null]
   let body: any
   if (m.tab === 'questions') body = [m.qm, { ...qpane, notes: undefined }, updatedText(m.at, m.now), m.asleepOpen, [...wakes]]
   else if (m.tab === 'tracks') body = [m.tm, m.tview]
@@ -4372,7 +4388,7 @@ function paneSig(m: any, live: PaneLive): string {
       [m.rows, view.filter, view.filterSeed, m.wide, m.read && m.read.error, m.openQ],
       [picSig(m.gm), m.graphOpen, m.line],
       [flightSig(m.am, live.rows, true), flightSig(m.bm, live.rows, false), folds.open.agents, folds.open.background, folds.open.activity, view.done, view.bgDone, view.bgMore, running],
-      m.versions, m.drift]
+      m.versions, m.drift, m.font]
   }
   return (m.sigs[lk] = JSON.stringify([head, body], sets))
 }
@@ -4499,7 +4515,7 @@ function paneTreeOf($: any, e: any, m: any): any {
       view.filter = String(v || '')
       qpaneRedraw($, PANE_ONLY)
     }, surface, cols, graph, agents, openRow, m.versions, () => { view.tab = 'guide'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }, m.drift,
-      { open: foldOpen($, 'activity'), toggle: () => foldSet($, 'activity', !foldOpen($, 'activity')) })
+      { open: foldOpen($, 'activity'), toggle: () => foldSet($, 'activity', !foldOpen($, 'activity')) }, m.font)
   }
   const wrap = (b: any) => handedKeys(askerdoPane(els, m.tab, m.counts, cardHref(m.link) || undefined, (t: PaneTab) => {
     drawCause('tab', t)
@@ -5758,7 +5774,7 @@ function bandSig($: any, e: any, live: boolean): string {
   const qs = b.model && Array.isArray(b.model.questions) ? b.model.questions : []
   const ages = qs.map((q: any) => (q && q.born ? ageText(now - q.born) : ''))
   const p = e.props || {}
-  return JSON.stringify([bandKept.sig, ages, sm ? hintSig(sm, live) : null, p.bodyColumns, p.maxRows, !!p.hasSurvey,
+  return JSON.stringify([bandKept.sig, ages, sm ? hintSig(sm, live) : null, p.bodyColumns, paneFontOf(), p.maxRows, !!p.hasSurvey,
     desk ? [...handed].sort() : null, liveFault.has(e.component + ' ' + e.surface)])
 }
 /* one check at a time; a cause meanwhile checks again after it. A surface whose slices have not moved
@@ -9556,11 +9572,11 @@ function laneTagged(input: any): string[] {
 }
 
 /* the dispatch checks run where rules are in force (none with no board); a
-   brief file the prompt names is read for lines against them. A line against a
-   rule in force refuses the dispatch (deny), so the session rewrites the brief first. */
-async function agentFlag($: any, input: any, top = false): Promise<{ note: string; deny?: string }> {
+   brief file the prompt names is read with the prompt. Each check is a flag, never
+   a refusal: the agent settles a brief against the rules it carries. */
+async function agentFlag($: any, input: any, top = false): Promise<{ note: string }> {
   const briefs: string[] = []
-  /* a -state.md note is a run's record, read for its tasks, never for lines against the rules */
+  /* a -state.md note is a run's record, read for its tasks, never for the brief's checks */
   const said: string[] = []
   for (const f of briefPaths(input.prompt, await projectDir($))) {
     try { const t = await $.fs.read(f); if (typeof t === 'string') { briefs.push(t); if (!/-state\.md$/i.test(f)) said.push(t) } } catch {}
@@ -9573,11 +9589,6 @@ async function agentFlag($: any, input: any, top = false): Promise<{ note: strin
   if (!(r && r.values)) return { note: missed }
   const name = String(input.description || input.subagent_type || 'an agent').slice(0, 60)
   const slips = agentChecks(input, { briefs: said, rules: r.values, inject: r.inject !== false, rows: r.rows || [], lanes: await laneSizes($, tasks).catch(() => []) })
-  if (slips.some((s: any) => s.block)) {
-    const deny = dispatchRefusal(name, slips)
-    try { $.ui.log(deny) } catch {}
-    return { note: missed, deny }
-  }
   flagSlips($, 'the dispatch of ' + name, slips.filter((s: any) => !laneSaid(s)))
   return { note: missed }
 }
@@ -10073,7 +10084,7 @@ async function replySite($: any, e: any, next: any): Promise<any> {
   const els = $.ui.resolve(e)
   const vw = e.viewport && e.viewport.columns
   /* the card is sized in its own cells, as the pane's copy is from bodyColumns */
-  const columns = !vw ? undefined : (e.surface === 'desktop' ? Math.floor(vw * DESK_CELL) : vw) - REPLY_INDENT
+  const columns = !vw ? undefined : (e.surface === 'desktop' ? Math.floor(vw * deskCell()) : vw) - REPLY_INDENT
   /* this session asked it, so the head names the session and the age as the pane does */
   const sid = mem.id || await sessionId($).catch(() => undefined)
   const now = Date.now()
@@ -10220,6 +10231,7 @@ export const register: Register = (on: any) => {
     where.paneRead = false
     drift.key = undefined
     void readWhere($).then(() => readDrift($)).catch(() => {})
+    void fontRead($).catch(() => {})
     /* the belt's first read of HEAD */
     void beltCheck($).catch(() => {})
     /* a reload's agents come back from the store and the engine's list; a handoff awaits it */
@@ -10351,8 +10363,6 @@ export const register: Register = (on: any) => {
     const bound: string[] = []
     /* the procedure cards this command matched, recorded after it runs */
     const ran: any[] = []
-    /* a dispatch whose brief breaks a rule in force */
-    let refused = ''
     try {
       /* the seam root's launcher is known before any reader of the command (the step's tool, the hub flag) */
       if (COMMAND_TOOLS.includes(e.tool)) await seamEnv($).catch(() => undefined)
@@ -10370,7 +10380,6 @@ export const register: Register = (on: any) => {
         if (e.agentId === undefined) {
           const flagged = await agentFlag($, toolInput(e), true).catch(() => ({ note: '' }))
           bound.push(flagged.note)
-          if (flagged.deny) refused = flagged.deny
         }
       }
       else if (COMMAND_TOOLS.includes(e.tool) && isHubShell(toolInput(e).command)) hub = true
@@ -10383,7 +10392,6 @@ export const register: Register = (on: any) => {
       /* a read or a search points only at a record's globs marked for it */
       else if (READ_TOOLS.includes(e.tool) || SEARCH_TOOLS.includes(e.tool)) bound.push(...await decisionWatch($, e).catch(() => [] as string[]))
     } catch {}
-    if (refused) return withNotes({ deny: refused }, bound.filter(Boolean), e.agentId)
     /* a board write may take a task or a track, so the next run tick writes whatever the last answered */
     if (hub || String(e.tool || '').startsWith('mcp__askerdo__')) runTick.quiet = false
     /* an agent reports an override to its session, which decides whether it qualifies */

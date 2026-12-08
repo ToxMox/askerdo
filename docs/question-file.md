@@ -239,7 +239,8 @@ ever.
 
 The names line is reply text, because only reply-text links open the
 file pane (no link form inside a widget can, measured 2026-08-14, while
-reply-text links resolve `../` traversal out of the working directory).
+a reply-text link reaches a file outside the working directory by its
+absolute path).
 Format, with the count link bold:
 
 ```markdown

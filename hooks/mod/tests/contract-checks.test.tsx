@@ -358,30 +358,19 @@ describe('the Agent-call checks', () => {
     expect((await notes($, w))).toEqual([])
   })
 
-  /* a line against a rule in force refuses the dispatch before the agent starts */
-  test('a brief file the prompt names is read, and its line against a rule in force refuses the dispatch', async ($: any, on: any) => {
+  /* the agent settles a brief against the rules it carries, so no line in a brief or its file refuses */
+  test('a brief whose lines go against a rule in force still dispatches', async ($: any, on: any) => {
     const w = checked(on)
     w.rules = { ...RULES, rows: [{ rule: 'short-checks', text: 'No proof run twice.', source: 'a user profile' }] }
-    /* the repo CLAUDE.md's golden-fixture line pins bytes by design and is no hit */
-    w.fsRead = (path: string) => (path.endsWith('lane-brief.md') ? 'Write a test for each item.'
-      + '\n- Any change to generated contract text requires regenerating the golden\n  fixtures, which pin exact bytes: use the case configs from' : '')
+    w.fsRead = (path: string) => (path.endsWith('lane-brief.md') ? 'Solid costs three passes.' : '')
     let spawned = 0
     on('tool.call', { tool: 'Agent' }, () => { spawned++; return { result: 'spawned' } })
     await start($, w)
-    const r = await w.call($, { tool: 'Agent', description: 'the fixer', model: 'opus',
+    const briefed = await w.call($, { tool: 'Agent', description: 'the fixer', model: 'opus',
       prompt: 'Read docs/lane-brief.md. Keep docs/fix-state.md current. Final response under 2000 characters.' })
-    expect(r.deny).toContain('a test per item')
-    expect(r.deny).not.toContain('tests.pinWording')
-    const runs = await w.call($, { tool: 'Agent', description: 'the timer', model: 'opus',
-      prompt: 'Keep docs/t-state.md current. Show timed mode passing twice. Final response under 2000 characters.' })
-    expect(runs.deny).toContain('No proof run twice')
-    expect(spawned).toBe(0)
-    /* a design doc on the reading list is no brief, and a sentence on how a product behaves asks no runs */
-    w.fsRead = (path: string) => (path.endsWith('fx-builder.md') ? 'A layer named by two bursts runs twice a tick.' : '')
-    const read = await w.call($, { tool: 'Agent', description: 'the builder', model: 'opus',
-      prompt: 'Keep docs/b-state.md current. Reading: docs/plans/fx-builder.md ("## Solid pieces"). A layer two bursts name would be stepped twice a tick, so each pass checks it. Final response under 2000 characters.' })
-    expect(read.deny).toBeUndefined()
-    expect(spawned).toBe(1)
+    const twice = await w.call($, { tool: 'Agent', description: 'the timer', model: 'opus',
+      prompt: 'Keep docs/t-state.md current. Run the gate twice. Final response under 2000 characters.' })
+    expect([briefed.deny, twice.deny, spawned]).toEqual([undefined, undefined, 2])
   })
 
   /* a nested agent's sub-dispatch is its own brief, never the session's */

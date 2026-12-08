@@ -5,11 +5,11 @@
  * as the band's last row on the desktop. The desktop draws the
  * marks as pictures; the shelf, pane and board presses left for the status row and pane.
  * Drawn from the model alone; index.ts owns every read and write. */
-import { CARD_CELLS, SKY, TILE_GAP, cardColors, factTip, pressFace, pressOver, tileLook, tilePress, wordLink } from './status.tsx'
+import { SKY, cardCells, TILE_GAP, cardColors, factTip, pressFace, pressOver, tileLook, tilePress, wordLink } from './status.tsx'
 import { OPEN, SHUT, fitWords, foldEnd, foldRing } from './fold.tsx'
 import { QUEUED_MARK, type QuestionsActions, type QuestionsView, noteField, prose, stripTree } from './questions.tsx'
 import {
-  COUNT_MARK, KIND_WORDS, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellWidth, chipCard, chipText, clampWords, countCard, countTip, facePicture, foldCard,
+  COUNT_MARK, KIND_WORDS, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellPx, cellWidth, chipCard, chipText, clampWords, countCard, countTip, facePicture, foldCard,
   deskCells, inboxCard, markPicture, offlineCard, queuedCard, queuedLabel, rowGap, rowNeed, shapePicture, statusPicture, submitLabel, submitTip, waitingRow,
 } from '../../lib/mod-core.mjs'
 
@@ -126,14 +126,14 @@ function factHover(els: any, key: string, card: any, kind: 'call' | 'open' | 'in
   const { Svg } = els
   if (opts.surface !== 'desktop' || !Svg) return hoverCard(els, plain || [cardText(card)], x, opts, up)
   const p = markPicture(kind, 'rest', true)
-  return hoverCard(els, [cardText(card)], x, opts, up, factTip(els, key, card, <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />), CARD_CELLS)
+  return hoverCard(els, [cardText(card)], x, opts, up, factTip(els, key, card, <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />), cardCells())
 }
 
 /* the gist's lines as plain words, for a card drawn as text: list, bold and code marks gone */
 const gistWords = (g?: string) => String(g || '').split(/\n/).map((l) => l.replace(/^(?:[-*+]\s|\d+[.)]\s)/, '').replace(/\*\*|__|`/g, '').trim()).filter(Boolean)
 
 /* the kind's icon beside the row's mark, the desktop's only; the cells it takes with its gap */
-const SHAPE_CELLS = 16 / 8.453 + 1
+const shapeCells = () => 16 / cellPx() + 1
 function shapeIcon(els: any, q: BandQuestion, opts: BandOpts): any {
   const { Svg } = els
   if (opts.surface !== 'desktop' || !Svg || !q.kind) return null
@@ -276,7 +276,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const { Box, Text, Button } = els
   /* the kind's icon takes its cells off the row's room, and goes with the mark */
   const icon = cut.mark ? null : shapeIcon(els, q, opts)
-  const cols = icon && Number.isFinite(opts.columns) ? (opts.columns as number) - SHAPE_CELLS : opts.columns
+  const cols = icon && Number.isFinite(opts.columns) ? (opts.columns as number) - shapeCells() : opts.columns
   const onDesk = opts.surface === 'desktop'
   const glyph = q.blocking ? mark(els, opts, 'blocking', <Text color="warning">{DOT}</Text>) : mark(els, opts, 'open', <Text dimColor>{DOT}</Text>)
   /* Home's fold ring ends the row's first line */
@@ -296,7 +296,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const ageShown = own && age && topNeed(age, wordy) > (cols as number) ? '' : age
   const shown = own && wordy && topNeed(ageShown, true) > (cols as number) ? q.answers.map((a) => (q.pick === a.letter ? STAR + ' ' : '') + a.letter) : labels
   /* the line's room past the mark and the bold label, each with its gap (the ring stays on the first line) */
-  const before = onDesk ? markPicture('open', 'rest', true).width / 8.453 + 1 + deskCells(q.id, 600) + 1 : 2 + 1 + cellWidth(q.id) + 2
+  const before = onDesk ? markPicture('open', 'rest', true).width / cellPx() + 1 + deskCells(q.id, 600) + 1 : 2 + 1 + cellWidth(q.id) + 2
   /* unfolded, the row is the card's only naming, so its name runs whole on as many lines as it takes */
   const whole = !!fold && fold.open(q.id)
   const lines = own ? (whole ? wrapLines(q.name, (cols as number) - before, onDesk) : nameLines(q.name, (cols as number) - before, onDesk)) : [q.name]
@@ -339,7 +339,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const every = hid.length ? q.answers.map((a) => a.token + ' ' + a.option) : []
   const qcard = questionCard(els, q, opts.now)
   if (every.length) qcard.push(<Box key={'qc-opts-' + q.id} flexDirection="column">{every.map((l, i) => <Text key={'qc-opt-' + i} wrap="wrap">{l}</Text>)}</Box>)
-  const at = 2 + (icon ? SHAPE_CELLS : 0)
+  const at = 2 + (icon ? shapeCells() : 0)
   const card = desk ? hoverCard(els, [q.id + ' ' + q.name, ...tip, ...every], at, opts, 0, qcard) : tip.length ? hoverCard(els, tip, at, opts) : null
   const ring = fold
     ? foldRing(els, fold.open(q.id), { key: 'qarrow-' + q.id, pressKey: 'unfold-' + q.id, press: () => fold.toggle(q.id), band: onBand(opts) })
@@ -373,7 +373,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
       <Box key={'qmore-' + q.id} flexShrink={0}>
         {pressFace(els, 'qmoreface-' + q.id, <Text tabular>{more}</Text>, opts.still ? null : pressOver(els, 'qmore-press-' + q.id, cellWidth(more) + 1, go, undefined, true), { chip: {} })}
         {hoverCard(els, [...hid.map((a) => chipText(a, q.pick === a.letter)), MORE_TIP], x, opts, 0, desk ? [...hid.flatMap((a) => optionCard(els, a, q.pick === a.letter, false)),
-          <Box key={'qmore-tip-' + q.id}><Text color="inactive" wrap="wrap">{MORE_TIP}</Text></Box>] : undefined, CARD_CELLS)}
+          <Box key={'qmore-tip-' + q.id}><Text color="inactive" wrap="wrap">{MORE_TIP}</Text></Box>] : undefined, cardCells())}
       </Box>)
   }
   const chipRow = <Box key={'qchips-' + q.id} flexDirection="row" columnGap={1} flexShrink={0}>{chips}</Box>
@@ -552,7 +552,7 @@ function callPress(els: any, c: BandCall, p: BandPress, i: number, opts: BandOpt
 /* the cells a call's one-line row needs: the mark, its words, the gap, its presses and Home's ring */
 function callNeed(c: BandCall, words: string, desk: boolean, ring: boolean): number {
   const w = desk ? (s: string) => deskCells(s) : cellWidth
-  const mark = desk ? markPicture('call', 'rest', true).width / 8.453 : 1
+  const mark = desk ? markPicture('call', 'rest', true).width / cellPx() : 1
   /* a desktop chip's border and padding take about two cells, a terminal button four */
   const presses = c.presses.reduce((n, p) => n + w(p.label) + (desk ? 2 : 4) + 1, 0)
   return mark + 1 + w(words) + GAP + presses + (ring ? 4 : 0)
@@ -698,12 +698,11 @@ function offlineLines(line: string, opts: BandOpts, desk: boolean): number {
 /* ---- the desktop band is one needs line over the status line, a lead at its
    left and up to three chips at its right end; nothing on it wraps, and every word a form drops is in
    its group's card. Home's copy (no cards) and the terminal draw the rows below as before ---- */
-const PX = 8.453
-const pxCells = (n: number) => n / PX
+const pxCells = (n: number) => n / cellPx()
 /* a chip's frame (border and padding) with words, and with a picture alone; a desktop Button's */
 const CHIP_FRAME = 1.75, CHIP_BARE = 1.25, BTN = 2
 /* a letter's chip alone: the 18 px badge, half a cell each side and its 1 px border (status.tsx CHIP) */
-const LETTER_CHIP = 18 / 8.453 + 1 + 2 / 8.453
+const letterChip = () => 18 / cellPx() + 1 + 2 / cellPx()
 const LEAD_GAP = 2, CHIP_GAP = 1
 /* the fewest cells a cut lead keeps of its words, and the band's note field */
 const WORDS_FLOOR = 6, FIELD_FLOOR = 5
@@ -732,7 +731,7 @@ export function needsPlan(cols: number, lead: { full: number; floor: number; lea
 
 /* a row's card of a head and groups, its head's picture given */
 function cardHover(els: any, key: string, card: any, svg: any, x: number, opts: BandOpts): any {
-  return hoverCard(els, [cardText(card)], x, opts, 0, factTip(els, key, card, svg), CARD_CELLS)
+  return hoverCard(els, [cardText(card)], x, opts, 0, factTip(els, key, card, svg), cardCells())
 }
 const svgOf = (els: any, p: any) => { const { Svg } = els; return <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /> }
 
@@ -883,7 +882,7 @@ function stripLine(els: any, q: BandQuestion, letter: string, opts: BandOpts, ro
     <Box key={'qs-title-' + q.id}><Text bold wrap="wrap">{q.id + ' ' + q.name}</Text></Box>,
     ...optionCard(els, a, q.pick === letter, false),
     <Box key={'qs-tip-' + q.id}><Text color="inactive" wrap="wrap">{STRIP_TIP + (f >= 2 ? ' Press the letter to cancel.' : '') + (f === 3 ? FIELD_TIP : '')}</Text></Box>,
-  ], CARD_CELLS)
+  ], cardCells())
   return (
     <Box key={'qbandstrip-' + q.id} flexDirection="row" columnGap={f >= 2 ? 0.5 : 1} alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
       {f < 2 ? <Box key={'qslabel-' + q.id} flexShrink={0}><Text bold>{q.id}</Text></Box> : null}
@@ -926,12 +925,12 @@ function needsLine(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAnswer) 
     said = { ...shown!, name: shown!.id + '  ' + shown!.name }
     fit = { surface: 'desktop', age, closed, unfold: false }
     const label = deskCells(shown!.id + '  ')
-    iconCells = shown!.kind ? SHAPE_CELLS : 0
+    iconCells = shown!.kind ? shapeCells() : 0
     const cut = closed ? Math.min(deskCells(closed), WORDS_FLOOR) + 1 : 0
     /* past the floor the name cuts to a stub, then goes, then the mark, then letters fold into a +N
        chip one at a time; each counted as drawn (letters bare, the pick's star) */
     const n = shown!.answers.length
-    const chip = (a: BandAnswer) => (shown!.pick === a.letter ? LETTER_CHIP - 2 * 0.5 + 0.6 + deskCells(STAR) + 1.5 : LETTER_CHIP)
+    const chip = (a: BandAnswer) => (shown!.pick === a.letter ? letterChip() - 2 * 0.5 + 0.6 + deskCells(STAR) + 1.5 : letterChip())
     const bare = (k: number, name: number, dot = true) => (dot ? markW + 1 + iconCells : 0) + deskCells(shown!.id, 600) + (name ? 1 + name : 0) + 1 + cut
       + shown!.answers.slice(0, k).reduce((w, a) => w + chip(a) + 1, -1) + (k < n ? 1 + deskCells('+' + (n - k)) + CHIP_FRAME : 0)
     cuts = [{ w: bare(n, WORDS_FLOOR), cut: {} }, { w: bare(n, 3), cut: {} }, { w: bare(n, 0), cut: { name: true } }, { w: bare(n, 0, false), cut: { name: true, mark: true } }]

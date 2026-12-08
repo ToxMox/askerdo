@@ -3,9 +3,9 @@
  * them on every tab; Home holds a copy of the band, then this project's activity as the
  * tray's console shows it, the filter widening it to every project. Drawn from the model
  * alone; index.ts owns the reads and the writes. */
-import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, crewFold, crewMark, PANE_TITLE, UNREAD_WORDS, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, roadPicture, stepMeterPicture, textMeasure, workerMark } from '../../lib/mod-core.mjs'
+import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, cellPx, paneFontOf, crewFold, crewMark, UNREAD_WORDS, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadPicture, stepGridPicture, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
 import { AGENTS_LINE, AGENT_LINE, NOW_AT, NOW_LINE, PRESS_LIT, PRESS_RIM, SKY, agentRow, factPart, linkLine, linkOver, liveClient, pressFace, pressInside, pressOver, wordLink } from './status.tsx'
-import { CELL_NARROW, FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
+import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 import { HOLD_WORDS } from '../../server/web/draw.mjs'
 
 export type PaneTab = 'home' | 'questions' | 'tracks' | 'settings' | 'guide'
@@ -55,7 +55,7 @@ export function unreadLine(els: any): any {
 }
 
 /* Home's top: the warnings, then the band's copy in its border */
-function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string; href?: string } | null, surface?: string): any[] {
+function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string; href?: string } | null, surface?: string, font?: string): any[] {
   const { Box, Text } = els
   const band = copy.filter(Boolean)
   return [
@@ -64,6 +64,8 @@ function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string;
     /* what the project's pointers cite that drifted, read at the session's start */
     drift ? <Box key="home-drift" flexDirection="column"><Text color="warning" wrap="wrap">{drift.text}</Text>
       {drift.href ? wordLink(els, 'home-drift-open', drift.href, "the doctor's runs " + OUT, surface === 'desktop') : null}</Box> : null,
+    /* this session's font read failed, the first since one worked */
+    font ? <Box key="home-font"><Text dimColor wrap="wrap">{font}</Text></Box> : null,
     <Box key="home-band" flexDirection="column" rowGap={1} borderStyle="round" borderDimColor paddingX={1}>
       {band.length ? band : <Text dimColor>Nothing open or waiting.</Text>}
     </Box>,
@@ -75,10 +77,10 @@ function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string;
 /* open: a row's press into the pane's own view of its record, or null where the pane has none */
 export function homeTree(els: any, copy: any[], feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number, graph?: any, agents?: any,
   open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, drift?: { text: string; href?: string } | null,
-  fold?: { open: boolean; toggle: () => void }): any {
+  fold?: { open: boolean; toggle: () => void }, font?: string): any {
   const { Box } = els
   const parts: any[] = [
-    ...homeTop(els, copy, versions && versions.behind, drift, surface),
+    ...homeTop(els, copy, versions && versions.behind, drift, surface, font),
     /* the agents draw above where we stand */
     agents || null,
     graph || null,
@@ -198,7 +200,7 @@ export function agentsLine(am: any, open: boolean, desk: boolean, columns?: numb
   const glyph = m ? '' : fillGlyph(am.deepest.pct)
   const barCells = m ? Math.ceil(m.width / 8) + 2 : glyph ? cellWidth(glyph) + 2 : 0
   /* the heading, its gaps and the fold's ring or arrow; the desktop's by the pane's own widths */
-  const room = !(Number(columns) > 0) ? 0 : desk ? Number(columns) - FOLD_CELLS - headCells('Agents') - 2 - (m ? m.width / 8.453 + 2 : 0)
+  const room = !(Number(columns) > 0) ? 0 : desk ? Number(columns) - FOLD_CELLS - headCells('Agents') - 2 - (m ? m.width / cellPx() + 2 : 0)
     : Number(columns) - cellWidth('Agents') - FOLD_CELLS - 6 - barCells
   const fit = (s: string) => (desk ? fitWords(s, room) : clampWords(s, room, 1))
   const timed = am.timed || am.summary
@@ -244,11 +246,11 @@ function doneFold(els: any, prefix: string, ended: any[], row: (r: any) => any, 
 /* The stop column: at the right edge of every running row, agents and background alike,
    so each button lines up under the last; a row TaskStop cannot take keeps it empty. On the desktop it is
    as wide as its square button, one 20 px text line each way, so the names get the room */
-export const STOP_CELLS = 20 / 8.453
+const stopDesk = () => 20 / cellPx()
 const STOP_LINES = 1
 const STOP_TERM = 10
 export type StopView = { state: (id: string) => string; press: (id: string, job: string) => void }
-const stopCells = (desk: boolean) => (desk ? STOP_CELLS : STOP_TERM)
+const stopCells = (desk: boolean) => (desk ? stopDesk() : STOP_TERM)
 
 /* a running row's name cut at a whole word in the room its indent, bar and the stop column leave, so the
    column never moves; the job's bold measured as drawn. On the desktop its detail keeps to two
@@ -257,7 +259,7 @@ const stopCells = (desk: boolean) => (desk ? STOP_CELLS : STOP_TERM)
 export function fitRow(r: any, cols: number, desk: boolean, stop = true): any {
   if (!(cols > 0)) return r
   /* a background row's lead on the desktop is its kind's icon (status.tsx agentLive) */
-  const bar = desk ? (r.meter ? r.meter.width / PX_CELL + 1 : r.kind ? kindPicture(r.kind, r.done, r.bare).width / PX_CELL + 1 : 0) : r.kind ? 0 : 2
+  const bar = desk ? (r.meter ? r.meter.width / cellPx() + 1 : r.kind ? kindPicture(r.kind, r.done, r.bare).width / cellPx() + 1 : 0) : r.kind ? 0 : 2
   const indent = 3 * Math.min(2, Number(r.under) || 0)
   /* a finished row has no stop column and its name wraps whole; its detail keeps to two lines as a running one's.
      in the agents card (no stop column) every row's detail keeps to one line, cut as a running one's */
@@ -377,7 +379,7 @@ function stopSquare(els: any, prefix: string, id: string, st: string, go: () => 
   const { Box, Text } = els
   const armed = st === 'armed', live = st !== 'busy'
   return (
-    <Box key={prefix + 'stopface-' + id} borderStyle="single" borderColor={STOP_EDGE} padding={0} width={STOP_CELLS} height={STOP_LINES} flexShrink={0}
+    <Box key={prefix + 'stopface-' + id} borderStyle="single" borderColor={STOP_EDGE} padding={0} width={stopDesk()} height={STOP_LINES} flexShrink={0}
       flexDirection="row" justifyContent="center" alignItems="center" backgroundColor={armed ? 'text' : STOP_FILL} {...(live && !armed ? { hover: { backgroundColor: STOP_LIT } } : {})}>
       <Text {...(armed ? { color: 'inverseText' } : live ? {} : { dimColor: true })}>{STOP_GLYPH}</Text>
       {live ? pressOver(els, prefix + 'stop-' + id, 4, go) : null}
@@ -437,7 +439,7 @@ export function backgroundTree(els: any, bm: any, open: boolean, onToggle: () =>
     return (
       <Box key={'bg-row-' + r.id} flexDirection="column" rowGap={0.5}>
         {face}
-        <Box key={'bg-full-' + r.id} flexDirection="column" paddingRight={desk ? STOP_CELLS + 1 : 0}>
+        <Box key={'bg-full-' + r.id} flexDirection="column" paddingRight={desk ? stopDesk() + 1 : 0}>
           {r.command && r.command !== r.job ? <Text key={'bg-cmd-' + r.id} wrap="wrap">{r.command}</Text> : null}
           <Text key={'bg-state-' + r.id} dimColor wrap="wrap">{said}</Text>
         </Box>
@@ -454,7 +456,7 @@ export function backgroundTree(els: any, bm: any, open: boolean, onToggle: () =>
 
 /* the heading's line: Anthropic Sans 16 on 24 px */
 const HEAD_LINE = 24
-const headCells = (s: string) => textMeasure(s, 16, 600) / 8.453
+const headCells = (s: string) => textMeasure(s, 16, 600) / cellPx()
 
 /* The shut heading's one line: the held track's counts from the facts its tooltip reads,
    for example "TR-4: 7 open, 1 running, 1 unconfirmed, 2 ready, 90 done"; with no track held, the lines drawn, else why not */
@@ -519,7 +521,7 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
   if (pic) {
     const p = gm.picture
     const ground = p.clear && press(p.clear)
-    const cells = p.width / PX_CELL, svgW = Math.min(SVG_MAX, p.width * 2), pieces = p.pieces || [], units = p.frame || []
+    const cells = p.width / cellPx(), svgW = Math.min(SVG_MAX, p.width * 2), pieces = p.pieces || [], units = p.frame || []
     const tall = units.reduce((n: number, u: any) => n + u.height * u.count, 0)
     /* the Box is the picture's cells at the app's font; an Svg, past it and given no height, fills it at its own aspect.
        the frame's empty Svgs give the Box its height from sources the page has loaded, so a redraw never leaves
@@ -653,7 +655,7 @@ function legendTree(els: any, cols: number, legend: any[]): any {
   let used = 0
   for (const m of legend) {
     const lines: string[] = Array.isArray(m.lines) && m.lines.length ? m.lines : [m.words]
-    const cells = Number(m.cells) || m.width / PX_CELL + 1 + paneMeasure(m.words, 14, 400) / PX_CELL
+    const cells = Number(m.cells) || m.width / cellPx() + 1 + paneMeasure(m.words, 14, 400) / cellPx()
     if (rows[rows.length - 1].length && used + 2 + cells > cols) { rows.push([]); used = 0 }
     used += (rows[rows.length - 1].length ? 2 : 0) + cells
     const tall = lines.length > 1
@@ -679,11 +681,11 @@ function legendTree(els: any, cols: number, legend: any[]): any {
    the ground's clear does not. The app's font sets the px of a cell and the picture scales with
    it, so down the picture a zone is a share of its height. The engine takes only whole percents, so a
    zero-width column as tall as the picture shares its height out by flexGrow: above, the zone, below */
-const PX_CELL = 8.453, PX_LINE = 20, PX_ROW = PX_LINE / 2, SVG_MAX = 4096
+const PX_LINE = 20, PX_ROW = PX_LINE / 2, SVG_MAX = 4096
 function zoneOver(els: any, z: any, go: (() => void) | null, href: string | undefined, height: number): any {
   const { Box } = els
   if (!go && !href) return null
-  const cells = z.w / PX_CELL
+  const cells = z.w / cellPx()
   const id = z.k + '-' + z.x + '-' + z.y
   const below = Math.max(0, height - z.y - z.h)
   /* the zone cuts its press itself, so the press needs no cut of its own */
@@ -692,7 +694,7 @@ function zoneOver(els: any, z: any, go: (() => void) | null, href: string | unde
   return (
     <Box key={'gzc-' + id} position="absolute" top={0} left={0} width={0} height="100%" flexDirection="column">
       {z.y > 0 ? <Box key={'gza-' + id} height={0} flexGrow={z.y} /> : null}
-      <Box key={'gz-' + id} marginLeft={z.x / PX_CELL} width={cells} height={0} flexGrow={z.h} overflow="hidden" justifyContent="center" {...lit}>{face}</Box>
+      <Box key={'gz-' + id} marginLeft={z.x / cellPx()} width={cells} height={0} flexGrow={z.h} overflow="hidden" justifyContent="center" {...lit}>{face}</Box>
       {below > 0 ? <Box key={'gzb-' + id} height={0} flexGrow={below} /> : null}
     </Box>
   )
@@ -765,55 +767,9 @@ export type Where = { root: string; worktree?: boolean; branch?: string | null }
 
 const WORKTREE = ' worktree'
 const SEP = ' · '
-const BS = String.fromCharCode(92)
 
-/* the folder's name and its parent, in the path's own separators (backslashes on Windows) */
-export function whereParts(root: string): { name: string; parent: string } {
-  const back = /^[a-z]:/i.test(root) || root.includes(BS)
-  const p = root.split(BS).join('/').replace(/\/+/g, '/').replace(/(.)\/$/, '$1')
-  const i = p.lastIndexOf('/')
-  const name = i >= 0 && i < p.length - 1 ? p.slice(i + 1) : p
-  let parent = i > 0 ? p.slice(0, i) : i === 0 ? '/' : ''
-  if (/^[a-z]:$/i.test(parent)) parent += '/'
-  return { name, parent: back ? parent.split('/').join(BS) : parent }
-}
-
-/* the header's 14 px Anthropic Sans in px (headless Edge with the app's woff2); the
-   header keeps an en space whole (white-space:nowrap collapses only ASCII runs) */
-const EN = String.fromCharCode(0x2002)
-const FACT_GAP = EN + EN
-function headPx(s: string): number {
-  let px = 0
-  for (const ch of s) {
-    const c = ch.codePointAt(0) as number
-    px += c > 0xffff ? 19.2 : ch === EN ? 7 : ch === ' ' ? 3 : /[A-Z]/.test(ch) ? 9.7 : /[0-9]/.test(ch) ? 8.5
-      : ch === '(' || ch === ')' ? 5.7 : ch === BS ? 4.7 : ch === ':' ? 3.3 : ch === '-' ? 5 : 7.5
-  }
-  return px
-}
-/* the head's room past its chrome (pads, close and menu: about 96 px of a tile 42 px wider than
-   its body, desktop-capabilities 2f), in headPx: its px run 7.74 to a cell at least, in any app font */
-const titleRoom = (cols: number) => (cols - 54 / CELL_NARROW) * 7.74
-
-/* the pane's title, the folder's name with its parent in brackets, then its branch,
-   each fact led by its emoji and parted by wide gaps; fitted to `cols`: the brackets drop first,
-   then the end (the branch) cuts. The app's roster takes 512 at most */
-export function paneTitle(w: Where | null | undefined, cols?: number): string {
-  if (!w || !w.root) return PANE_TITLE
-  const { name, parent } = whereParts(w.root)
-  const branch = w.branch ? FACT_GAP + '🌿 ' + w.branch : ''
-  const cap = (t: string) => { const c = [...t]; return c.length > 200 ? c.slice(0, 199).join('') + '…' : t }
-  const short = cap(PANE_TITLE + FACT_GAP + '📁 ' + name + branch)
-  const full = parent && parent !== name ? cap(PANE_TITLE + FACT_GAP + '📁 ' + name + ' (' + parent + ')' + branch) : short
-  if (!(Number(cols) > 0)) return full
-  const room = titleRoom(Number(cols))
-  if (headPx(full) <= room) return full
-  if (headPx(short) <= room) return short
-  const c = [...short]
-  let n = c.length - 1
-  while (n > PANE_TITLE.length && headPx(c.slice(0, n).join('').trimEnd() + '…') > room) n--
-  return n > PANE_TITLE.length ? c.slice(0, n).join('').trimEnd() + '…' : PANE_TITLE
-}
+/* the pane's title fits in mod-core, which the rig's head check calls too */
+export { paneTitle, whereParts }
 
 /* the same two facts as one group of the AskerDo button's tooltip, whole (the card wraps) */
 export function whereFacts(w: Where | null | undefined): any[] | null {
@@ -828,7 +784,7 @@ export function whereFacts(w: Where | null | undefined): any[] | null {
 /* Where we stand's third view, Right now, as the lanes board: the held track's road and its facts
    line, then a row a worker (its state, who, the step meter and the age; the task and its current step under it;
    a waiting row's question and Answer), a press unfolding the row's title, live line, checklist, summary and newest
-   commit; then the tasks finished since you looked. From NOW_WIDE_PX a row is one line in columns.
+   commit; then the tasks finished since you looked. From NOW_WIDE_PX a row is one line in columns where every row keeps its least.
    act.toggle unfolds a row; act.press is the picture's press, for a gate's question. The terminal draws mod-core nowLines. */
 export type NowAct = { toggle: (row: string, agent?: string) => () => void; press: (a: any) => (() => void) | null; stop?: StopView }
 /* a Right now card's inset from the pane's body (the row's 1 px border and one-cell padding each side, measured at
@@ -853,7 +809,7 @@ export function rightNowTree(els: any, rm: any, act: NowAct, desk: boolean, cols
   }
   const parts: any[] = []
   const inner = Math.max(10, cols - 3)
-  const px = inner * PX_CELL
+  const px = inner * cellPx()
   if (rm.road.length) {
     const r = roadPicture(rm.road, Math.min(px - 80, 600))
     const t = rm.track
@@ -869,13 +825,18 @@ export function rightNowTree(els: any, rm: any, act: NowAct, desk: boolean, cols
   else if (rm.loading) parts.push(<Box key="rn-loading"><Text dimColor>Reading the work in hand...</Text></Box>)
   else if (!rm.board.length) parts.push(...nowIdle(els, rm))
   if (rm.board.length) {
-    const wide = px >= NOW_WIDE_PX
     /* the names and the meters line up down the board, each the widest row's; the other cells take their content */
     const metered = rm.board.filter((r: any) => r.meter.segs.length)
     /* the name keeps the room and the chip gets its own beside it, the two at most a quarter of the row so the step keeps words */
     const cut = { name: Math.min(Math.round(inner / 4), Math.min(28, Math.max(...rm.board.map((r: any) => paneCells(r.name, 600)))) + Math.max(0, ...rm.board.map((r: any) => (r.chip ? chipCells(r.chip) + 1 : 0))) + 1),
-      meter: Math.max(0, ...metered.map((r: any) => nowMeter(r, false).width / PX_CELL + 1 + paneCells(r.meter.done + '/' + r.meter.total))) + 0.5,
-      ring: Math.max(0, ...rm.board.map((r: any) => ringCells(r, true, true))) + 0.5 }
+      meter: 0, room: 0, ring: Math.max(0, ...rm.board.map((r: any) => ringCells(r, true, true))) }
+    /* no row with a ring or a time running: no ring column */
+    if (cut.ring) cut.ring += 1.5
+    /* the meter column takes the room the tightest row leaves; the board is one line a row only where every row
+       keeps its least with the grid, else each row takes two lines */
+    cut.room = Math.min(inner, ...metered.map((r: any) => inner - 2 - wideRest(r, cut)))
+    cut.meter = Math.max(0, ...metered.map((r: any) => meterCells(r, wideForm(r, cut.room)))) + 0.5
+    const wide = px >= NOW_WIDE_PX && rm.board.every((r: any) => wideRest(r, cut) + (r.meter.segs.length ? cut.meter : 0) <= inner - 2)
     parts.push(<Box key="rn-board" flexDirection="column" rowGap={0.4}>{rm.board.map((r: any) => nowRow(els, r, act, inner, px, cut, wide, rm.links || {}))}</Box>)
   }
   if ((rm.finished || []).length) parts.push(nowDone(els, rm.finished, px))
@@ -893,11 +854,35 @@ function nowStretch(els: any, key: string, face: any, cells: number, go: () => v
   </Box>
 }
 
-/* a row's step meter, its segments narrower on a narrow pane */
-const nowMeter = (r: any, narrow: boolean) => {
-  const n = Math.max(1, r.meter.segs.length)
-  return stepMeterPicture(r.meter.segs, n * (narrow ? 5 : 9) + (n - 1) * 2)
+/* on a wide board a row's meter takes full squares where the column's room holds them, then thinner ones,
+   then the grid; the column is the widest row's */
+const GRID: MeterForm = { shape: 'grid', count: true }
+const wideForm = (r: any, room: number): MeterForm => ([{ shape: 'full', count: true }, { shape: 'thin', count: true }] as MeterForm[])
+  .find((f) => meterCells(r, f) <= room) || GRID
+/* what a wide row keeps beside its meter: the step's lead and a few words after the task's id, a question's id and
+   some of its words beside Answer (the session's picks of the counts) */
+const STEP_WORDS = 8, GATE_WORDS = 12
+/* a row with every step done keeps its whole lead, which has no words after it */
+const stepLeast = (r: any) => paneCells(r.task) + 1 + (r.step ? paneCells('Step ' + r.step.n, 600) + 1 + STEP_WORDS
+  : r.allDone ? paneCells('Every step done') : STEP_WORDS)
+const gateLeast = (r: any) => 2 + paneCells(r.gate.id, 600) + GATE_WORDS + paneCells('Answer', 600) + 8
+/* the age words at the wider of their two forms, so a step ticked done (its words shown two minutes) never flips the board's layout */
+const ageWidest = (r: any) => r.state === 'gate' ? paneCells(nowAgeWords(r, false))
+  : Math.max(paneCells('step ' + Math.max(1, r.meter.total || 0) + ' done') + 2.5, paneCells((r.state === 'quiet' ? 'quiet ' : 'last call ') + (r.age || '0s')))
+function wideRest(r: any, cut: any): number {
+  const said = nowAgeWords(r, false)
+  const parts = [cut.name + 4, stepLeast(r), ...(r.meter.segs.length ? [0] : []), ...(cut.ring > 0.5 ? [cut.ring] : []),
+    r.gate ? gateLeast(r) : 8, ...(said ? [ageWidest(r)] : [])]
+  return parts.reduce((a, c) => a + c, 0) + 2 * (parts.length - 1)
 }
+/* a row's step meter: full squares, thinner ones (a narrow pane's) or the grid; count: its done/total beside it */
+type MeterForm = { shape: 'full' | 'thin' | 'grid' | 'none', count: boolean }
+const nowMeter = (r: any, shape: string) => {
+  const n = Math.max(1, r.meter.segs.length)
+  return shape === 'grid' ? stepGridPicture(r.meter.segs) : stepMeterPicture(r.meter.segs, n * (shape === 'thin' ? 5 : 9) + (n - 1) * 2)
+}
+const meterCells = (r: any, f: MeterForm) => !r.meter.segs.length || f.shape === 'none' ? 0
+  : nowMeter(r, f.shape).width / cellPx() + (f.count ? 1 + paneCells(r.meter.done + '/' + r.meter.total) : 0)
 /* the age's place: the wait in amber, a step done a moment ago in green, a quiet worker's silence, else the call's age;
    on a narrow pane the name has the room first, so only a quiet worker's silence stays (the meter flashes a new tick) */
 const nowAgeWords = (r: any, narrow: boolean) => narrow ? (r.state === 'quiet' ? r.age : '') : r.state === 'gate' ? ('waits ' + r.age).trim()
@@ -906,7 +891,7 @@ const nowAgeWords = (r: any, narrow: boolean) => narrow ? (r.state === 'quiet' ?
 /* the count chip after a row's name, the agents icon and how many agents the row stands for, in the color of
    the one that most needs you */
 const CHIP_FILL: Record<string, string> = { sky: 'rgba(38, 195, 255, 0.14)', amber: 'rgba(219, 147, 0, 0.16)', red: 'rgba(227, 73, 72, 0.16)' }
-const chipCells = (c: any) => crewMark(c.tone).width / PX_CELL + 0.5 + paneCells(String(c.n), 600) + 1
+const chipCells = (c: any) => crewMark(c.tone).width / cellPx() + 0.5 + paneCells(String(c.n), 600) + 1
 function nowChip(els: any, key: string, c: any): any {
   const { Box, Text } = els
   return <Box key={key} flexDirection="row" columnGap={0.5} alignItems="center" flexShrink={0} borderStyle="round" borderColor={NOW_CLEAR} backgroundColor={CHIP_FILL[c.tone] || CHIP_FILL.sky} padding={0} paddingX={0.5} height={1}>
@@ -915,8 +900,8 @@ function nowChip(els: any, key: string, c: any): any {
 /* the least room a row's name keeps on its head line beside the meters */
 const NAME_LEAST = 10
 /* the worker's context meter, its percent and its time running; pct and ran say which words stay */
-const ringCells = (r: any, pct: boolean, ran: boolean) => !r.ring ? (ran && r.ran ? paneCells(r.ran) + 1 : 0)
-  : r.ring.meter.width / PX_CELL + 1 + (pct ? paneCells(r.ring.pct + '%') + 1 : 0) + (ran && r.ran ? paneCells(r.ran) + 1 : 0)
+const ringCells = (r: any, pct: boolean, ran: boolean) => (r.ring ? r.ring.meter.width / cellPx() + (pct ? 0.5 + paneCells(r.ring.pct + '%') : 0) : 0)
+  + (ran && r.ran ? (r.ring ? 1 : 0) + paneCells(r.ran) : 0)
 function nowRing(els: any, key: string, r: any, pct: boolean, ran: boolean): any {
   const { Box, Text } = els
   if (!r.ring && !(ran && r.ran)) return null
@@ -936,22 +921,29 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
   const chip = r.chip ? nowChip(els, key + '-chip', r.chip) : null
   const who = <Box key={key + '-who'} flexDirection="row" columnGap={1} alignItems="center" flexShrink={1} minWidth={0}>
     {nowPic(els, key + '-mark', mark)}<Box key={key + '-name'} flexShrink={1} minWidth={0}><Text weight="semibold" wrap="truncate-end">{r.name}</Text></Box>{chip}</Box>
-  const m = nowMeter(r, narrow)
-  const meter = r.meter.segs.length ? <Box key={key + '-meter'} flexDirection="row" columnGap={1} alignItems="center" flexShrink={0}>
-    {nowPic(els, key + '-meterpic', m)}{narrow ? null : <Text dimColor>{r.meter.done + '/' + r.meter.total}</Text>}</Box> : null
-  /* on the head line the percent, then the time running, give way before the name is cut; the meter stays */
-  const headFixed = 16 / PX_CELL + 1 + mark.width / PX_CELL + 1 + (chip ? chipCells(r.chip) + 1 : 0)
-    + (r.meter.segs.length ? m.width / PX_CELL + 1 + (narrow ? 0 : paneCells(r.meter.done + '/' + r.meter.total) + 1) : 0)
-  /* the row's content is a little wider than cells (its padding is under a cell each side) */
-  const nameRoom = (pct: boolean, ran: boolean) => inner - headFixed - ringCells(r, pct, ran)
+  const steps = r.meter.segs.length > 0
+  /* when room runs short the squares thin, then fold into the grid with the count, then the name is cut down
+     to NAME_LEAST; the percent and the time running stay; past that the meters take a line of their own under the name */
+  const forms: MeterForm[] = !steps ? [{ shape: 'none', count: false }] : wide ? [wideForm(r, cut.room)]
+    : narrow ? [{ shape: 'thin', count: false }, { shape: 'grid', count: true }] : [{ shape: 'full', count: true }, { shape: 'thin', count: true }, { shape: 'grid', count: true }]
+  const front = 16 / cellPx() + 1 + mark.width / cellPx() + 1 + (chip ? 1 + chipCells(r.chip) : 0)
+  const tail = (f: MeterForm, pct: boolean) => { const parts = [meterCells(r, f), ringCells(r, pct, true)].filter((c) => c > 0); return parts.reduce((a, c) => a + c, 0) + (parts.length ? parts.length + 1 : 0) }
+  /* with the font read the widths are exact, so the head line counts the card's whole inside (its paddings and 1 px
+     border off the body), a quarter cell kept for kerning; unread, the cell held back as before */
+  const room = paneFontOf() ? inner + 3 - 2 - 2 / cellPx() - 0.25 : inner
+  const nameRoom = (f: MeterForm) => room - front - tail(f, true)
   const named = paneCells(r.name, 600)
-  /* where even without them the name would keep under NAME_LEAST cells, the meters take a line of their own under it,
-     the percent and time back where that line has the room; else the name is cut */
-  const under = !wide && named > nameRoom(false, false) && nameRoom(false, false) < NAME_LEAST && (r.meter.segs.length > 0 || !!r.ring || !!r.ran)
-  const lineRoom = (pct: boolean, ran: boolean) => inner - (headFixed - (16 / PX_CELL + 1 + mark.width / PX_CELL + 1 + (chip ? chipCells(r.chip) + 1 : 0))) - ringCells(r, pct, ran)
-  const fits = (pct: boolean, ran: boolean) => (under ? lineRoom(pct, ran) >= 0 : named <= nameRoom(pct, ran))
-  const [keepPct, keepRan] = fits(true, true) ? [true, true] : fits(false, true) ? [false, true] : [false, false]
-  const ring = nowRing(els, key + '-ring', r, wide || keepPct, wide || keepRan)
+  const least = forms.reduce((a, f) => (tail(f, true) < tail(a, true) ? f : a), forms[0])
+  const fit = forms.find((f) => named <= nameRoom(f)) || (nameRoom(least) >= Math.min(named, NAME_LEAST) ? least : null)
+  const under = !wide && !fit && (steps || !!r.ring || !!r.ran)
+  /* on its own line the meters take the first form that fits whole; the percent gives way only where none does */
+  const lineFit = (f: MeterForm, pct: boolean) => tail(f, pct) - 2 <= room
+  const form = fit || forms.find((f) => lineFit(f, true)) || least
+  const keepPct = wide || !!fit || lineFit(form, true)
+  const m = steps ? nowMeter(r, form.shape) : null
+  const meter = m ? <Box key={key + '-meter'} flexDirection="row" columnGap={1} alignItems="center" flexShrink={0}>
+    {nowPic(els, key + '-meterpic', m)}{form.count ? <Text dimColor>{r.meter.done + '/' + r.meter.total}</Text> : null}</Box> : null
+  const ring = nowRing(els, key + '-ring', r, keepPct, true)
   const said = nowAgeWords(r, narrow)
   const justWords = !narrow && !!r.just && r.state !== 'gate'
   const age = said ? <Box key={key + '-age'} flexDirection="row" columnGap={0.5} alignItems="center" flexShrink={0}>
@@ -989,10 +981,10 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
     const liveCells = paneCells(r.live.said.map((p: any) => p.text).join('')) + 3
     const gateCells = r.gate ? 2 + paneCells(r.gate.id, 600) + paneCells(r.gate.name) + paneCells('Answer', 600) + 8 : 0
     const right = r.gate
-      ? <Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems="center" width={room(gateCells, 0.55)} flexShrink={1} minWidth={0}>{nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{answer}</Box>
+      ? <Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems="center" width={Math.max(gateLeast(r), room(gateCells, 0.55))} flexShrink={1} minWidth={gateLeast(r)}>{nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{answer}</Box>
       : nowStretch(els, key + '-live', live, Math.ceil(liveCells), toggle, { width: room(liveCells, 0.3), flexShrink: 1 })
     rows.push(<Box key={key + '-line'} flexDirection="row" columnGap={2} alignItems="center">
-      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={0} flexGrow={1} minWidth={paneCells(r.task) + 1}>{id}{step}</Box>
+      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={0} flexGrow={1} minWidth={stepLeast(r)}>{id}{step}</Box>
       {r.meter.segs.length ? <Box key={key + '-mcol'} width={cut.meter} flexShrink={0}>{meter}</Box> : null}
       {cut.ring > 0.5 ? <Box key={key + '-rcol'} width={cut.ring} flexShrink={0}>{ring}</Box> : null}{right}{age}</Box>)
   } else {
@@ -1008,7 +1000,7 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
     if (r.gate) {
       rows.push(<Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems={narrow ? 'flex-start' : 'center'}>
         {nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{narrow ? null : answer}</Box>)
-      if (narrow && answer) rows.push(<Box key={key + '-answerrow'} flexDirection="row" paddingLeft={16 / PX_CELL + 1}>{answer}</Box>)
+      if (narrow && answer) rows.push(<Box key={key + '-answerrow'} flexDirection="row" paddingLeft={16 / cellPx() + 1}>{answer}</Box>)
     }
   }
   if (r.open) rows.push(nowMore(els, r, key, wide, links, act, inner + 3 - NOW_INSET))
@@ -1029,7 +1021,7 @@ function nowMore(els: any, r: any, key: string, wide: boolean, links: any, act: 
   const word: Record<string, string> = { claimed: ' (claimed)', struck: ' (struck)' }
   out.push(<Box key={key + '-steps'} flexDirection="column">{r.meter.segs.map((x: any) => {
     const ticked = x.state === 'done' || x.state === 'claimed'
-    const slot = ticked ? nowPic(els, key + '-tk-' + x.n, nowPicture('check', x.state === 'done' ? 'greenEdge' : 'dim')) : <Box key={key + '-tk-' + x.n} width={16 / PX_CELL} flexShrink={0} />
+    const slot = ticked ? nowPic(els, key + '-tk-' + x.n, nowPicture('check', x.state === 'done' ? 'greenEdge' : 'dim')) : <Box key={key + '-tk-' + x.n} width={16 / cellPx()} flexShrink={0} />
     const said = x.n + '. ' + x.text + (word[x.state] || '')
     const look = x.state === 'current' ? { weight: 'semibold' } : x.state === 'open' ? {} : { tone: 'dim' }
     const line = nowLinked(els, key + '-st-' + x.n + 't', said, links, true, { look })
@@ -1078,7 +1070,7 @@ function nowDone(els: any, list: any[], px: number): any {
   const narrow = px < NOW_NARROW_PX
   return <Box key="rn-finished" flexDirection="column" rowGap={0.2} borderStyle="round" borderColor={NOW_CLEAR} backgroundColor={NOW_GREEN} paddingX={1} paddingY={0.2}>
     <Box key="rn-fin-head" flexDirection="row" columnGap={1} alignItems="center">{nowPic(els, 'rn-fin-pic', nowPicture('done', 'greenEdge'))}<Text weight="semibold">Finished since you looked</Text></Box>
-    {list.map((f: any) => <Box key={'rn-fin-' + f.id} flexDirection="row" columnGap={1} alignItems="flex-start" flexWrap={narrow ? 'wrap' : 'nowrap'} paddingLeft={16 / PX_CELL + 1}>
+    {list.map((f: any) => <Box key={'rn-fin-' + f.id} flexDirection="row" columnGap={1} alignItems="flex-start" flexWrap={narrow ? 'wrap' : 'nowrap'} paddingLeft={16 / cellPx() + 1}>
       {f.href ? wordLink(els, 'rn-fin-' + f.id + '-id', f.href, f.id, true) : <Text dimColor>{f.id}</Text>}
       <Box key={'rn-fin-' + f.id + '-n'} flexShrink={1} flexGrow={1} minWidth={0}><Text wrap={narrow ? 'wrap' : 'truncate-end'}>{f.name}</Text></Box>
       <Box key={'rn-fin-' + f.id + '-a'} flexShrink={0}><Text dimColor>{[f.sha, f.age + ' ago'].filter(Boolean).join(', ')}</Text></Box>

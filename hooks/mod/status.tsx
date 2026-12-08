@@ -3,7 +3,7 @@
  * the app's own hint stays beside them. On the desktop the same segments are the band's
  * last row, drawn as pictures, opened by the
  * AskerDo mark. Drawn from the model alone (statusModel); index.ts owns the reads. */
-import { cardText, cellWidth, chipGroups, chipHeader, fillGlyph, kindPicture, moonPicture, rowParts, rowsText, statusPicture } from '../../lib/mod-core.mjs'
+import { cardText, cellPx, cellWidth, chipGroups, chipHeader, fillGlyph, kindPicture, moonPicture, rowParts, rowsText, statusPicture } from '../../lib/mod-core.mjs'
 
 type CardPart = { text: string; tone?: string; pic?: any; href?: string; weight?: string }
 /* an agent's row in its card, its depth bar drawn on the desktop */
@@ -39,8 +39,8 @@ const TONES: Record<string, any> = {
 const LABEL: Record<string, string> = { sky: 'inactive', dim: 'inactive', amber: 'warning', red: 'error' }
 /* a card number's color by its tone: the theme's blue, amber, red and green */
 const INK: Record<string, string> = { sky: 'suggestion', amber: 'warning', red: 'error', green: 'success' }
-/* the app's popover, at most 360 px, in cells of 8.45 px */
-export const CARD_CELLS = 42
+/* the app's popover, at most 360 px, in the pane's cells (42 at Anthropic Sans) */
+export const cardCells = () => Math.floor(360 / cellPx())
 /* a picture's room between it and its label, in px */
 const PIC_GAP = 4
 /* the desktop row's left group, the rest pushed to the row's right end */
@@ -145,9 +145,10 @@ export const TILE_GAP = { rowGap: 0.6, marginTop: 0.4 }
 /* every press's one grey highlight, half a cell past its face and 4 px up and down,
    lit behind it. A bordered Box takes the kit's padding unless told 0; the clear double border's cut is the
    kit's radius less 3 px (5 px), never a pill; the margins give room and border back, so nothing moves. */
-const ROOM_X = 0.5, ROOM_Y = 0.4, RIM_Y = 0.3, RIM_X = 3 / 8.45
+const ROOM_X = 0.5, ROOM_Y = 0.4, RIM_Y = 0.3
 const back = (n: number) => -Math.round(n * 1000) / 1000
-export const PRESS_RIM = { borderStyle: 'double', borderColor: CLEAR, overflow: 'hidden', padding: 0, marginX: back(ROOM_X + RIM_X), marginY: back(ROOM_Y + RIM_Y) }
+/* the border's 3 px in the read font's cells, read at each draw (a spread or .marginX calls the getter) */
+export const PRESS_RIM = { borderStyle: 'double', borderColor: CLEAR, overflow: 'hidden', padding: 0, get marginX() { return back(ROOM_X + 3 / cellPx()) }, marginY: back(ROOM_Y + RIM_Y) }
 export const PRESS_LIT = { paddingX: ROOM_X, paddingY: ROOM_Y, hover: { backgroundColor: LIT } }
 /* the pick's outline in sky as on the band; an answered card's chosen tile takes its green */
 /* lit, the tile holding an open strip keeps the hover's light */
@@ -303,7 +304,7 @@ function factCard(els: any, s: StatusSegment, svg: any, pressed: boolean): any[]
    (groups of one too), its chip header over rows of the marker, the bold id, the name and the age,
    no answer chips; the press line and the folder and branch last. Its room is the lifted popover's:
    at most 360 px and the window less 16 px, less its 16 px padding each side */
-const liftedRoom = (cols?: number): number => Math.max(8, Math.floor(Math.min(CARD_CELLS, Number(cols) > 0 ? (cols as number) - 2 : CARD_CELLS) - 4))
+const liftedRoom = (cols?: number): number => Math.max(8, Math.floor(Math.min(cardCells(), Number(cols) > 0 ? (cols as number) - 2 : cardCells()) - 4))
 function elsewhereCard(els: any, s: StatusSegment, svg: any, pressed: boolean, cols?: number): any[] {
   const { Box, Text, Svg } = els
   const c = s.card as NonNullable<StatusSegment['card']>
@@ -680,7 +681,7 @@ export function statusRow(els: any, m: any, opts: StatusOpts = {}): StatusRow {
     const facts = !!(pic && s.card && (s.card.groups || s.card.questions || (s.card.where && s.card.where.length)))
     /* so is the agents card, whose rows turn over each second: its width never follows their words */
     const rows = !!(pic && s.card && s.card.rows && s.card.rows.length)
-    const width = Math.min(facts || rows ? CARD_CELLS : tip.length, room)
+    const width = Math.min(facts || rows ? cardCells() : tip.length, room)
     const face = <Text tabular {...(TONES[s.tone] || {})}>{s.text}</Text>
     /* the band lifts the card, which drops its width for max-content up to 360 px, so its rows fit
        the lifted room, never the room left of the segment */

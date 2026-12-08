@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.8.29 - 2026-12-08
+
+- THE PANE TITLE FILLS ITS HEAD IN THE APP'S FONT. The title counts in the font the pane read and fits the head's real room, the tile less 92 px for the left inset, the expand and close buttons and their gaps, as the app's own code lays them; it refits when the font read lands. In all four fonts from 238 to 1400 px nothing passes the edge and a cut title leaves less than a letter of room. The title had stopped short of its room in every font.
+
+## 0.8.28 - 2026-12-08
+
+- EVERY AGENT'S RULES SAY THE RULES WIN. Each agent's rules block carries one line: where its brief asks for something the rules in force forbid, the agent follows the rules and says so in its report, unless the brief cites the user's own ruling for that case. The dispatch check's prose matchers and their refusals are removed, and its testing reminder is skipped while `dispatch.inject` is on. A brief counting its render passes had been read as an ask to rerun the tests and refused.
+- RIGHT NOW KEEPS A ROW'S TIME RUNNING. On a row short of room the step squares give way first: they thin, then fold into a small grid icon beside the count (one cell per step up to 25, grouped past that with the most telling state per cell); only then is the name cut, and the percent and time running stay. A wide board keeps least widths for a row's step words and a question's words, and draws two lines a row where no meter form fits. A worker row had dropped its time running with room to spare.
+- THE PANE COUNTS IN THE APP'S FONT. Each session the pane reads the interface font the app stores (Anthropic Sans, System, Atkinson Hyperlegible or OpenDyslexic), keeps it as the PC's last known font and counts every fit by that font's measured widths, so a font change is followed at the next session; when a read fails it keeps the last known font and Home says so once. Under Atkinson fits had run about 15 percent cautious; in the Right now scenario names count within 1.4 px of their drawn width from 238 to 1400 px.
+- A LINK TO A FILE OUTSIDE THE PROJECT OPENS ON ANY DRIVE. The contract tells a desktop session to link a file outside the working directory, such as one in the scratchpad, by its absolute path, which the app opens on any drive; a `../` link resolves only on the working directory's drive. Links to a scratchpad on another drive than the project had failed to open.
+
 ## 0.8.27 - 2026-12-08
 
 - AN AGENT'S PERCENT IS THE SHARE OF ITS OWN CONTEXT WINDOW. The percent beside an agent's meter, wherever an agent line draws, reads its context used against its own model's window as the engine lists it (a 1M model reads against 1M), while the bar, its tones and the "used of limit" figure stay on the agent guard's limit. The percent had read against the guard's limit.

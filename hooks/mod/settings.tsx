@@ -4,7 +4,8 @@
  * under the chip. Drawn from the read alone; index.ts owns the read and the writes. */
 import { cellWidth, clampWords, dotPicture, statusPicture, switchPicture } from '../../lib/mod-core.mjs'
 import { PRESS_RIM, SKY, pressFace, pressOver } from './status.tsx'
-import { CELL_NARROW, FOLD_CELLS, OPEN, SHUT, fitWords, foldEnd, foldHead, foldRing, paneCells } from './fold.tsx'
+import { FOLD_CELLS, OPEN, SHUT, fitWords, foldEnd, foldHead, foldRing, paneCells } from './fold.tsx'
+import { cellNarrow, cellPx } from '../../lib/mod-core.mjs'
 
 /* where a write goes: a layer and its record (none for default and this PC) */
 export type SettingsPlace = { level: string; record?: string | null }
@@ -231,14 +232,14 @@ function searchBody(d: Draw, q: string): any {
 const PHONE = { key: 'phone', label: 'Sign in a phone', line: "A single-use link to the board's web views, drawn as a QR code for the phone's camera." }
 /* the modules dark ink on a white field, as a phone's reader wants on either theme */
 const QR_INK = '#0B0B0B', QR_FIELD = '#FFFFFF', QR_QUIET = 4
-/* the pane's cell in px, and the card's border and padding in cells */
-const CELL_PX = 8.453, CARD_CELLS = 3
+/* the card's border and padding in cells */
+const CARD_CELLS = 3
 
 /* The rows as an Svg the pane takes: one rect per dark run on a white field with its quiet
    zone, a whole number of px a module, as large as the card allows up to 6. */
 export function qrPicture(rows: string[], cols: number): { source: string; alt: string; width: number; height: number } {
   const n = rows.length + 2 * QR_QUIET
-  const scale = Math.max(2, Math.min(6, Math.floor(((cols - CARD_CELLS) * CELL_NARROW) / n)))
+  const scale = Math.max(2, Math.min(6, Math.floor(((cols - CARD_CELLS) * cellNarrow()) / n)))
   let d = ''
   rows.forEach((row, y) => {
     for (const m of row.matchAll(/1+/g)) d += 'M' + ((m.index || 0) + QR_QUIET) + ' ' + (y + QR_QUIET) + 'h' + m[0].length + 'v1h-' + m[0].length + 'z'
@@ -491,7 +492,7 @@ function moreFold(d: Draw, row: any): any {
 }
 
 /* a bordered Box's border and padding across, in cells: 1 px and a cell a side on the desktop */
-const boxCells = (d: Draw) => (d.desk ? 2 + 2 / CELL_PX : 4)
+const boxCells = (d: Draw) => (d.desk ? 2 + 2 / cellPx() : 4)
 /* a choice's least width in cells: narrower, side by side they squeeze each to a few words */
 const TILE_MIN = 30
 

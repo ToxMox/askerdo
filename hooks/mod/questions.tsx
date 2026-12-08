@@ -10,7 +10,8 @@ import { GLYPHS, queuedLabel, token } from '../../lib/mod-core.mjs'
 import { glyphPicture, shapePicture, tickPicture } from '../../lib/mod-core.mjs'
 import { KIND_EMOJI, KIND_WORDS } from '../../server/ask-shape.mjs'
 import { SKY, TILE_GAP, chipHeaderTree, linkLine, pressFace, pressOver, tileLook, tilePress, wordLink } from './status.tsx'
-import { CELL, OPEN, SHUT, foldGap, foldHead, foldRing } from './fold.tsx'
+import { OPEN, SHUT, foldGap, foldHead, foldRing } from './fold.tsx'
+import { cellPx } from '../../lib/mod-core.mjs'
 
 export type QuestionsActions = {
   /* `version`: the one the card was drawn from, so a press made before a rewording is refused */
@@ -182,7 +183,7 @@ function asleepFold(els: any, list: any[], open: boolean, act: QuestionsActions,
   if (left) rows.push(<Box key="asleep-cut"><Text dimColor wrap="wrap">{left + (shown.length ? ' more' : '') + (left === 1 ? ' asleep question is' : ' asleep questions are')
     + ' not listed here while the Questions tab holds this much; the board link above lists every one.'}</Text></Box>)
   /* the rows start under the heading's word, past the crescent and its gap */
-  const indent = desk ? { paddingLeft: Math.round((moon.width / CELL + LEAD_GAP) * 1000) / 1000 } : { paddingLeft: 2 }
+  const indent = desk ? { paddingLeft: Math.round((moon.width / cellPx() + LEAD_GAP) * 1000) / 1000 } : { paddingLeft: 2 }
   return (
     <Box key="questions-asleep" flexDirection="column" rowGap={1}>
       {head}
@@ -229,7 +230,7 @@ const glyphOf = (els: any, c: any): any => {
 }
 
 /* a question's kind, its sky icon on a desktop (an Svg in its own Box), its emoji on the terminal */
-const KIND_CELLS = { desk: 16 / CELL + 1, term: 3 }
+const kindCells = (desk: boolean) => (desk ? 16 / cellPx() + 1 : 3)
 function kindMark(els: any, key: string, kind: string, desk: boolean): any {
   const { Box, Svg, Text } = els
   if (!desk) return <Box key={key} flexShrink={0}><Text>{KIND_EMOJI[kind] || KIND_EMOJI.general}</Text></Box>
@@ -242,7 +243,7 @@ function kindMark(els: any, key: string, kind: string, desk: boolean): any {
 function indexRow(els: any, c: any, view: QuestionsView, act: QuestionsActions, columns?: number, surface?: string): any {
   const { Box, Text, Button } = els
   const desk = surface === 'desktop' && !!els.Svg
-  const room = Number(columns) > 0 ? Number(columns) - 3 - (desk ? KIND_CELLS.desk : KIND_CELLS.term) : 0
+  const room = Number(columns) > 0 ? Number(columns) - 3 - kindCells(desk) : 0
   const r = rowParts(c, room, { answers: true, surface: desk ? 'desktop' : surface })
   const name = <Text wrap="truncate-end">{r.name}</Text>
   /* the desktop's name lights as every press does, its press laid over the words */

@@ -448,9 +448,10 @@ test('/askerdo proc words, ran and scan parse; a deviated run needs its note', (
   assert.match(pm.parseProc('').error, /^Usage/);
 });
 
+/* the injection carries the testing rule, so the check runs on a dispatch with it off */
 test('the Agent check names the testing rule only where a brief runs tests without it', () => {
   const rows = [{ rule: 'tests.policy', text: 'Few tests. Run the quickest tests that can catch what your change might break, and the full suite only when the change reaches past them.' }];
-  const ids = (prompt) => agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. ' + prompt }, { rules: { 'tests.policy': 'few' }, rows }).map((s) => s.id);
+  const ids = (prompt) => agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. ' + prompt }, { rules: { 'tests.policy': 'few' }, rows, inject: false }).map((s) => s.id);
   assert.deepEqual(ids('Fix the band.'), []);
   assert.deepEqual(ids('Fix the band and run the tests.'), ['tests']);
   assert.deepEqual(ids('Run the quickest tests that catch what you might break; the full suite only when a change reaches past them.'), []);
