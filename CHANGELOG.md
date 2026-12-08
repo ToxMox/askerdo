@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.8.30 - 2026-12-08
+
+- AN AGENT'S BAR TURNS AMBER AT THE SOFT LIMIT. The depth bar in Home's Agents section, Right now's rows and the status row's agent card turns amber and carries its mark at the agent guard's soft limit, where the agent's first wrap-up note fires. Before, both sat at the soft limit less the reminder step, which is how often the note repeats past the soft limit, so a 400k soft limit with a 50k step showed amber from 350k with no note due. The bar's length stays on the hard floor.
+
 ## 0.8.29 - 2026-12-08
 
 - THE PANE TITLE FILLS ITS HEAD IN THE APP'S FONT. The title counts in the font the pane read and fits the head's real room, the tile less 92 px for the left inset, the expand and close buttons and their gaps, as the app's own code lays them; it refits when the font read lands. In all four fonts from 238 to 1400 px nothing passes the edge and a cut title leaves less than a letter of room. The title had stopped short of its room in every font.

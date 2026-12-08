@@ -89,7 +89,8 @@ describe('the agent guard', () => {
     checks = 0
     const bars = async () => [await bar(pane, 'agent-line-ag-1'), await bar(ui, 'card-row-line-ag-1')]
     const first = await bars()
-    for (const tokens of [300000, 320000, 340000]) { await w.clock.advance(1000); await step($, w, 'ag-1', tokens) }
+    /* the last step crosses the 350k soft limit, where the row turns amber */
+    for (const tokens of [300000, 330000, 360000]) { await w.clock.advance(1000); await step($, w, 'ag-1', tokens) }
     await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'ag-1' })
     await w.clock.advance(1000)
     await w.clock.settle()
