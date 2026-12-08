@@ -32,7 +32,7 @@ function wsOf(db, ref) {
    inbox) in the last 30 days, by workstream key; one of each kind per task, its latest. One read
    for all the workstreams asked, from their tasks' rows rather than a scan of the month per workstream. */
 function movesOf(db, wsKeys, nowMs) {
-  const from = new Date(nowMs - MOVE_DAYS * DAY).toISOString().slice(0, 10);
+  const from = dayOf(new Date(nowMs - MOVE_DAYS * DAY));
   const rows = db.stmt(`WITH t AS (
       SELECT ti.task AS key, tr.label AS track, tr.workstream AS ws FROM records tr JOIN track_items ti ON ti.track = tr.key
         WHERE tr.workstream IN (${IN})

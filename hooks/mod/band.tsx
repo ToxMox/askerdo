@@ -9,14 +9,20 @@ import { CARD_CELLS, SKY, TILE_GAP, cardColors, factTip, pressFace, pressOver, t
 import { OPEN, SHUT, fitWords, foldEnd, foldRing } from './fold.tsx'
 import { QUEUED_MARK, type QuestionsActions, type QuestionsView, noteField, prose, stripTree } from './questions.tsx'
 import {
-  COUNT_MARK, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellWidth, chipCard, chipText, clampWords, countCard, countTip, facePicture, foldCard,
-  deskCells, inboxCard, markPicture, offlineCard, queuedCard, queuedLabel, rowGap, rowNeed, statusPicture, submitLabel, submitTip, waitingRow,
+  COUNT_MARK, KIND_WORDS, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellWidth, chipCard, chipText, clampWords, countCard, countTip, facePicture, foldCard,
+  deskCells, inboxCard, markPicture, offlineCard, queuedCard, queuedLabel, rowGap, rowNeed, shapePicture, statusPicture, submitLabel, submitTip, waitingRow,
 } from '../../lib/mod-core.mjs'
 
 /* a pressed chip's state, while its CLI runs, after it took, after it failed */
 export type ChipState = 'pending' | 'done' | 'failed'
 export type BandAnswer = { letter: string; token: string; option: string; gets?: string; catch?: string; undo?: string; state?: ChipState; error?: string }
-export type BandQuestion = { id: string; name: string; ask?: string; crux?: string; gist?: string; reverses?: string; blocking: boolean; pick: string | null; answers: BandAnswer[]; born?: number; version?: number }
+/* what kind of answer a question wants, a field apart from a call row's own kind (BandCall) */
+export type QuestionKind = 'look' | 'choice' | 'go' | 'general'
+/* fact: the row's dim fact; lead: the hover card's lines for the kind (an older question's crux or gist) */
+export type BandQuestion = {
+  id: string; name: string; ask?: string; crux?: string; gist?: string; reverses?: string; blocking: boolean; pick: string | null; answers: BandAnswer[]; born?: number; version?: number
+  kind?: QuestionKind; shape?: any; facts?: { waits?: string; undo?: string; oneWay?: boolean }; legacy?: boolean; fact?: string; lead?: string[]
+}
 /* a call the board raises (callRows), any kind alike; a press runs its verb as the user or opens its page */
 export type BandPress = { label: string; verb: string | null; input?: any; url?: string; pane?: string; does?: string }
 /* short: the row's one line; the rest of callRows' facts ride along for the card (callCard) */
@@ -123,25 +129,68 @@ function factHover(els: any, key: string, card: any, kind: 'call' | 'open' | 'in
   return hoverCard(els, [cardText(card)], x, opts, up, factTip(els, key, card, <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />), CARD_CELLS)
 }
 
-/* the gist's lines as plain words, for a card drawn as text: list marks and bold marks gone */
-const gistWords = (g?: string) => String(g || '').split(/\n/).map((l) => l.replace(/^(?:[-*+]\s|\d+[.)]\s)/, '').replace(/\*\*|__/g, '').trim()).filter(Boolean)
+/* the gist's lines as plain words, for a card drawn as text: list, bold and code marks gone */
+const gistWords = (g?: string) => String(g || '').split(/\n/).map((l) => l.replace(/^(?:[-*+]\s|\d+[.)]\s)/, '').replace(/\*\*|__|`/g, '').trim()).filter(Boolean)
+
+/* the kind's icon beside the row's mark, the desktop's only; the cells it takes with its gap */
+const SHAPE_CELLS = 16 / 8.453 + 1
+function shapeIcon(els: any, q: BandQuestion, opts: BandOpts): any {
+  const { Svg } = els
+  if (opts.surface !== 'desktop' || !Svg || !q.kind) return null
+  const p = shapePicture(q.kind)
+  return <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />
+}
+const kindWord = (q: BandQuestion) => (KIND_WORDS as any)[q.kind as string] || 'Question'
+/* the text card's kind line: the word and what waits on the answer */
+const kindSaid = (q: BandQuestion) => (q.kind ? [kindWord(q), q.facts && q.facts.waits].filter(Boolean).join(' · ') : '')
+/* the hover card's lead by kind, labelled as the block labels it; an older question's crux, else its gist lines */
+const LEAD_SAY: Record<string, string> = { look: 'Where', choice: 'Why my pick', go: 'A go runs' }
+/* a question asked in a kind leads with its kind's lines alone, even none; an older one with its crux or gist */
+const newLead = (q: BandQuestion) => !!(q.kind && !q.legacy && Array.isArray(q.lead))
+/* a go's runs past the three its lead names */
+const moreRuns = (q: BandQuestion) => (q.kind === 'go' && q.shape && Array.isArray(q.shape.runs) ? Math.max(0, q.shape.runs.length - (q.lead || []).length) : 0)
+function leadWords(q: BandQuestion): string[] {
+  if (!newLead(q)) return q.crux ? [q.crux] : gistWords(q.gist)
+  const lead = q.lead as string[]
+  if (!lead.length) return []
+  if (q.kind === 'go') return [LEAD_SAY.go + ':', ...lead.map((l, i) => (i + 1) + '. ' + l), ...(moreRuns(q) ? ['and ' + moreRuns(q) + ' more'] : [])]
+  const say = LEAD_SAY[q.kind as string]
+  return say ? [say + ': ' + lead.join(' ')] : lead
+}
 
 /* a question's desktop card: a reversal's ruling, the tray face beside the id
-   and name in bold, the ask, the crux in italics (else the gist's lines, drawn as the Questions card's),
-   and how long it has waited in the secondary gray. headless: Home's unfolded card, whose row names it */
+   and name in bold, the kind's word and what waits, the ask, the kind's lead (an older
+   question's crux in italics, else its gist's lines), and how long it has waited in the secondary gray.
+   headless: Home's unfolded card, whose row names it */
 function questionCard(els: any, q: BandQuestion, now?: number, headless = false): any[] {
   const { Box, Text, Svg } = els
   const p = facePicture(q.blocking)
   const age = q.born && Number.isFinite(now) ? ', asked ' + ageText((now as number) - q.born) + ' ago' : ''
+  const k = q.kind ? shapePicture(q.kind) : null
+  const waits = q.facts && q.facts.waits
+  const lead = newLead(q) ? q.lead as string[] : []
+  const say = LEAD_SAY[q.kind as string]
+  const more = moreRuns(q)
   return [
     q.reverses ? <Box key={'qc-rev-' + q.id}><Text wrap="wrap">{q.reverses}</Text></Box> : null,
     headless ? null : <Box key={'qc-head-' + q.id} flexDirection="row" columnGap={1}>
       {Svg ? <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /> : null}<Text bold wrap="wrap">{q.id + ' ' + q.name}</Text>
     </Box>,
+    k ? <Box key={'qc-kind-' + q.id} flexDirection="row" columnGap={1}>
+      {Svg ? <Svg source={k.source} alt={k.alt} width={k.width} height={k.height} /> : null}
+      <Text wrap="wrap"><Text weight="semibold" color={SKY}>{kindWord(q)}</Text>{waits ? <Text color={q.blocking ? 'warning' : 'inactive'}>{'  ' + waits}</Text> : null}</Text>
+    </Box> : null,
     q.ask ? <Box key={'qc-ask-' + q.id}><Text wrap="wrap">{q.ask}</Text></Box> : null,
-    q.crux ? <Box key={'qc-crux-' + q.id}><Text italic wrap="wrap">{q.crux}</Text></Box>
+    lead.length ? <Box key={'qc-lead-' + q.id} flexDirection="column">
+      {q.kind === 'go' ? [<Text key="qc-lead-say" bold wrap="wrap">{say}</Text>, ...lead.map((l, i) => <Text key={'qc-lead-' + i} wrap="wrap">{(i + 1) + '. ' + l}</Text>),
+        more ? <Text key="qc-lead-more" color="inactive" wrap="wrap">{'and ' + more + ' more'}</Text> : null].filter(Boolean)
+        : <Text wrap="wrap">{say ? <Text bold>{say + ': '}</Text> : null}{lead.join(' ')}</Text>}
+    </Box>
+      : newLead(q) ? null : q.crux ? <Box key={'qc-crux-' + q.id}><Text italic wrap="wrap">{q.crux}</Text></Box>
       : q.gist ? <Box key={'qc-gist-' + q.id} flexDirection="column">{prose(els, 'qc-gistmd-' + q.id, q.gist)}</Box> : null,
-    <Box key={'qc-foot-' + q.id}><Text color="inactive" wrap="wrap">{(q.blocking ? 'blocking' : 'waiting') + age}</Text></Box>,
+    /* the kind line says what waits, so the foot is how long it has waited */
+    q.kind ? (age ? <Box key={'qc-foot-' + q.id}><Text color="inactive" wrap="wrap">{'Asked' + age.slice(', asked'.length)}</Text></Box> : null)
+      : <Box key={'qc-foot-' + q.id}><Text color="inactive" wrap="wrap">{(q.blocking ? 'blocking' : 'waiting') + age}</Text></Box>,
   ].filter(Boolean)
 }
 
@@ -225,7 +274,9 @@ function wrapLines(name: string, room: number, desk: boolean): string[] {
 type QCut = { name?: boolean; mark?: boolean; keep?: number }
 function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: BandAnswer) => void, opts: BandOpts, closed: string, noAge = false, cut: QCut = {}): any {
   const { Box, Text, Button } = els
-  const cols = opts.columns
+  /* the kind's icon takes its cells off the row's room, and goes with the mark */
+  const icon = cut.mark ? null : shapeIcon(els, q, opts)
+  const cols = icon && Number.isFinite(opts.columns) ? (opts.columns as number) - SHAPE_CELLS : opts.columns
   const onDesk = opts.surface === 'desktop'
   const glyph = q.blocking ? mark(els, opts, 'blocking', <Text color="warning">{DOT}</Text>) : mark(els, opts, 'open', <Text dimColor>{DOT}</Text>)
   /* Home's fold ring ends the row's first line */
@@ -249,6 +300,16 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   /* unfolded, the row is the card's only naming, so its name runs whole on as many lines as it takes */
   const whole = !!fold && fold.open(q.id)
   const lines = own ? (whole ? wrapLines(q.name, (cols as number) - before, onDesk) : nameLines(q.name, (cols as number) - before, onDesk)) : [q.name]
+  /* the dim fact after the name gives way first, before the chips' words, then the age; on its
+     own lines the name keeps it only where both fit on one */
+  const fact = cut.name ? '' : q.fact || ''
+  const factCells = fact ? nameCells(fact, onDesk) + 1 : 0
+  const bare = q.answers.map((a) => (q.pick === a.letter ? STAR + ' ' : '') + a.letter)
+  const factShown = !!fact && (!Number.isFinite(cols) || (own
+    ? lines.length === 1 && nameCells(lines[0], onDesk) + factCells <= (cols as number) - before
+    : wordy && (onBand(opts) ? answerLabels(said, (cols as number) - factCells, fit).some((l, i) => l !== bare[i])
+      : rowNeed(said, fit, true, Infinity, gap) + factCells <= (cols as number))))
+  const factBox = factShown ? <Box key={'qfact-' + q.id} flexShrink={0}><Text dimColor>{fact}</Text></Box> : null
   /* on the desktop the name takes the band's one weight, as its labels do;
      Home's press to the Questions tab wears the link blue the pane's other tab presses do */
   const link = onDesk && !onBand(opts) && opts.open ? { color: 'suggestion' } : {}
@@ -259,6 +320,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
     <Box key={'qlabeled-' + q.id} flexDirection="row" columnGap={1} flexShrink={1} minWidth={0} alignItems="flex-start">
       <Box key={'qlabel-' + q.id} flexShrink={0}><Text bold {...link}>{q.id}</Text></Box>
       {cut.name ? null : <Box key={'qwords-' + q.id} flexShrink={1} minWidth={0}>{rest}</Box>}
+      {factBox}
     </Box>
   )
   const open = opts.open
@@ -269,7 +331,7 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
     : labeled(lines.length < 2 ? <Button key={'name-' + q.id} plain onPress={() => open(q)}>{words}</Button>
       : <Box key={'qlines-' + q.id} flexDirection="column">{lines.map((s, i) => <Button key={(i ? 'name' + i + '-' : 'name-') + q.id} plain onPress={() => open(q)}>{faceOf(s)}</Button>)}</Box>)
   /* a reversal's card leads with the ruling it reopens */
-  const tip = [q.reverses, q.ask, ...(q.crux ? [q.crux] : gistWords(q.gist))].filter(Boolean) as string[]
+  const tip = [q.reverses, kindSaid(q), q.ask, ...leadWords(q)].filter(Boolean) as string[]
   const desk = onDesk && opts.cards !== false
   const kept = Math.max(1, Math.min(q.answers.length, cut.keep ?? q.answers.length))
   const hid = q.answers.slice(kept)
@@ -277,7 +339,8 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const every = hid.length ? q.answers.map((a) => a.token + ' ' + a.option) : []
   const qcard = questionCard(els, q, opts.now)
   if (every.length) qcard.push(<Box key={'qc-opts-' + q.id} flexDirection="column">{every.map((l, i) => <Text key={'qc-opt-' + i} wrap="wrap">{l}</Text>)}</Box>)
-  const card = desk ? hoverCard(els, [q.id + ' ' + q.name, ...tip, ...every], 2, opts, 0, qcard) : tip.length ? hoverCard(els, tip, 2, opts) : null
+  const at = 2 + (icon ? SHAPE_CELLS : 0)
+  const card = desk ? hoverCard(els, [q.id + ' ' + q.name, ...tip, ...every], at, opts, 0, qcard) : tip.length ? hoverCard(els, tip, at, opts) : null
   const ring = fold
     ? foldRing(els, fold.open(q.id), { key: 'qarrow-' + q.id, pressKey: 'unfold-' + q.id, press: () => fold.toggle(q.id), band: onBand(opts) })
     : null
@@ -285,11 +348,12 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const head = (
     <Box key={'qhead-' + q.id} flexDirection="row" columnGap={1} flexShrink={1} minWidth={0}>
       {own || cut.mark ? null : dot}
+      {icon ? <Box key={'qkind-' + q.id} flexShrink={0}>{icon}</Box> : null}
       <Box key={'qname-' + q.id} flexShrink={1} minWidth={0}>{name}{card}</Box>
     </Box>
   )
   /* the name sits one cell from its chips, as the chips from each other; the row's gap parts the rest */
-  let x = 2 + cellWidth(said.name) + 1
+  let x = at + cellWidth(said.name) + 1 + (factShown ? factCells : 0)
   const lit = stripOf(q, opts), queued = queuedOf(q, opts)
   const chips = q.answers.slice(0, kept).map((a, i) => {
     const pick = q.pick === a.letter
@@ -850,6 +914,8 @@ function needsLine(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAnswer) 
   const markW = pxCells(markPicture('open', 'rest', true).width)
   let size: { full: number; floor: number } | null = null
   let said: any, fit: any
+  /* the question's kind icon beside the mark, which goes with it */
+  let iconCells = 0
   let cuts: { w: number; cut: QCut }[] = []
   if (kind === 'strip') {
     const field = noteOpen(shown!, opts) && !!els.Input
@@ -859,16 +925,17 @@ function needsLine(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAnswer) 
     said = { ...shown!, name: shown!.id + '  ' + shown!.name }
     fit = { surface: 'desktop', age, closed, unfold: false }
     const label = deskCells(shown!.id + '  ')
+    iconCells = shown!.kind ? SHAPE_CELLS : 0
     const cut = closed ? Math.min(deskCells(closed), WORDS_FLOOR) + 1 : 0
     /* past the floor the name cuts to a stub, then goes, then the mark, then letters fold into a +N
        chip one at a time; each counted as drawn (letters bare, the pick's star) */
     const n = shown!.answers.length
     const chip = (a: BandAnswer) => (shown!.pick === a.letter ? LETTER_CHIP - 2 * 0.5 + 0.6 + deskCells(STAR) + 1.5 : LETTER_CHIP)
-    const bare = (k: number, name: number, dot = true) => (dot ? markW + 1 : 0) + deskCells(shown!.id, 600) + (name ? 1 + name : 0) + 1 + cut
+    const bare = (k: number, name: number, dot = true) => (dot ? markW + 1 + iconCells : 0) + deskCells(shown!.id, 600) + (name ? 1 + name : 0) + 1 + cut
       + shown!.answers.slice(0, k).reduce((w, a) => w + chip(a) + 1, -1) + (k < n ? 1 + deskCells('+' + (n - k)) + CHIP_FRAME : 0)
     cuts = [{ w: bare(n, WORDS_FLOOR), cut: {} }, { w: bare(n, 3), cut: {} }, { w: bare(n, 0), cut: { name: true } }, { w: bare(n, 0, false), cut: { name: true, mark: true } }]
     for (let k = n - 1; k >= 1; k--) cuts.push({ w: bare(k, 0, false), cut: { name: true, mark: true, keep: k } })
-    size = { full: rowNeed(said, fit, true, label + 24, 3), floor: cuts[0].w, least: Math.min(...cuts.map((c) => c.w)) }
+    size = { full: rowNeed(said, fit, true, label + 24, 3) + iconCells, floor: cuts[0].w, least: Math.min(...cuts.map((c) => c.w)) }
   } else if (kind === 'count') {
     const b = m.blocking && !closed ? markW + 1 + 2 : 0
     const head = markW + 1 + deskCells(m.total + ' open') + (closed ? GAP : 0)
@@ -880,8 +947,8 @@ function needsLine(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAnswer) 
   /* the question row draws the options' words only where its room holds them all, so its full need
      is what it draws at the planned room; the chips take back what that leaves */
   if (kind === 'question' && Number.isFinite(plan.room) && plan.kept.length) {
-    const g = rowGap(said, plan.room, fit)
-    const drawn = rowNeed(said, fit, answerLabels(said, plan.room, fit).some((l, i) => l !== said.answers[i].letter && l !== STAR + ' ' + said.answers[i].letter), Infinity, g)
+    const g = rowGap(said, plan.room - iconCells, fit)
+    const drawn = iconCells + rowNeed(said, fit, answerLabels(said, plan.room - iconCells, fit).some((l, i) => l !== said.answers[i].letter && l !== STAR + ' ' + said.answers[i].letter), Infinity, g)
     if (drawn < size!.full) plan = needsPlan(cols, { ...size!, full: Math.max(size!.floor, drawn) }, chips)
   }
   const room = Number.isFinite(plan.room) ? plan.room : Infinity
@@ -889,7 +956,7 @@ function needsLine(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAnswer) 
   if (kind === 'strip') lead = stripLine(els, shown!, at!, opts, room)
   else if (kind === 'question') {
     const c = cuts.find((x) => x.w <= room) || cuts.reduce((a, b) => (b.w < a.w ? b : a))
-    lead = questionRow(els, shown!, onAnswer, { ...opts, columns: Math.max(1, Math.floor(room)) }, closed, room < rowNeed(said, fit, false, deskCells(shown!.id + '  ') + WORDS_FLOOR, 1), c.cut)
+    lead = questionRow(els, shown!, onAnswer, { ...opts, columns: Math.max(1, Math.floor(room)) }, closed, room < iconCells + rowNeed(said, fit, false, deskCells(shown!.id + '  ') + WORDS_FLOOR, 1), c.cut)
   }
   else if (kind === 'count') lead = countRow(els, m, opts, closed, null, 0, room < size!.full)
   else if (kind === 'receipt') lead = countRow(els, { total: 0 }, opts, closed, null)

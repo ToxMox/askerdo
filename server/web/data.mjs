@@ -12,6 +12,7 @@ import { growthLines } from '../verbs/kickoff.mjs';
 import { waitingOf } from '../handoff-text.mjs';
 import { cardsCited, procedureCards, tasksCiting } from '../verbs/procedures.mjs';
 import { answeredPick, parseOptions, questionSections } from '../verbs/questions.mjs';
+import { kindOf, shapeOf } from '../ask-shape.mjs';
 import { HITS_MAX, search, termsOf } from '../verbs/search.mjs';
 import { lastSeq } from '../verbs/snapshot.mjs';
 import { NEWEST_FIRST, stallDays, trackView, workstreamView } from '../verbs/tracks.mjs';
@@ -396,6 +397,8 @@ export function recordModel(db, key) {
       out.chosen = front.status === 'answered' ? answeredPick({ id: e.label, answer: notes.map((n) => n.body).join('\n\n'), options: out.options }) : null;
       out.gates = db.stmt(`SELECT r.key, coalesce(r.label, l."to") AS label FROM links l LEFT JOIN records r ON r.key = l."to"
         WHERE l."from" = ? AND l.type = 'gates'`).all(e.key);
+      /* a question asked in a shape: its kind's parts, the two facts and the answers, read as its card reads them */
+      if (kindOf(e.front)) out.shape = shapeOf({ ...e.front, options: out.options, gates: out.gates.map((g) => g.label) });
     }
     return out;
   });

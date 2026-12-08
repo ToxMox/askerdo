@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { backup, check, exportTo } from './maint.mjs';
 import { lastCheck, timingSummary } from './timings.mjs';
-import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, PROTOCOL, PROTOCOL_HEADER, WEB, protocolMessage } from './paths.mjs';
+import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
 import { tx } from './db.mjs';
 import { clockOf, labelOf, logVerb, stampNow } from './records.mjs';
 import { loadRecord } from './verbs/graph.mjs';
@@ -180,15 +180,15 @@ export const setupCodeText = (code, port) => 'setup code: ' + code + '\n'
   + ' http://<this host>:' + port + ' (or run join http://<this host>:' + port + ' ' + code + ' --seed in the AskerDo CLI there).'
   + ' The code works until a PC joins; a restart replaces it.\n';
 
-const SETUP_REFUSED = 'this setup code is unknown or was replaced: the board prints its current one in its log at each start'
-  + ' (docker logs askerdo on a Docker board), and setup-code on the board prints a fresh one';
+const setupRefused = (container) => 'this setup code is unknown or was replaced: the board prints its current one in its log at each start'
+  + ' (docker logs ' + (container || DEFAULT_CONTAINER) + ' on a Docker board), and setup-code on the board prints a fresh one';
 
 const JOIN_REFUSED = "this join code is unknown, used or expired: mint a new one on a PC already on the board (join-code, or its tray's Add a PC)";
 
 /* The code is used, the device's token minted and the join logged in one transaction;
    a failed try counts against every live code. Only a code minted for a device's name
    replaces that device's live token (a rejoin): an unnamed one never cuts a PC off. */
-export function joinBoard(db, { code, device } = {}, nowMs = Date.now()) {
+export function joinBoard(db, { code, device } = {}, nowMs = Date.now(), container = null) {
   const d = needDevice(device);
   const now = iso(nowMs);
   if (db.stmt('SELECT 1 FROM join_codes WHERE used IS NULL AND expires > ? AND tries >= ? AND tried > ?').get(now, JOIN_TRIES, iso(nowMs - JOIN_LOCK_MS))) {
@@ -208,7 +208,7 @@ export function joinBoard(db, { code, device } = {}, nowMs = Date.now()) {
   });
   if (!out) {
     db.stmt('UPDATE join_codes SET tries = tries + 1, tried = ? WHERE used IS NULL AND expires > ?').run(now, now);
-    throw new HttpError(403, hasDevice(db) ? JOIN_REFUSED : SETUP_REFUSED);
+    throw new HttpError(403, hasDevice(db) ? JOIN_REFUSED : setupRefused(container));
   }
   if (out.named) throw new HttpError(403, 'this join code is for the device ' + out.named + ': join with --device ' + out.named);
   if (out.taken) {
@@ -367,13 +367,13 @@ function send(res, status, body, headers = {}) {
   res.end(text);
 }
 
-/* createApi({ db, dataDir, archiveDir, timingsFile, backupsDir, clock, web }):
+/* createApi({ db, dataDir, archiveDir, timingsFile, backupsDir, clock, web, container }):
    `backupsDir` is a folder or a function read at each backup;
    `clock` lets a request set the verbs' clock (test boards only); `web(req, res,
    ctx)` serves the pages and returns true when it answered: the board's own web
    views (server/web) unless a caller passes another, or null for none; `readPool` stands in for
    the read threads (null for none). */
-export function createApi({ db, dataDir = null, archiveDir, timingsFile, backupsDir, clock = false, web, adminSecret = secret(), readPool } = {}) {
+export function createApi({ db, dataDir = null, archiveDir, timingsFile, backupsDir, clock = false, web, adminSecret = secret(), readPool, container } = {}) {
   if (!db) throw new TypeError('createApi needs the database');
   /* the board's own pages can be drawn on a read thread; a caller's own web cannot */
   const ownWeb = web === undefined;
@@ -389,6 +389,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
   /* read once: the files under a running board are replaced only with a restart */
   const version = boardVersion();
   const commit = boardCommit();
+  const named = containerName(container);
   let sent = lastSeq(db);
   let writes = 0;
   let closed = false;
@@ -612,7 +613,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     const path = url.pathname;
     try {
       if (path === '/health' && req.method === 'GET') {
-        return send(res, 200, { ok: true, protocol: PROTOCOL, seq: lastSeq(db), version, commit });
+        return send(res, 200, { ok: true, protocol: PROTOCOL, seq: lastSeq(db), version, commit, container: named });
       }
       if (path.startsWith('/admin/')) {
         const body = req.method === 'POST' ? await readBody(req) : {};
@@ -637,7 +638,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
         /* the one route a device with no token calls: the join code stands in for one */
         if (rest === 'join' && req.method === 'POST') {
           const body = await readBody(req);
-          const { device, token } = dropStreams(joinBoard(db, body, nowOf(body)));
+          const { device, token } = dropStreams(joinBoard(db, body, nowOf(body), named));
           send(res, 200, { ok: true, result: { device, token } });
           return afterWrite(res, pump());
         }

@@ -135,7 +135,7 @@ curl -s http://<server>:17480/health
 {"ok":true,"protocol":3,"seq":0,"version":"0.8.16"}
 ```
 
-`seq` is the number of the last change on the board; it grows with every write. `version` is the AskerDo release the board runs. The image's own health check calls the same route every minute, so `docker ps` shows the container as `healthy`.
+`seq` is the number of the last change on the board; it grows with every write. `version` is the AskerDo release the board runs. `container` is the name its install gave the container (`askerdo` from compose or the kit, `AskerDo` from the Unraid app), or `null` for a board started without `ASKERDO_CONTAINER`; a PC's `docker exec` hints name it. The image's own health check calls the same route every minute, so `docker ps` shows the container as `healthy`.
 
 |The board needs|Detail|
 |-|-|
@@ -156,6 +156,7 @@ Keep `/data` on a local disk. SQLite runs in WAL mode and wants a real filesyste
 |`ASKERDO_PORT`|`17480`|The port the server listens on inside the container.|
 |`ASKERDO_HOST`|`0.0.0.0`|The address it listens on inside the container.|
 |`ASKERDO_ARCHIVE`|`archive/` beside the database|Not set by the image: with no value the server uses the `archive/` folder next to `ASKERDO_DB`. An optional folder of older files the board's web pages serve under `/archive`; set it only to serve another folder.|
+|`ASKERDO_CONTAINER`|none|Not set by the image: compose and the kit set `askerdo`, the Unraid template the app's name. The board reports it on `/health`, so the `docker exec` lines a PC prints (`askerdo backup` on a PC that does not host the board) name the container. Unset, they name `askerdo`; on a container you named otherwise by hand, set it to that name (`-e ASKERDO_CONTAINER=<name>`).|
 
 ### Without compose
 
@@ -255,7 +256,7 @@ A kit keeps the database in `data/` and the backups in `backups/` beside its `co
 
 ## Tokens
 
-One token is live per device. The commands run inside the container and reach the running server through its admin route, which answers only on loopback, so nothing outside the container can call it.
+One token is live per device. The `docker exec` lines on this page name the container `askerdo`, the name compose and the kit give it; on an Unraid app it is `AskerDo`, the name the template gave it, so put that in its place. The commands run inside the container and reach the running server through its admin route, which answers only on loopback, so nothing outside the container can call it.
 
 |Command|What it does|
 |-|-|
@@ -267,7 +268,7 @@ A lost or reinstalled PC rejoins with a code minted for its own name (`join-code
 
 ## Backups, export and the integrity check
 
-A board on this PC copies itself daily ([Backups](#backups)), and so does a Docker board configure set up on this PC ([Run it with Docker](#run-it-with-docker)). A board on another host runs nothing on a clock: schedule these three on the host (cron, a NAS task scheduler, or any job runner); each one goes through the running server, so only the server ever opens the file:
+A board on this PC copies itself daily ([Backups](#backups)), and so does a Docker board configure set up on this PC ([Run it with Docker](#run-it-with-docker)). A board on another host runs nothing on a clock: schedule these three on the host (cron, a NAS task scheduler, or any job runner); each one goes through the running server, so only the server ever opens the file. The lines name the container as compose and the kit do; use `AskerDo` on an Unraid app. On a PC on the board that does not host it, `askerdo backup` prints the backup line with the name the board reports.
 
 ```sh
 # nightly: a dated copy in /backups, the newest 30 kept

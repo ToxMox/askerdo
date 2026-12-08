@@ -35,7 +35,7 @@ describe('typed tools', () => {
     const w = world(on)
     await start($, w)
     const before = w.cliRuns().length
-    const r = await $.tool.call({ tool: TOOL('ask'), name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
+    const r = await $.tool.call({ tool: TOOL('ask'), kind: 'general', name: 'store shape', ask: ASKED, why: 'One or many?', blocking: true,
       options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'many' }] })
     expect(r.deny).toContain('pick is required')
     expect(w.cliRuns().length).toBe(before)
@@ -45,16 +45,15 @@ describe('typed tools', () => {
     const w = world(on)
     await start($, w)
     /* a question names its track, never a plan */
-    expect((await $.tool.call({ tool: TOOL('ask'), name: 'n', ask: ASKED, gist: 'g', blocking: false, plan: 'P-1' })).deny).toContain('unknown field "plan"')
-    const r = await $.tool.call({ tool: TOOL('ask'), name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
+    expect((await $.tool.call({ tool: TOOL('ask'), kind: 'general', name: 'n', ask: ASKED, why: 'g', blocking: false, plan: 'P-1' })).deny).toContain('unknown field "plan"')
+    const r = await $.tool.call({ tool: TOOL('ask'), kind: 'general', name: 'store shape', ask: ASKED, why: 'One or many?', blocking: true,
       options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'many' }], pick: 'b', gates: ['T-13'], track: 'TR-3' })
     expect(r.result).toContain('answer tokens 512a, 512b; pick 512b')
     const run = w.last('register')
     expect(run.args).toEqual(['register', '--json'])
-    /* register takes both columns as text, so a missing one goes on empty */
-    expect(JSON.parse(run.stdin)).toEqual({ name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
-      options: [{ type: 'a', option: 'one', getsYou: '', costsYou: '' }, { type: 'b', option: 'many', getsYou: '', costsYou: '' }], pick: 'b', gates: ['T-13'], track: 'TR-3',
-      session: 'sess-1', projectDir: 'C:/src/proj', workstream: 'WS-11' })
+    const sent = JSON.parse(run.stdin)
+    expect([sent.kind, sent.why, sent.pick, sent.gates, sent.track, sent.session, sent.projectDir, sent.workstream, sent.options.map((o: any) => o.type)]).toEqual(
+      ['general', 'One or many?', 'b', ['T-13'], 'TR-3', 'sess-1', 'C:/src/proj', 'WS-11', ['a', 'b']])
   })
 
   /* the desktop hands a spare to a project before its first prompt */
@@ -66,7 +65,7 @@ describe('typed tools', () => {
     on('session.root', () => ({ value: w.root }))
     on('prompt.compose', () => ({ sections: [] }))
     await start($, w)
-    const ask = (name: string) => $.tool.call({ tool: TOOL('ask'), name, ask: ASKED, gist: 'g', blocking: false,
+    const ask = (name: string) => $.tool.call({ tool: TOOL('ask'), kind: 'general', name, ask: ASKED, why: 'g', blocking: false,
       options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'many' }], pick: 'b' })
     /* in the spare the question is kept, never filed under the spare */
     expect((await ask('kept')).result).toContain('L1')
@@ -89,7 +88,7 @@ describe('typed tools', () => {
     const w = world(on)
     await start($, w)
     w.fail.register = 'several workstreams: WS-1, WS-2; put workstream in the payload'
-    const r = await $.tool.call({ tool: TOOL('ask'), name: 'n', ask: ASKED, gist: 'g', blocking: false })
+    const r = await $.tool.call({ tool: TOOL('ask'), kind: 'general', name: 'n', ask: ASKED, why: 'g', blocking: false })
     expect(r.deny).toBe('ask failed: several workstreams: WS-1, WS-2; put workstream in the payload')
   })
 
@@ -173,7 +172,7 @@ describe('typed tools', () => {
     expect(cliSpawns().map((x: any) => x.args.slice(0, 2).join(' '))).toEqual(['proc triggers'])
     const loaded = cliSpawns().length
     w.routeStatus.register = 409
-    const r = await $.tool.call({ tool: TOOL('ask'), name: 'store shape', ask: ASKED, gist: 'g', blocking: true,
+    const r = await $.tool.call({ tool: TOOL('ask'), kind: 'general', name: 'store shape', ask: ASKED, why: 'g', blocking: true,
       options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'many' }], pick: 'b' })
     expect(r.result).toContain('512b')
     expect(w.routed.some((c: any) => c.argv[0] === 'register' && JSON.parse(c.stdin).name === 'store shape')).toBe(true)

@@ -9,6 +9,7 @@ import {
   mintKey, pcOfCall, putNotes, putRecord, snoozeFlat, stampNow, unguardHeadings,
 } from '../records.mjs';
 import { longAsk } from '../ask-text.mjs';
+import { LOOK_ANSWERS, checkShape, gistOf, storedShape } from '../ask-shape.mjs';
 import { ENDED, UsageError, canonLabel, pickLabel, refsFor, resolveRecord, shownFront, strList } from './labels.mjs';
 import { noteRead } from './history.mjs';
 import { onEnding } from './upkeep.mjs';
@@ -403,6 +404,10 @@ function questionList(v, key) {
 /* `gated`: a rewording's question keeps its own gates, so its go is judged by them */
 function validatePayload(raw, strict, gated) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('register payload must be a JSON object');
+  /* a kind payload is checked by the shape rules; the legacy fields an older board reads are recomputed, any sent ignored */
+  const shaped = raw.kind !== undefined;
+  const checked = shaped ? checkShape(raw, { ignoreLegacy: true }) : null;
+  if (checked && checked.errors.length) throw new UsageError('register payload refused: ' + checked.errors.join('; '));
   const need = (k) => {
     if (typeof raw[k] !== 'string' || !raw[k].trim()) throw new UsageError('register payload needs a non-empty ' + k + ' string');
     return raw[k].trim();
@@ -412,7 +417,7 @@ function validatePayload(raw, strict, gated) {
     if (typeof raw[k] !== 'string') throw new UsageError(k + ' must be a string');
     return raw[k];
   };
-  const p = { name: need('name'), gist: need('gist'), session: need('session') };
+  const p = { name: need('name'), gist: shaped ? '' : need('gist'), session: need('session') };
   /* the shared name; a caller that sends only a folder has it named by its path */
   const dir = optStr('projectDir') || '';
   p.projectRepo = (optStr('projectRepo') || '').trim() || normDir(dir);
@@ -421,7 +426,7 @@ function validatePayload(raw, strict, gated) {
   p.blocking = raw.blocking;
   p.topic = optStr('topic');
   p.mission = optStr('mission');
-  p.pickless = raw.pick === null;
+  p.pickless = raw.pick === null || raw.kind === 'look';
   p.pick = p.pickless ? undefined : optStr('pick');
   if (raw.created !== undefined) {
     if (typeof raw.created !== 'string' || !(DAY_RE.test(raw.created) || isFullStamp(raw.created))) {
@@ -448,10 +453,10 @@ function validatePayload(raw, strict, gated) {
   p.project = optStr('project') || dir.replace(/\\/g, '/').split('/').filter(Boolean).pop() || p.projectRepo.split('/').filter(Boolean).pop();
   p.asked = raw.asked === undefined ? 1 : raw.asked;
   if (p.asked !== 0 && p.asked !== 1) throw new UsageError('asked must be 0 or 1');
-  p.stakes = optStr('stakes') || '';
-  p.whileThisWaits = optStr('whileThisWaits') || '';
-  p.context = optStr('context') || '';
-  p.options = raw.options === undefined ? [] : raw.options;
+  p.stakes = shaped ? '' : optStr('stakes') || '';
+  p.whileThisWaits = shaped ? '' : optStr('whileThisWaits') || '';
+  p.context = shaped ? '' : optStr('context') || '';
+  p.options = shaped ? shapedOptions(raw) : raw.options === undefined ? [] : raw.options;
   if (!Array.isArray(p.options)) throw new UsageError('options must be an array');
   for (const o of p.options) {
     if (!o || typeof o !== 'object') throw new UsageError('each option must be an object');
@@ -469,8 +474,8 @@ function validatePayload(raw, strict, gated) {
     }
     return out;
   });
-  if (raw.crux !== undefined && raw.crux !== null && typeof raw.crux !== 'string') throw new UsageError('crux must be a string');
-  p.crux = (typeof raw.crux === 'string' && oneLineOf(raw.crux)) || undefined;
+  if (!shaped && raw.crux !== undefined && raw.crux !== null && typeof raw.crux !== 'string') throw new UsageError('crux must be a string');
+  p.crux = (!shaped && typeof raw.crux === 'string' && oneLineOf(raw.crux)) || undefined;
   if (raw.ask !== undefined && raw.ask !== null) {
     const ask = typeof raw.ask === 'string' ? oneLineOf(raw.ask) : '';
     if (!ask.endsWith('?')) throw new UsageError('ask must be ' + ASK_SHAPE);
@@ -520,7 +525,33 @@ function validatePayload(raw, strict, gated) {
     throw new UsageError('placement must be an object: the filing its answer creates');
   }
   p.placement = raw.placement;
+  if (shaped) {
+    p.kind = raw.kind;
+    p.shape = storedShape(raw);
+    p.notes = checked.notes;
+    p.gist = shapeGist(p);
+  }
   return p;
+}
+
+/* a kind's answers into today's table columns: then in gets you, catch in costs you; a look's are the board's two */
+function shapedOptions(raw) {
+  if (raw.kind === 'look') return LOOK_ANSWERS.map((a) => ({ type: a.type, option: a.option, getsYou: a.then, costsYou: '' }));
+  return (Array.isArray(raw.options) ? raw.options : []).map((o) => ({
+    type: o.type, option: oneLineOf(o.option), getsYou: typeof o.then === 'string' ? oneLineOf(o.then) : '',
+    costsYou: typeof o.catch === 'string' ? oneLineOf(o.catch) : '', ...(o.go === true ? { go: true } : {}),
+  }));
+}
+
+/* the gist slot an older reader finds; a shape that renders nothing (a choice with no pick) reads as its ask */
+const shapeGist = (p) => gistOf(p.shape, p.kind) || p.ask || '';
+
+/* a kind's board lines live in shape.board; a new go line takes the old one's place */
+const GO_ONE = /^\*\*Go:\*\* /;
+function boardLine(p, line) {
+  const board = (p.shape.board || []).filter((l) => !(GO_ONE.test(line) && GO_ONE.test(l)));
+  p.shape = { ...p.shape, board: [...board, line] };
+  p.gist = shapeGist(p);
 }
 
 /* ---- the go answer ---- */
@@ -756,7 +787,8 @@ export function register(db, payload, actor, opts = {}) {
     if (p.track) p.track = refFor(db, p.track, 'track', d);
     p.gates = [...new Set(p.gates.map((g) => refFor(db, g, 'task', d)))];
     if (p.goOption && p.gates.some(isLook(db))) throw new UsageError(NO_GO_ON_LOOK);
-    if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, p.gates.map((g) => labelOf(db, g)));
+    if (p.goOption && p.kind) boardLine(p, goWords(p.goOption, p.gates.map((g) => labelOf(db, g))));
+    else if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, p.gates.map((g) => labelOf(db, g)));
     const at = stamp(opts);
     const { rulings } = rulingChecks(db, p, strict, d);
     const forced = rulings.length > 0 && !p.blocking;
@@ -766,15 +798,17 @@ export function register(db, payload, actor, opts = {}) {
     const rel = p.gates.map((k) => db.stmt("SELECT key, fields FROM records WHERE key = ? AND kind = 'task'").get(k)).filter(Boolean)
       .map((r) => ({ key: r.key, fields: JSON.parse(r.fields) })).find((t) => isRelease(t.fields));
     const relTrack = rel ? (db.stmt('SELECT track FROM track_items WHERE task = ?').get(rel.key) || {}).track || p.track : null;
-    if (relTrack) p.gist = [p.gist.trimEnd(), releaseLine(db, rel, relTrack)].join('\n');
+    if (relTrack && p.kind) boardLine(p, releaseLine(db, rel, relTrack));
+    else if (relTrack) p.gist = [p.gist.trimEnd(), releaseLine(db, rel, relTrack)].join('\n');
     const key = mintKey(db);
     const id = pickLabel(db, 'question', d);
     const long = longAsk(id, p.ask);
-    p.ask = askWithTokens(id, p.ask, p.options);
+    /* a kind's ask names no options: the answers carry their tokens */
+    if (!p.kind) p.ask = askWithTokens(id, p.ask, p.options);
     /* no subscribers list: the asking session is `session`, the rest derived */
     const front = ordered({
       id, key, name: p.name, ask: p.ask, topic: p.topic, status: 'open', blocking: p.blocking,
-      created: p.created || at, asked: p.asked, pick: p.pick, crux: p.crux, project: p.project,
+      created: p.created || at, asked: p.asked, pick: p.pick, crux: p.crux, kind: p.kind, shape: p.shape, project: p.project,
       projectRepo: p.projectRepo, workstream: p.workstream, track: p.track,
       gates: p.gates, revisits: p.revisits, cites: p.cites, labels: p.labels, refs: refsFor(db, p.refs, d), mission: p.mission, session: p.session,
       pc: pcOfCall(payload, actor), placement: p.placement, goOption: p.goOption,
@@ -788,13 +822,17 @@ export function register(db, payload, actor, opts = {}) {
     if (looks.length) endSessionRuns(db, { session: p.session, tasks: looks, note: 'the look asked the user ' + id + ', which gates it' }, { ...(typeof who === 'object' ? who : { by: who }), now: clockNow(opts) });
     const warnings = inherited.map((t) => id + ' filed under ' + t);
     if (forced) warnings.push(id + ' reverses a ruling, so it is stored blocking');
+    /* a look that gates no look task ends no run, so the session is told */
+    if (p.kind === 'look' && !looks.length) warnings.push(id + ' is a look and gates no task labelled look, so registering it ended no run: a look question gates its look task');
     if (long) warnings.push(long);
+    if (p.notes) warnings.push(...p.notes);
     const pw = pickWarning(id, p);
     if (pw) warnings.push(pw);
     warnings.push(...headlineWarnings(id, p));
     const shown = shownFront(db, { workstream: p.workstream, track: p.track, gates: p.gates, revisits: p.revisits, cites: p.cites });
     return {
       id, key, name: p.name, ask: p.ask,
+      ...(p.kind ? boardOf(p.shape) : {}),
       ...(p.workstream ? { workstream: shown.workstream } : {}),
       ...(p.track ? { track: shown.track } : {}),
       ...(p.gates.length ? { gates: shown.gates } : {}),
@@ -804,6 +842,9 @@ export function register(db, payload, actor, opts = {}) {
     };
   });
 }
+
+/* the board's own lines the mod adds to the first telling's block */
+const boardOf = (shape) => (shape && Array.isArray(shape.board) && shape.board.length ? { board: shape.board.slice() } : {});
 
 /* ---- answer, amend, drop ---- */
 
@@ -1211,6 +1252,10 @@ export function list(db, filters = {}, actor, opts = {}) {
       created: f.created, asked: f.asked, snooze: f.snooze, gist: e.gist,
       ...(f.ask ? { ask: f.ask } : {}),
       ...(f.crux ? { crux: f.crux } : {}),
+      ...(f.kind ? { kind: f.kind, shape: f.shape || {} } : {}),
+      /* the pick and an older question's stakes, so a row draws its block as show's record does */
+      ...(f.pick ? { pick: f.pick } : {}),
+      ...(e.sections['Stakes'] ? { stakes: e.sections['Stakes'] } : {}),
       options: parseOptions(e.sections['Options']),
       ...(f.workstream ? { workstream: f.workstream } : {}),
       ...(f.track ? { track: f.track } : {}),
@@ -1346,7 +1391,7 @@ function refuseQuestionFlag(c) {
 }
 
 /* What a rewording may change on the front; the body is re-rendered whole. */
-const WORDING = ['name', 'ask', 'topic', 'blocking', 'pick', 'crux', 'revisits', 'cites', 'mission', 'evidence'];
+const WORDING = ['name', 'ask', 'topic', 'blocking', 'pick', 'crux', 'kind', 'shape', 'revisits', 'cites', 'mission', 'evidence'];
 const SECTION_PARTS = [['options', 'Options'], ['stakes', 'Stakes'], ['whileThisWaits', 'While this waits'], ['context', 'Context'], ['reversal', 'Reversal']];
 const blankOf = (v) => (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) ? null : v);
 const sameJson = (a, b) => JSON.stringify(blankOf(a)) === JSON.stringify(blankOf(b));
@@ -1381,7 +1426,14 @@ function reword(db, q, raw, at, d, warnings) {
     throw e instanceof UsageError ? new UsageError(e.message.replace(/^register payload/, 'the reworded payload')) : e;
   }
   if (p.goOption && listOf(f, 'gates').some(isLook(db))) throw new UsageError(NO_GO_ON_LOOK);
-  if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g)));
+  /* the board's own lines a session cannot send stay with a kind; its go line is worded again */
+  if (p.kind) {
+    const kept = (f.kind && f.shape && Array.isArray(f.shape.board) ? f.shape.board : []).filter((l) => !GO_ONE.test(l));
+    if (kept.length) p.shape = { ...p.shape, board: kept };
+    p.gist = shapeGist(p);
+  }
+  if (p.goOption && p.kind) boardLine(p, goWords(p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g))));
+  else if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g)));
   const { rulings } = rulingChecks(db, p, true, d);
   if (rulings.length && !p.blocking) warnings.push(f.id + ' reverses a ruling, so it is stored blocking');
   if (rulings.length) p.blocking = true;
@@ -1389,8 +1441,10 @@ function reword(db, q, raw, at, d, warnings) {
   p.reverses = sameJson(p.revisits, listOf(f, 'revisits')) ? (q.sections['Reverses'] || '') : rulings.map(reversesBlock).join('\n\n');
   const long = longAsk(f.id, p.ask);
   if (long) warnings.push(long);
-  p.ask = askWithTokens(f.id, p.ask, p.options);
+  if (p.notes) warnings.push(...p.notes);
+  if (!p.kind) p.ask = askWithTokens(f.id, p.ask, p.options);
   const next = { ...f, name: p.name, ask: p.ask, blocking: p.blocking, crux: p.crux, revisits: p.revisits, cites: p.cites, evidence: p.evidence };
+  if (p.kind) { next.kind = p.kind; next.shape = p.shape; } else { delete next.kind; delete next.shape; }
   if (p.pick) next.pick = p.pick; else delete next.pick;
   if (p.topic !== undefined) next.topic = p.topic;
   if (p.mission !== undefined) next.mission = p.mission;
@@ -1482,7 +1536,13 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
         const left = listOf(q.front, 'gates');
         /* no gate left frees nothing, so the mark and its line go */
         if (!left.length) delete q.front.goOption;
-        q.body = left.length ? q.body.replace(GO_LINE, goWords(q.front.goOption, left.map((g) => labelOf(db, g))) + '\n') : q.body.replace(GO_LINE, '');
+        const words = left.length ? goWords(q.front.goOption, left.map((g) => labelOf(db, g))) : '';
+        q.body = words ? q.body.replace(GO_LINE, words + '\n') : q.body.replace(GO_LINE, '');
+        if (q.front.shape && Array.isArray(q.front.shape.board)) {
+          const board = q.front.shape.board.map((l) => (GO_ONE.test(l) ? words : l)).filter(Boolean);
+          const { board: _b, ...rest } = q.front.shape;
+          q.front.shape = board.length ? { ...rest, board } : rest;
+        }
       }
     }
     if (rewording) {
@@ -1493,7 +1553,8 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
       }
     }
     /* a rewording answers as register does, so the mod's card reads the numbered ask */
-    const said = rewording ? { key: q.key, ask: q.front.ask, ...(worded.p.revisits.length ? { reverses: parseReverses(worded.p.reverses) } : {}) } : {};
+    const said = rewording ? { key: q.key, ask: q.front.ask, ...(worded.p.revisits.length ? { reverses: parseReverses(worded.p.reverses) } : {}),
+      ...(worded.p.kind ? boardOf(worded.p.shape) : {}) } : {};
     const out = { id: q.front.id, kind: 'question', name: q.front.name, changed, ...(rewording ? { reworded: worded.parts, ...said } : {}) };
     if (warnings.length) out.warnings = warnings;
     if (!changed.length && !worded.parts.length) return { ...out, version: q.version };

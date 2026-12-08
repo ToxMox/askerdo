@@ -145,6 +145,27 @@ test('an answer to a question that moved amends it with the first answer beneath
   assert.throws(() => q.answer(db, { id: 'Q2', pick: 'a', amend: true }, pressed, at('2026-10-25T13:20:00')), refused(/dropped/));
   assert.equal(q.show(db, 'Q2', null, at('2026-10-25T13:20:00')).status, 'dropped');
   assert.equal(lines(db).length, dropped);
+
+  /* a kind payload stores its kind and shape, the table holds then and catch, and the legacy fields an older mod sends beside them are ignored */
+  const shaped = { name: 'rings', ask: 'After a rewind, what should the rings show?', projectDir: 'C:/repos/my-app', session: 's-a', blocking: false,
+    kind: 'choice', because: 'the limits are the account\'s own', pick: 'b', gist: 'an older mod\'s gist',
+    options: [{ type: 'a', option: 'Blank them', then: 'nothing shows', catch: 'a gap', getsYou: 'old' }, { type: 'b', option: 'Keep them', then: 'they stay', catch: 'a lag' }] };
+  const strictAt = at('2026-10-25T14:00:00', { strict: true });
+  assert.throws(() => q.register(db, { ...shaped, kind: 'go' }, null, strictAt), refused(/runs/));
+  const kq = q.register(db, shaped, null, strictAt);
+  const read = q.show(db, kq.id, null, strictAt);
+  assert.deepEqual([read.kind, read.shape.because, read.options.map((o) => o.getsYou + '/' + o.costsYou)], ['choice', shaped.because, ['nothing shows/a gap', 'they stay/a lag']]);
+  assert.ok(read.gist.includes(shaped.because) && !read.gist.includes('older mod'), read.gist);
+  const listed = q.list(db, {}, null, strictAt).find((r) => r.id === kq.id);
+  assert.deepEqual([listed.kind, listed.shape, listed.pick], [read.kind, read.shape, 'b']);
+  /* a changed shape counts as reworded; a look's answers are the board's two, whatever was sent */
+  const looked = q.editQuestion(db, { id: kq.id, payload: { ...shaped, kind: 'look', because: undefined, pick: undefined, where: 'the pane', try: [{ do: 'Open it', expect: 'the card' }] } }, null, strictAt);
+  assert.ok(looked.reworded.includes('kind') && looked.reworded.includes('shape'), JSON.stringify(looked));
+  const look = q.show(db, kq.id, null, strictAt);
+  assert.deepEqual([look.kind, look.shape.where, look.options.length, look.pick], ['look', 'the pane', 2, undefined]);
+  /* a look gating no look task ends no run, and the session is told */
+  const loose = q.register(db, { ...shaped, kind: 'look', because: undefined, pick: undefined, options: undefined, where: 'the pane', try: [{ do: 'Open it', expect: 'the card' }] }, null, strictAt);
+  assert.ok(loose.warnings.some((w) => /no task labelled look/.test(w)), loose.warnings.join(' '));
 });
 
 /* An archived question label is reused after its rest, and a reopen after archive
@@ -327,9 +348,13 @@ test('every question the verbs wrote reads back with today\'s parser, its front 
   q.register(db, payload({ name: 'woken', session: 's-b' }), null, t('10:15'));
   q.snooze(db, { id: 'Q6', wakeOn: 'Q3' }, null, t('10:16'));
   q.answer(db, { id: 'Q3', pick: 'a', note: 'fine' }, null, t('10:20'));
+  /* a shape's lists of steps and lines read back whole */
+  q.register(db, { name: 'the release', kind: 'go', ask: 'May I run the release?', blocking: false, projectDir: 'C:/repos/my-app', session: 's-a', pick: 'a',
+    runs: [{ step: 'update the box' }, { step: 'push the public copy', note: 'after the box', oneWay: true }], checked: ['the suite', '[x] the build'],
+    options: [{ type: 'a', option: 'Go', then: 'it all runs' }, { type: 'b', option: 'Hold', then: 'nothing runs' }] }, null, t('10:30'));
 
   const keys = db.prepare("SELECT key FROM records WHERE kind = 'question' ORDER BY id").all().map((r) => r.key);
-  assert.equal(keys.length, 6);
+  assert.equal(keys.length, 7);
   const fronts = [];
   for (const key of keys) {
     const text = fileOf(db, key);
@@ -348,6 +373,7 @@ test('every question the verbs wrote reads back with today\'s parser, its front 
   assert.ok(fronts.some((f) => f.wokeBy), 'a linked wake');
   assert.ok(fronts.some((f) => Array.isArray(f.revisits) && f.revisits.length), 'a reversal');
   assert.ok(fronts.some((f) => f.status === 'dropped'), 'a drop');
+  assert.deepEqual(fronts[6].shape, JSON.parse(db.prepare('SELECT fields FROM records WHERE key = ?').get(keys[6]).fields).shape, 'a shape');
   /* an import's label and row ref kept from register, and listed */
   assert.deepEqual([fronts[0].labels, fronts[0].refs], [['import:my-app'], ['onboard:question:q1']]);
   assert.deepEqual(q.list(db, { all: true }, null, t('11:00')).find((r) => r.id === 'Q1').refs, ['onboard:question:q1']);

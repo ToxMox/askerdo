@@ -202,6 +202,17 @@ test('a PC resuming from its cursor gets exactly the missing events, in order, o
     /* a board that does not answer is said, and the command still succeeds */
     const gone = await runCli(['--version', '--json'], { env: { ...childEnv(), ASKERDO_BOARD_URL: 'http://127.0.0.1:9' } });
     assert.deepEqual([gone.code, JSON.parse(gone.out).board.answering], [0, false]);
+    /* backup on a PC that does not host the board names the container the board reports
+       (the Unraid app's AskerDo), and askerdo for a board that reports none */
+    const unraid = await startBoard({ container: 'AskerDo' });
+    try {
+      for (const [url, name] of [[b.url, 'askerdo'], [unraid.url, 'AskerDo']]) {
+        const r = await runCli(['backup'], { env: { ...childEnv(), ASKERDO_BOARD_URL: url } });
+        assert.ok(r.code !== 0 && r.err.includes('docker exec ' + name + ' node'), r.err);
+      }
+    } finally {
+      await unraid.close();
+    }
   } finally {
     for (const s of streams) s.close();
     await b.close();

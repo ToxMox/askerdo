@@ -105,6 +105,7 @@ h1 { font-size: var(--fs-title); font-weight: 650; letter-spacing: -0.01em; marg
 .pstrip { margin-top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card); padding: 13px 16px 14px; display: flex; flex-direction: column; gap: 8px; }
 .pstrip .sh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .pstrip .sh .nm { font-size: var(--fs-lead); font-weight: 650; }
+.pstrip .sh .go { font-size: var(--fs-lead); color: var(--sky-2); text-decoration: none; }
 .pstrip .chip.gated { color: var(--amber); border-color: var(--amber-line); background: var(--amber-bg); }
 .pstrip .chip.crit { color: var(--ink); border-color: var(--line-2); }
 .pstrip .facts a { color: var(--sky-2); cursor: pointer; }
@@ -227,6 +228,13 @@ details.done-f summary { cursor: pointer; color: var(--silver); font-size: 14px;
 .facts dt { color: var(--ink-3); }
 .facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .also { font-size: 14px; color: var(--ink-2); margin: 0 0 14px; }
+.kh { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 10px; }
+.kh .chip { white-space: normal; }
+.ask { font-size: var(--fs-lead); font-weight: 600; margin: 0 0 16px; max-width: 72ch; overflow-wrap: anywhere; }
+.panel > p.sp { margin: 0; overflow-wrap: anywhere; }
+ul.shape, ol.shape { margin: 0; padding-left: 22px; overflow-wrap: anywhere; }
+.shape li + li { margin-top: 4px; }
+.shape code { font-family: var(--font-mono); font-size: 13px; }
 .md { font-size: 15px; overflow-wrap: anywhere; }
 .md h2, .md h3, .md h4 { font-size: var(--fs-small); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); margin: 18px 0 8px; }
 .md h4.uh { font-size: var(--fs-body); letter-spacing: 0; text-transform: none; color: var(--ink-2); margin: 14px 0 6px; }

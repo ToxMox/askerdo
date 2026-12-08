@@ -12,32 +12,44 @@ import {
   splitGetsCosts, askResult, localResult, bandModel, bandSurfaces, countTip, drawnText, STAR,
   answerArgs, depthFrom, newlyWaiting, offTrackSlip, openSetText, parseAnswer, parseResume, parseTrack, heldText, NEEDS_TRACK, resumeLine,
   filedWords, projectSlug, shelfText, taskEditArgs, trackAlert, trackText, validateAsk,
-  validateHandoff, waitingKeys, waitingToast, OPTION_TEXT, SLOTS, answerLabels, askPrompt, cardHref, recordHref,
+  validateHandoff, waitingKeys, waitingToast, SLOTS, answerLabels, askPrompt, cardHref, recordHref,
   questionsHeader, questionsModel, pinnedSplit, slotLine, cardMeta, chipGroups, chipHeader, rowParts,
   DEPTH_MARKER, MAIN_MARKS, agentDenyReason, agentNote, agentStage, agentTokens, deliveryText, depthReading,
   guardChip, guardOf, guardText, handoffAlert, handoffGate, isStateNoteCall, mainDepthNote, mainOf, marksCrossed, marksFor, parseGuard,
   projectName, readingFrom, rememberKeys, stateNoteFrom, whereNames,
-  agentChecks, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
+  agentChecks, dispatchRefusal, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
   closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
   leftCalls, leftNote, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, hubRan,
   taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast, heldTrack, overrideCard, overrideTold,
   pairRefused, placeRefusal, refusedLeft,
 } from '../lib/mod-core.mjs';
 import { overBudget, overLine, updateProblems } from '../lib/handoff-payload.mjs';
+import { RULE_TEXT } from '../server/verbs/profile-rules.mjs';
 import { freshBoard } from './helpers/board-db.mjs';
 
 const ask = (over = {}) => ({
   name: 'store shape', ask: 'One file (a) or many files (b, my pick)?', gist: 'One file or many?', blocking: true,
   options: [{ type: 'a', option: 'one file' }, { type: 'b', option: 'many files' }], pick: 'b', ...over,
 });
+/* one payload per kind, as the ask tool sends it */
+const KIND_ASKS = {
+  look: { kind: 'look', name: 'the new cards', ask: 'Do the new cards look right?', blocking: false, where: 'this session\'s pane',
+    try: [{ do: 'Press a tile', expect: 'it records' }, { do: 'Drag the pane narrow', expect: 'nothing clips' }], checked: ['four widths'], offscreen: ['the phone'] },
+  choice: { kind: 'choice', name: 'the rings', ask: 'What should the rings show after a rewind?', blocking: true, pick: 'a', because: 'the limits are the account\'s',
+    options: [{ type: 'a', option: 'Last seen', then: 'dimmed figures', catch: 'can trail' }, { type: 'b', option: 'Empty', then: 'no figures' }] },
+  go: { kind: 'go', name: 'the release', ask: 'May I run the release?', blocking: true, pick: 'a', gates: ['T-9'],
+    runs: [{ step: 'update the box' }, { step: 'push the public copy', oneWay: true }], unchecked: ['the late fixes'],
+    options: [{ type: 'a', option: 'Go', then: 'it all runs' }, { type: 'b', option: 'Hold', then: 'nothing runs' }] },
+  general: { kind: 'general', name: 'a free one', ask: 'What should the row be called?', blocking: false, why: 'The name shows on every row.', steps: ['read the row'] },
+};
 
 test("the pure half imports only pure modules (the handoff check, the board's drawing, the left-undone matcher, the command splitter), so the hooks module (no Node) can load it", () => {
   const read = (...p) => readFileSync(join(pluginRoot, ...p), 'utf8');
   const froms = (f) => (f.match(/^\s*import\s.*$/gm) || []).map((l) => l.replace(/^.*from\s*/, ''));
   const src = read('lib', 'mod-core.mjs');
   const check = read('lib', 'handoff-payload.mjs');
-  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs']].map((p) => read(...p));
-  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'./left-undone.mjs';", "'./proc-match.mjs';", "'./sender-words.mjs';"]);
+  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs'], ['server', 'ask-shape.mjs']].map((p) => read(...p));
+  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'../server/ask-shape.mjs';", "'./left-undone.mjs';", "'./proc-match.mjs';", "'./sender-words.mjs';"]);
   /* the handoff check shares the board's text checks; the picture's two modules the board's drawing */
   assert.deepEqual(froms(check), ["'../server/handoff-text.mjs';"]);
   const picture = [read('server', 'web', 'graph.mjs'), read('server', 'web', 'picture-model.mjs'), read('server', 'web', 'picture-draw.mjs')];
@@ -49,32 +61,45 @@ test("the pure half imports only pure modules (the handoff check, the board's dr
   for (const f of [src, check, ...pure]) assert.equal(/\bprocess\.|require\(/.test(f), false);
 });
 
-test('ask: a whole payload passes, an option without a column gets it empty, and a composed pick token is stored as its letter', () => {
-  const filled = ask().options.map((o) => ({ ...o, getsYou: '', costsYou: '' }));
-  assert.deepEqual(validateAsk(ask()).payload, ask({ options: filled }));
-  assert.equal(validateAsk(ask({ pick: '512b' })).payload.pick, 'b');
-  assert.equal(validateAsk(ask({ pick: null })).payload.pick, null);
-  assert.ok(validateAsk(ask({ options: undefined, pick: undefined })).payload, 'no options, no pick');
+test('ask: a whole payload passes, and a composed pick token is stored as its letter', () => {
+  const choice = (over) => ({ ...KIND_ASKS.choice, ...over });
+  assert.equal(validateAsk(choice({ pick: '512b' })).payload.pick, 'b');
+  assert.equal(validateAsk(choice({ pick: null, because: undefined })).payload.pick, null);
+  assert.ok(validateAsk({ ...KIND_ASKS.general, options: undefined, pick: undefined }).payload, 'no options, no pick');
   /* a long ask passes whole, and a kept question's result names its length and the edit */
   const long = 'x'.repeat(401) + '?';
-  assert.equal(validateAsk(ask({ ask: long })).payload.ask, long);
-  assert.ok(['402', 'edits: "L2"'].every((w) => localResult('L2', ask({ ask: long })).includes(w)) && !localResult('L2', ask()).includes('Note:'));
+  assert.equal(validateAsk(choice({ ask: long })).payload.ask, long);
+  assert.ok(['402', 'edits: "L2"'].every((w) => localResult('L2', choice({ ask: long })).includes(w)) && !localResult('L2', choice()).includes('Note:'));
+  /* each kind's payload passes as sent; a long spoken ask passes with a note, which the result carries once */
+  for (const p of Object.values(KIND_ASKS)) assert.deepEqual(validateAsk(p).payload, p, p.kind);
+  const wordy = validateAsk({ ...KIND_ASKS.general, ask: 'word '.repeat(30) + '?' });
+  assert.equal(wordy.notes.length, 1);
+  assert.equal(askResult({ id: 'Q5', name: 'n', warnings: wordy.notes }, { notes: wordy.notes }).split('Note:').length, 2);
 });
 
 test('ask: the pick is required with lettered options and must name one', () => {
-  assert.match(validateAsk(ask({ pick: undefined })).error, /pick is required/);
-  assert.match(validateAsk(ask({ pick: 'c' })).error, /pick must name one of the options by its letter \(a, b\)/);
-  assert.match(validateAsk({ name: 'n', gist: 'g', blocking: false, pick: 'a' }).error, /no lettered options/);
+  assert.match(validateAsk({ ...KIND_ASKS.choice, pick: undefined }).error, /pick is required/);
+  assert.match(validateAsk({ ...KIND_ASKS.choice, pick: 'c' }).error, /pick must name one of the options by its letter \(a, b\)/);
+  assert.match(validateAsk({ ...KIND_ASKS.general, pick: 'a' }).error, /there are no options/);
 });
 
 test('ask: letters, required fields, ids and unknown keys are refused by name', () => {
-  const twice = validateAsk(ask({ options: [{ type: 'a', option: 'x' }, { type: 'a', option: 'y' }], pick: 'a' }));
-  assert.match(twice.error, /"a" is used twice/);
-  assert.match(validateAsk(ask({ options: [{ type: '1a', option: 'x' }], pick: null })).error, /one lowercase letter/);
-  assert.ok(validateAsk(ask({ options: [{ type: '', option: 'a plain panel' }], pick: undefined })).payload);
-  const e = validateAsk({ gist: '', blocking: 'yes', workstream: 'W1', gates: ['T-1', 'Q2'], thread: 'TH-3' }).error;
-  for (const want of ['unknown field "thread"', 'name is required', 'ask is required', 'gist is required', 'blocking is required', 'workstream is a WS-n id', 'gates is a list of T-n ids']) {
+  const opts = (options, pick) => ({ ...KIND_ASKS.choice, options, pick });
+  assert.match(validateAsk(opts([{ type: 'a', option: 'x', then: 'x' }, { type: 'a', option: 'y', then: 'y' }], 'a')).error, /"a" is used twice/);
+  assert.match(validateAsk(opts([{ type: '1a', option: 'x', then: 'x' }, { type: 'b', option: 'y', then: 'y' }], null)).error, /one lowercase letter/);
+  const e = validateAsk({ kind: 'general', blocking: 'yes', why: 'w', workstream: 'W1', gates: ['T-1', 'Q2'], thread: 'TH-3' }).error;
+  for (const want of ['unknown field "thread"', 'name is required', 'ask is required', 'blocking is required', 'workstream is a WS-n id', 'gates is a list of T-n ids']) {
     assert.ok(e.includes(want), want + ' in ' + e);
+  }
+  /* a missing kind, a kind's missing field, an old free field or slot, a look's options and a go answer without
+     then are refused by name */
+  const { where, ...noWhere } = KIND_ASKS.look;
+  const slot = { ...KIND_ASKS.choice, options: [{ ...KIND_ASKS.choice.options[0], whyPick: 'p' }, KIND_ASKS.choice.options[1]] };
+  const refused = [[noWhere, 'where'], [{ ...KIND_ASKS.choice, gist: 'why' }, 'gist'], [slot, 'options[0].whyPick'], [{ ...KIND_ASKS.look, options: [] }, 'options'],
+    [{ ...KIND_ASKS.go, options: [{ type: 'a', option: 'Go' }, { type: 'b', option: 'Hold', then: 'x' }] }, 'options[0].then'], [ask(), 'kind']];
+  for (const [p, field] of refused) {
+    const r = validateAsk(p);
+    assert.ok(r.error && r.error.split('; ').some((x) => x.startsWith(field) || x.includes(' ' + field)), field + ': ' + r.error);
   }
 });
 
@@ -86,7 +111,7 @@ test('ask: the result names the id, the scope, the tokens and the pick', () => {
   const block = tellBlock({ id: 'Q512', name: 'store shape', ask: 'One store (a) or two (b, my pick)?', crux: 'two writers', pick: 'b',
     revisits: ['Q84'], reverses: [{ id: 'Q84', name: 'the hide' }], options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'two', costsYou: 'files' }] });
   const ls = block.split('\n').filter(Boolean);
-  assert.ok(/^❓ Q512 \(store shape\)$/.test(ls[0]) && /Reversal of Q84 \(the hide\)/.test(ls[1]), block);
+  assert.ok(/^❓ Q512 \(store shape\)/.test(ls[0]) && /Reversal of Q84 \(the hide\)/.test(ls[1]), block);
   assert.ok(ls.some((l) => l.includes('(512a)') && l.includes('(512b, my pick)')) && ls.includes('two writers'), block);
   assert.ok(ls.at(-1).startsWith('|512b *|two|') && ls.at(-2).startsWith('|512a|'), block);
   assert.ok(askResult({ id: 'Q512', name: 'store shape' }, { block }).endsWith('\n\n' + block));
@@ -457,6 +482,10 @@ test('band: the model carries answer tokens, the pick, the overflow and the coun
   /* the drawn read says when the questions were not read */
   const read = (band) => drawnText({ drawn: { band: { at: 0, parts: ['the needs line'], ...band } }, part: 'band', now: 0 });
   assert.match(read({ model: { questions: [], total: 2, unreadQuestions: true } }), /questions: 2, not read/);
+  /* a told look carries its kind's two verdicts and what it has to try; a go counts its one-way steps */
+  const [look, go] = bandModel({ questions: [{ ...KIND_ASKS.look, id: 'Q1' }, { ...KIND_ASKS.go, id: 'Q2' }] }).questions;
+  assert.deepEqual([look.kind, look.answers.map((a) => a.token), look.pick, go.kind], ['look', ['1a', '1b'], null, 'go']);
+  assert.ok(/\b2\b/.test(look.fact) && /\b2\b.*\b1\b/.test(go.fact) && look.lead.length === 1, JSON.stringify([look.fact, go.fact]));
 });
 
 test('band: newly waiting threads, none on the first read, a new handoff of a thread counts', () => {
@@ -597,19 +626,10 @@ test('dialog: a gets/costs split becomes a table row; no split, no change', () =
   assert.equal(decisionQuestions(out), null);
 });
 
-test('ask: crux and the option slots are optional text, passed through as given', () => {
-  assert.deepEqual(OPTION_TEXT, ['getsYou', 'costsYou', 'headline', 'whyPick', 'whyNot', 'undo']);
-  const full = ask({ crux: 'two writers', options: [{ type: 'a', option: 'one', getsYou: 'simple', costsYou: '' },
-    { type: 'b', option: 'many', headline: 'h', whyPick: 'p', whyNot: 'n', undo: 'one-way: a migration' }] });
-  assert.deepEqual(validateAsk(full).payload, { ...full, options: [full.options[0], { ...full.options[1], getsYou: '', costsYou: '' }] });
-  const e = validateAsk(ask({ crux: 1, options: [{ type: 'a', option: 'x', headline: 2, undo: null }], pick: 'a' })).error;
-  for (const m of ['crux must be text', 'options[0].headline must be text', 'options[0].undo must be text']) assert.ok(e.includes(m), m);
-});
-
 test('questions pane: cards in the band order, rows with the pick starred, slots filled only, in order', () => {
   assert.deepEqual(SLOTS.map(([f]) => f), ['headline', 'whyPick', 'whyNot', 'undo']);
   const m = questionsModel({ more: 2, questions: [
-    { id: 'Q106', name: 'store\nshape', blocking: true, gist: 'One or many?', crux: 'two writers', pick: 'b',
+    { id: 'Q106', name: 'store\nshape', blocking: true, gist: 'One or many?', crux: 'two writers', stakes: 'a migration', pick: 'b',
       boardUrl: 'http://askerdo.localhost:53265/abc/q/Q106',
       options: [{ type: 'a', option: 'one', getsYou: 'simple', costsYou: 'churn' },
         { type: 'b', option: 'many', getsYou: 'isolation', costsYou: '', undo: 'painful', headline: 'Each its own.', whyPick: ' ' },
@@ -682,6 +702,8 @@ test('questions pane: cards in the band order, rows with the pick starred, slots
   assert.deepEqual(c.options.map((o) => [o.pick, o.gets, o.catch]), [[false, 'simple', 'churn'], [true, 'isolation', '']]);
   assert.deepEqual(c.options[0].slots, []);
   assert.deepEqual(c.options[1].slots.map(slotLine), ['Each its own.', 'Undo: painful']);
+  /* a question with no kind reads as a general one, its crux, gist lines, stakes and slots all kept */
+  assert.deepEqual([c.kind, c.legacy, c.shape.decides, c.shape.why, c.shape.stakes, c.facts.waits.length > 0], ['general', true, 'two writers', ['One or many?'], ['a migration'], true]);
   assert.equal(askPrompt('503b'), 'Tell me more about 503b before I pick.');
 });
 
@@ -865,6 +887,20 @@ test('the first telling is the pane card; a one-way undo says so in the catch (r
   /* a LAN board's plain-http link goes through the local server's signed route */
   const lan = firstTellingCard({ id: 'Q512', key: 'kq512ab', boardUrl: 'http://192.0.2.7:17480/r/kq512ab' }, 's', Date.now(), 'http://askerdo.localhost:7777/' + 'a'.repeat(32) + '/');
   assert.ok(lan.url.startsWith('http://localhost:7777/') && lan.url.endsWith('/r/kq512ab'), lan.url);
+  /* a told look's card carries its kind's two verdicts with no pick, and its body */
+  const lk = firstTellingCard({ ...KIND_ASKS.look, id: 'Q7' });
+  assert.deepEqual([lk.kind, lk.options.map((o) => o.token), lk.options.some((o) => o.pick), lk.shape.try.length], ['look', ['7a', '7b'], false, 2]);
+  /* each kind's block opens with its header and ends with its answer table, numbers its lists (the terminal
+     prints a checkbox list as literal brackets), and puts a choice's because above the table */
+  const blocks = Object.fromEntries(Object.entries(KIND_ASKS).map(([k, p]) => [k, tellBlock({ ...p, id: 'Q7' }).split('\n').filter(Boolean)]));
+  for (const [k, b] of Object.entries(blocks)) {
+    const rows = b.filter((l) => l.startsWith('|'));
+    assert.ok(b[0].startsWith('❓ Q7 (') && !b.some((l) => /^\s*[-*] \[[ x]\]/.test(l)), k);
+    assert.ok(k === 'general' ? !rows.length : rows.length >= 4 && b.slice(-rows.length).every((l) => l.startsWith('|')), k);
+  }
+  assert.deepEqual(['look', 'go', 'general'].map((k) => blocks[k].filter((l) => /^\d+\. /.test(l)).length), [2, 2, 1]);
+  assert.ok(blocks.choice.findIndex((l) => l.includes(KIND_ASKS.choice.because)) < blocks.choice.findIndex((l) => l.startsWith('|')));
+  assert.ok(blocks.choice.some((l) => l.startsWith('|7a *|')) && !blocks.look.some((l) => l.includes(' *|')));
 });
 
 /* a reply with the question told in its emoji-led footer, the bullets right under */
@@ -910,6 +946,20 @@ test('the desktop hide takes a question told in the footer with its bullets and 
   const parts = tellingParts(reply, [w]);
   assert.ok(parts.body.includes('worktrees/walk\n') && parts.body.includes('resume TR-5\n') && !parts.body.includes('card'), parts.body);
   assert.ok(/Q3.*card above/.test(parts.footer) && !/Q3a|Will you open/.test(parts.footer), parts.footer);
+  /* the block carries the why for the phone and no empty catch column; the reply's own pointers go, one
+     right above the block lending the mod's line its label, and the text drawn over the card says the card is below */
+  const pq = { id: 'Q28', name: 'band rows', ask: 'Wrap (a, my pick) or cut (b)?', pick: 'a', gist: 'The rows cut long names today.',
+    options: [{ type: 'a', option: 'Wrap', getsYou: 'whole names' }, { type: 'b', option: 'Cut', getsYou: 'dots' }] };
+  const pb = tellBlock(pq);
+  assert.ok(pb.includes('The rows cut long names') && !/catch/.test(pb), pb);
+  const pp = tellingParts(['Filed it; Q28 is on the card above.', '', 'Q28 is on the card above.', '', '\u{1f64b} **Needs you:** Q28 is on the card above.', '', pb].join('\n'), [pq]);
+  assert.deepEqual([/above/.test(pp.body), pp.body.split('Q28').length, pp.footer.split('\n').length, /Needs you.*Q28.*card/.test(pp.footer)], [false, 2, 1, true], JSON.stringify(pp));
+  /* a look block (its verdicts from its kind, none in the told payload) and a free general block, which has no table, hide whole */
+  for (const p of [KIND_ASKS.look, KIND_ASKS.general]) {
+    const kq = { ...p, id: 'Q7' };
+    const left = hideTold('Done.\n\n\u{1f64b} **Needs you:**\n\n' + tellBlock(kq) + '\n\nThen the merge.', [kq]).split('\n').filter((l) => l.trim());
+    assert.ok(left.length === 3 && left[0] === 'Done.' && /Needs you.*\bQ7\b/.test(left[1]) && left[2] === 'Then the merge.', p.kind + ': ' + left.join('\n'));
+  }
 });
 
 import { closedInbox, commitsIn, hubLauncherAt, inboxLeft, movesTrack } from '../lib/mod-core.mjs';
@@ -1032,12 +1082,31 @@ test('agent checks: none with no rules in force, the state note and size rule by
   /* a '<lane>-state.md' placeholder names no note */
   assert.deepEqual(agentChecks({ prompt: '- State note: `docs/<your lane>-state.md`. Final response under 2000 characters.' }, on).map((s) => s.id), ['state']);
   assert.deepEqual(agentChecks({ prompt: 'Read your brief: docs/briefs/lane-6.md. Reply in at most 300 words.' }, on), []);
-  /* the testing rule in the brief's own words passes; a brief with neither clause slips, citing no repo path */
+  /* a brief that runs tests carries the run clause of the testing line in force, in its own words */
   const ran = 'Keep x-state.md. Final response under 2000 characters. Run the tests.';
-  assert.deepEqual(agentChecks({ prompt: ran + ' While working, run only the test files you touch; run the full suite (or full gate) once at the end, before your last commit.' }, on), []);
-  const bare = agentChecks({ prompt: ran }, on);
+  const policy = (v) => [{ rule: 'tests.policy', text: RULE_TEXT['tests.policy'][v] }];
+  const tests = (prompt, v = 'few') => agentChecks({ prompt }, { ...on, rules: { ...on.rules, 'tests.policy': v }, rows: policy(v) });
+  assert.deepEqual(tests(ran + ' Run the quickest tests that catch what your change might break, and the full suite only when it reaches past them.'), []);
+  const bare = tests(ran);
   assert.deepEqual(bare.map((s) => s.id), ['tests']);
-  assert.ok(!/run-tests\.md/.test(bare[0].say), bare[0].say);
+  assert.ok(/quickest/.test(bare[0].say) && !/run-tests\.md/.test(bare[0].say), bare[0].say);
+  assert.ok(/before each commit/.test(tests(ran, 'thorough')[0].say));
+  /* standard, the built-in default, defers to the project, so a brief's own run is the clause */
+  assert.deepEqual([tests(ran + ' Run the full suite before each commit.', 'thorough'), tests(ran, 'off'), tests(ran, 'standard')], [[], [], []]);
+  /* a lean policy still refuses the full suite on repeat */
+  assert.deepEqual([' Then run the full suite twice to be sure.', ' If the full suite fails, fix it and run the full suite again.'].map((x) => tests(ran + x).filter((s) => s.block).map((s) => s.id)), [['rule tests.policy'], []]);
+  /* a lane that edits nothing keeps no state note, by its agent type or its brief's own say */
+  assert.deepEqual(['Explore', 'Plan'].map((t) => agentChecks({ prompt: 'Find it.', subagent_type: t }, on).map((s) => s.id)), [['size'], ['size']]);
+  assert.deepEqual(agentChecks({ prompt: 'A read-only inventory of the parts. Final response under 2000 characters.' }, on), []);
+  assert.deepEqual(agentChecks({ prompt: 'The sandbox is read only to lanes. Final response under 2000 characters.' }, on).map((s) => s.id), ['state']);
+  /* a run count against a rule line that limits runs refuses; a negating line states the rule */
+  const rows = [...policy('few'), { rule: 'short-checks', text: 'Short checks. No proof run twice.' }];
+  const ok2 = 'Keep x-state.md. Final response under 2000 characters. ';
+  const runs = (brief, rs = rows) => agentChecks({ prompt: ok2 + brief }, { ...on, rows: rs }).filter((s) => s.block).map((s) => s.id);
+  assert.deepEqual(['Prove the fix with several whole runs under load.', 'Timed mode passing twice.', 'It must pass 8 of 8.', 'Run it once, never twice.', 'The card draws twice.'].map((b) => runs(b)),
+    [['rule short-checks'], ['rule short-checks'], ['rule short-checks'], [], []]);
+  assert.deepEqual(runs('Timed mode passing twice.', rows.slice(0, 1)), [], 'the testing line is not a limit on every run');
+  assert.match(dispatchRefusal('the fixer', agentChecks({ prompt: 'Timed mode passing twice.' }, { ...on, rows })), /No proof run twice[\s\S]*-state\.md/);
   /* a brief that only names a test session runs no tests */
   assert.deepEqual(agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. A walk waits for the desktop test session.' }, on), []);
   const slips = agentChecks({ prompt: 'Keep x-state.md.' }, on);
@@ -1191,6 +1260,10 @@ test("agents: a running agent's time since its start reads in minutes, a finishe
   assert.match(run.detail, /\b1m\b/);
   assert.match(done.detail, /\b10s\b/);
   assert.match(agentsModel(list, null, now + 3600000).rows[1].detail, /\b10s\b/);
+  /* between calls a running agent's line says how long since its last call, or that its task waits on you; a finished one neither */
+  const seen = agentsModel(list, null, now, [], { live: { a1: { at: now - 9000, end: now - 7000 }, a2: { at: now - 590000 } } }).rows;
+  assert.deepEqual([seen[0].tail, seen[1].tail], ['last call 7s', '']);
+  assert.equal(agentsModel(list, null, now, [], { waits: ['a1'] }).rows[0].tail, 'waits on you');
   /* two agents of one job on two tasks read apart by their tasks; a job naming its task is not told twice */
   const lanes = [{ id: 'b1', job: 'Walk lane', model: 'opus', calls: 1, start: now - 6000, tasks: ['T-197'] },
     { id: 'b2', job: 'Walk lane', model: 'opus', calls: 1, start: now - 6000, tasks: ['T-199'] }, { id: 'b3', job: 'T-197 walk wait two', model: 'opus', calls: 1, start: now, tasks: ['T-197'] }];
@@ -1331,13 +1404,15 @@ test("Home with no track held draws the project's workstream the band carries, w
     local: 'http://localhost:1/' + 'ab'.repeat(16) + '/', columns: 60, view: { level, ws, tr, sel: null }, ...more }).views;
   const steps = [['mine', 2, 'WS-1', line.id], ['all', 1, 'WS-1', null]];
   for (const [level, ws, tr, on] of [[0, 'WS-1', null, []], [1, 'WS-1', null, ['all']], [2, 'WS-1', line.id, ['mine']], [2, 'WS-1', side.id, []], [1, 'WS-2', null, []], [2, 'WS-2', far.id, []]]) {
-    const got = ways(level, ws, tr), at = level + ' ' + (tr || ws);
+    const got = ways(level, ws, tr).filter((v) => v.key !== 'now'), at = level + ' ' + (tr || ws);
     assert.deepEqual(got.map((v) => [v.key, v.act.view.level, v.act.view.ws, v.act.view.tr]), steps, at);
     assert.deepEqual(got.filter((v) => v.on).map((v) => v.key), on, at);
     assert.deepEqual(got.map((v) => v.act.kind === 'select'), got.map((v) => v.on), at);
   }
   const none = ways(0, 'WS-1', null, { graph: null });
-  assert.deepEqual(none.map((v) => [v.key, v.on, v.act.kind, !!v.act.href]), [['mine', false, 'open', true], ['all', false, 'open', true]]);
+  assert.deepEqual(none.map((v) => [v.key, v.on, v.act.kind, !!v.act.href]), [['now', false, 'now', false], ['mine', false, 'open', true], ['all', false, 'open', true]]);
+  /* Right now, the first view, is on alone while it shows, at any level */
+  assert.deepEqual(ways(2, 'WS-1', line.id, { rightNow: true }).map((v) => [v.key, v.on]), [['now', true], ['mine', false], ['all', false]]);
   /* the workstream's loose tasks under its picture, each with its page; an empty inbox draws none */
   assert.equal(gm.inbox, null);
   const loose = ['Stray idea', 'Another'].map((name) => t.capture(db, { workstream: 'WS-1', name, wake: '2099-01-01' }, 'cli'));
@@ -1370,7 +1445,7 @@ test("a completed review takes the code it covered off the track's review due an
   /* the pill's strip names the review due; the held line draws the review's station */
   const pill = { level: 1, ws: 'WS-1', sel: 'pill:' + line.id };
   const due = (gm) => gm.strip.facts.some((f) => /review/i.test(f.label));
-  const station = (gm) => gm.picture.zones.some((z) => z.k === 'stn:' + review.id) || gm.picture.source.includes('stn:' + review.id);
+  const station = (gm) => gm.picture.zones.some((z) => z.k === 'stn:' + review.id);
   assert.ok(!due(draw(pill)) && station(draw()), 'two finished code tasks under the review size are not due');
   runVerb(db, 'settingsSet', { key: 'review.tasks', value: 2, at: 'track', record: line.id }, 'cli');
   assert.ok(due(draw(pill)), 'two finished code tasks at a size of two wait for the review');
@@ -1379,7 +1454,7 @@ test("a completed review takes the code it covered off the track's review due an
   assert.ok(!station(draw()), 'the finished review leaves the picture');
 });
 
-test("Home draws the redrawn picture's three levels inside the pane's Svg limits, each press zone carrying its action, and a track past the limits up to them and '+N more on the board'", async () => {
+test("Home draws the redrawn picture's three levels inside the pane's Svg limits, each press zone carrying its action, and a track past the limits whole in stacked pieces", async () => {
   const { panePicture } = await import('../lib/mod-core.mjs');
   const { pictureMockData } = await import('./helpers/picture-mock-data.mjs');
   const P = pictureMockData();
@@ -1388,18 +1463,18 @@ test("Home draws the redrawn picture's three levels inside the pane's Svg limits
   const levels = [{ level: 0, ws: 'WS-12', tr: null, sel: 'ws:WS-7' },{ level: 1, ws: 'WS-12', tr: null, sel: 'pill:TR-12' }, { level: 2, ws: 'WS-12', tr: 'TR-12', sel: 'stn:T-675' }];
   for (const columns of [28, 166]) for (const V of levels) {
     const m = draw(V, columns), p = m.picture, at = columns + ' ' + JSON.stringify(V);
-    assert.ok(p && p.source.length <= 131072 && p.width <= 4096 && p.height <= 4096 && !m.more, at);
+    assert.ok(p && p.pieces.length === 1 && p.pieces[0].source.length <= 131072 && p.width <= 4096 && p.height <= 4096, at);
     assert.ok(p.zones.length && p.zones.every((z) => z.act), 'every zone presses: ' + at);
     assert.ok(m.strip && m.legend.length && m.legend.every((e) => e.source && e.width > 0), at);
   }
-  /* a station: the first press selects, the second opens its task; the ground clears */
+  /* a station: a press selects and a second clears it, the strip's ↗ opening its task; the ground clears */
   const zone = (m, k) => m.picture.zones.find((z) => z.k === k).act;
   const first = zone(draw({ ...levels[2], sel: null }), 'stn:T-675');
   assert.deepEqual([first.kind, first.view.sel], ['select', 'stn:T-675']);
   const sel = draw(first.view), again = zone(sel, 'stn:T-675');
-  assert.ok(again.kind === 'open' && again.id === 'T-675' && /t-675/i.test(again.href), JSON.stringify(again));
+  assert.deepEqual([again.kind, again.view.sel, again.href], ['select', null, undefined]);
   assert.equal(sel.picture.clear.view.sel, null);
-  assert.ok(sel.strip.acts[0].primary && sel.strip.acts[0].act.kind === 'open');
+  assert.ok(sel.strip.board.kind === 'open' && /t-675/i.test(sel.strip.board.href), JSON.stringify(sel.strip.board));
   /* a pill's second press zooms in; the Overview crumb steps out */
   const pill = zone(draw(levels[1]), 'pill:TR-12');
   assert.deepEqual([pill.kind, pill.view.level, pill.view.tr], ['zoom', 2, 'TR-12']);
@@ -1408,8 +1483,25 @@ test("Home draws the redrawn picture's three levels inside the pane's Svg limits
   const other = draw(levels[0]);
   assert.deepEqual([zone(other, 'ws:WS-7'), other.strip.acts[0].act].map((a) => [a.kind, a.read, a.view.level, a.view.ws]), [['zoom', 'WS-7', 1, 'WS-7'], ['zoom', 'WS-7', 1, 'WS-7']]);
   assert.match(draw({ level: 2, ws: 'WS-12', tr: 'TR-3', sel: 'bead:TR-3' }).strip.acts[0].act.href, /#done$/);
-  /* a track of 150 more stations on its main line draws those that fit, the rest one press to its board page
-     (on the main line, since side work past eight stations folds to its count) */
+  /* a picture past the Svg's limits draws whole as pieces stacked with no gap, each within them, its
+     zones in the piece that draws them */
+  const stacked = (m, at) => {
+    const p = m.picture;
+    assert.ok(p.pieces.every((q) => q.height <= 4096 && q.source.length <= 131072), at + ': ' + p.pieces.map((q) => q.height + ' px ' + q.source.length).join(', '));
+    assert.ok(p.pieces.every((q, i) => q.top + q.over === (i ? p.pieces[i - 1].top + p.pieces[i - 1].height : 0) && q.over < 8) && p.pieces.at(-1).top + p.pieces.at(-1).height === p.height, at + ': no gap');
+    const local = new Set(p.pieces.flatMap((q) => q.zones.map((z) => z.k + '@' + r2(z.y + q.top))));
+    assert.ok(p.zones.every((z) => local.has(z.k + '@' + z.y)), at + ': each zone in its piece');
+    /* each station's piece draws its id, so no part of the drawing is lost in the cut (a pipe press once lost all but its lines) */
+    const drawn = (k) => p.pieces.some((q) => q.zones.some((z) => z.k === k) && q.source.includes('>' + k.slice(4) + '<'));
+    assert.deepEqual([...new Set(p.zones.map((z) => z.k))].filter((k) => /^stn:/.test(k) && !drawn(k)), [], at + ': every station drawn');
+    /* the frame's Svgs are as tall as the picture, within the 4 px its height rounds up to */
+    const tall = p.frame.reduce((n, u) => n + u.height * u.count, 0);
+    assert.ok(tall >= p.height && tall < p.height + 4, at + ': frame ' + tall + ' px for ' + p.height);
+    return p;
+  };
+  const r2 = (x) => Math.round(x * 100) / 100;
+  /* a track of 150 more stations on its main line draws every one (on the main line, since side work past eight
+     stations folds to its count) */
   const big = JSON.parse(JSON.stringify(P));
   const spine = big.ws['WS-12'].tracks.find((t) => t.id === 'TR-12').spine;
   let prev = 'T-283';
@@ -1420,9 +1512,50 @@ test("Home draws the redrawn picture's three levels inside the pane's Svg limits
     spine.push(id);
     prev = id;
   }
-  const cut = draw({ ...levels[2], sel: null }, 28, big);
-  assert.ok(cut.picture.height <= 4096 && cut.picture.source.length <= 131072, cut.picture.height + ' px');
-  assert.ok(cut.more && cut.more.n > 50 && cut.more.n < 158 && /tr-12/i.test(cut.more.href), JSON.stringify(cut.more));
+  const long = stacked(draw({ ...levels[2], sel: null }, 28, big), 'a long line');
+  assert.ok(long.pieces.length > 2 && Object.keys(big.tasks).filter((id) => big.tasks[id].tr === 'TR-12' && big.tasks[id].st !== 'done').every((id) => long.zones.some((z) => z.k === 'stn:' + id)), long.pieces.length + ' pieces');
+  /* the shape (evening) draws whole at 238 and 438 px; a press on the pipe or on
+     a row changes no piece above the pressed one and moves no row above it */
+  const tasks = {}, add = (n, st, waits) => { tasks['T-' + n] = { id: 'T-' + n, tr: 'TR-13', name: 'Task ' + n + ' builds one part of the map editor, its layers and their tiles', st, waits: waits.map((w) => 'T-' + w), cross: [], frees: [] }; };
+  const fan49 = [78, 2262, 2263, 2264, 2265, 2266, 2268, 2269, 2270, 2271, 2273, 2274, 2275, 2276, 2277, 2279, 2299], line13 = [2297, 72, 49, 237, 276, 282, 1999, 314, 2170, 2229, 2230];
+  [...fan49, 2297, 2287, 2296, 2301, 2304, 2305, 2311, 2334, 2291, 2298, 2302, 2307, 2317, 2318, 2327].forEach((n) => add(n, 'ready', []));
+  [2272, 2278, 2331].forEach((n) => add(n, 'now', []));
+  add(72, 'waits', [2297]); add(2294, 'waits', [2310]); add(2310, 'waits', [2334]); add(2320, 'waits', [2311]); add(2322, 'waits', [2311]);
+  add(49, 'waits', [...fan49, 2272, 2278, 2331, 2322, 72, 2311]); add(237, 'waits', [2287, 2294, 2296, 49, 2301, 2304, 2305]);
+  add(276, 'waits', [2302, 2317, 2307, 2318, 2291, 2320, 2327, 2298, 237]); add(282, 'waits', [276]); add(1999, 'waits', [282]); add(314, 'waits', [1999]); add(2170, 'waits', [314]); add(2229, 'waits', [2170]); add(2230, 'waits', [2229]);
+  for (const t of Object.values(tasks)) for (const w of t.waits) tasks[w].frees.push(t.id);
+  const sp = line13.map((n) => 'T-' + n), tr13 = { id: 'TR-13', ws: 'WS-12', name: 'Map editor and tiles', state: 'active', words: 'active', open: 47, waiting: 14, ready: 30, running: 3, done: 319, spine: sp, from: null, doneRun: 319, junctions: [] };
+  const T13 = { look: null, ov: [], ovLinks: [], ans: {}, tasks, ws: { 'WS-12': { id: 'WS-12', name: 'Editor', crit: { n: 12, from: sp[0], to: sp.at(-1), path: sp }, tracks: [tr13], links: [], out: [], in: [] } } };
+  const V13 = { level: 2, ws: 'WS-12', tr: 'TR-13', sel: null };
+  const piece = (q) => JSON.stringify([q.top, q.height, q.zones.map((z) => [z.k, z.x, z.y, z.w, z.h])]);
+  // a zone no later zone covers at some point, nine across and every 4 px down, as the rig's hit check presses it
+  const unreached = (zs) => zs.filter((z, i) => { const later = zs.slice(i + 1); for (let u = 1; u < 10; u++) for (let y = z.y + 2; y < z.y + z.h - 1; y += 4) { const x = z.x + z.w * u / 10; if (!later.some((o) => x > o.x - 1 && x < o.x + o.w + 1 && y > o.y - 1 && y < o.y + o.h + 1)) return false; } return true; }).map((z) => z.k);
+  for (const columns of [28, 51]) {
+    const plain = stacked(draw(V13, columns, T13), columns + ' plain');
+    assert.ok(plain.pieces.length > 1 && Object.keys(tasks).every((id) => plain.zones.some((z) => z.k === 'stn:' + id)), columns + ': every task drawn');
+    /* T-2311 waits on nothing, so it sits just above T-2322, the first task it feeds, joined by the line;
+       its link on to T-2320, further down, stays a pipe */
+    const y = (id) => plain.zones.find((z) => z.k === 'stn:' + id).y, rowsY = Object.keys(tasks).map(y).sort((a, b) => a - b);
+    assert.equal(rowsY[rowsY.indexOf(y('T-2322')) - 1], y('T-2311'), columns + ': T-2311 is the row above T-2322');
+    assert.ok(plain.zones.some((z) => z.k.startsWith('prt:dive:T-2311>')) && !plain.zones.some((z) => /^prt:.*T-2311.*T-2322|^prt:.*T-2322.*T-2311/.test(z.k)), columns + ': one pipe, on to T-2320');
+    /* every row's id in its tab, across the pieces */
+    const src = (q) => q.pieces.map((x) => x.source).join('');
+    assert.deepEqual(Object.keys(tasks).filter((id) => !src(plain).includes('data-m="tab ' + id + '"')), [], columns + ': every row wears a tab');
+    for (const k of ['prt:exit:T-2311>T-2320', 'stn:T-2311', 'stn:T-2317', 'stn:T-276']) {
+      const z = plain.zones.find((x) => x.k === k), at = columns + ' ' + k;
+      const p = stacked(draw(z.act.view, columns, T13), at), kept = new Set(p.zones.map((x) => x.k + '@' + x.y));
+      /* the pressed row's folder closes in sky, a pressed pipe washed sky with no ring; every zone takes a press */
+      const pid = k.slice(k.lastIndexOf(k.startsWith('prt:') ? '>' : ':') + 1), sky = (src(p).match(new RegExp('data-m="folder ' + pid + '">[^]*?stroke="([^"]+)"')) || [])[1];
+      assert.ok(sky && !src(p).includes('data-m="tab ' + pid + '"') && !new RegExp('<rect[^>]*fill="none" stroke="' + sky + '"').test(src(p)), at + ': a closed folder, no ring');
+      if (k.startsWith('prt:')) assert.match(src(p), new RegExp('data-m="pipe exit ' + pid + '[^>]*>[^]*?fill="' + sky + '" opacity='), at + ': the pipe tinted');
+      assert.deepEqual(unreached(p.zones), [], at + ': every zone takes a press somewhere');
+      const i = plain.pieces.findIndex((q) => z.y >= q.top && z.y < q.top + q.height);
+      assert.deepEqual(p.pieces.slice(0, i).map(piece), plain.pieces.slice(0, i).map(piece), at + ': the pieces above');
+      /* a press draws the frame from the sources the page loaded already, so the pane is never short while one loads */
+      assert.deepEqual(p.frame.map((u) => u.source), plain.frame.map((u) => u.source), at + ': the frame sources');
+      assert.ok(plain.zones.filter((x) => x.y <= z.y).every((x) => kept.has(x.k + '@' + x.y)), at + ': nothing at or above the pressed row moves');
+    }
+  }
 });
 
 test('the mark names this PC\'s version in both shapes; the board is behind only when older by number', async () => {
@@ -1482,4 +1615,50 @@ test("a track's bar draws a cell a task and stays inside the page's limit on an 
   assert.ok(bar(1400, 100).length < DRAW_CEILING.chars / 5, 'a 1500-task bar is a small share of a drawing');
   const long = bar(4000, 1000);
   assert.ok(long.length < 131072 && long.includes('f-rest') && long.includes('f-track'), 'both runs drawn, in few shapes');
+});
+
+import { liveLine, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, stepWindow, testCount } from '../lib/mod-core.mjs';
+test('a commit subject naming a step claims it, and the window slides past the claimed step to the next open one', () => {
+  const claims = stepClaims('T-12 steps 2 and 4, T-13 step 1-2: the meter');
+  assert.deepEqual(claims, { 'T-12': [2, 4], 'T-13': [1, 2] });
+  /* a state note's Done line claims for the task it names, every number; a bare one only for a run's one task */
+  const note = '## Done\n- abc1234 T-12 steps 2 and 3: a\n- def5678 step 5: b';
+  assert.deepEqual([namedSteps([], note, 'T-12', false), namedSteps([], note, 'T-13', true)], [[2, 3], [5]]);
+  const steps = [1, 2, 3, 4, 5, 6].map((n) => ({ n, text: 's' + n, done: n === 1 || n === 6, ...(n === 6 ? { struck: 'not needed' } : {}) }));
+  const w = stepWindow(steps, claims['T-12']);
+  assert.deepEqual(w.segs.map((x) => x.state), ['done', 'claimed', 'current', 'claimed', 'open', 'struck']);
+  assert.deepEqual([w.window.map((x) => [x.n, x.tone]), w.doneMore, w.toGoMore], [[[2, 'done'], [3, 'current'], [5, 'next']], 2, 0]);
+  /* the default view is never blank; with nothing in work it names the track's next ready task */
+  const idle = rightNowModel({ read: { cards: [], road: [{ id: 'T-1', name: 'a', is: 'done' }, { id: 'T-2', name: 'Tidy', is: 'ready' }] } });
+  assert.ok(idle.idle.includes('T-2 Tidy') && idle.lines.length === 1, idle.idle);
+  /* a row a worker, a gated task's rows waiting on you and counted on the facts line; a task that left done keeps its line a while */
+  const now = 5e6;
+  const read = { road: [{ id: 'T-1', is: 'done' }, { id: 'T-3', is: 'running' }], cards: [{ id: 'T-3', name: 'c', steps: [], gate: { id: 'Q9', name: 'q' },
+    runs: [{ run: 1, worker: 'agent', agentId: 'ag-1', job: 'T-3 lane' }, { run: 2, worker: 'session', session: 's' }] }] };
+  const m = rightNowModel({ read, sid: 's', now, finished: [{ id: 'T-1', name: 'a', sha: 'abc1234', at: now - 60000 }, { id: 'T-0', name: 'old', at: now - 3600000 }] });
+  assert.deepEqual([m.board.map((r) => [r.name, r.state]), m.facts.some((f) => /1 waits/.test(f.text)), m.finished.map((f) => f.id)],
+    [[['lane', 'gate'], ['This session', 'gate']], true, ['T-1']]);
+  /* an agent that started twenty of its own shows a chip counting them all, red while one is past its limit; its card lists
+     the ones that need you and folds the rest behind one line a press opens; the session's row takes the status line's reading */
+  const crew = [{ id: 'ag-1', job: 'sweep', start: now - 60000, tokens: 1000 }, ...Array.from({ length: 20 }, (_, i) => ({ id: 'k' + i, job: 'k' + i, parent: 'ag-1', start: now,
+    tokens: i === 3 ? 900000 : 1000 }))];
+  const am = agentsModel(crew, null, now, [], { waits: ['k5'] });
+  const at = (o) => rightNowModel({ read, rows: am.rows, sid: 's', now, self: selfRing({ percent: 40 }, null), open: o }).board;
+  const [ag, me] = at([]);
+  assert.deepEqual([ag.chip, ag.more.first.map((r) => r.id), ag.more.rest.length, !!ag.more.more, !!ag.ring, me.ring.pct, me.chip],
+    [{ n: 21, tone: 'red' }, ['k3', 'k5'], 0, true, true, 40, null]);
+  assert.equal(at(['T-3 ag-1 more'])[0].more.rest.length, 18);
+});
+
+test("a worker's live line words its call from the fixed table and adds the test count only once the run ends", () => {
+  assert.deepEqual([liveWords('Edit', { file_path: 'D:/r/hooks/mod/home.tsx' }), liveWords('Grep', { pattern: 'agentRow' }), liveWords('WebFetch', { url: 'https://example.com/a' }),
+    liveWords('Bash', { command: 'cd /r && ASKERDO_ROOT=x node scripts/run-tests.mjs' }), liveWords('Bash', { command: 'git commit -m "T-1 step 2: the meter" -- a' }),
+    liveWords('PowerShell', { command: 'Get-ChildItem x' }), liveWords('Skill', {})],
+  ['editing home.tsx', 'searching agentRow', 'reading example.com', 'running tests', 'committing: T-1 step 2: the meter', 'running Get-ChildItem', 'Skill']);
+  const at = 1000000;
+  const run = { words: 'running tests', at };
+  assert.ok(!JSON.stringify(liveLine(run, at + 5000)).includes('passed'), 'no count while it runs');
+  const ended = liveLine({ ...run, end: at + 9000, result: testCount('run-tests: node tests: 680 pass, 8 fail, exit 1') }, at + 10000);
+  assert.ok(ended.parts.some((p) => p.text === '8 failed' && p.tone === 'amber'));
+  assert.ok(liveLine({ ...run, end: at }, at + 6 * 60000).quiet, 'quiet past a while');
 });

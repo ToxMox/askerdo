@@ -226,15 +226,16 @@ closes is gone. Every session gets the rules in force on its prompt and
 its agents on each dispatch; the mod's section of the contract arrives
 only once the session engages.
 
-Payload fields, required first: `name` (short human hook), `ask` (one
-plain question ending in `?` naming the options inline by letter with
-the pick marked, "(a, my pick)", "(b)": the card's head; the hub adds the
-question number at registration, so the stored ask names the options
-with their tokens, "(25a, my pick)", "(25b)"; the CLI refuses a register
-without it), `gist` (why it came up), `projectDir` (the working
+Payload fields, required first: `kind` (`look`, `choice`, `go` or
+`general`: the question's shape, below), `name` (short human hook, eight
+words or fewer), `ask` (one short sentence a person would say, ending
+in `?` and naming no options or tokens: the answers carry those; twenty
+words or fewer), `projectDir` (the working
 directory; the CLI turns it into the project's shared name, `projectRepo`,
 and the board keeps only the name), `session` (this session's id, read from the scratchpad path
-the harness announces), `blocking` (boolean). Optional: `workstream`
+the harness announces), `blocking` (boolean), and the kind's own
+required fields (below). Optional: `waits` and `undo` (the top line's
+two facts, below), `workstream`
 (`WS-n`), `track` (`TR-n`; an old `P-n` or `TH-n` names the track it
 became, and a `plan` or `thread` field is refused), `gates` (array of
 `T-n`: the tasks this question gates),
@@ -243,13 +244,11 @@ its letter or by its composed token; a pick told in the reply is ALWAYS
 registered here, and `"pick": null` says there is none on purpose),
 `project` (display name, defaults to the main checkout's basename), `asked`
 (0 or 1, default 1; 0 for a registration not yet told),
-`stakes`, `whileThisWaits`, `context` (free text), `crux` (one line: the
-fact that decides it), `options` (array of `{type, option, getsYou,
-costsYou}` objects, each optionally carrying `headline`, `whyPick`,
-`whyNot` and `undo`), `evidence` (array of strings), `labels` and
+`options` (the answers, below), `evidence` (array of strings: files or
+links the answer rests on, drawn on the board page), `labels` and
 `refs` (arrays of strings, set here only: an import's label and row
 ref), `mission`, `revisits`, `cites` and `reversal` (below). Capture everything at ask
-time: the question card, the reply's decision table (written in full on
+time: the question card, the reply's block (written in full on
 every surface; on the desktop the mod hides it under the card) and the
 question's page on the board all render from this one payload, and
 nothing rich is ever reconstructed later.
@@ -272,20 +271,67 @@ Each inheritance is one warning line, as is a payload with
 lettered options and no pick; fix a missing pick with `question edit
 <id> --pick <letter>`, never by re-registering.
 
-THE DECISION TABLE. An option's
-`getsYou` is drawn as "what happens" (what picking it does) and
-`costsYou` as "catch" (the price, which may be an empty string; "one-way"
-when it is hard to undo). Four optional slots, each one short line, fold
-out under the option's row, drawn only when filled and always in this
-order: `headline` (one plain sentence that must not restate the row; a
-headline equal to its own row's what happens or catch registers with a
-warning), `whyPick` (why pick it), `whyNot` (why not) and `undo` (free
-text, by convention "easy", "painful" or "one-way" plus a few words).
-`crux` is drawn under the gist. `show --json` and `list --json` return
-every option as `{type, option, getsYou, costsYou}` plus each slot that
-was filled, and `crux` at the question's top level when set; an absent
-field is omitted, never an empty string. A question registered without
-them reads and renders as before.
+THE SHAPES. A question is asked in the shape of its kind:
+
+| kind | drawn as | the user is asked to | its fields |
+|-|-|-|-|
+| `look` | 👀 Look | look at finished work and say whether it is right | `where` (one line), `try` (1 to 10 `{do, expect}`: an action, and what the user should see), optional `checked` (up to 6 lines) and `offscreen` (up to 4 lines: what the user cannot see from here, and why). No `options` and no `pick` |
+| `choice` | 🔀 Choice | pick one of two to six options | `options` (2 to 6, each with `then`, most with `catch`), `because` (one line: why the pick; required with a lettered pick) |
+| `go` | ▶️ Go-ahead | approve a run of steps, part of it, or hold | `runs` (1 to 12 `{step, note, oneWay}` in order; `oneWay: true` on a step that cannot be taken back), optional `checked` (up to 6) and `unchecked` (up to 4), `options` (2 to 4, each with `then`: usually go, a partial go, hold) |
+| `general` | 💬 Question | anything that fits none of the three | `why` (at most 3 plain sentences: why it came up and what decides it), optional `steps` (1 to 10 lines to do before answering), `options` (0 to 6, `then` optional; none means a free answer) |
+
+An answer, an item of `options`, is `{type, option, then, catch, go}`:
+`type` one lowercase letter (below), `option` the answer in the user's
+voice saying what it does ("Looks right", "Go, but hold the public
+push"), `then` what happens after the press, `catch` what it costs or
+risks ("one-way" when it cannot be taken back; left out when there is
+none), and `go` only on the yes answer of a planned set of moves (A go
+question, below). `pick` is the recommended letter, or `null` when there
+is none on purpose; a look takes none, since the board gives every look
+the same two answers: a, Looks right (the look closes), and b, Something
+is off (your words reopen the work).
+
+The top line's two facts are `waits` (what waits on the answer) and
+`undo` (how hard the answer is to undo). Left out, the board derives
+them: `waits` reads "Work stops until you answer" when blocking, else
+names the gated tasks, else "Nothing waits on this"; `undo` reads "One
+step cannot be taken back" for a go with a one-way run and "Something is
+off reopens the work" for a look, and is left blank for a choice and a
+general.
+
+Structure is refused by the field's name: a kind's required field
+missing, a list past its count, an item missing its part, `options` on
+a look, `go` on a look's answer. Length is stored as sent with a note in
+the result: an ask over 25 words, a `why` over three sentences, a `name`
+over 10 words, a line over 200 characters. The free fields of the old
+form (`gist`, `crux`, `stakes`, `whileThisWaits`, `context`, an answer's
+`getsYou`, `costsYou`, `headline`, `whyPick`, `whyNot` or `undo`) are
+refused beside a `kind`, each refusal naming the kind's field to use
+instead.
+
+The board stores `kind` and `shape` (the kind's fields, and `board`, the
+board's own lines) in the record's front, writes the answers into the
+Options table with `then` as "gets you" and `catch` as "costs you", and
+writes a plain rendering of the shape where the gist sat, so every older
+reader finds the question whole. `show --json` and `list --json` return
+`kind` and `shape` beside every option as `{type, option, getsYou,
+costsYou}`; an absent field is omitted, never an empty string.
+
+The board's own lines (`shape.board`) are the session's to read, never
+to send: the go line of a go question, and the found-this-arc line of a
+question gating a release task. `register --json` returns them as
+`board`, and the block the reply pastes carries them after the kind's
+body.
+
+A payload with no `kind` is the older form, which the board still takes
+from an older PC's mod, an import or an older plugin: `gist` (why it
+came up), `crux`, `stakes`, `whileThisWaits`, `context`, and options as
+`{type, option, getsYou, costsYou}` with the optional `headline`,
+`whyPick`, `whyNot` and `undo` slots. It is stored as before, and a
+session writes the kind form. The card, the band and the block draw a
+question stored with no kind as a general question with its crux, its
+gist lines, its stakes and each option's slots, the board page draws it
+as before, and no record is rewritten.
 
 RULINGS (the what-happened guard). An answered question is a ruling.
 
@@ -294,7 +340,7 @@ RULINGS (the what-happened guard). An answered question is a ruling.
 - The board writes `## Reverses` in the same transaction, frozen: each ruling's label and name, its Answer's first paragraph verbatim, and each option it did not choose with its catch; the reversal goes in `## Reversal`.
 - A question with `revisits` is stored `blocking: true` (a warning says so when the payload said false).
 - A reversal may share a reply with other questions: its `Reversal of` lead and the quoted ruling mark it.
-- `cites` (array of `Q-n`): rulings mentioned as context only. A `Q-n` label of an answered question in the ask, crux, gist, stakes or option text that is in neither list is refused; answer tokens are not checked.
+- `cites` (array of `Q-n`): rulings mentioned as context only. A `Q-n` label of an answered question in the ask, the kind's fields or an answer's text that is in neither list is refused; answer tokens are not checked.
 - `register --json` returns `revisits`, `reverses` (each ruling as `{id, name, quote, declined}`), and `cites` when set; `list --json` and `show --json` add `reversal`.
 
 THE ANSWER TOKEN. An option's stored `type` is ONE lowercase letter,
@@ -310,32 +356,87 @@ options in either form and is stored as the letter. Questions registered
 before the cut keep their stored types and show them exactly as they
 were written.
 
-Example payload:
+Example payloads, one per kind (`projectDir` and `session` as in the
+first):
 
 ```json
 {
+  "kind": "choice",
   "name": "store shape",
-  "ask": "Should the store keep one file (a) or a file per question (b, my pick)?",
-  "gist": "Decides edit safety and what a session must read at start.",
+  "ask": "Should the store keep one file, or a file per question?",
   "projectDir": "C:/repos/my-app",
   "session": "<session-id>",
   "blocking": true,
   "workstream": "WS-4",
+  "waits": "the store design waits on this",
+  "undo": "painful later, a migration",
   "pick": "b",
-  "crux": "Do two sessions ever edit the same question at once?",
-  "stakes": "Locks the on-disk layout every later feature reads.",
-  "whileThisWaits": "The store design stays open and dependent work is blocked.",
+  "because": "two sessions can edit at once, and separate files never clobber each other",
   "options": [
-    {"type": "a", "option": "single file", "getsYou": "simplest possible store", "costsYou": "every edit touches everything"},
-    {"type": "b", "option": "file per question", "getsYou": "isolated edits, filesystem as index", "costsYou": "more files to manage", "headline": "No edit can clobber another question.", "undo": "painful, a migration"}
+    {"type": "a", "option": "One file", "then": "the simplest store", "catch": "every edit touches everything"},
+    {"type": "b", "option": "A file per question", "then": "isolated edits, the folder as the index", "catch": "more files to manage"}
+  ]
+}
+```
+
+```json
+{
+  "kind": "look",
+  "name": "settings tab look",
+  "ask": "Does the new Settings tab look right?",
+  "blocking": false,
+  "gates": ["T-12"],
+  "where": "the AskerDo pane's Settings tab, in this session",
+  "try": [
+    {"do": "Open Settings.", "expect": "The tab draws with every group folded."},
+    {"do": "Unfold Replies.", "expect": "Each setting shows its one-line description."}
+  ],
+  "checked": ["The tab draws whole at a narrow and a wide pane."],
+  "offscreen": ["A setting saved on another PC, since none is."]
+}
+```
+
+```json
+{
+  "kind": "go",
+  "name": "release 1.4",
+  "ask": "Release 1.4 is ready. Go?",
+  "blocking": true,
+  "pick": "a",
+  "runs": [
+    {"step": "The release branch merges into main."},
+    {"step": "The tag v1.4 is pushed.", "oneWay": true}
+  ],
+  "checked": ["The full test suite passes on the release commit."],
+  "unchecked": ["The installer on the older OS."],
+  "options": [
+    {"type": "a", "option": "Go, all of it", "then": "both steps run", "catch": "one-way: the tag"},
+    {"type": "b", "option": "Go, but hold the tag", "then": "the merge runs; the tag waits for a second go"},
+    {"type": "c", "option": "Hold", "then": "nothing runs; you say what should change first"}
+  ]
+}
+```
+
+```json
+{
+  "kind": "general",
+  "name": "log retention",
+  "ask": "How long should the debug logs be kept?",
+  "blocking": false,
+  "pick": "a",
+  "why": "The log folder grew past a gigabyte last week. Nothing reads logs older than a day.",
+  "options": [
+    {"type": "a", "option": "A week", "then": "older logs are removed at start"},
+    {"type": "b", "option": "A day", "then": "only today's logs stay"}
   ]
 }
 ```
 
 `register --json` returns `{id, key, name}`, plus `workstream`, `track`,
-`gates` and the ruling fields when set, `warnings` (the lines above) when there
-are any, and `boardUrl`, the question's page on the board, when the
-board serves pages. Use the returned `id` in the reply and the returned
+`gates` and the ruling fields when set, `board` (the board's own lines)
+when there are any, `warnings` (the lines above and the length notes)
+when there are any, and `boardUrl`, the question's page on the board,
+when the board serves pages. Use the returned `id` in the reply and the returned
 `boardUrl` for the links; never assemble a board URL by hand. The
 returned `id` is also what the tokens compose from: registered as Q106,
 the two options above are `106a` and `106b` wherever they are shown,
@@ -557,14 +658,13 @@ anywhere reaches this session too.
 
 ## Typing q
 
-On "q", pull the open set (`list --project <projectDir> --json`) and
-print it as typed decision tables: one block per question, the question
-line first, then its crux, then its options as a
-`| type | option | what happens | catch |` table whose type cell carries
-the composed answer token, the question's number and the option's letter
-(`106a`, `106b`), one token that names its question wherever it is read
-or typed, the recommended token starred (`106b *`), then the next
-question, and the open-set link (the Needs you page) at the end. Then
+On "q", print what `list --project <projectDir> --blocks` prints: each
+open question's block, in the shape it was asked in (its header line, the
+bold ask, the kind's body and its answer table last, whose type cell
+carries the composed answer token, the question's number and the
+answer's letter, `106a`, `106b`, the recommended token starred,
+`106b *`), one after another, and the open-set link (the Needs you page)
+at the end. A session never builds these tables from JSON. Then
 ONE trailing line for what is asleep, read from `list --project
 <projectDir> --snoozed --json`: each snoozed question and what it waits
 on (a date, a trigger, or the record a linked wake names), and nothing at
@@ -589,9 +689,10 @@ place in that track's order (`work-system.md`, Creating). Last on the
 track, before only its closing review, or anywhere off it, is asked: the filing call itself registers a
 question labelled `placement`, written by the board from the filing, on
 the filing session and its held track, not blocking, and creates
-nothing. Its gist says what was found, why the session asks to move it,
-where it would sit on the held track and where the session asks to put
-it. For a `before` naming only the closing review the board words the
+nothing. It is a general question asking "Where should T-12 go?", since
+its answers name the places, and its why says in two sentences what was
+found and why the session asks to move it; each answer's what happens
+says where the task would sit. For a `before` naming only the closing review the board words the
 reason itself, and the place asked reads ready now, before the closing
 review, or with an `after`, after that work, before the closing review.
 The options, in order, are do it on this track; put it where asked (the
@@ -624,7 +725,8 @@ open.
 **A go question** asks a planned set of moves across tracks once. It is
 an ordinary question with one option marked `go: true` and a non-empty
 `gates`; the board stores the mark as the front key `goOption` and adds
-a line to the gist saying what answering it lets the session do. Only
+a board line (`shape.board`, returned as `board`) saying what answering
+it lets the session do. Only
 the user answers it, as a placement question. While the answer stands on
 that option and the session has an open run on the open task it gates,
 the session's filings and moves land at the place named with no question.
@@ -801,14 +903,18 @@ The question calls past the routine ones in
   session not engaged and points at `ask`. One left unanswered when the
   session closes is gone.
 - **Register before the first telling:** the mod's `ask` tool where it
-  runs, else `register --json < payload.json`. Required: `name`, `ask`,
-  `gist`, `projectDir`, `session`, `blocking`. `ask` is one plain
-  question ending in `?` naming the options by letter with the pick
-  marked ("... (a, my pick), or ... (b)?"); `gist` is why it came up,
-  carrying what answering needs (the items, counts and consequences),
-  never a pointer to a report. Usual: `crux`, `stakes`, `options` as
-  `{type, option, getsYou, costsYou}`, `pick` (a letter, or `null` on
-  purpose), `gates` (`T-n`).
+  runs, else the register pipe, `register --json < payload.json`, with
+  the same flat fields the tool takes. Required: `kind` (`look`,
+  `choice`, `go` or `general`), `name`, `ask`, `projectDir`, `session`,
+  `blocking`, and the kind's own fields (THE SHAPES, above): a look's
+  `where` and `try`, a choice's `options` with `then` and its `because`,
+  a go's `runs` and `options`, a general's `why`. `ask` is one short
+  spoken sentence ending in `?` that names no options; the fields carry
+  what answering needs (the items, counts and consequences), never a
+  pointer to a report. Usual: `options` as `{type, option, then,
+  catch}`, `pick` (a letter, or `null` on purpose; none on a look),
+  `waits`, `undo`, `gates` (`T-n`). The result's `board` lines go in the
+  block after the kind's body.
 - **Its lane:** left out, the track is the one you hold and the
   workstream that track's, else that of the tasks you have in hand,
   else your subscriptions'; several are refused naming the tasks (name
@@ -832,7 +938,8 @@ The question calls past the routine ones in
   WS-3` (`--track TR-3`, `--pick b`, `--add-gate T-12`). An open one
   whose ask or options must change is reworded in place, keeping its
   number: the `ask` tool with `edits: "Q106"`, or `question edit Q106`
-  with the whole reworded payload on stdin; tell it again in full.
+  with the whole reworded payload on stdin, kind and all (the kind may
+  change); tell it again in full.
   Telling one you did not register: `surface Q106 --session <own-id>`
   first.
 - An answer made anywhere else reaches your inbox the moment the board

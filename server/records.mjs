@@ -224,7 +224,7 @@ export function labelText(db, s, memo) {
 /* ---- key order: each kind's front in today's file order ---- */
 
 export const KEY_ORDERS = Object.freeze({
-  question: ['id', 'key', 'name', 'ask', 'topic', 'status', 'blocking', 'created', 'updated', 'asked', 'pick', 'crux',
+  question: ['id', 'key', 'name', 'ask', 'topic', 'status', 'blocking', 'created', 'updated', 'asked', 'pick', 'crux', 'kind', 'shape',
     'project', 'projectDir', 'projectRepo', 'workstream', 'track', 'gates', 'revisits', 'cites', 'labels', 'refs', 'mission', 'session',
     'pc', 'placement', 'goOption', 'subscribers', 'snooze', 'wokeBy', 'legacy', 'evidence', 'answered', 'legacyId', 'labelHistory'],
   workstream: ['id', 'key', 'name', 'status', 'outcome', 'projects', 'projectRepos', 'created', 'updated', 'closed', 'labels', 'refs',

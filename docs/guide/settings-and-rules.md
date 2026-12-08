@@ -37,7 +37,7 @@ Two built-in profiles, `guard-on` and `guard-off`, switch the agent guard for a 
 |`contract.tasks`|Progress lists|on|
 |`contract.docs`|Capability docs|on|
 |`contract.fold`|The fold|on|
-|`contract.decision`|Decision tables|on|
+|`contract.decision`|Question shapes|on|
 |`contract.diff`|Diff blocks|on|
 |`contract.emdash`|Dash ban|on|
 |`contract.visual`|Diagrams and charts|on|
@@ -79,8 +79,7 @@ Knowledge pointers follow the file globs a knowledge record carries (`knowledge 
 
 |Key|Label|Built in|Takes|
 |-|-|-|-|
-|`tests.policy`|How many tests|`few`|`few`, `standard`, `off`|
-|`tests.fullRun`|Full test suite|`end`|`end`, `merge`, `never`|
+|`tests.policy`|Testing|`standard`|`few`, `standard`, `thorough`, `off`|
 |`tests.pinWording`|Exact wording in tests|off|on, off|
 
 ### Reviews
@@ -169,7 +168,7 @@ A phone signs in by QR code: on a board, the Settings tab's **This PC** sub-tab 
 node ~/.claude/askerdo/cli.mjs settings
 node ~/.claude/askerdo/cli.mjs settings set main.window 25
 node ~/.claude/askerdo/cli.mjs settings set contract.forecast off
-node ~/.claude/askerdo/cli.mjs settings set tests.fullRun merge TR-12 --at track
+node ~/.claude/askerdo/cli.mjs settings set tests.policy thorough TR-12 --at track
 node ~/.claude/askerdo/cli.mjs settings unset main.window
 node ~/.claude/askerdo/cli.mjs settings rule add no-force-push --text "Never force-push." --for agents
 node ~/.claude/askerdo/cli.mjs settings rule add audit-ground --text "Read every account record before you judge one." --for agents:audit
@@ -190,16 +189,20 @@ In text mode there is no `~/.claude/askerdo/cli.mjs`: change a setting in the Se
 The `profile` verbs work on named profiles directly:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs profile define quick-merge --set tests.fullRun=merge --set main.window=25
+node ~/.claude/askerdo/cli.mjs profile define quick-merge --set tests.policy=few --set main.window=25
 node ~/.claude/askerdo/cli.mjs profile add WS-16 quick-merge
 node ~/.claude/askerdo/cli.mjs profile rule-add quick-merge small-commits --text "Commit at each green checkpoint."
 node ~/.claude/askerdo/cli.mjs profile rule-drop quick-merge lay-out-first
+node ~/.claude/askerdo/cli.mjs profile rule-rename quick-merge small-commits --to green-commits
+node ~/.claude/askerdo/cli.mjs profile rule-undo quick-merge 812
 node ~/.claude/askerdo/cli.mjs profile show-effective TR-12
-node ~/.claude/askerdo/cli.mjs profile list
+node ~/.claude/askerdo/cli.mjs profile list --rules
 node ~/.claude/askerdo/cli.mjs profile remove WS-16 quick-merge
 ```
 
 A profile name is lowercase letters, digits and dashes, at most 40. `profile show-effective` prints each setting in force for a record with the profile and record it came from, and which records along the way hold or drop a profile.
+
+`profile rule-add` on a slug the profile already holds replaces that line and prints the words it replaced; when the new words share none of the old line's, it refuses as a likely wrong slug until `--replace` says so. `profile list --rules` shows each slug with its words. `profile rule-rename` moves a line to a new slug with its words, audience and ruling. A line from a ruling changes only with a newer ruling, except that the session that made a change puts it back with `profile rule-undo <profile> <n>`, the history number the change printed; another session's change stays locked.
 
 ## Related
 

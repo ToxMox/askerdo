@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshBoard } from './helpers/board-db.mjs';
 import { putRecord, stampNow } from '../server/records.mjs';
+import { profileKey } from '../server/import.mjs';
 import { frontText } from '../server/frontmatter.mjs';
 import { resolveRecord as recordByLabel } from '../server/verbs/labels.mjs';
 import { rulesBlock } from '../server/verbs/profile-rules.mjs';
@@ -74,6 +75,9 @@ test('resolution: built-in < default < project < workstream < track < task, the 
   const rows = rulesBlock(eff(db, 'T-1')).rows;
   const source = (rule) => (rows.find((r) => r.rule === rule) || {}).source;
   assert.deepEqual([source('tests.policy'), source('unity-tests'), source('lay-out-first')], ['none on T-1', 'lean on WS-1', undefined]);
+  /* the policy alone writes the testing lines; off writes no line on how to write tests, and the retired full-run key is refused by name */
+  assert.deepEqual([source('tests.pinWording'), rulesBlock(eff(db, 'WS-1')).rows.some((r) => r.rule === 'tests.pinWording')], [undefined, true]);
+  assert.throws(() => pf.profileDefine(db, { name: 'none', set: ['tests.fullRun=never'] }, actor), /retired.*tests\.policy/);
   /* a profile line under a built-in's slug takes its place, so no rule rides a session twice */
   pf.profileRule(db, { name: 'lean', op: 'add', slug: 'naming', text: 'Name things plainly.' }, actor);
   const named = rulesBlock(eff(db, 'T-1')).rows;
@@ -106,6 +110,21 @@ test('resolution: built-in < default < project < workstream < track < task, the 
   const changed = pf.profileRule(db, { name: 'lean', op: 'add', slug: 'unity-tests', text: 'Unity tests run anywhere.', ruling: 'K-3' }, actor);
   assert.deepEqual({ ...db.prepare('SELECT old, new FROM history WHERE id = ?').get(changed.history) },
     { old: 'Unity tests run in the editor only.', new: 'Unity tests run anywhere.' });
+  /* a replace sharing no words with the line is a likely wrong slug; its own session undoes it past the lock, another cannot */
+  ruling('kk000004', 'K-4', '2026-10-20T13:00:00-04:00');
+  const sa = { session: 'sess-a', now: actor.now };
+  const wrong = { name: 'lean', op: 'add', slug: 'unity-tests', text: 'Confirm speaker output on real hardware.', ruling: 'K-4' };
+  assert.throws(() => pf.profileRule(db, wrong, sa), /Unity tests run anywhere.*--replace/);
+  const over = pf.profileRule(db, { ...wrong, replace: true }, sa);
+  assert.equal(over.replaced, 'Unity tests run anywhere.');
+  assert.throws(() => pf.profileRule(db, { name: 'lean', op: 'undo', history: over.history }, { session: 'sess-b', now: actor.now }), /another session/);
+  pf.profileRule(db, { name: 'lean', op: 'undo', history: '#' + over.history }, sa);
+  const line = (slug) => (pf.profileList(db).profiles.find((p) => p.profile === 'lean').settings['rules.add'] || []).find((l) => l.slug === slug);
+  assert.deepEqual([line('unity-tests').text, line('unity-tests').from], ['Unity tests run anywhere.', 'kk000003'], 'the undo puts the line back with its ruling');
+  const moved = pf.profileRule(db, { name: 'lean', op: 'rename', slug: 'unity-tests', to: 'unity-anywhere' }, sa);
+  assert.deepEqual([line('unity-tests'), line('unity-anywhere').from], [undefined, 'kk000003'], 'a rename keeps the ruling');
+  pf.profileRule(db, { name: 'lean', op: 'undo', history: moved.history[1] }, sa);
+  assert.ok(line('unity-tests') && !line('unity-anywhere'), 'undoing a rename renames it back');
 
   /* a session's rules come from its track, else its task in hand over its in_progress claim */
   assert.equal(pf.rulesFor(db, { cwd: APP, session: 'sess-9' }).record, 'T-2');
@@ -215,6 +234,10 @@ test('unset takes a value off its layer and the next layer down applies, droppin
   pf.profileAdd(db, { record: 'WS-1', name: 'mine' }, actor);
   pf.settingsUnset(db, { key: 'agent.soft', at: 'workstream', record: 'WS-1' }, actor);
   assert.ok(names().includes('mine'));
+  /* a retired key an older board stored comes off by unset */
+  putRecord(db, { key: profileKey('mine'), kind: 'profile', fields: { name: 'mine', profile: { ...pf.loadProfiles(db).profiles.mine, settings: { 'tests.fullRun': 'never' } } }, body: '' });
+  pf.settingsUnset(db, { key: 'tests.fullRun', record: 'T-1' }, actor);
+  assert.equal(pf.loadProfiles(db).profiles.mine.settings['tests.fullRun'], undefined);
   pf.settingsUnset(db, { key: 'main.window', at: 'default' }, actor);
   assert.deepEqual([row('main.window').value, row('main.window').layer], [30, 'built-in']);
   assert.throws(() => pf.settingsUnset(db, { key: 'main.window', at: 'track', record: 'TR-1' }, actor), /nothing to remove/i);

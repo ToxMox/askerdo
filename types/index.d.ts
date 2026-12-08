@@ -11,8 +11,12 @@ export type Sending = { before: number | null; done: string[]; here: boolean }
 export type Snapshot = {
   v: number; starts: number; sending: Sending | null
   view: { tab: string; chosen: boolean; filter: string; unfolded: string[]; pic: { level: number; ws: string; tr: string | null; sel: string | null } | null
-    picOf: string | null; done: boolean; bgDone: boolean; bgMore: string[] }
-  q: { unfolded: string[]; notes: Record<string, string>; strip: Record<string, string>; band: Record<string, string>; expanded: string | null; asking: string | null }
+    picOf: string | null; done: boolean; bgDone: boolean; bgMore: string[]
+    /* Right now's unfolded rows (task and worker); left out when none */
+    nowOpen?: string[] }
+  q: { unfolded: string[]; notes: Record<string, string>; strip: Record<string, string>; band: Record<string, string>; expanded: string | null; asking: string | null
+    /* the ticked try and step items per question, at the version they were ticked at; left out when none */
+    ticks?: Record<string, { v?: number; on: number[] }> }
   queue: { id: string; letter: string; note: string; version?: number; site: string; useId?: string; key?: string; local?: boolean }[]
   /* queued answers whose send ran out of time, for the toast when they land */
   late?: string[]

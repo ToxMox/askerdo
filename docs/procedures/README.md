@@ -1,6 +1,6 @@
 # Procedures: the file shape
 
-A procedure is a recurring operation written down once, as exact steps, beside the code it operates on. Every project keeps its procedures in `docs/procedures/<name>.md`, in the one shape below. This README is the contract the board's procedure parser reads: the headings, the frontmatter keys and the way triggers and paths are written are all load-bearing. A file that breaks a MUST below is reported as unparseable and gets no card; one whose card exists keeps it, and the scan reports the fault while the pointer a matching call draws does not repeat it.
+A procedure is a recurring operation written down once, as exact steps, beside the code it operates on. Every project keeps its procedures in `docs/procedures/<name>.md`, in the one shape below. This README is the contract the board's procedure parser reads: the headings, the frontmatter keys and the way triggers and paths are written are all load-bearing. A file that breaks a MUST below is reported as unparseable and gets no card; one whose card exists keeps it, stale until the file is fixed. An Edit or Write that leaves a card file breaking a MUST carries a note on its result naming the fault, and the first pointer a matching call draws to that card in a session says the board cannot read the file and why.
 
 The file holds only what is true of the code. The living part (last verified commit, run history, staleness and its reason) lives on the board card (`PR-n`) and is never written into the file, so a run never makes a commit.
 

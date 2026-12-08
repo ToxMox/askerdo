@@ -170,6 +170,13 @@ test('the drawn pages and the task page: a station opens its own task, a track p
       ask: 'Red (a, my pick) or clear (b)?', pick: 'a', revisits: [ask.id], reversal: 'Ships asked for red\n## Options', options: [{ type: 'a', option: 'red' }, { type: 'b', option: 'clear' }] }, null);
     const againPage = await get('/r/' + again.key);
     assert.ok(/<h4 class="uh">Options</.test(againPage) && !/<table>/.test(againPage) && !/<h3>Options/.test(againPage), againPage);
+    /* a look draws its own parts once each, never its shape as a field or its gist slot again */
+    const look = q.register(b.db, { kind: 'look', name: 'lamp lit', ask: 'Does the lamp read right from the pier?', projectDir: 'C:/repos/harbour', session: 's1', blocking: false,
+      where: 'the pier at dusk', try: [{ do: 'Walk to the pier end', expect: 'a steady red light' }], evidence: ['docs/lamp.md'] }, null);
+    const lookPage = await get('/r/' + look.key);
+    const times = (s) => lookPage.split(s).length - 1;
+    assert.deepEqual([times('Does the lamp read right from the pier?'), times('Walk to the pier end'), times('a steady red light'), times('the pier at dusk'), times('docs/lamp.md')], [1, 1, 1, 1, 1], lookPage);
+    assert.ok(!/<dt>(?:shape|kind)<\/dt>/.test(lookPage) && !lookPage.includes('&quot;try&quot;'), 'no shape JSON in the facts');
   } finally { await b.close(); }
 });
 

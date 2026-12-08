@@ -41,12 +41,12 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 - Tracks and handoffs: [resume](#resume), [shelf](#shelf), [track list](#track-list), [track show](#track-show), [track mine](#track-mine), [track new](#track-new), [track park](#track-park), [track finish](#track-finish), [track drop](#track-drop), [track splinter](#track-splinter), [track capture](#track-capture), [track layout](#track-layout), [track reorder](#track-reorder), [track found](#track-found), [handoff write](#handoff-write), [handoff update](#handoff-update), [sweep](#sweep)
 - Commits and reviews: [commit link](#commit-link), [commit move](#commit-move), [review covers](#review-covers), [coverage](#coverage)
 - Conversion map: [conversion](#conversion), [conversion put](#conversion-put), [conversion drop](#conversion-drop), [purge](#purge)
-- Knowledge and decisions: [knowledge new](#knowledge-new), [knowledge supersede](#knowledge-supersede), [knowledge amend](#knowledge-amend), [knowledge edit](#knowledge-edit), [knowledge retire](#knowledge-retire), [knowledge reinstate](#knowledge-reinstate), [decide](#decide), [decisions](#decisions), [decisions triggers](#decisions-triggers)
+- Knowledge and decisions: [knowledge new](#knowledge-new), [knowledge supersede](#knowledge-supersede), [knowledge amend](#knowledge-amend), [knowledge edit](#knowledge-edit), [knowledge retire](#knowledge-retire), [knowledge reinstate](#knowledge-reinstate), [knowledge delete](#knowledge-delete), [decide](#decide), [decisions](#decisions), [decisions triggers](#decisions-triggers)
 - Settings and profiles: [settings](#settings), [settings set](#settings-set), [settings unset](#settings-unset), [settings rule](#settings-rule), [profile add](#profile-add), [profile remove](#profile-remove), [profile show-effective](#profile-show-effective), [profile rule-add](#profile-rule-add), [profile rule-drop](#profile-rule-drop), [profile rule-clear](#profile-rule-clear), [profile define](#profile-define), [profile delete](#profile-delete), [profile list](#profile-list), [profile guard](#profile-guard)
 - Procedures: [proc scan](#proc-scan), [proc ran](#proc-ran), [proc read](#proc-read), [proc drafts](#proc-drafts), [proc find](#proc-find), [proc triggers](#proc-triggers)
 - Overrides: [override request](#override-request), [override decide](#override-decide), [override unscrub](#override-unscrub)
 - This PC and the board: [board](#board), [board here](#board-here), [timings](#timings), [projects](#projects), [projects scan](#projects-scan), [projects forget](#projects-forget), [projects rename](#projects-rename), [login](#login), [join-code](#join-code), [join](#join), [upkeep](#upkeep), [upkeep on](#upkeep-on), [upkeep off](#upkeep-off), [status](#status), [board move](#board-move), [backup](#backup), [restore](#restore), [legacy](#legacy), [help](#help)
-- Other verbs: [check strike](#check-strike), [task block](#task-block)
+- Other verbs: [check strike](#check-strike), [task block](#task-block), [profile rule-rename](#profile-rule-rename), [profile rule-undo](#profile-rule-undo)
 
 ## Questions
 
@@ -54,8 +54,8 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 
 ```text
 askerdo register
-  register a question; left out, the track is the one the session holds and the workstream is that track's (else the workstream of the tasks it works, else the subscribed one)
-  stdin: JSON payload (docs/question-hub.md, "Registration")
+  register a question in its shape; left out, the track is the one the session holds and the workstream is that track's (else the workstream of the tasks it works, else the subscribed one)
+  stdin: JSON payload (docs/question-hub.md, "Registration"): kind (look, choice, go or general), name, ask, blocking, the kind's fields and its answers
   --json: print JSON
 ```
 
@@ -134,6 +134,7 @@ askerdo list
   --snoozed
   --blocking
   --names-line: the reply's names line for --project (default: the current directory), scoped by --session and --blocking; nothing when none is open
+  --blocks: each question's block, as a reply shows it, with its board link under it
 ```
 
 ### question edit
@@ -401,6 +402,7 @@ askerdo task update <T-n id>
   --check-strike <value> (repeatable): "<number>: why", a step that will not be done (repeatable); a close is refused while a step stays open, and a leftover naming check <number> files that step as a task
   --continues <value>: with --in-hand and --take-over: the earlier id of this same session (after a /clear), which the mod sends; its agents' runs stay open under it
   --user <value>
+  --wake <value>: an inbox task's new wake, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD after today (today in a workstream with no open track), journalled on the task; a third wake in one inbox stay asks the user instead; next-session sets the wait on the track the task is on
   --json: print JSON
   --in-hand: with --session: this session takes it in hand and starts it (it may hold several)
   --let-go: nobody has it in hand
@@ -868,6 +870,16 @@ askerdo knowledge reinstate <K-n id>
   --json: print JSON
 ```
 
+### knowledge delete
+
+```text
+askerdo knowledge delete <K-n id>
+  delete knowledge or decision records outright, each leaving one activity line and no new record: on the user's word in chat (--words), or, with --session and no words, a record that session filed and no other session has used; a record that replaced another goes only with it
+  --words <value>: the user's words asking for the delete, quoted whole; they go on the activity line
+  --session <value>: your own session id
+  --json: print JSON
+```
+
 ### decide
 
 ```text
@@ -956,6 +968,7 @@ askerdo settings rule <add, drop or clear> <slug>
   --profile <value>: on clear, the profile the slug is on (default: your default profile)
   --session <value>: your own session id
   --json: print { profile, op, slug, settings, added, dropped }
+  --replace: on add, replace a line whose words share none of the new line
 ```
 
 ### profile add
@@ -992,13 +1005,14 @@ askerdo profile show-effective <record (default, a project dir, WS-n, TR-n, T-n,
 
 ```text
 askerdo profile rule-add <profile> <slug>
-  add a rule line to a profile, or replace the one with that slug
+  add a rule line to a profile, or replace the one with that slug, printing the words it replaced
   --text <value>: the rule in plain words, at most 400 characters
   --for <value>: session, agents, agents:<role> or both (the default): whose block carries it; a role is a subagent type or a label on the task an agent is dispatched on, and its line rides only the briefs of those agents
   --session <value>: your own session id
   --from <value>: the ruling it came from (K-n or Q-n); the line then changes only with a newer one
   --ruling <value>: a newer ruling that changes a line from a ruling
   --json: print JSON
+  --replace: replace a line whose words share none of the new line, refused without it as a likely wrong slug
 ```
 
 ### profile rule-drop
@@ -1048,6 +1062,7 @@ askerdo profile delete <profile name>
 askerdo profile list
   every profile and the records holding it
   --json: print JSON
+  --rules: each profile's rule lines with their words, and its drops
 ```
 
 ### profile guard
@@ -1382,5 +1397,24 @@ askerdo check strike <T-n id> <item>
 askerdo task block <T-n id>
   what a task holds now (several tasks with several ids; --json gives an array for several): its word with who and since when, intent, description, open steps, answered gates, decisions in force and the notes since its text was last set, with the count of earlier notes left out
   --session <value>: the session reading it, whose own run reads "this session"; without it every session's run reads "a session"
+  --json: print JSON
+```
+
+### profile rule-rename
+
+```text
+askerdo profile rule-rename <profile> <slug>
+  give a profile's rule line a new slug, its words, audience and ruling kept
+  --to <value>: the new slug
+  --session <value>: your own session id
+  --json: print JSON
+```
+
+### profile rule-undo
+
+```text
+askerdo profile rule-undo <profile> <history #n>
+  put a rule line back as it was before this session's own change, by the history number the change printed; the ruling lock does not apply, and another session's change cannot be undone here
+  --session <value>: your own session id
   --json: print JSON
 ```

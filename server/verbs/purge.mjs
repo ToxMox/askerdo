@@ -4,6 +4,8 @@ import { readTx, tx } from '../db.mjs';
 import { actorOf, addDays, logVerb, putRecord } from '../records.mjs';
 import { ARCHIVE_DAYS, UsageError, archiveDay, entryOf, loadEntry, resolveRecord } from './labels.mjs';
 import { wipe } from './override.mjs';
+import { usedBy, writerOf } from './history.mjs';
+import { loadProfiles } from './profiles.mjs';
 
 const KINDS = ['knowledge', 'task', 'track', 'question', 'workstream'];
 const LABEL = /^import:\S+$/;
@@ -16,11 +18,18 @@ const kindWord = (e) => (e.kind === 'knowledge' && e.front.type === 'decision' ?
 const onboardRefs = (e) => (e.front.refs || []).map(String).filter((r) => r.startsWith('onboard:'));
 const isTheImports = (e, label) => KINDS.includes(e.kind) && (e.front.labels || []).includes(label) && onboardRefs(e).length > 0;
 const ofItem = (e, items) => onboardRefs(e).some((r) => items.some((i) => r === 'onboard:' + i || r.startsWith('onboard:' + i + '@')));
+/* the profile rule lines a ruling made, which a delete would leave locked to a ruling no one can read */
+const ruleLinesFrom = (db, key) => Object.entries(loadProfiles(db).profiles).flatMap(([n, pr]) => [].concat((pr.settings || {})['rules.add'] || [])
+  .filter((l) => l && l.from === key).map((l) => 'rule ' + l.slug + ' on ' + n));
 
 /* What stops a record going: a ruling or fact the user has not withdrawn (a purge by ruling has the
    user's cut instead), work someone holds, or a line or workstream holding a record outside the purge. */
 function heldWhy(db, e, keys, byRuling) {
   if (e.kind === 'knowledge' && !byRuling && e.front.status !== 'withdrawn') return 'is ' + e.front.status + ': only the user\'s Withdraw press takes it away';
+  if (e.kind === 'knowledge') {
+    const lines = ruleLinesFrom(db, e.key);
+    if (lines.length) return 'is where ' + lines.join(', ') + ' came from: change or clear ' + (lines.length > 1 ? 'those lines' : 'that line') + ' first';
+  }
   if (e.kind === 'task' && db.stmt('SELECT 1 FROM run_tasks rt JOIN runs r ON r.id = rt.run AND r.ended IS NULL WHERE rt.task = ?').get(e.key)) return 'has a run open on it';
   if (e.kind === 'track') {
     if (db.stmt('SELECT 1 FROM leases WHERE track = ?').get(e.key)) return 'is held by a session';
@@ -129,6 +138,50 @@ function deleteRecord(db, e, day) {
   db.stmt('DELETE FROM links WHERE "to" = ?').run(k);
   db.stmt('DELETE FROM records WHERE key = ?').run(k);
   for (const r of runs) if (!db.stmt('SELECT 1 FROM run_tasks WHERE run = ?').get(r)) db.stmt('DELETE FROM runs WHERE id = ?').run(r);
+}
+
+/* deleteKnowledge { ids, words? }: knowledge or decision records deleted outright, each with one
+   activity line and no new record; on the user's words, or the filing session's own record no other session used. */
+export function deleteKnowledge(db, input = {}, actor) {
+  const ctx = actorOf(actor);
+  const words = String(input.words ?? '').replace(/\s+/g, ' ').trim();
+  const ids = listOf(input.ids ?? input.id);
+  if (!ids.length) throw new UsageError('knowledge delete needs the K-n ids to delete');
+  const out = tx(db, () => {
+    const picked = ids.map((id) => {
+      const e = resolveRecord(db, id, { kinds: ['knowledge'], day: ctx.day });
+      if (!e) throw new UsageError('no knowledge or decision record ' + id + ' on the board');
+      return e;
+    });
+    const keys = new Set(picked.map((e) => e.key));
+    for (const e of picked) {
+      const label = e.label || e.key;
+      if (!words) {
+        const own = ctx.session && writerOf(db, e.key, e.front) === ctx.session;
+        const why = own ? usedBy(db, e) : ctx.session ? 'another session filed it' : 'no --session names its filer';
+        if (why) throw new UsageError(label + ' goes only on the user\'s word (' + why + '): knowledge delete ' + label + ' --words "<the user\'s words>"');
+      }
+      /* a record it replaced would be left superseded by nothing */
+      const replaced = db.stmt("SELECT label, key FROM records WHERE kind = 'knowledge' AND json_extract(fields, '$.supersededBy') = ?").all(e.key).filter((r) => !keys.has(r.key));
+      if (replaced.length) throw new UsageError(label + ' replaced ' + replaced.map((r) => r.label || r.key).join(', ') + ': delete them in the same call, or keep ' + label);
+      /* a rule line from it would stay locked to a ruling no one can read */
+      const lines = ruleLinesFrom(db, e.key);
+      if (lines.length) {
+        throw new UsageError(lines.join(', ') + ' came from ' + label + ', which locks ' + (lines.length > 1 ? 'them' : 'it') + ' to that ruling: change or clear '
+          + (lines.length > 1 ? 'those lines' : 'that line') + ' first (with a newer ruling, or profile rule-undo by the session that added it), then delete ' + label);
+      }
+    }
+    for (const e of picked) {
+      deleteRecord(db, e, ctx.day);
+      logVerb(db, { ts: ctx.at, verb: 'delete', kind: kindWord(e), id: e.label || e.key, name: e.front.name || '', by: ctx.by, pc: ctx.pc,
+        changes: { status: [e.front.status || null, 'deleted'] },
+        note: words ? 'deleted on the user\'s word: ' + words : 'deleted by the session that filed it, before any other session used it' });
+    }
+    db.stmt('DELETE FROM overrides WHERE NOT EXISTS (SELECT 1 FROM override_items WHERE request = overrides.id)').run();
+    return { deleted: picked.map((e) => ({ id: e.label || e.key, kind: kindWord(e), name: e.front.name || '' })), ...(words ? { words } : {}) };
+  });
+  wipe(db);
+  return out;
 }
 
 /* importPurge { label, ids?, items?, ruling?, yes? }: the records an import wrote (its import:<slug> label and an

@@ -113,7 +113,7 @@ node ~/.claude/askerdo/cli.mjs board
 
 ## Take a PC off the board
 
-On the board's server:
+On the board's server (the container is `AskerDo` on an Unraid app):
 
 ```sh
 docker exec askerdo node /app/server/cli.mjs token revoke <device>

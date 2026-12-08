@@ -456,7 +456,8 @@ export function agentRow(els: any, r: CardRow, prefix: string, desk: boolean, li
       {bar}
       <Box key={prefix + 'body-' + r.id} flexDirection="column" flexShrink={1}>
         <Text {...(r.done ? { dimColor: true } : { weight: 'semibold' })} wrap="wrap">{r.job}</Text>
-        <Text dimColor wrap="wrap">{r.detail}</Text>
+        {p.tones ? <Text wrap="wrap">{p.tones.map((t: any, i: number) => <Text key={prefix + 'tone-' + r.id + '-' + i} {...(t.color ? { color: t.color } : { dimColor: true })}>{t.text}</Text>)}</Text>
+          : <Text dimColor wrap="wrap">{r.detail}</Text>}
       </Box>
     </Box>
   )
@@ -469,7 +470,32 @@ export function agentLive(r: CardRow & { pct?: number; kind?: string; bare?: boo
      column, or at its own width where that costs a name a word (bare, home.tsx bgRows) */
   const bar = r.kind ? (desk ? { pic: kindPicture(r.kind, r.done, r.bare) } : null) : desk && r.meter ? { pic: r.meter } : desk ? null : { glyph: fillGlyph(Number(r.pct) || 0), ink: TONES[ROW_TONE[r.tone]] || {} }
   /* rows: the lines the row's detail holds (home.tsx fitRow), its fixed height */
-  return { text: r.detail, wrap: 'wrap', job: r.job, bar, ...(Number(r.lines) > 0 ? { rows: Number(r.lines) } : {}) }
+  const tones = detailTones(r)
+  return { text: r.detail, wrap: 'wrap', job: r.job, bar, ...(Number(r.lines) > 0 ? { rows: Number(r.lines) } : {}), ...(tones ? { tones } : {}) }
+}
+/* the detail's words that need you in their own color, the rest dim: the depth near or past the limit, a wait on you */
+export function detailTones(r: any): any[] | null {
+  const d = String(r.detail || '')
+  const marks: { at: number; text: string; color: string }[] = []
+  if (!r.done && (r.tone === 'amber' || r.tone === 'red') && r.depth) {
+    const k = d.includes(r.depth) ? String(r.depth) : String(r.depth).split(' ')[0]
+    const at = d.indexOf(k)
+    if (at >= 0) marks.push({ at, text: k, color: r.tone === 'red' ? 'error' : 'warning' })
+  }
+  /* the wait's words may come with no-break spaces (home.tsx unbroken) */
+  const wait = r.waits && r.tail ? [r.tail, r.tail.split(' ').join(String.fromCharCode(160))].find((t: string) => d.endsWith(t)) : ''
+  if (wait) marks.push({ at: d.length - wait.length, text: wait, color: 'warning' })
+  if (!marks.length) return null
+  const out: any[] = []
+  let from = 0
+  for (const m of marks.sort((x, y) => x.at - y.at)) {
+    if (m.at < from) continue
+    if (m.at > from) out.push({ text: d.slice(from, m.at) })
+    out.push({ text: m.text, color: m.color })
+    from = m.at + m.text.length
+  }
+  if (from < d.length) out.push({ text: d.slice(from) })
+  return out
 }
 
 /* The live pieces' Client keys: Home's line beside the Agents heading and each running agent's row
@@ -477,6 +503,10 @@ export function agentLive(r: CardRow & { pct?: number; kind?: string; bare?: boo
    icon and the card's count line */
 export const AGENTS_LINE = 'agents-line'
 export const AGENT_LINE = 'agent-line-'
+/* an agent's line in a Right now row's card, fitted to the card's room */
+export const NOW_LINE = 'now-line-'
+/* a Right now line's key ends with the row's task after this mark, which an agent's id never holds */
+export const NOW_AT = '@'
 export const CARD_LINE = 'card-row-line-'
 export const AGENTS_COUNT = 'status-agents-count'
 export const CARD_COUNT = 'card-agents-count'

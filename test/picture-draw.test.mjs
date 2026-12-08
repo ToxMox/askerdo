@@ -3,7 +3,7 @@
    path and its finished junctions. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { crumbs, drawPicture, legend, railOf as railPlanOf, skinOf, traceSet } from '../server/web/picture-draw.mjs';
+import { crumbs, drawPicture, legend, pressView, railOf as railPlanOf, skinOf, traceSet, viewOf, viewPath } from '../server/web/picture-draw.mjs';
 import { critOf, pictureOf } from '../server/web/picture-model.mjs';
 import { paneMeasure, panePicture } from '../lib/mod-core.mjs';
 import { wordWords } from '../server/web/draw.mjs';
@@ -505,6 +505,15 @@ function tunnelShape() {
 test('on the rail a link between rows that are not neighbours runs as a tunnel, the main line on the surface', () => {
   const R = railPlanOf(tunnelShape(), { level: 2, ws: 'WS-9', tr: 'TR-9', sel: null }), has = (a, b) => R.tunnels.some((l) => l[0] === a && l[1] === b);
   assert.deepEqual([has('T-3', 'T-21'), has('T-1', 'T-20'), has('T-1', 'T-2'), has('T-21', 'T-22')], [true, true, false, false]);
+  /* T-9 and T-24 wait on nothing and both feed T-22 in the box (T-9 T-20 too): each sits just above T-22,
+     none left at the map's foot */
+  const P = tunnelShape(), T = P.tasks = {}, add = (n, w) => { T['T-' + n] = { id: 'T-' + n, tr: 'TR-9', name: 'Task ' + n, st: w.length ? 'waits' : 'ready', waits: w.map((x) => 'T-' + x), cross: [], frees: [] }; };
+  [[97, []], [72, [97]], [22, [9, 24]], [23, []], [49, [72, 22, 23, 9]], [20, [9]], [21, []], [76, [49, 20, 21]], [9, []], [24, []]].forEach(([n, w]) => add(n, w));
+  for (const t of Object.values(T)) for (const w of t.waits) T[w].frees.push(t.id);
+  const sp = ['T-97', 'T-72', 'T-49', 'T-76'], tr = P.ws['WS-9'].tracks[0];
+  tr.spine = sp; P.ws['WS-9'].crit = { n: 4, from: sp[0], to: sp[3], path: sp };
+  const F = railPlanOf(P, { level: 2, ws: 'WS-9', tr: 'TR-9', sel: null }), at = F.main.seq.indexOf('T-22');
+  assert.deepEqual([F.main.seq.slice(at - 2, at + 1).sort(), F.groups.length], [['T-22', 'T-24', 'T-9'], 0]);
 });
 
 test("a tunnel ending inside a folded side group shows on the group's row, and pressing its other end opens the group", () => {
@@ -515,6 +524,12 @@ test("a tunnel ending inside a folded side group shows on the group's row, and p
   const r = drawPicture(P, V, { skin: 'pane', width: 438, measure: paneMeasure });
   assert.ok(r.hits.some((h) => h.k.startsWith('prt:fexit:') && h.k.includes('T-3>T-21')), 'the fold row presses its portal');
   assert.equal(side(railPlanOf(P, { ...V, sel: 'prt:dive:T-3>T-21' })).folded, false);
+  /* a pipe pressed on a lower group's row opens no group above it, so the pressed row stays put */
+  const two = tunnelShape(), at2 = (n, waits) => { two.tasks['T-' + n] = { id: 'T-' + n, tr: 'TR-9', name: 'Task ' + n, st: 'waits', waits: waits.map((w) => 'T-' + w), cross: [], frees: [] }; waits.forEach((w) => two.tasks['T-' + w].frees.push('T-' + n)); };
+  at2(25, [3]); at2(26, [25, 20]);
+  const hits2 = (v) => drawPicture(two, v, { skin: 'pane', width: 438, measure: paneMeasure }).hits, h2 = hits2(V);
+  const k2 = h2.find((h) => h.k.startsWith('prt:fexit:') && h.k.includes('T-20>T-26')), at2s = new Set(hits2({ ...V, sel: k2.k }).map((h) => h.k + '@' + h.y));
+  assert.ok(side(railPlanOf(two, { ...V, sel: k2.k })).folded && h2.filter((h) => h.y < k2.y && h.k !== 'grp:off:T-3').every((h) => at2s.has(h.k + '@' + h.y)), 'the group above stays folded and nothing above the pressed row moves');
   /* a fold counts its tasks by state and draws a mark of its own, which the legend then names; loose tasks
      are on their own, a group whose tasks wait on each other is off the main line */
   const own = (R) => R.groups.find((x) => x.kind === 'own');
@@ -534,24 +549,149 @@ test("a tunnel ending inside a folded side group shows on the group's row, and p
     for (const w of [/1.running/, /1.unconfirmed/, /7.ready/, /1.waiting on your answer/]) assert.match(words, w, px + ': ' + words);
     assert.ok(!words.includes('…'), 'nothing cut at ' + px + ': ' + words);
   }
-  /* past a fold row's long words its portal takes a line of its own before its ids break one a line */
+  /* past a fold row's long words its pipe takes a line of its own, never past the edge */
   const long = tunnelShape(), lt = long.tasks;
   lt['T-23'] = { id: 'T-23', tr: 'TR-9', name: 'Task 23', st: 'waits', waits: [], cross: [], frees: ['T-22'] };
   lt['T-20'].st = 'now'; lt['T-21'].waits.push('T-4'); lt['T-4'].frees.push('T-21'); lt['T-22'].waits.push('T-23', 'T-5'); lt['T-5'].frees.push('T-22');
   /* at 415 px the exit's ids just fit unspaced, so the fit test counts their letter spacing too */
   for (const px of [238, 415, 438]) {
     const m = drawPicture(long, V, { skin: 'pane', width: px, measure: paneMeasure });
-    const ports = [...m.svg.matchAll(/<g data-m="prt \w+ (?![A-Z]+-\d)[\s\S]*?<\/g><\/g>/g)].map((x) => x[0]);
-    assert.ok(ports.length, 'a fold portal at ' + px);
-    for (const s of ports) assert.equal((s.match(/<text /g) || []).length - (s.match(/text-anchor="middle"/g) || []).length, 1, px + ': ' + s);
+    const ports = [...m.svg.matchAll(/data-m="pipe \w+ grp:\S+ ([\d.]+) [\d.]+ ([\d.]+)/g)];
+    assert.ok(ports.length, 'a fold pipe at ' + px);
     const W = +m.svg.match(/viewBox="0 0 ([\d.]+)/)[1], xr = W - (W < 420 ? 6 : 20);
-    for (const s of ports) assert.ok(+s.match(/^<g data-m="prt(?: \S+){6} (\S+)/)[1] <= xr, px + ': past the edge ' + s.slice(0, 80));
+    for (const x of ports) assert.ok(+x[1] + +x[2] <= xr + 0.5, px + ': past the edge ' + x[0]);
   }
-  /* a fold portal too long for a line of its own breaks its ids by their spaced width too */
+  /* a fold pipe too long for a line of its own drops ids to +N by their spaced width too */
   const wide = tunnelShape(), wt = wide.tasks;
   [2, 3, 4, 5, 6].forEach((n) => { const id = 'T-' + (40 + n); wt[id] = { id, tr: 'TR-9', name: 'Task ' + id, st: 'waits', waits: ['T-' + n], cross: [], frees: ['T-21'] }; wt['T-' + n].frees.push(id); wt['T-21'].waits.push(id); });
   for (const px of [270]) {
     const m = drawPicture(wide, V, { skin: 'pane', width: px, measure: paneMeasure }), W = +m.svg.match(/viewBox="0 0 ([\d.]+)/)[1], xr = W - (W < 420 ? 6 : 20);
-    for (const x of m.svg.matchAll(/<g data-m="prt(?: \S+){6} (\S+)/g)) assert.ok(+x[1] <= xr, px + ': past the edge at ' + x[1] + ' against ' + xr);
+    for (const x of m.svg.matchAll(/data-m="pipe \S+ \S+ ([\d.]+) [\d.]+ ([\d.]+)/g)) assert.ok(+x[1] + +x[2] <= xr + 0.5, px + ': past the edge at ' + x[0] + ' against ' + xr);
   }
+});
+
+/* a far link is a pipe after the id it leads on from and before the id it comes into, the far ids on it */
+test('a far link draws as a pipe on each end, after the id it leaves and before the id it reaches', () => {
+  const P = tunnelShape(), V = { level: 2, ws: 'WS-9', tr: 'TR-9', sel: 'grp:off:T-1' };
+  for (const px of [238, 438]) {
+    const svg = drawPicture(P, V, { skin: 'pane', width: px, measure: paneMeasure }).svg;
+    // a station's own id is in the secondary grey; the far ids on a pipe are in the text colour
+    const idX = (id) => +svg.match(new RegExp('<text x="([\\d.]+)"[^>]*fill="p-sec"[^>]*>' + id + '</text>'))[1];
+    const pipe = (end, at) => svg.match(new RegExp('data-m="pipe ' + end + ' ' + at + ' ([\\d.]+) [\\d.]+ ([\\d.]+) (\\S+)"'));
+    const out = pipe('dive', 'T-3'), into = pipe('exit', 'T-21');
+    assert.ok(out && into && !pipe('exit', 'T-3'), px + ': one pipe at each end');
+    assert.ok(+out[1] > idX('T-3') && out[3] === 'T-21', px + ': the pipe leaving T-3 follows its id and names T-21');
+    assert.ok(+into[1] + +into[2] < idX('T-21') && into[3].split(',').includes('T-3'), px + ': the pipe into T-21 leads its id and names T-3');
+  }
+});
+
+/* a press on a task or a pipe opens a block under its row listing its pipes' far ends; a press on a
+   task in it unfolds that row in place, the ground closes it; a task joined only along the line opens none and moves nothing */
+test('a press on the rail opens the connection block under the pressed row, unfolds a row in it in place, and the ground clears it', () => {
+  const P = tunnelShape(), V = { level: 2, ws: 'WS-9', tr: 'TR-9', sel: 'stn:T-21' };
+  P.tasks['T-3'].name = 'Carry the long name of a task listed in the folder past the two lines a folded row allows, so its unfolded row shows every word to the zebra';
+  // a finished junction heads the line, a side track leaving from it
+  P.tasks['T-0'] = { id: 'T-0', tr: 'TR-9', name: 'The junction', st: 'done', leaves: 'TR-8', waits: [], cross: [], frees: [] };
+  P.ws['WS-9'].tracks[0].junctions = ['T-0'];
+  const rows = (svg) => [...svg.matchAll(/data-m="conn (\S+)"/g)].map((m) => m[1]);
+  const block = (svg) => svg.match(/data-m="block (\S+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)"/);
+  const ends = (svg, kind, id) => { const d = svg.match(new RegExp('data-m="' + kind + ' ' + id + '"(?:><path)? d="([^"]+)"'))[1]; return [+d.match(/^M([\d.]+)/)[1], Math.max(...[...d.matchAll(/Q([\d.]+) [\d.]+ ([\d.]+)/g)].flatMap((q) => [+q[1], +q[2]]))]; };
+  const tabs = (svg) => [...svg.matchAll(/data-m="tab (\S+)"/g)].map((m) => m[1]).sort(), folders = (svg) => [...svg.matchAll(/data-m="folder (\S+)"/g)].map((m) => m[1]);
+  // a closed folder's tab top and foot, from its outline
+  const folderAt = (svg, id) => {
+    const m = svg.match(new RegExp('data-m="folder ' + id + '"><path d="M[\\d.]+ ([\\d.]+)([^"]*)')), ys = m ? [...m[2].matchAll(/Q[\d.]+ ([\d.]+) [\d.]+ ([\d.]+)/g)].flatMap((q) => [+q[1], +q[2]]) : [];
+    return m && { top: Math.min(...ys), foot: Math.max(...ys) };
+  };
+  // a zone no later zone covers at some point, nine across and every 4 px down, as the rig's hit check presses it
+  const unreached = (hits) => hits.filter((z, i) => { const later = hits.slice(i + 1); for (let u = 1; u < 10; u++) for (let y = z.y + 2; y < z.y + z.h - 1; y += 4) { const x = z.x + z.w * u / 10; if (!later.some((o) => x > o.x - 1 && x < o.x + o.w + 1 && y > o.y - 1 && y < o.y + o.h + 1)) return false; } return true; }).map((z) => z.k);
+  for (const px of [238, 438]) {
+    const r = drawPicture(P, V, { skin: 'pane', width: px, measure: paneMeasure }), b = block(r.svg);
+    assert.deepEqual(rows(r.svg), ['T-3'], px + ': only the pipe\'s far end, never the line\'s neighbours or the task itself');
+    assert.ok(b[1] === 'T-21' && +b[3] > r.pos['T-21'].y && +b[5] < r.pos['T-22'].y && +b[4] <= px, px + ': under its row, the next row moved past it');
+    assert.ok(r.hits.some((h) => h.k === 'blk:T-21>T-3'), px + ': a task in the block presses itself there');
+    const re = drawPicture(P, { ...V, sel: 'blk:T-21>T-3' }, { skin: 'pane', width: px, measure: paneMeasure });
+    // the folder stays the with its rows; the row unfolds to its whole name and the ids it waits on, its ↗ by its id
+    const words = (svg) => { const g = svg.slice(svg.indexOf('data-m="conn T-3"'), svg.indexOf('data-m="go T-3')); return [...g.matchAll(/>([^<>]+)<\/text>/g)].map((m) => m[1]).join(' '); };
+    assert.deepEqual([block(re.svg)[1], rows(re.svg), re.svg.includes('data-m="unfold T-3"'), r.svg.includes('data-m="unfold')], ['T-21', ['T-3'], true, false], px + ': T-3 unfolds inside T-21\'s folder');
+    assert.ok(/zebra/.test(words(re.svg)) && /waits on T-2/.test(words(re.svg)) && !/zebra/.test(words(r.svg)), px + ': ' + words(re.svg));
+    assert.ok(re.hits.some((h) => h.k === 'open:T-3') && re.hits.some((h) => h.k === 'open:T-21' && Math.abs(h.y + h.h / 2 - re.pos['T-21'].y) < 12), px + ': T-3\'s ↗ in its row, T-21\'s in its tab');
+    // a second press on T-3 folds it back to the press; a press on T-21 clears
+    const back = pressView(P, { ...V, sel: 'blk:T-21>T-3' }, 'blk:T-21>T-3').view.sel;
+    assert.deepEqual([back, drawPicture(P, { ...V, sel: back }, { skin: 'pane', width: px, measure: paneMeasure }).svg === r.svg, pressView(P, { ...V, sel: 'blk:T-21>T-3' }, 'stn:T-21').view.sel], ['stn:T-21', true, null], px + ': folds back');
+    const pp = drawPicture(P, { ...V, sel: 'prt:dive:T-3>T-21' }, { skin: 'pane', width: px, measure: paneMeasure });
+    assert.deepEqual([block(pp.svg)[1], rows(pp.svg)], ['T-3', ['T-21']], px + ': a pipe press shows that pipe\'s far ends');
+    assert.ok(pp.hits.some((h) => h.k === 'open:T-3' && Math.abs(h.y + h.h / 2 - pp.pos['T-3'].y) < 12), px + ': and the pipe\'s own row carries its ↗');
+    const plain = drawPicture(P, { ...V, sel: null }, { skin: 'pane', width: px, measure: paneMeasure }), line = drawPicture(P, { ...V, sel: 'stn:T-2' }, { skin: 'pane', width: px, measure: paneMeasure });
+    assert.ok(!block(line.svg) && line.svg.includes('lit') && line.hits.some((h) => h.k === 'open:T-2'), px + ': a line-only task opens no block, still lights its route, and its row carries its ↗');
+    assert.deepEqual(line.pos, plain.pos, px + ': and nothing moves');
+    /* every row's id in a tab; a press closes the pressed row's folder in sky round its words and the block, its ↗
+       in its tab after its id; an unfolded row leaves only its host's folder closed */
+    assert.deepEqual([tabs(plain.svg), folders(plain.svg)], [Object.keys(plain.pos).sort(), []], px + ': every row wears a tab, none a closed folder');
+    const fb = folderAt(r.svg, 'T-21'), go = r.hits.find((h) => h.k === 'open:T-21');
+    assert.ok(fb && !tabs(r.svg).includes('T-21') && fb.top < r.pos['T-21'].y && fb.foot >= +b[5] && go && Math.abs(go.y + go.h / 2 - r.pos['T-21'].y) < 12, px + ': T-21\'s folder holds its block, its ↗ in its tab');
+    assert.deepEqual([folders(re.svg), folders(line.svg)], [['T-21'], ['T-2']], px + ': the host row alone; a line-only press closes its own');
+    /* the pressed outline keeps the edge's ends, and the station's zone, which the pane's hover lights, spans them from the tab's top */
+    // the group is folded until a press opens it; the pipe press draws its row unpressed
+    for (const [id, d, u] of [['T-21', r, pp], ['T-2', line, plain]]) {
+      const e = ends(u.svg, 'edge', id), z = u.hits.find((h) => h.k === 'stn:' + id);
+      assert.deepEqual([ends(d.svg, 'folder', id), [z.x, z.x + z.w]], [e, e], px + ' ' + id + ': the outline and the zone at the edge\'s ends');
+    }
+    /* a pressed pipe and its twin washed sky inside their outline, no ring round either */
+    assert.ok(/data-m="pipe dive T-3[^>]*>[\s\S]*?fill="p-sky" opacity=/.test(pp.svg) && !/<rect[^>]*fill="none" stroke="p-sky"/.test(pp.svg), px + ': the pressed pipe is tinted, with no ring');
+    /* a finished junction's row closes its folder on a press too, its ↗ in its tab and none at the row's far right */
+    const jn = drawPicture(P, { ...V, sel: 'stn:T-0' }, { skin: 'pane', width: px, measure: paneMeasure }), jg = jn.hits.filter((h) => h.k.startsWith('open:'));
+    assert.ok(folders(jn.svg).join() === 'T-0' && !tabs(jn.svg).includes('T-0') && jg.length === 1 && jg[0].k === 'open:T-0' && Math.abs(jg[0].y + jg[0].h / 2 - jn.pos['T-0'].y) < 12 && jg[0].x < jn.pos['T-0'].x + 110, px + ': ' + JSON.stringify(jg));
+    assert.deepEqual(jn.pos, plain.pos, px + ': and nothing moves');
+    for (const d of [plain, r, re, pp, line, jn]) assert.deepEqual(unreached(d.hits), [], px + ': every zone takes a press somewhere');
+  }
+  P.tasks['T-3'].name = 'Task 3';
+  /* on the wide line, which has no block, the pressed task's own row carries its ↗ on its id line, clear of every other zone */
+  const chain = tunnelShape();
+  for (const id of Object.keys(chain.tasks)) if (!['T-1', 'T-2', 'T-3', 'T-4', 'T-5'].includes(id)) delete chain.tasks[id];
+  for (const t of Object.values(chain.tasks)) t.frees = t.frees.filter((f) => chain.tasks[f]);
+  chain.ws['WS-9'].tracks[0].spine = ['T-1', 'T-2', 'T-3', 'T-4', 'T-5']; chain.ws['WS-9'].crit = { n: 5, from: 'T-1', to: 'T-5', path: ['T-1', 'T-2', 'T-3', 'T-4', 'T-5'] };
+  for (const px of [900, 1400]) {
+    const wide = drawPicture(chain, { ...V, sel: 'stn:T-2' }, { skin: 'pane', width: px, measure: paneMeasure }), go = wide.hits.filter((h) => h.k.startsWith('open:')), at = wide.pos['T-2'];
+    const over = (h) => h.k !== 'open:T-2' && h.k !== 'stn:T-2' && h.x < go[0].x + go[0].w && go[0].x < h.x + h.w && h.y < go[0].y + go[0].h && go[0].y < h.y + h.h;
+    assert.ok(at.y === wide.pos['T-3'].y && go.length === 1 && go[0].k === 'open:T-2' && go[0].x > at.x && go[0].x + go[0].w < wide.pos['T-3'].x - 10 &&
+      Math.abs(go[0].y + go[0].h / 2 - at.y - 26) < 6 && !wide.hits.some(over), px + ': ' + JSON.stringify([go, at]));
+    /* at 900 px this track draws as the rail: the folder reaches just past its words, never a reach away, each ↗ right after its id */
+    if (px > 900) continue;
+    const rail = drawPicture(P, V, { skin: 'pane', width: px, measure: paneMeasure }), rg = rail.hits.filter((h) => h.k.startsWith('open:')), rb = block(rail.svg);
+    assert.ok(rb && rg.length === 2 && rg.every((h) => h.x < 200) && +rb[4] < 520, px + ': ' + JSON.stringify([rg, rb && rb.slice(1)]));
+    // the ruling past a 438 px pane too: a long name in the block wraps inside the edge's ends, which the pressed outline keeps
+    P.tasks['T-3'].name = 'Carry the long name of a task listed in the folder well past the words of the row it hangs under on a wide pane';
+    const un = drawPicture(P, { ...V, sel: 'prt:dive:T-3>T-21' }, { skin: 'pane', width: px, measure: paneMeasure });
+    assert.deepEqual(ends(drawPicture(P, V, { skin: 'pane', width: px, measure: paneMeasure }).svg, 'folder', 'T-21'), ends(un.svg, 'edge', 'T-21'), px + ': the outline at the edge\'s ends');
+    P.tasks['T-3'].name = 'Task 3';
+  }
+  /* a second press on the selected task or pipe clears it; only a ↗ opens a task on the board */
+  for (const k of ['stn:T-21', 'prt:dive:T-3>T-21']) assert.deepEqual([pressView(P, { ...V, sel: null }, k).view.sel, pressView(P, { ...V, sel: k }, k).view.sel], [k, null], k);
+  /* a task unfolded in a pipe's block keeps that pipe's rows round it, the far link in staying out, and folds back to the pipe */
+  const Q = tunnelShape(), pk = 'prt:dive:T-21>T-5', qo = { skin: 'pane', width: 238, measure: paneMeasure };
+  Q.tasks['T-5'].waits.push('T-21'); Q.tasks['T-21'].frees.push('T-5');
+  const pq = drawPicture(Q, { ...V, sel: pk }, qo), rk = pq.hits.find((h) => h.k === 'blk:T-21>T-5' || h.k === pk + '|T-5').k, uq = drawPicture(Q, { ...V, sel: rk }, qo);
+  assert.deepEqual([rows(pq.svg), rows(uq.svg), uq.svg.includes('data-m="unfold T-5"'), pressView(Q, { ...V, sel: rk }, rk).view.sel], [['T-5'], ['T-5'], true, pk], rk);
+  /* a pressed folded group's portal opens the group, so only its block's rows carry it, and the board keeps it by them;
+     a pipe's, a portal's and an unfolded row's address reload pressed, the browser's %3E included */
+  const fk = drawPicture(P, { ...V, sel: null }, qo).hits.find((h) => h.k.startsWith('prt:fexit:')).k, fh = drawPicture(P, { ...V, sel: fk }, qo).hits;
+  assert.ok(!fh.some((h) => h.k === fk) && fh.some((h) => h.k.startsWith(fk + '|')), fk);
+  const reload = (sel) => { const [path, q] = viewPath({ ...V, sel }).split('?'); return viewOf(path, '?' + q.replace(/>/g, '%3E')).sel; };
+  for (const k of [pk, rk, fk, fk + '|T-21', 'prt:exit:T-3+T-4>T-21']) assert.equal(reload(k), k);
+  const clear = pressView(P, V, null).view;
+  assert.ok(clear.sel === null && !block(drawPicture(P, clear, { skin: 'pane', width: 438, measure: paneMeasure }).svg), 'the ground closes it');
+  /* the block's close mark and the strip's Show the whole track clear it as the ground does, on the pane too */
+  const r = drawPicture(P, V, { skin: 'pane', width: 238, measure: paneMeasure }), b = block(r.svg), x = r.hits.find((h) => h.k === 'clr');
+  assert.ok(x && x.x + x.w <= +b[4] && x.y >= +b[3] && r.svg.includes('data-m="close"'), 'the close mark sits in the block\'s top right corner');
+  assert.equal(pressView(P, V, 'clr').view.sel, null);
+  const local = 'http://localhost:1/' + 'ab'.repeat(16) + '/';
+  const pp = panePicture(P, V, { columns: 51, local }), back = pp.strip.acts.find((a) => a.act && a.act.kind === 'select' && a.act.view.sel === null);
+  assert.ok(back && pp.picture.zones.some((z) => z.k === 'clr' && z.act.view.sel === null), 'the strip and the close mark clear the press on the pane');
+  /* each block row's ↗ zone and the pressed task's own, in the block's column, carry their task's page; no other zone on the map does */
+  const hrefOf = (z) => z.act && z.act.kind === 'open' && z.act.href;
+  const go = pp.picture.zones.filter(hrefOf), pb = block(pp.picture.pieces.map((q) => q.source).join(''));
+  assert.deepEqual(go.map((z) => z.k).sort(), ['T-21', ...rows(r.svg)].map((id) => 'open:' + id).sort());
+  assert.ok(go.every((z) => new RegExp(z.k.slice(5) + '$', 'i').test(z.act.href.replace(/\/$/, '')) && z.x + z.w <= +pb[4]), JSON.stringify(go));
+  assert.ok(pp.picture.zones.every((z) => hrefOf(z) || !(z.act && z.act.href)), 'a press elsewhere on the map never opens the board');
+  assert.match(pp.strip.board.href, /t-21/i, "the strip's ↗ opens the selected task");
 });

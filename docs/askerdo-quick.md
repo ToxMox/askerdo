@@ -32,12 +32,23 @@ these; a session not yet engaged with the board keeps its question
 local (`L1`) until it engages.
 
 - **Ask:** register before the first telling: `register --json <
-  payload.json` with `name`, `ask` (one plain question ending in `?`,
-  options by letter, the pick marked "(a, my pick)"), `gist`,
-  `projectDir`, `session`, `blocking`; usually `crux`, `stakes`,
-  `options` (`{type, option, getsYou, costsYou}`), `pick`, `gates`.
-  Reopening an answered one takes `revisits` and a `reversal`; one that
-  only mentions it takes `cites`.
+  payload.json` with `kind`, `name`, `ask` (one short spoken sentence
+  ending in `?`, naming no options), `projectDir`, `session`,
+  `blocking`, and the kind's fields:
+
+|kind|for|its fields|
+|-|-|-|
+|`look`|finished work the user looks at|`where`, `try` (`{do, expect}` items), optional `checked`, `offscreen`; no options, no pick: the board gives a, Looks right, and b, Something is off|
+|`choice`|one of two to six options|`options` (each `{type, option, then, catch}`), `pick`, `because` (why the pick)|
+|`go`|a go-ahead on a run of steps|`runs` (`{step, note, oneWay}` in order), optional `checked`, `unchecked`; `options` (go, a partial go, hold) with `then`, `pick`|
+|`general`|anything else|`why` (at most three sentences), optional `steps`, `options` (none means a free answer), `pick`|
+
+- Optional on every kind: `waits` and `undo` (the top line's facts,
+  derived when left out), `gates`, `evidence`. The result's `board`
+  lines go in the block after the kind's body; `list --project <dir>
+  --blocks` prints each open question's block. Reopening an answered
+  one takes `revisits` and a `reversal`; one that only mentions it
+  takes `cites`.
 - **Answered in chat:** each token (`106b`) its own answer: `answer Q106
   --pick 106b --note "..." --session <own-id>`; a decline `drop Q106
   --note "..."`; a deferral `snooze Q106 --trigger "next session"`.
@@ -82,8 +93,8 @@ local (`L1`) until it engages.
   settling words>"`. A track is not finished while a placement question
   of its work is open. A session that holds no track files as before.
 - **A planned set of moves across tracks is asked once,** as one go
-  question: take the task in hand, then one `ask` with the moves in its
-  gist, its yes option marked `go` (`"go": true`) and that task in
+  question: take the task in hand, then one `ask` of kind `go` with the
+  moves as its `runs`, its yes option marked `go` (`"go": true`) and that task in
   `gates`. The user's yes carries every placement under the task until
   it closes, another session's running task included. Agents write no
   tasks: they draft the list and the session applies it.

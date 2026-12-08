@@ -12,9 +12,6 @@ export var PANE_LIGHT = { bg: '#ffffff', band: 'rgba(11,11,11,0.03)', bandLine: 
   wait: '#898781', cross: '#7d7b75', crit: '#1f1e1d', amber: '#a66a00', lav: '#6d5bd0', tagBg: 'rgba(2,132,199,0.10)', tagLine: 'rgba(2,132,199,0.5)' };
 export var PANE_FONT = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", sans-serif';
 export function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-/* a tunnel mouth seen front on in 16 units at stroke 1.4: an arch outline over a dark opening and a light
-   arrow on one shaft through the opening past the base, its head under the arch at the dive (dn), inside it at the exit (up) */
-export var PORTAL_ICON = '<path class="hole" d="M2 12.6V8.2A6 6 0 0 1 14 8.2V12.6Z"/><path d="M2 12.6V8.2A6 6 0 0 1 14 8.2V12.6"/><path class="dn" d="M7.25 4.6H8.75V12.9H11.1L8 16L4.9 12.9H7.25Z"/><path class="up" d="M8 3.9L11.1 7H8.75V15.2H7.25V7H4.9Z"/>';
 export function shortDate(iso) { var d = new Date(iso); return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getMonth()] + ' ' + d.getDate(); }
 // a parked line's reason and what opens it again, one wording for every view
 export function parkedWords(tr) {

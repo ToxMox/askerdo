@@ -37,7 +37,7 @@ Claude interviews you in a few batched questions:
 
 |You choose|What it sets|
 |-|-|
-|Eleven reply features|Each on or off: the weather and forecast icons on line one, progress lists, the capability docs, the fold, decision tables, diff blocks, the dash ban, diagrams and charts, widgets and forms, numbers that carry their names.|
+|Eleven reply features|Each on or off: the weather and forecast icons on line one, progress lists, the capability docs, the fold, question shapes, diff blocks, the dash ban, diagrams and charts, widgets and forms, numbers that carry their names.|
 |Pop-up questions|When Claude may use the pop-up question dialog: only for blockers, freely, or never (a hook enforces never).|
 |Your own rules|Lines of your own, added to the contract word for word.|
 |Command alias|An optional second name for `/askerdo`, such as `/ad`.|

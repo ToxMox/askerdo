@@ -327,7 +327,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       t.handoffs.push({ id, status: p.status || 'waiting', focus: p.focus, fromSession: flag('session'), created: new Date().toISOString() })
       /* the write lands and the route answers late */
       if (w.lateWrite) return { exitCode: 2, stdout: '', stderr: 'AskerDo: the local server did not answer within 25 s; it may have run, so it was not run again\n' }
-      return json({ id, track: t.id, status: p.status || 'waiting', superseded: [args[2] + '.4'], released: mine, trackState: t.state, resume: '/askerdo resume ' + t.id,
+      return json({ id, track: t.id, status: p.status || 'waiting', superseded: [args[2] + '.4'], released: mine, trackState: t.state, resume: '/askerdo resume ' + (p.nextTrack || t.id),
+        ...(p.nextTrack ? { nextTrack: { id: p.nextTrack, name: 'Next line' } } : {}), ...(w.untaken ? { untaken: w.untaken } : {}),
         ...(w.unpushedLine ? { unpushedLine: w.unpushedLine } : {}) })
     }
     /* the track's last handoff patched in place, its id kept */
@@ -719,6 +720,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     const body = JSON.parse(e.init.body)
     /* every session's start and end sends it, so it is kept apart from the verbs a case counts */
     if (name === 'bypassEnded') { w.bypassEnds.push(body.input); return answer(200, { ok: true, result: { ended: 0 } }) }
+    /* Right now's read: a live read on the board, which changes nothing and counts no verb */
+    if (name === 'rightNow') return answer(200, { ok: true, result: w.rightNow || { road: [], cards: [] } })
     w.verbs.push({ name, body })
     if (w.fail[name]) return answer(400, { ok: false, error: w.fail[name] })
     if (Object.hasOwn(runVerbs, name)) {
@@ -782,7 +785,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     const get = ((e.init && e.init.method) || 'GET') === 'GET'
     const call = /\/local\/(cli|mod|look)$/.test(String(e.url))
     /* the run verbs (the run timer's among them) are read from w.verbs, never with the alert's posts */
-    const run = /\/local\/verbs\/(openRun|renewLease|renewRuns|endRun|sessionRuns|taskRuns|trackView|decisionsFor|bypassEnded)$/.test(String(e.url))
+    const run = /\/local\/verbs\/(openRun|renewLease|renewRuns|endRun|sessionRuns|taskRuns|trackView|decisionsFor|bypassEnded|rightNow)$/.test(String(e.url))
     ;(get ? w.reads : call ? w.posts : run ? w.runPosts : w.fetches).push({ url: e.url, init: e.init, body: JSON.parse((e.init && e.init.body) || '{}') })
     const hit = (by: Record<string, any>) => { const k = Object.keys(by).find((x) => String(e.url).includes(x)); return k ? by[k] : undefined }
     const v = hit(w.fetchBy) ?? hit(w.serverBy) ?? w.fetchAnswer

@@ -7,6 +7,8 @@ import {
   updatedText,
 } from '../../lib/mod-core.mjs'
 import { GLYPHS, queuedLabel, token } from '../../lib/mod-core.mjs'
+import { glyphPicture, shapePicture, tickPicture } from '../../lib/mod-core.mjs'
+import { KIND_EMOJI, KIND_WORDS } from '../../server/ask-shape.mjs'
 import { SKY, TILE_GAP, chipHeaderTree, linkLine, pressFace, pressOver, tileLook, tilePress, wordLink } from './status.tsx'
 import { CELL, OPEN, SHUT, foldGap, foldHead, foldRing } from './fold.tsx'
 
@@ -40,7 +42,12 @@ export type QuestionsActions = {
   fold?: () => void
   wake?: (id: string) => void
   waking?: (id: string) => string | undefined
+  /* a look's try or a general's step ticked or unticked, at the question's version */
+  tick?: (id: string, item: number, version: number) => void
 }
+
+/* the ticked items' indexes per question, at the version they were ticked at */
+export type Ticks = Record<string, { v?: number; on: number[] }>
 
 /* expanded: the card pinned at the top; asking: the card whose next chip press asks. */
 export type QuestionsView = {
@@ -57,6 +64,7 @@ export type QuestionsView = {
   queued?: Record<string, { letter: string }>
   /* the questions whose band strip shows its note field */
   bandNote?: Record<string, boolean>
+  ticks?: Ticks
 }
 
 /* hotkeys: the pane's pinned card only; two cards on one key would clash.
@@ -84,14 +92,10 @@ const green = (desk: boolean) => (desk ? ANSWERED_GREEN : 'success')
 /* the pick's star: the sky on a desktop, the accent on the terminal */
 const starInk = (desk: boolean) => (desk ? SKY : 'suggestion')
 
-/* a grid column's size: the terminal's character widths; on a desktop its share of
-   the row by weight (width 0 growing by it, the renderer taking no flexBasis) */
-function col(w: any, which: 'option' | 'happens' | 'catch'): any {
-  if (w.weights) return { width: 0, flexGrow: w.weights[which], flexShrink: 1 }
-  if (which === 'option') return { width: w.option, flexShrink: 0 }
-  if (which === 'happens' && !w.two) return { width: w.happens, flexShrink: 0 }
-  return { flexGrow: 1, flexShrink: 1 }
-}
+/* the card's columns from which a choice's tiles and the duo groups stand side by side */
+const SIDE_MIN = 60
+/* a press's lit grey, as status.tsx lights a tile, and the clear rim that gives it the kit's corner */
+const LIT = 'rgba(128, 128, 128, 0.16)', CLEAR = 'rgba(128, 128, 128, 0)'
 
 /* what the size guard cut: the list's questions past a count, the open card's long text folded,
    the open Asleep fold's rows past a count */
@@ -189,10 +193,15 @@ function asleepFold(els: any, list: any[], open: boolean, act: QuestionsActions,
 /* the Asleep heading's gap between the crescent and its words, in cells */
 const LEAD_GAP = 1
 
-/* the open card with its long text folded: the why, the stakes and the ruling's lines left out, the rest cut short */
+/* the open card with its long text folded: the top line, the ask and the tiles kept; a list keeps each item's
+   first part (a try's do, a run's step), and the second parts, the duo, the why, the stakes and the ruling go */
 const SHORT = (s: any) => (typeof s === 'string' && s ? clampWords(s, 120, 2) : s)
 function foldedCard(c: any): any {
-  return { ...c, name: SHORT(c.name), ask: SHORT(c.ask), crux: SHORT(c.crux), gist: '', stakes: '', ruling: [], folded: true,
+  const s = c.shape || {}
+  const shape = { ...s, where: SHORT(s.where), because: '', why: [], checked: [], offscreen: [], unchecked: [],
+    try: (s.try || []).map((t: any) => ({ do: SHORT(t.do), expect: '' })), runs: (s.runs || []).map((r: any) => ({ ...r, step: SHORT(r.step), note: '' })),
+    steps: (s.steps || []).map(SHORT), board: (s.board || []).map(SHORT), stakes: [], decides: '' }
+  return { ...c, shape, name: SHORT(c.name), ask: SHORT(c.ask), crux: '', gist: '', stakes: '', ruling: [], folded: true,
     options: c.options.map((o: any) => ({ ...o, option: SHORT(o.option), gets: SHORT(o.gets), catch: SHORT(o.catch), slots: (o.slots || []).map((x: any) => ({ ...x, text: SHORT(x.text) })) })) }
 }
 
@@ -219,17 +228,28 @@ const glyphOf = (els: any, c: any): any => {
   return c.blocking ? <Text color="warning">{DOT}</Text> : <Text dimColor>{DOT}</Text>
 }
 
-/* One question of the index: the glyph, the id bold, the name (a press pins it; it gives way
+/* a question's kind, its sky icon on a desktop (an Svg in its own Box), its emoji on the terminal */
+const KIND_CELLS = { desk: 16 / CELL + 1, term: 3 }
+function kindMark(els: any, key: string, kind: string, desk: boolean): any {
+  const { Box, Svg, Text } = els
+  if (!desk) return <Box key={key} flexShrink={0}><Text>{KIND_EMOJI[kind] || KIND_EMOJI.general}</Text></Box>
+  const p = shapePicture(kind)
+  return <Box key={key} flexShrink={0} height={1}><Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /></Box>
+}
+
+/* One question of the index: the glyph, the kind's icon, the id bold, the name (a press pins it; it gives way
    first), the answer chips (a press answers), the age at the right. */
 function indexRow(els: any, c: any, view: QuestionsView, act: QuestionsActions, columns?: number, surface?: string): any {
   const { Box, Text, Button } = els
   const desk = surface === 'desktop' && !!els.Svg
-  const r = rowParts(c, Number(columns) > 0 ? Number(columns) - 3 : 0, { answers: true, surface: desk ? 'desktop' : surface })
+  const room = Number(columns) > 0 ? Number(columns) - 3 - (desk ? KIND_CELLS.desk : KIND_CELLS.term) : 0
+  const r = rowParts(c, room, { answers: true, surface: desk ? 'desktop' : surface })
   const name = <Text wrap="truncate-end">{r.name}</Text>
   /* the desktop's name lights as every press does, its press laid over the words */
   const expand = () => act.expand(c.id)
   const left: any[] = [
     <Box key={'qdot-' + c.id} flexShrink={0}>{glyphOf(els, c)}</Box>,
+    kindMark(els, 'qrowkind-' + c.id, c.kind, desk),
     <Box key={'qrowid-' + c.id} flexShrink={0}><Text bold>{c.id}</Text></Box>,
     desk ? pressFace(els, 'qrowface-' + c.id, name, pressOver(els, 'qrow-' + c.id, Math.max(1, cellWidth(r.name)), expand), { shrink: true })
       : <Button key={'qrow-' + c.id} plain onPress={expand}>{name}</Button>,
@@ -296,9 +316,21 @@ export function prose(els: any, key: string, text: string): any {
   return Markdown ? <Markdown key={key} text={text} /> : <Box key={key}><Text>{text}</Text></Box>
 }
 
-/* One card, drawn alike pinned in the pane and under the reply that asked: one bordered
-   box of groups a blank row apart (head, crux, grid, why, stakes, footer). answered (a
-   token) draws the chips as letters (a desktop's as rings) and a dim line where the footer was. */
+/* a board line (the go line, the found-this-arc line) is stored as markdown: its bold lead and code spans
+   draw as Text, never their asterisks and backticks (a folded card's cut can leave a stray one) */
+export const boardSpans = (l: string): { text: string; bold: boolean }[] =>
+  String(l).split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean)
+    .map((p) => (/^\*\*[^*]+\*\*$/.test(p) ? { text: p.slice(2, -2), bold: true } : /^`[^`]+`$/.test(p) ? { text: p.slice(1, -1), bold: false } : { text: p.replace(/\*\*|`/g, ''), bold: false }))
+    .filter((s) => s.text)
+function boardText(els: any, key: string, l: string): any {
+  const { Box, Text } = els
+  return <Box key={key}><Text dimColor wrap="wrap">{boardSpans(l).map((s, i) => (s.bold ? <Text key={i} bold>{s.text}</Text> : s.text))}</Text></Box>
+}
+
+/* one card, drawn alike pinned in the pane and under the reply that asked: one bordered box of groups a
+   blank row apart: the status lines and the top line (the kind and its two facts), the ask, the kind's
+   body with the board's lines, the answer tiles (a general's right under the ask), and the foot with the id's
+   dim line. answered (a token) draws the chosen tile green and the rest dim, the ticks with no press. */
 export function cardTree(els: any, c: any, view: QuestionsView, act: QuestionsActions, given: CardOpts = {}): any {
   const { Box, Text, Button, Input } = els
   if (given.changed) return changedTree(els, c, given.changed, act, given.surface)
@@ -317,94 +349,267 @@ export function cardTree(els: any, c: any, view: QuestionsView, act: QuestionsAc
   const queuedAt = live ? queuedOf(c, view) : undefined
   const queuedLine = queuedAt ? <Box key={'qqueued-' + c.id}><Text color="warning" weight="semibold">{'Queued ' + token(c.id, queuedAt) + ': on this PC, off the board until Send'}</Text></Box> : null
   const stripAt = live && view.confirm && view.strip && c.options.some((o: any) => o.letter === view.strip![c.id]) ? view.strip[c.id] : undefined
-  const w = gridWidths(opts.columns as number, opts.surface, c.options)
-  /* in the pane the chips say where it was asked and the title line its age */
-  const chipped = !!opts.here && !!(c.track || c.pc || c.project)
-  const chipHead = chipped ? chipHeaderTree(els, 'qchiphead-' + c.id, { chips: chipOf(c, opts.here), trackName: c.trackName },
-    Number(opts.columns) > 0 ? Number(opts.columns) - 4 : 0, opts.surface) : null
-  /* each part its own box, so a narrow card wraps between parts, never inside the track's */
-  const parts = cardMeta(c, opts.columns, chipped)
-  const meta: any[] = parts.map((p: any, i: number) => {
-    const sep = i < parts.length - 1 ? SEP.trimEnd() : ''
-    return <Box key={'qmetapart-' + c.id + '-' + i} flexShrink={1}>
-      <Text>{p.warn ? <Text color="warning">{p.text}</Text> : <Text dimColor>{p.text}</Text>}<Text dimColor>{sep}</Text></Text></Box>
-  })
-  const metaRow: any[] = [<Box key={'qmetatext-' + c.id} flexShrink={1} flexDirection="row" flexWrap="wrap" columnGap={1}>{meta}</Box>]
-  if (c.url) metaRow.push(wordLink(els, 'qlink-' + c.id, c.url, OUT, opts.surface === 'desktop'))
-  /* the head leads with a reversal's marker, then the id in bold, then the ask */
+  /* the status lines lead: answered or saving, queued, a reversal's marker and the ruling's quote with
+     the costs the user turned down; then the top line */
+  const ruling = (c.ruling || []).map((l: string, i: number) => <Box key={'qruling-' + c.id + '-' + i}><Text dimColor wrap="wrap">{l}</Text></Box>)
   const groups: any[] = [
-    <Box key={'qhead-' + c.id} flexDirection="column">
+    <Box key={'qhead-' + c.id} flexDirection="column" rowGap={desk ? 0.5 : 0}>
       {done}
       {queuedLine}
       {c.reverses ? <Box key={'qrev-' + c.id}><Text color="warning" bold>{c.reverses}</Text></Box> : null}
-      {chipHead}
-      <Box key={'qtitle-' + c.id} flexDirection="row" columnGap={1}>
-        <Box key={'qglyph-' + c.id} flexShrink={0}>{glyphOf(els, c)}</Box>
-        <Box key={'qid-' + c.id} flexShrink={0}><Text bold>{c.id}</Text></Box>
-        {c.name ? <Box key={'qname-' + c.id} flexShrink={1} flexGrow={1}><Text>{c.name}</Text></Box> : null}
-        {chipped && c.age ? <Box key={'qtitleage-' + c.id} flexShrink={0}><Text dimColor>{c.age}</Text></Box> : null}
-      </Box>
-      {c.ask ? <Box key={'qask-' + c.id}><Text weight="semibold">{c.ask}</Text></Box> : null}
-      {metaRow.length > 1 || meta.length ? <Box key={'qmeta-' + c.id} flexDirection="row" columnGap={1}>{metaRow}</Box> : null}
+      {ruling.length ? <Box key={'qruling-' + c.id} flexDirection="column">{ruling}</Box> : null}
+      {topLine(els, c, desk, live)}
+      {c.ask ? <Box key={'qask-' + c.id}><Text weight="semibold" wrap="wrap">{c.ask}</Text></Box> : null}
     </Box>,
   ]
-  if (c.crux) groups.push(<Box key={'qcrux-' + c.id}><Text italic>{'Decides: ' + c.crux}</Text></Box>)
-  /* the ruling's quote and the costs the user turned down, under the crux */
-  if (c.ruling && c.ruling.length) {
-    groups.push(<Box key={'qruling-' + c.id} flexDirection="column">{c.ruling.map((l: string, i: number) =>
-      <Box key={'qruling-' + c.id + '-' + i}><Text dimColor>{l}</Text></Box>)}</Box>)
-  }
-  const free = !c.options.length
-  const gap = desk && ringRoom(c) ? foldGap(els, 'qcol-ring-' + c.id) : null
-  const cols: any[] = [
-    <Box key={'qcol-option-' + c.id} {...col(w, 'option')}><Text dimColor>Option</Text></Box>,
-    ringEnd(els, 'qcol-happens-' + c.id, col(w, 'happens'), <Text dimColor>{w.two ? 'What happens, catch' : 'What happens'}</Text>, w.two ? gap : null),
-  ]
-  if (!w.two) cols.push(ringEnd(els, 'qcol-catch-' + c.id, col(w, 'catch'), <Text dimColor>Catch</Text>, gap))
-  const grid: any[] = [<Box key={'qcols-' + c.id} flexDirection="row" columnGap={1} paddingX={1}>{cols}</Box>]
   const stands = act.stands
   const stand = (answered || opts.ended) && !saving && stands
     ? () => stands(c.id, { name: c.name, answered: opts.ended ? undefined : answered, ended: opts.ended }) : undefined
-  const orows = c.options.map((o: any) => optionRow(els, c, o, w, view, act, opts, stand, o.letter === stripAt ? stripTree(els, c, o, view, act, opts, desk) : null))
-  /* a desktop's options are tiles a few px apart; the terminal's are rows */
-  if (desk) grid.push(<Box key={'qtiles-' + c.id} flexDirection="column" {...TILE_GAP}>{orows}</Box>)
-  else grid.push(...orows)
-  /* a question with no lettered options has no grid; its field is the answer */
-  if (!free) groups.push(<Box key={'qgrid-' + c.id} flexDirection="column">{grid}</Box>)
-  /* no fold on the pinned card; the why and the stakes under the grid */
-  if (c.gist) groups.push(<Box key={'qwhy-' + c.id} flexDirection="column"><Text weight="semibold">Why</Text>{prose(els, 'qgist-' + c.id, c.gist)}</Box>)
-  if (c.stakes) groups.push(<Box key={'qstakesbox-' + c.id} flexDirection="column"><Text weight="semibold">Stakes</Text>{prose(els, 'qstakes-' + c.id, c.stakes)}</Box>)
-  if (c.folded) groups.push(<Box key={'qfolded-' + c.id}><Text dimColor wrap="wrap">{'The why, the stakes and the long words are folded while the Questions tab holds this much; '
-    + (c.url ? 'the card\'s ' + OUT + ' link above has them whole.' : 'the session that asked it has them whole.')}</Text></Box>)
+  const free = !c.options.length
+  const tiles = free ? null : answerTiles(els, c, view, act, opts, stand, stripAt, desk)
+  const s = c.shape || {}
+  const board = (s.board || []).length
+    ? <Box key={'qboard-' + c.id} flexDirection="column">{s.board.map((l: string, i: number) => boardText(els, 'qboard-' + c.id + '-' + i, l))}</Box> : null
+  const tickable = live && !!act.tick
+  if (c.kind === 'look') {
+    if (s.where) groups.push(labelLine(els, 'qwhere-' + c.id, desk ? 'pin' : '', 'Where:', s.where))
+    if ((s.try || []).length) groups.push(tickList(els, c, 'qtry-' + c.id, 'Try these', s.try.map((t: any) => ({ lead: t.do, rest: t.expect })), view, act, opts, tickable, desk))
+    groups.push(duo(els, c, opts.columns, desk, [
+      { id: 'checked', label: 'I already checked', glyph: 'check', tone: 'greenEdge', ink: { color: green(desk) }, lines: s.checked || [] },
+      { id: 'offscreen', label: 'Not on screen', glyph: 'lock', tone: 'dim', ink: { dimColor: true }, lines: s.offscreen || [], dim: true }]), board, tiles)
+  } else if (c.kind === 'choice') {
+    groups.push(board, tiles)
+    if (s.because) groups.push(labelLine(els, 'qbecause-' + c.id, '', 'Why my pick:', s.because))
+  } else if (c.kind === 'go') {
+    if ((s.runs || []).length) groups.push(runList(els, c, s.runs, desk))
+    groups.push(duo(els, c, opts.columns, desk, [
+      { id: 'checked', label: 'Checked', glyph: 'check', tone: 'greenEdge', ink: { color: green(desk) }, lines: s.checked || [] },
+      { id: 'unchecked', label: 'Not checked', glyph: 'warn', tone: 'amber', ink: { color: 'warning' }, lines: s.unchecked || [] }]), board, tiles)
+  } else {
+    /* a general's answers come first, right under the ask; an older question's crux, why lines and stakes follow */
+    groups.push(tiles)
+    const why: any[] = []
+    if (c.legacy && c.crux) why.push(<Box key={'qcrux-' + c.id}><Text italic wrap="wrap">{'Decides: ' + c.crux}</Text></Box>)
+    if (c.legacy && c.gist) why.push(prose(els, 'qgist-' + c.id, c.gist))
+    else if (!c.legacy && (s.why || []).length) why.push(<Box key={'qwhytext-' + c.id}><Text wrap="wrap">{s.why.join(' ')}</Text></Box>)
+    if (why.length) groups.push(<Box key={'qwhy-' + c.id} flexDirection="column">{why}</Box>)
+    if (c.legacy && c.stakes) groups.push(<Box key={'qstakesbox-' + c.id} flexDirection="column"><Text weight="semibold">Stakes</Text>{prose(els, 'qstakes-' + c.id, c.stakes)}</Box>)
+    groups.push(board)
+    if ((s.steps || []).length) groups.push(tickList(els, c, 'qsteps-' + c.id, 'Steps', s.steps.map((t: string) => ({ lead: '', rest: t })), view, act, opts, tickable, desk))
+  }
+  if (c.folded) groups.push(<Box key={'qfolded-' + c.id}><Text dimColor wrap="wrap">{'The lists\' second parts, the why and the long words are folded while the Questions tab holds this much; '
+    + (c.url ? 'the card\'s ' + OUT + ' link below has them whole.' : 'the session that asked it has them whole.')}</Text></Box>)
+  const foot: any[] = []
   if (opts.ended) {
-    groups.push(<Box key={'qdone-' + c.id}><Text dimColor>{opts.ended}</Text></Box>)
+    /* the answered line's key, so a reader finds how the question closed in one place */
+    foot.push(<Box key={'qdone-' + c.id}><Text dimColor>{opts.ended}</Text></Box>)
   } else if (!answered) {
-    const foot: any[] = []
+    const row: any[] = []
     const keyed = !!opts.hotkeys && !!act.noteFocus && !c.options.some((o: any) => o.letter === 'n')
     const end = act.end
     const word = free ? 'answer' : 'note'
     /* a phone draws no field: its pick answers without a note */
     if (Input) {
-      if (keyed) foot.push(<Button key={'qnotekey-' + c.id} plain dimColor hotkey="n" label={word} onPress={() => (act.noteFocus as any)(c.id)} />)
+      if (keyed) row.push(<Button key={'qnotekey-' + c.id} plain dimColor hotkey="n" label={word} onPress={() => (act.noteFocus as any)(c.id)} />)
       /* one field per card, in the open strip while there is one */
-      if (!stripAt) foot.push(noteField(els, c, view, act, keyed, free ? 'your answer' : 'a note sent with the option you press', free ? () => { if (end) end('answer', c.id) } : undefined))
-      if (free && end) foot.push(<Button key={'qanswer-' + c.id} variant="primary" label="Answer" onPress={() => end('answer', c.id)} />)
+      if (!stripAt) row.push(noteField(els, c, view, act, keyed, free ? 'your answer' : 'a note sent with the option you press', free ? () => { if (end) end('answer', c.id) } : undefined))
+      if (free && end) row.push(<Button key={'qanswer-' + c.id} variant="primary" label="Answer" onPress={() => end('answer', c.id)} />)
     }
     /* no footer pick; the option rows are the presses and the star marks the recommendation */
     if (!free) {
       const label = view.asking === c.id ? 'press the letter of the option to ask about, or here to cancel' : 'ask about an option'
-      foot.push(<Button key={'ask-' + c.id} plain dimColor label={label} onPress={() => act.asking(c.id)} />)
+      row.push(<Button key={'ask-' + c.id} plain dimColor label={label} onPress={() => act.asking(c.id)} />)
     }
     /* quiet and with no hotkey (letters are options, n the field); snooze needs the field */
     if (end) {
-      foot.push(<Button key={'qdrop-' + c.id} plain dimColor label="drop" onPress={() => end('drop', c.id)} />)
+      row.push(<Button key={'qdrop-' + c.id} plain dimColor label="drop" onPress={() => end('drop', c.id)} />)
       /* a question kept with the session has no snooze */
-      if (Input && !c.local) foot.push(<Button key={'qsnooze-' + c.id} plain dimColor label="snooze" onPress={() => end('snooze', c.id)} />)
+      if (Input && !c.local) row.push(<Button key={'qsnooze-' + c.id} plain dimColor label="snooze" onPress={() => end('snooze', c.id)} />)
     }
-    groups.push(<Box key={'qfoot-' + c.id} flexDirection="row" columnGap={2} flexWrap="wrap">{foot}</Box>)
+    foot.push(<Box key={'qfoot-' + c.id} flexDirection="row" columnGap={2} flexWrap="wrap">{row}</Box>)
   }
+  foot.push(footLine(els, c, opts, desk))
+  groups.push(<Box key={'qfootbox-' + c.id} flexDirection="column" rowGap={desk ? 0.5 : 0}>{foot}</Box>)
   const frame = done && !saving ? { borderColor: green(desk) } : { borderDimColor: true }
-  return <Box key={'qcard-' + c.id} flexDirection="column" rowGap={1} borderStyle="round" {...frame} paddingX={1}>{groups}</Box>
+  return <Box key={'qcard-' + c.id} flexDirection="column" rowGap={1} borderStyle="round" {...frame} paddingX={1}>{groups.filter(Boolean)}</Box>
+}
+
+/* the kind's icon and word, then what waits (a clock; warning ink when blocking) and how hard it is to
+   undo (an arrow back; a lock and warning ink when a step is one-way), wrapping under the word when narrow */
+function topLine(els: any, c: any, desk: boolean, live = true): any {
+  const { Box, Text } = els
+  const kind = c.kind || 'general'
+  const word = (KIND_WORDS as any)[kind] || KIND_WORDS.general
+  const f = c.facts || {}
+  /* an answered or ended card has nothing left waiting on it */
+  const waits = live && f.waits ? { text: f.waits, glyph: 'clock', warn: !!c.blocking } : null
+  const undo = f.undo ? { text: f.undo, glyph: f.oneWay ? 'lock' : 'undo', warn: !!f.oneWay } : null
+  if (!desk) {
+    const fact = (x: any, k: string) => (x ? [<Text key={k + '-sep'} dimColor>{SEP}</Text>, <Text key={k} {...(x.warn ? { color: 'warning' } : { dimColor: true })}>{x.text}</Text>] : [])
+    return (
+      <Box key={'qtop-' + c.id}>
+        <Text wrap="wrap"><Text color="suggestion" bold>{((KIND_EMOJI as any)[kind] || KIND_EMOJI.general) + ' ' + word}</Text>{fact(waits, 'qwaits')}{fact(undo, 'qundo')}</Text>
+      </Box>
+    )
+  }
+  const fact = (x: any, k: string) => (!x ? null
+    : <Box key={k + '-' + c.id} flexDirection="row" columnGap={0.5} alignItems="flex-start" flexShrink={1} minWidth={0}>
+      {glyph(els, k + 'icon-' + c.id, x.glyph, x.warn ? 'amber' : 'dim')}
+      <Box key={k + 'text-' + c.id} flexShrink={1} minWidth={0}><Text wrap="wrap" {...(x.warn ? { color: 'warning' } : { dimColor: true })}>{x.text}</Text></Box>
+    </Box>)
+  return (
+    <Box key={'qtop-' + c.id} flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={0.3} alignItems="flex-start">
+      <Box key={'qkind-' + c.id} flexDirection="row" columnGap={0.5} alignItems="flex-start" flexShrink={0}>
+        {kindMark(els, 'qkindicon-' + c.id, kind, true)}
+        <Text color={SKY} weight="semibold">{word}</Text>
+      </Box>
+      {fact(waits, 'qwaits')}
+      {fact(undo, 'qundo')}
+    </Box>
+  )
+}
+
+/* a line glyph in its own Box beside real Text: an Svg inside a Text is dropped (desktop-capabilities) */
+function glyph(els: any, key: string, name: string, tone: string): any {
+  const { Box, Svg } = els
+  const p = glyphPicture(name, tone)
+  return <Box key={key} flexShrink={0} height={1}><Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /></Box>
+}
+
+/* a bold lead and its words, a glyph before them on a desktop ("Where:", "Why my pick:") */
+function labelLine(els: any, key: string, icon: string, label: string, text: string): any {
+  const { Box, Text } = els
+  const words = <Text wrap="wrap"><Text weight="semibold">{label}</Text>{' ' + text}</Text>
+  if (!icon) return <Box key={key}>{words}</Box>
+  return (
+    <Box key={key} flexDirection="row" columnGap={0.5} alignItems="flex-start">
+      {glyph(els, key + '-icon', icon, 'dim')}
+      <Box key={key + '-words'} flexShrink={1} minWidth={0}>{words}</Box>
+    </Box>
+  )
+}
+
+/* the ticks a card draws: its question's, at the version they were ticked at (a reword drops them) */
+export const versionOf = (c: any): number => Number(c && c.version) || 1
+export function ticksOf(view: QuestionsView, c: any): Set<number> {
+  const t = view.ticks && view.ticks[c.id]
+  return new Set(t && Array.isArray(t.on) && (t.v || 1) === versionOf(c) ? t.on : [])
+}
+
+/* a list the user ticks as they go: its label and "2 of 5" (ok ink once all are ticked), one row per item.
+   A desktop's row is the box's picture and the words as real Text, one press over the whole row lit on hover;
+   the terminal's a plain Button. Done, the rows draw their state with no press. */
+function tickList(els: any, c: any, key: string, label: string, items: { lead: string; rest: string }[], view: QuestionsView, act: QuestionsActions,
+  opts: CardOpts, live: boolean, desk: boolean): any {
+  const { Box, Text, Button, Svg } = els
+  const on = ticksOf(view, c)
+  const n = items.filter((_, i) => on.has(i)).length
+  const all = n === items.length
+  const head = (
+    <Box key={key + '-head'} flexDirection="row" columnGap={1}>
+      <Text weight="semibold">{label}</Text>
+      <Text {...(all ? { color: green(desk) } : { dimColor: true })}>{n + ' of ' + items.length}</Text>
+    </Box>
+  )
+  const rows = items.map((it, i) => {
+    const ticked = on.has(i)
+    const rowKey = 'qtick-' + c.id + '-' + i
+    const flip = () => { if (act.tick) act.tick(c.id, i, versionOf(c)) }
+    const words = (
+      <Text wrap="wrap" dimColor={ticked}>
+        {it.lead ? <Text weight="semibold">{it.lead}</Text> : null}
+        {it.rest ? (it.lead ? <Text dimColor>{' ' + it.rest}</Text> : it.rest) : null}
+      </Text>
+    )
+    if (!desk) {
+      const face = <Text wrap="wrap">{(ticked ? '[x] ' : '[ ] ')}{words}</Text>
+      return <Box key={rowKey}>{live ? <Button key={'tick-' + c.id + '-' + i} plain onPress={flip}>{face}</Button> : face}</Box>
+    }
+    const p = tickPicture(ticked)
+    return (
+      <Box key={rowKey} flexDirection="row" columnGap={0.6} alignItems="flex-start" borderStyle="round" borderColor={CLEAR} padding={0} paddingX={0.4}
+        {...(live ? { hover: { backgroundColor: LIT } } : {})}>
+        {live ? tilePress(els, 'tick-' + c.id + '-' + i, opts.columns || WIDE, flip) : null}
+        <Box key={rowKey + '-box'} flexShrink={0} height={1}>{Svg ? <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /> : null}</Box>
+        <Box key={rowKey + '-words'} flexShrink={1} minWidth={0}>{words}</Box>
+      </Box>
+    )
+  })
+  return <Box key={key} flexDirection="column">{head}{rows}</Box>
+}
+
+/* a go's steps in order, numbered, a one-way step carrying a lock and "cannot be taken back" in warning ink */
+function runList(els: any, c: any, runs: any[], desk: boolean): any {
+  const { Box, Text } = els
+  const rows = runs.map((r: any, i: number) => {
+    const k = 'qrun-' + c.id + '-' + i
+    const step = <Text wrap="wrap">{r.step}{r.note ? <Text dimColor>{' ' + r.note}</Text> : null}{!desk && r.oneWay ? <Text color="warning">{' (cannot be taken back)'}</Text> : null}</Text>
+    const oneWay = desk && r.oneWay
+      ? <Box key={k + '-oneway'} flexDirection="row" columnGap={0.5} flexShrink={0}>{glyph(els, k + '-lock', 'lock', 'amber')}<Text color="warning">cannot be taken back</Text></Box> : null
+    return (
+      <Box key={k} flexDirection="row" columnGap={1} alignItems="flex-start">
+        <Box key={k + '-n'} flexShrink={0}><Text dimColor>{(i + 1) + '.'}</Text></Box>
+        <Box key={k + '-step'} flexDirection="row" flexWrap="wrap" columnGap={1} flexShrink={1} minWidth={0}>{step}{oneWay}</Box>
+      </Box>
+    )
+  })
+  return <Box key={'qruns-' + c.id} flexDirection="column"><Text weight="semibold">A go runs, in order</Text>{rows}</Box>
+}
+
+/* two labelled groups (what the session checked beside what it did not, or what is not on screen),
+   side by side from 60 columns and stacked below; a group with no lines is left out */
+type Half = { id: string; label: string; glyph: string; tone: string; ink: any; lines: string[]; dim?: boolean }
+function duo(els: any, c: any, columns: any, desk: boolean, halves: Half[]): any {
+  const { Box, Text } = els
+  /* not h: JSX compiles to h(), so a local h breaks every tag under it */
+  const shown = halves.filter((half) => half.lines.length)
+  if (!shown.length) return null
+  const side = Number(columns) >= SIDE_MIN && shown.length === 2
+  const parts = shown.map((half) => {
+    const k = 'qduo-' + c.id + '-' + half.id
+    const lines = half.lines.map((l, i) => <Box key={k + '-' + i}><Text wrap="wrap" dimColor={!!half.dim}>{half.lines.length > 1 ? '- ' + l : l}</Text></Box>)
+    return (
+      <Box key={k} flexDirection="column" flexShrink={1} minWidth={0} {...(side ? { width: 0, flexGrow: 1 } : {})}>
+        <Box key={k + '-label'} flexDirection="row" columnGap={0.5} alignItems="flex-start">
+          {desk ? glyph(els, k + '-icon', half.glyph, half.tone) : null}
+          <Text weight="semibold" {...half.ink}>{half.label}</Text>
+        </Box>
+        {lines}
+      </Box>
+    )
+  })
+  return <Box key={'qduo-' + c.id} flexDirection={side ? 'row' : 'column'} columnGap={2} rowGap={1}>{parts}</Box>
+}
+
+/* the card's dim foot line: the id, the name, who asked when no track places it, the track, the PC
+   ("this PC" here) and the age, then the board link */
+function footLine(els: any, c: any, opts: CardOpts, desk: boolean): any {
+  const { Box, Text } = els
+  const pc = opts.here && c.pc ? chipOf(c, opts.here).pc : null
+  const meta = cardMeta({ ...c, pc: pc ? pc.text : c.pc }, opts.columns, false).filter((p: any) => !p.warn)
+  const parts = [{ text: c.id + (c.name ? ' ' + c.name : '') }, ...meta]
+  const words = parts.map((p: any, i: number) => {
+    const sep = i < parts.length - 1 ? SEP.trimEnd() : ''
+    return <Box key={'qmetapart-' + c.id + '-' + i} flexShrink={1}><Text dimColor wrap="wrap">{p.text + sep}</Text></Box>
+  })
+  const row: any[] = [<Box key={'qmetatext-' + c.id} flexShrink={1} flexDirection="row" flexWrap="wrap" columnGap={1}>{words}</Box>]
+  if (c.url) row.push(wordLink(els, 'qlink-' + c.id, c.url, OUT, desk))
+  return <Box key={'qmeta-' + c.id} flexDirection="row" columnGap={1} alignItems="flex-start">{row}</Box>
+}
+
+/* The answers: a choice's tiles side by side on a desktop card of 60 columns or more with 2 or 3 options, else
+   stacked; a desktop's are tiles a few px apart, the terminal's rows */
+function answerTiles(els: any, c: any, view: QuestionsView, act: QuestionsActions, opts: CardOpts, stand: (() => void) | undefined, stripAt: string | undefined, desk: boolean): any {
+  const { Box } = els
+  const choice = c.kind === 'choice'
+  const side = desk && choice && Number(opts.columns) >= SIDE_MIN && c.options.length >= 2 && c.options.length <= 3
+  const form: Form = side ? 'side' : choice ? 'gain' : 'row'
+  const w = desk ? null : gridWidths(opts.columns as number, c.options)
+  const rows = c.options.map((o: any) => optionRow(els, c, o, w, view, act, opts, form, stand, o.letter === stripAt ? stripTree(els, c, o, view, act, opts, desk) : null))
+  const inner = !desk ? rows
+    : side ? <Box key={'qsides-' + c.id} flexDirection="row" columnGap={1} alignItems="stretch">{rows}</Box>
+      : <Box key={'qtiles-' + c.id} flexDirection="column" {...TILE_GAP}>{rows}</Box>
+  return <Box key={'qgrid-' + c.id} flexDirection="column">{inner}</Box>
 }
 
 /* The card's one note field; keyed, its label is the n press beside it. */
@@ -450,34 +655,25 @@ export function stripTree(els: any, c: any, o: any, view: QuestionsView, act: Qu
   )
 }
 
-/* a desktop card's options draw the fold ring when one of them unfolds */
+/* a desktop card's options draw the fold ring when one of them unfolds; only an older answer has slots */
 const ringRoom = (c: any) => c.options.some((o: any) => o.slots && o.slots.length)
 
-/* the ring, or its room, ends the grid's last column, so the rings stand in one
-   column at the row's end and the option column keeps its third of the whole row */
-function ringEnd(els: any, key: string, at: any, body: any, end: any): any {
-  const { Box } = els
-  if (!end) return <Box key={key} {...at}>{body}</Box>
-  return (
-    <Box key={key} {...at} flexDirection="row" columnGap={1} alignItems="flex-start">
-      <Box key={key + '-words'} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>{body}</Box>
-      {end}
-    </Box>
-  )
-}
+/* row: a look's, a go's or a general's tile, its then and catch dim lines under the title; gain: a choice's stacked
+   tile, a check before what you get and a warning sign before the catch; side: a choice's tile beside the others,
+   a "My pick" line over its title */
+type Form = 'row' | 'gain' | 'side'
 
-/* One option as a row of the grid's columns, every row padded alike; the pick starred, on a
-   desktop its tile outlined, on the terminal its row tinted. The chip is a sub-column,
-   so the title wraps under its own first word, never cut; the terminal's unfold arrow follows the
-   title, a desktop's ring ends the row; under 60 cells the catch goes under what happens. */
-function optionRow(els: any, c: any, o: any, w: any, view: QuestionsView, act: QuestionsActions, opts: CardOpts, stand?: () => void, strip?: any): any {
+/* One answer: its badge (the press), the title with the pick starred, what happens and the catch, and its token
+   dim at the end. A desktop's tile is the press, lit whole on hover, the pick's outlined in sky;
+   the terminal's row has the chip and title, then what happens and the catch, the pick's row tinted.
+   An older answer's fold ring ends a desktop's row, the terminal's arrow follows the title. */
+function optionRow(els: any, c: any, o: any, w: any, view: QuestionsView, act: QuestionsActions, opts: CardOpts, form: Form, stand?: () => void, strip?: any): any {
   const { Box, Text, Button } = els
   /* answered, a desktop's chosen badge is green with a check and the rest dim */
   const desk = opts.surface === 'desktop' && !!els.Svg
   const done = opts.answered || opts.ended
   const mine = !opts.ended && opts.answered === o.token
-  /* an open desktop card's tile is the option's press, lit whole on hover; the tile
-     holding the open strip stays lit and takes no press of its own */
+  /* the tile holding the open strip stays lit and takes no press of its own */
   const lit = !!strip
   const live = desk && !done && !lit
   const queued = !done && queuedOf(c, view) === o.letter
@@ -488,46 +684,81 @@ function optionRow(els: any, c: any, o: any, w: any, view: QuestionsView, act: Q
   const chip = done && stand && !desk ? <Button key={'stand-' + o.token} plain onPress={stand}>{face}</Button> : face
   /* the pick's star stays sky on an answered card, so the user sees whether the answer matched it */
   const star = <Text color={starInk(desk)}>{STAR + ' '}</Text>
+  const starred = !!o.pick && form !== 'side'
   /* the options not chosen on an answered or ended card read dim */
   const dim = !!done && !mine
+  const slots = o.slots || []
   const isOpen = view.unfolded.has(o.token)
-  /* a desktop's fold ring ends the tile's first line, its own press placed over the
-     tile's; the terminal keeps its arrow after the title */
   const fold = () => act.toggle(o.token, c.id)
-  const ring = desk && o.slots.length ? foldRing(els, isOpen, { key: 'oarrow-' + o.token, pressKey: 'unfold-' + o.token, press: fold }) : null
-  const arrow = !o.slots.length || desk ? null
+  const ring = desk && slots.length ? foldRing(els, isOpen, { key: 'oarrow-' + o.token, pressKey: 'unfold-' + o.token, press: fold }) : null
+  const arrow = !slots.length || desk ? null
     : <Box key={'oarrow-' + o.token} flexShrink={0}><Button key={'unfold-' + o.token} plain label={isOpen ? OPEN : SHUT} onPress={fold} /></Box>
-  /* a desktop's title flows word by word. A word too long for the
-     column breaks there, never to dots; the star is its own item, kept on every card */
+  /* a desktop's title flows word by word; a word too long breaks there, never to dots;
+     the star is its own item */
   const words = String(o.option || '').split(' ').filter(Boolean)
   const flow = desk && words.length > 0
-  const word = (wd: string) => <Text wrap="wrap" dimColor={dim}>{wd + ' '}</Text>
   const title = flow
-    ? [o.pick ? <Box key={'ostar-' + o.token} flexShrink={0}>{star}</Box> : null, ...words.map(word)]
-    : <Text dimColor={dim}>{o.pick ? star : null}{o.option}</Text>
-  /* the badge alone, centered on the title's first line */
-  const optionCell: any[] = [
-    <Box key={'ochip-' + o.token} flexShrink={0} {...(desk ? { marginRight: 1, height: 1 } : {})}>{chip}</Box>,
-    /* a line's last space hangs into the gap after the column, so a word that fits is never cut for it */
-    flow ? <Box key={'otitle-' + o.token} flexShrink={1} minWidth={0} marginRight={-0.5} flexDirection="row" flexWrap="wrap">{title}</Box>
-      : <Box key={'otitle-' + o.token} flexShrink={1}>{title}</Box>,
-  ]
-  if (queued) optionCell.push(<Box key={'oqueued-' + o.token} flexShrink={0}><Text color="warning">queued</Text></Box>)
-  if (arrow) optionCell.push(arrow)
+    ? <Box key={'otitle-' + o.token} flexShrink={1} minWidth={0} marginRight={-0.5} flexDirection="row" flexWrap="wrap">
+      {starred ? <Box key={'ostar-' + o.token} flexShrink={0}>{star}</Box> : null}
+      {words.map((wd: string, i: number) => <Text key={'oword-' + o.token + '-' + i} wrap="wrap" dimColor={dim}>{wd + ' '}</Text>)}
+    </Box>
+    : <Box key={'otitle-' + o.token} flexShrink={1} minWidth={0}><Text dimColor={dim} wrap="wrap">{starred ? star : null}{o.option}</Text></Box>
+  const tok = <Box key={'otok-' + o.token} flexShrink={0}><Text dimColor>{o.token}</Text></Box>
+  const queuedMark = queued ? <Box key={'oqueued-' + o.token} flexShrink={0}><Text color="warning">queued</Text></Box> : null
   /* the rings stand in one column: a row with none keeps the ring's room when another option has one */
   const end = ring || (desk && ringRoom(c) ? foldGap(els, 'ogap-' + o.token) : null)
-  const catchText = w.two ? <Text dimColor>{o.catch ? 'catch: ' + o.catch : ' '}</Text> : <Text dimColor={dim}>{o.catch || ' '}</Text>
-  const catchCell = w.two ? <Box key={'ocatch-' + o.token}>{catchText}</Box> : ringEnd(els, 'ocatch-' + o.token, col(w, 'catch'), catchText, end)
-  const gets = <Box key={'ogets-' + o.token} {...(w.two ? {} : col(w, 'happens'))}><Text dimColor={dim}>{o.gets || ' '}</Text></Box>
+  const gain = form !== 'row'
+  const line = (key: string, icon: string, tone: string, text: string, label = '') => (!desk || !gain
+    ? <Box key={key + o.token}><Text dimColor={!gain || dim} wrap="wrap">{label + text}</Text></Box>
+    : <Box key={key + o.token} flexDirection="row" columnGap={0.5} alignItems="flex-start">
+      {glyph(els, key + 'icon-' + o.token, icon, dim ? 'dim' : tone)}
+      <Box key={key + 'text-' + o.token} flexShrink={1} minWidth={0}><Text dimColor={dim} wrap="wrap">{text}</Text></Box>
+    </Box>)
+  const gets = o.gets ? line('ogets-', 'check', 'greenEdge', o.gets) : null
+  const cost = o.catch ? line('ocatch-', 'warn', 'amber', o.catch, desk && gain ? '' : 'catch: ') : null
+  const parts: any[] = []
   /* a desktop's cells start on one first line, never centered on the tallest */
-  const top = desk ? { alignItems: 'flex-start' } : {}
-  const cells: any[] = [<Box key={'ocell-' + o.token} {...col(w, 'option')} flexDirection="row" columnGap={1} {...top}>{optionCell}</Box>]
-  if (w.two) cells.push(ringEnd(els, 'ohappens-' + o.token, { flexDirection: 'column', ...col(w, 'happens') }, [gets, o.catch ? catchCell : null], end))
-  else cells.push(gets, catchCell)
-  const parts: any[] = [<Box key={'ocells-' + o.token} flexDirection="row" columnGap={1} {...top}>{cells}</Box>]
+  if (!desk) {
+    /* the terminal: the chip and title in the option's column, what happens and the catch beside them */
+    const cell = (
+      <Box key={'ocell-' + o.token} width={w.option} flexShrink={0} flexDirection="row" columnGap={1}>
+        <Box key={'ochip-' + o.token} flexShrink={0}>{chip}</Box>
+        {title}
+        {queuedMark}
+        {arrow}
+      </Box>
+    )
+    const happens = <Box key={'ohappens-' + o.token} flexDirection="column" flexGrow={1} flexShrink={1}>{gets || <Text> </Text>}{cost}</Box>
+    parts.push(<Box key={'ocells-' + o.token} flexDirection="row" columnGap={1}>{cell}{happens}{tok}</Box>)
+  } else if (form === 'side') {
+    /* the pick's line, or a blank of its height, so the titles stand level */
+    parts.push(<Box key={'omypick-' + o.token}>{o.pick ? <Text color={SKY} weight="semibold">{STAR + ' My pick'}</Text> : <Text> </Text>}</Box>)
+    parts.push(
+      <Box key={'ocells-' + o.token} flexDirection="row" columnGap={1} alignItems="flex-start">
+        <Box key={'ochip-' + o.token} flexShrink={0} height={1}>{chip}</Box>
+        <Box key={'obody-' + o.token} flexGrow={1} flexShrink={1} minWidth={0}>{title}</Box>
+        {queuedMark}
+        {tok}
+      </Box>,
+      gets, cost)
+  } else {
+    parts.push(
+      <Box key={'ocells-' + o.token} flexDirection="row" columnGap={1} alignItems="flex-start">
+        <Box key={'ochip-' + o.token} flexShrink={0} marginRight={1} height={1}>{chip}</Box>
+        {/* the token ends the title's line only, so what happens and the catch take the tile's full width */}
+        <Box key={'obody-' + o.token} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box key={'ohead-' + o.token} flexDirection="row" columnGap={1} alignItems="flex-start" justifyContent="space-between">
+            {title}
+            <Box key={'oheadend-' + o.token} flexDirection="row" columnGap={1} flexShrink={0}>{queuedMark}{tok}</Box>
+          </Box>
+          {gets}{cost}
+        </Box>
+        {end}
+      </Box>)
+  }
   /* the slots in their fixed order, under the title; an empty one is never drawn */
   if (isOpen) {
-    for (const s of o.slots) {
+    for (const s of slots) {
       parts.push(<Box key={'slot-' + o.token + '-' + s.id} paddingLeft={2}><Text dimColor={s.id !== 'headline'}>{slotLine(s)}</Text></Box>)
     }
   }
@@ -535,12 +766,12 @@ function optionRow(els: any, c: any, o: any, w: any, view: QuestionsView, act: Q
   if (live) parts.unshift(tilePress(els, 'tile-' + o.token, opts.columns || WIDE, pressFor(c, o, view, act)))
   /* the done tile's press lights nothing: the look stays the answered one */
   else if (desk && done && stand) parts.unshift(tilePress(els, 'stand-' + o.token, opts.columns || WIDE, stand))
-  /* an open card outlines the pick's tile in sky, an answered one the chosen tile in green */
-  /* lit in sky, queued in amber; the terminal's lit row is framed, the frame in its padding's cells */
+  /* an open card outlines the pick's tile in sky, an answered one the chosen tile in green;
+     lit in sky, queued in amber; the terminal's lit row is framed, the frame in its padding's cells */
   const edge = done ? (mine ? green(desk) : false) : lit ? SKY : queued ? 'warning' : !!o.pick
-  const look = desk ? tileLook(edge, live, lit)
+  const look = desk ? { ...tileLook(edge, live, lit), ...(form === 'side' ? { width: 0, flexGrow: 1, flexShrink: 1 } : {}) }
     : { ...(o.pick ? { backgroundColor: TINT } : {}), ...(lit ? { borderStyle: 'round', borderColor: 'suggestion', paddingX: 0 } : {}) }
-  return <Box key={'opt-' + o.token} flexDirection="column" paddingX={1} {...look}>{parts}</Box>
+  return <Box key={'opt-' + o.token} flexDirection="column" paddingX={1} {...look}>{parts.filter(Boolean)}</Box>
 }
 
 /* a card reworded since it was told is one line and one press, no chips; the press

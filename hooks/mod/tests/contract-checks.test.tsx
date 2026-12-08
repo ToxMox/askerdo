@@ -78,6 +78,7 @@ describe('the reply checks (flag, never rewrite)', () => {
   /* place files by its tier and an agent files nothing; a refusal nothing replaced in the turn is named at its end */
   test('place sends its tier and denies an agent; a refused filing left unfiled is named at the turn\'s end', async ($: any, on: any) => {
     const w = checked(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '{"track":"TR-3","steps":[{"step":1,"id":"T-93"}]}\n', stderr: '' } }))
     const base = w.cli
     /* a filing last or off the track answers with what register returns */
     const FOUR = ['do it on this track', 'put it where asked', 'let\'s talk where it fits', 'drop it'].map((option, i) => ({ type: 'abcd'[i], option, getsYou: 'g' }))
@@ -152,6 +153,13 @@ describe('the reply checks (flag, never rewrite)', () => {
     expect([String(wake.result).includes('woken twice'), String(wake.result).includes('exactly, once:\n\n❓ Q603')]).toEqual([true, true])
     await $.turn.complete({ answer: OK + ' **Asked** where they go.', durationMs: 5, isAborted: false, turnId: 't2', reason: 'answer' })
     expect((await notes($, w)).slice(first.length).join('\n')).not.toContain('refused filing')
+    /* a filing the CLI lands in the turn answers a refused one, as a tool's landing does */
+    await $.turn.start({ text: 'work', turnId: 't3' })
+    await w.call($, { tool: 'mcp__askerdo__place', name: 'Tidy the docs', description: 'Seen in passing.', tier: 3, track: 'TR-3' })
+    await $.tool.call({ tool: 'Bash', command: "echo '{\"steps\":[{\"name\":\"Tidy the docs\"}]}' | node ~/.claude/askerdo/cli.mjs track layout TR-3" })
+    const before = (await notes($, w)).length
+    await $.turn.complete({ answer: OK + ' **Filed** the docs.', durationMs: 5, isAborted: false, turnId: 't3', reason: 'answer' })
+    expect((await notes($, w)).slice(before).join('\n')).not.toContain('refused filing')
     /* the session's shell cannot pass itself off as the user or another session, nor answer a placement question, nor run the user's /askerdo filing */
     /* a bare number is the question too, and an override press is the user's from the main loop as from an agent */
     const cmds = ['task create --tier 3 --track TR-4 --user s1 --name x --json', 'track capture --tier 2 --track TR-3 --name x --session other', 'answer Q600 --pick b', 'answer 600 --pick b',
@@ -244,9 +252,9 @@ describe('the reply checks (flag, never rewrite)', () => {
     await start($, w)
     await $.session.measure({ context: { window: 1000000, percent: 31, tokens: 310000 }, rateLimits: [], changed: ['context'] })
     await w.clock.settle()
-    const close = async (id: string, answer: (block: string) => string) => {
+    const close = async (id: string, answer: (block: string) => string, extra: any = {}) => {
       await $.turn.start({ text: 'work', turnId: id })
-      const r = await w.call($, { tool: 'mcp__askerdo__handoff_write', track: 'TR-3', goal: 'g', focus: 'next', state: 'Done.', verifyFirst: [{ path: 'C:/src/proj' }] })
+      const r = await w.call($, { tool: 'mcp__askerdo__handoff_write', track: 'TR-3', goal: 'g', focus: 'next', state: 'Done.', verifyFirst: [{ path: 'C:/src/proj' }], ...extra })
       await $.turn.complete({ answer: answer(r.result.slice(r.result.indexOf('\u2b07'))), durationMs: 5, isAborted: false, turnId: id, reason: 'answer' })
       return r
     }
@@ -256,6 +264,15 @@ describe('the reply checks (flag, never rewrite)', () => {
     expect(flags(w)[0]).toContain('/askerdo resume TR-3')
     await close('t2', (block) => OK + ' ' + FLAG + ' **Handed off**\n\n' + block + '\n\n' + FLAG + ' Done.')
     expect(flags(w).length).toBe(1)
+    /* a handoff naming the next session's track hands over that track's command, and two commands are flagged;
+       with none named, an untaken track's command may stand in for the written one */
+    const both = (block: string) => OK + ' ' + FLAG + ' **Handed off**\n\n' + block + '\n\n```text\n/askerdo resume TR-3\n```\n\n' + FLAG + ' Done.'
+    const nx = await close('t2n', both, { nextTrack: 'TR-4' })
+    expect([String(nx.result).includes('/askerdo resume TR-4\n'), flags(w).length, /TR-4, TR-3|TR-3, TR-4/.test(flags(w).at(-1))]).toEqual([true, 2, true])
+    w.untaken = [{ id: 'TR-6', name: 'Side line', ready: 2 }]
+    await close('t2u', () => OK + ' ' + FLAG + ' **Handed off**\n\n```text\n/askerdo resume TR-6\n```\n\n' + FLAG + ' Done.')
+    delete w.untaken
+    expect(flags(w).length).toBe(2)
     /* a turn that changes state past the handoff is told at that step to update it,
        and flagged at its end when it did not; one that called handoff_update, or only read, is not */
     const went = async (id: string, ops?: any[], command = 'git commit -m "x" -- a') => {
@@ -341,18 +358,38 @@ describe('the Agent-call checks', () => {
     expect((await notes($, w))).toEqual([])
   })
 
-  test('a brief file the prompt names is read, and its line against a rule in force is flagged', async ($: any, on: any) => {
+  /* a line against a rule in force refuses the dispatch before the agent starts */
+  test('a brief file the prompt names is read, and its line against a rule in force refuses the dispatch', async ($: any, on: any) => {
     const w = checked(on)
-    w.rules = RULES
+    w.rules = { ...RULES, rows: [{ rule: 'short-checks', text: 'No proof run twice.', source: 'a user profile' }] }
     /* the repo CLAUDE.md's golden-fixture line pins bytes by design and is no hit */
     w.fsRead = (path: string) => (path.endsWith('lane-brief.md') ? 'Write a test for each item.'
       + '\n- Any change to generated contract text requires regenerating the golden\n  fixtures, which pin exact bytes: use the case configs from' : '')
+    let spawned = 0
+    on('tool.call', { tool: 'Agent' }, () => { spawned++; return { result: 'spawned' } })
+    await start($, w)
+    const r = await w.call($, { tool: 'Agent', description: 'the fixer', model: 'opus',
+      prompt: 'Read docs/lane-brief.md. Keep docs/fix-state.md current. Final response under 2000 characters.' })
+    expect(r.deny).toContain('a test per item')
+    expect(r.deny).not.toContain('tests.pinWording')
+    const runs = await w.call($, { tool: 'Agent', description: 'the timer', model: 'opus',
+      prompt: 'Keep docs/t-state.md current. Show timed mode passing twice. Final response under 2000 characters.' })
+    expect(runs.deny).toContain('No proof run twice')
+    expect(spawned).toBe(0)
+  })
+
+  /* a nested agent's sub-dispatch is its own brief, never the session's */
+  test("a nested agent's sub-dispatch draws no flag in the session", async ($: any, on: any) => {
+    const w = checked(on)
+    w.rules = { ...RULES, inject: false, values: { ...RULES.values, 'dispatch.stateNote': true, 'dispatch.outputRule': true } }
     on('tool.call', { tool: 'Agent' }, () => ({ result: 'spawned' }))
     await start($, w)
-    await w.call($, { tool: 'Agent', description: 'the fixer', model: 'opus',
-      prompt: 'Read docs/lane-brief.md. Keep docs/fix-state.md current. Final response under 2000 characters.' })
-    expect(flags(w).join(' ')).toContain('a test per item')
-    expect(flags(w).join(' ')).not.toContain('tests.pinWording')
+    await $.turn.start({ text: 'work', turnId: 't1' })
+    const r = await w.call($, { tool: 'Agent', agentId: 'a9', description: 'Toy box', prompt: 'Fix the band.' })
+    expect(r.result).toBe('spawned')
+    await $.turn.complete({ answer: OK + ' **Dispatched** the reader.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(flags(w).filter((l: string) => l.includes('Toy box'))).toEqual([])
+    expect((await notes($, w)).join(' ')).not.toContain('Toy box')
   })
 
   /* a lane that handed work on to another agent; its size taken at the agent's last step */

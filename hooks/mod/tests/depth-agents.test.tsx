@@ -41,7 +41,7 @@ describe('the agent guard', () => {
     await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'ag-1' })
     await step($, w, 'ag-1', 280000)
     const term = await mount($, 'terminal')
-    expect((await term.find({ key: 'status-agents' }))?.text).toMatch(/1.*Band lane[^(]*\(Opus 5\.5, \D*\d+s, 1 [a-z ]*call, 280k of 400k\)/)
+    expect((await term.find({ key: 'status-agents' }))?.text).toMatch(/1.*Band lane[^(]*\(Opus 5\.5, \D*\d+s, 1 [a-z ]*call, 280k of 400k[^)]*\)/)
     await term.unmount()
     const ui = await mount($, 'desktop')
     const count = async () => (await ui.find({ type: 'Text', in: 'status-agents-count' }))?.props.color
@@ -213,6 +213,13 @@ describe('the agent guard', () => {
       if (new Set(ran).size > 1) tickGrown.push([cols, stop, under].join())
     }
     expect(tickGrown).toEqual([])
+    /* a wait on you keeps its words whole on its line, the depth giving way first, at every width */
+    const waitBroken = [] as string[]
+    for (let cols = 20; cols <= 70; cols++) {
+      const r = fitRow({ ...tickRow(''), detail: 'Opus 5.5, 3m, 10 calls, 212k of 450k, waits on you', tail: 'waits on you', waits: true }, cols, true, true)
+      if (!r.detail.endsWith('waits' + String.fromCharCode(160) + 'on' + String.fromCharCode(160) + 'you')) waitBroken.push(cols + ' ' + r.detail)
+    }
+    expect(waitBroken).toEqual([])
     /* the once-a-second gate: agents starting, calling and ending in a burst inside one second draw each surface at most once.
        The gate measures its cooldown on the real clock and waits on the test's, so each 750 real ms a loaded machine
        spends in the burst may open it once more */

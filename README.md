@@ -4,8 +4,8 @@
 
 <table>
 <tr>
-<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: the band's copy, two agents running, and the held track's tasks drawn top to bottom on a white spine, the finished ones folded into one bead, the running task lit, the work that may go in any order boxed before the task that needs it, the review still to do as an outlined diamond, and the legend naming the marks"></td>
-<td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style: three anchor emoji and a bold bottom line, a Needs you footer, and under it the question's card with its options, the pick starred"><br><br><img src="docs/guide/img/band.png" alt="The band above the prompt: question Q617 with its answer chips, the status line with the context and weekly rings and the held track"></td>
+<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: the band's copy, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first"></td>
+<td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options side by side, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
 </tr>
 <tr>
 <td valign="top"><b>The AskerDo pane:</b> where your track stands, its tasks drawn as lines of what waits on what, with the agents running.</td>
@@ -19,11 +19,12 @@ AskerDo runs inside the Claude desktop app and Claude Code. Its board runs on yo
 
 A plugin adds skills, hooks and an output style. A mod changes the app itself, and AskerDo is both: most of what you see of it is drawn into the Claude desktop app's own window:
 
-- **The Needs you band** above the prompt box: each open question with its answer chips, answers waiting and answers queued; the calls only you can close (a stalled track, a review due, an override) wait on Home in the AskerDo pane, and the status row's amber chip names what to fix when AskerDo on this PC needs it.
+- **The Needs you band** above the prompt box: each open question with its answer chips, answers waiting and answers queued; the calls only you can close (a held track gone quiet, a review due, an override) wait on Home in the AskerDo pane, and the status row's amber chip names what to fix when AskerDo on this PC needs it.
 - **The status row** on the band's last line: the context and usage rings, the agents running and their depth, the agent guard, the track and task this session holds, and the shelf.
 - **Question cards** under the reply that asked, answered with one press, with the reply's Needs you footer drawn under the last card.
 - **The AskerDo pane** beside the conversation, with **Home**, **Questions**, **Tracks**, **Settings** and **Guide** tabs.
-- **The picture** on Home: the held track's stations with what waits on what, its critical path, the session and its agents on it and what changed since your last look; a press lights what a station waits on and frees, and the picture zooms out to the workstream's tracks and to every workstream.
+- **Right now** on Home: a row for each worker, this session and each agent, with its task and current step, its context, how long it has run and its last call; a worker waiting on you shows amber with its question and an Answer press, and a press unfolds the row into the task's card.
+- **The picture** on Home: the held track's stations with what waits on what, its critical path, the session and its agents on it and what changed since your last look. Drawn a task a row, as a narrow pane draws it, each task wears a folder; a press closes it round the tasks it links to far off, each with a ↗ that opens it on the board, and lights what the task waits on and frees. The picture zooms out to the workstream's tracks and to every workstream.
 - **Links everywhere**: every track, task, question and decision name the pane and the band's hover cards draw opens its page on the board.
 - **The `/askerdo` command**, which answers in the app itself, most of it without starting a model turn.
 
@@ -35,9 +36,9 @@ Claude Code in a terminal gets the same band, status row and `/askerdo` command,
 
 ![A reply: the anchor emoji and bold bottom line, a code block, four bulleted findings and a Needs you footer](docs/img/readme/reply.png)
 
-**Questions on a card.** A question arrives as a card under the reply that asked it: the ask, the fact that decides it, and each option with what happens and its catch, the session's pick starred. Press an option, or type its token (`619a`), and the answer reaches the session even mid-task. The band above the prompt keeps every open question in reach with its answer chips.
+**Questions on a card.** A question arrives as a card under the reply that asked it, in the shape of its kind: a look at finished work lists where to look and the things to try, which you tick off as you go; a choice sets its options side by side, each with what you get and the catch; a go-ahead lists the steps a go runs, any one-way step flagged; and any other question puts its answers right under the ask. Every card opens with what waits on your answer and how hard it is to undo, and the session's pick is starred. Press an answer, or type its token (`619a`), and the answer reaches the session even mid-task. The band above the prompt keeps every open question in reach with its answer chips.
 
-![A question card under its reply: the ask, the crux, three options with the pick starred, why and stakes, and the band below it with the status row](docs/img/readme/question-card.png)
+![A choice card: its kind, what waits on the answer and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred and framed, why the pick, and the question's line with its track](docs/img/readme/question-card.png)
 
 **One board for every PC.** Questions and work live on the board, not in one session's memory, so a question outlives the session that asked it and any session or PC can answer it. The board's web pages draw the same picture at three zooms: every workstream, one workstream's tracks and one track's tasks, with what waits on what and what needs you; a page's link keeps the view it shows.
 
@@ -63,15 +64,15 @@ The track on the status row opens its card: progress, what is ready next, the lo
 
 **The AskerDo pane.** A pane beside the conversation has Home, Questions, Tracks, Settings and Guide tabs; the Guide tab lists these docs, each opening on GitHub at the version you run. `/askerdo` drives it all.
 
-![The AskerDo pane on Home: the band's copy, two agents running, and the held track's tasks drawn top to bottom on a white spine, the finished ones folded into one bead, the running task lit, the work that may go in any order boxed before the task that needs it, the review still to do as an outlined diamond, and the legend naming the marks](docs/guide/img/pane-home.png)
+![The AskerDo pane on Home: the band's copy, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first](docs/guide/img/pane-home.png)
 
-Home holds a copy of the band, the agents this session has running, where the held track stands drawn as lines of its tasks, and the project's activity, newest first.
+Home holds a copy of the band, the agents this session has running, where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks), and the project's activity, newest first.
 
 ## In motion
 
-A question asked on a card, answered with one press: the confirm strip, the band row clearing, and the session carrying on.
+A question asked on a card, answered with one press: the strip under the starred option, Answer now, the card marked answered and the band row clearing.
 
-![A session in the Claude desktop app asks a question on a card under its reply; a press on the starred option answers it, the band row clears and the session carries on](docs/img/readme/hero.gif)
+![A reply in the Claude desktop app with the choice card for Q617 under it; a press on the starred option opens its note and Answer now, Answer now answers it, the card turns green and reads Answered 617a, and the band row for Q617 clears](docs/img/readme/hero.gif)
 
 ## Before and after
 

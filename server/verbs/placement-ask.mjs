@@ -5,15 +5,25 @@ import { TrackRefusal, loadRecord, writeFront } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
 import { BOARD_ASKS, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
 import { register } from './questions.mjs';
+import { shownSectionsOf } from './work.mjs';
 
 const one = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
-const cut = (s, n) => (s.length > n ? s.slice(0, n - 3).trimEnd() + '...' : s);
+/* a line as a plain sentence: a capital first, a stop last */
+const sentence = (v) => { const s = one(v); return !s ? '' : s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.'); };
 const given = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
-const firstSentence = (t) => {
-  const s = one(t);
-  const m = /^(.+?[.!?])(?:\s|$)/.exec(s);
-  return cut(m ? m[1] : s, 240);
-};
+
+/* what the work is, for the card's lead: the intent, else the description's first sentence
+   past where it was found (a lead such as "Field bug from X (TR-n, date)."), whole, never cut */
+const FOUND_LEAD = /^(?:found|field bug|filed|reported|seen)\b/i;
+const FOUND_AT = /\s*\((?=[^()]*(?:\b(?:TR|WS)-\d+|\d{4}-\d{2}-\d{2}))[^()]*\)/g;
+export function workOf(f = {}, name = '') {
+  /* a record's sections come capitalized (shownSectionsOf), a draft's fields lower case */
+  const intent = one(f.intent ?? f.Intent);
+  if (intent) return intent;
+  const said = one(f.description ?? f.Description).split(/(?<=[.!?])\s+(?=[A-Z"'(*])/).map((s) => s.replace(FOUND_AT, '').trim())
+    .find((s) => /\w/.test(s) && !FOUND_LEAD.test(s));
+  return said && said.toLowerCase() !== one(name).toLowerCase() ? said : '';
+}
 
 /* The reason the question shows: last's line, else the why-elsewhere line, else an inbox's unplaced. */
 export const reasonOf = (asked = {}) => [asked.last, asked.whyElsewhere, asked.unplaced].map((v) => (typeof v === 'string' ? one(v) : '')).find(Boolean) || '';
@@ -30,7 +40,7 @@ export function placementLacks(asked, heldId, draft = null, board = null) {
 
 const taskWords = (db, ids) => ids.map((id) => {
   const e = resolveRecord(db, id, { kinds: ['task'] });
-  return id + (e ? ' (' + cut(one(e.front.name), 60) + ')' : '');
+  return id + (e ? ' (' + one(e.front.name) + ')' : '');
 }).join(', ');
 
 function hereWords(db, held, here) {
@@ -81,39 +91,38 @@ export function askPlacement(db, placement, c) {
   const here = p.here ? { after: [].concat(p.here.after || []), before: [].concat(p.here.before || []) } : null;
   const asked = Object.fromEntries(Object.entries(p.asked || {}).filter(([, v]) => given(v)));
   const item = p.task ? resolveRecord(db, String(p.task), { kinds: ['task'] }) : null;
-  const name = cut(one(item ? item.front.name : p.draft && p.draft.name) || 'Found work', 120);
-  const what = item ? item.label + ': ' + name : firstSentence(p.draft && p.draft.description) || name;
+  /* the head is the work's name whole, and the why leads with what the work is */
+  const name = one(item ? item.front.name : p.draft && p.draft.name) || 'Found work';
+  const what = workOf(item ? shownSectionsOf(loadRecord(db, item.key).body || '') : p.draft || {}, name);
   const reason = reasonOf(asked) || one(p.reason);
   const at = here ? hereWords(db, held, here) : 'nothing on ' + held + ' needs it sooner';
   const there = askedWords(db, held, asked, p.lastAt, Boolean(p.readyAsked));
   const ready = p.ready ? readyWords(db, held, p.ready.before) : null;
+  /* a track with no closing review has none for the ready row to come before */
+  const readySaid = p.ready && [].concat(p.ready.before || []).length ? 'ready now, before the review' : 'ready now';
   /* a last's Asked words name lastAt.after already, a ready-now ask its own after */
   const named = new Set([].concat((p.lastAt || {}).after || [], p.readyAsked ? asked.after || [] : []).map(String));
   const after = [].concat(asked.after || []).map(String).filter((id) => !named.has(id));
   const waits = after.length ? ', after ' + taskWords(db, after) : '';
   const ROW = {
-    here: { option: 'Do it on this track', getsYou: 'it is created ' + at },
-    asked: { option: 'Put it where asked', getsYou: 'it is created ' + there + ', as the session asks' },
-    ready: { option: 'Ready now, before the review', getsYou: 'it is created ' + ready + ', waiting on no other task' },
-    talk: { option: "Let's talk where it fits", getsYou: 'nothing is created; the session lays out the places and files the one you settle' },
-    drop: { option: 'Drop it', getsYou: 'nothing is created; your word stays in the answer' },
+    here: { option: 'Do it on this track', then: 'it is created ' + at },
+    asked: { option: 'Put it where asked', then: 'it is created ' + there + waits + ', as the session asks' },
+    ready: { option: readySaid[0].toUpperCase() + readySaid.slice(1), then: 'it is created ' + ready + ', waiting on no other task' },
+    talk: { option: "Let's talk where it fits", then: 'nothing is created; the session lays out the places and files the one you settle' },
+    drop: { option: 'Drop it', then: 'nothing is created; your word stays in the answer' },
   };
   /* the letters are the answer side's own table, so a press and a typed token mean the same row */
   const letters = Object.entries(pressTable({ here, ready: Boolean(ready) }));
   const rows = letters.map(([type, o]) => ({ type, ...ROW[o] }));
   const L = Object.fromEntries(letters.map(([type, o]) => [o, type]));
   const pick = L.asked;
-  const ask = cut('Where does "' + cut(name, 80) + '" go: ' + (here ? cut(at, 110) + ' (' + L.here + '), ' : '') + cut(there, 110) + ' (' + pick + ', my pick), '
-    + (ready ? cut(ready, 90) + ' (' + L.ready + '), ' : '') + 'let\'s talk where it fits (' + L.talk + '), or drop it (' + L.drop + ')', 395) + '?';
-  const gist = [
-    '**Found:** ' + what,
-    '**Why move it:** ' + reason,
-    '**On this track:** ' + at,
-    '**Asked:** ' + there + waits,
-  ].join('\n');
+  /* a general question; the answers name the places, so the ask names none, and its why says what the work is and why the user is asked */
+  const ask = 'Where should ' + (item ? item.label : 'this new task') + ' go?';
+  const why = [what, reason].filter(Boolean).map(sentence).join(' ');
   const { ws, repo } = repoOf(db, heldRec.front.workstream);
-  const r = register(db, {
-    name, ask, gist, blocking: false, pick, session: c.session, projectRepo: repo, workstream: ws ? ws.fields.id : undefined,
+  /* the board words this question, so the length notes are not the session's to act on */
+  const { warnings: _notes, ...r } = register(db, {
+    kind: 'general', name, ask, why, blocking: false, pick, session: c.session, projectRepo: repo, workstream: ws ? ws.fields.id : undefined,
     track: held, labels: [PLACEMENT_LABEL], [BOARD_ASKS]: true,
     options: rows,
   }, { by: c.by, pc: c.pc, ...(c.session ? { session: c.session } : {}), ...(c.date ? { now: c.date } : {}) });

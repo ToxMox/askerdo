@@ -12,6 +12,11 @@ export const PROTOCOL_HEADER = 'x-askerdo-protocol';
 export const ADMIN_HEADER = 'x-askerdo-admin';
 export const ADMIN_SECRET_FILE = 'admin-secret';
 
+/* the board's container as its install named it (ASKERDO_CONTAINER), which /health
+   reports so a PC's docker exec hints name it; a name Docker would refuse reads as none */
+export const DEFAULT_CONTAINER = 'askerdo';
+export const containerName = (v) => (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(String(v ?? '').trim()) ? String(v).trim() : null);
+
 export const API = '/api/v1';
 export const COOKIE = 'askerdo_web';
 

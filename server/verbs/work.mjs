@@ -87,7 +87,7 @@ const LEGACY_KNOWLEDGE_RE = /^[a-z0-9][a-z0-9-]*:[GD]-\d{4}$/;
 const refusal = {
   plan: 'a plan has no verbs on the board: its steps are tasks on a track',
   thread: 'a thread has no verbs on the board: it is a track now',
-  knowledge: 'a knowledge record has its own verbs: knowledge new, knowledge edit (while no other session has used it), knowledge amend, knowledge supersede, or knowledge retire with --reason for a fact that stops being true',
+  knowledge: 'a knowledge record has its own verbs: knowledge new, knowledge edit (while no other session has used it), knowledge amend, knowledge supersede, knowledge retire with --reason for a fact that stops being true, or knowledge delete for noise',
   procedure: 'a procedure card has no generic verb: proc scan or proc ran',
   question: 'a question has its own verbs: answer, drop, snooze, wake',
 };
@@ -795,27 +795,30 @@ function editFields(db, input, actor) {
 /* task update: the field edit, the steps and the note in one transaction, so a
    refusal part way through leaves nothing written. An agent's run opens at its dispatch. */
 export function taskUpdate(db, input = {}, actor) {
-  const { id, reason, status, note, name, priority, addLabel, removeLabel, leftovers, description, intent } = input || {};
+  const { id, reason, status, note, name, priority, addLabel, removeLabel, leftovers, description, intent, wake } = input || {};
   if (status !== undefined) statusWord('task', status, '--status');
   if ((description !== undefined || intent !== undefined) && note === undefined) throw new UsageError('a new description or intent rides --note: why the work changed');
   /* a new title with a note is an amend like the description, the note its why */
   const retitle = note !== undefined && name !== undefined ? name : undefined;
   const edit = { name: retitle === undefined ? name : undefined, priority, inHand: input.inHand === true, letGo: input.letGo === true, takeOver: input.takeOver === true && (input.inHand === true || status !== undefined), addLabel, removeLabel, reason,
     ...(input.takeOver === true && input.inHand === true && typeof input.continues === 'string' && input.continues.trim() ? { continues: input.continues.trim() } : {}),
-    ...(status !== undefined ? { status } : {}), ...(leftovers !== undefined ? { leftovers } : {}) };
+    ...(status !== undefined ? { status } : {}), ...(leftovers !== undefined ? { leftovers } : {}), ...(wake !== undefined ? { wake } : {}) };
   const editing = edit.name !== undefined || priority !== undefined || edit.inHand || edit.letGo || edit.status !== undefined
-    || Boolean(addLabel?.length) || Boolean(removeLabel?.length) || leftovers !== undefined;
+    || Boolean(addLabel?.length) || Boolean(removeLabel?.length) || leftovers !== undefined || wake !== undefined;
   const { checks, moveSteps: moves } = input || {};
   if (moves !== undefined && leftovers !== undefined) throw new UsageError('moveSteps and leftovers go in two calls: move the steps first, then close with its leftovers');
-  if (!editing && note === undefined && checks === undefined && moves === undefined) throw new UsageError('task update needs --status, --priority, --name, --in-hand, --let-go, a label, a check, a step to move or --note');
+  if (!editing && note === undefined && checks === undefined && moves === undefined) throw new UsageError('task update needs --status, --priority, --name, --in-hand, --let-go, --wake, a label, a check, a step to move or --note');
+  if (wake !== undefined && leftovers !== undefined) throw new UsageError('a wake keeps the task open, so it and a close go in two calls');
   return tx(db, () => {
     const out = {};
+    const woke = wake === undefined ? null : wakeTarget(db, id, wake, actor);
     if (checks !== undefined) out.checks = settleChecks(db, id, checks, actor);
     if (moves !== undefined) Object.assign(out, moveSteps(db, id, moves, actor));
     const left = stepsLeft(db, id, edit.leftovers, actor);
     /* the steps its leftovers file count as settled at the close; they are struck once filed */
     if (left) { edit.leftovers = left.steps; edit[SETTLED] = left.taken; }
     if (editing) out.edit = editRecord(db, { id, kind: 'task', ...edit }, actor);
+    if (woke) wakeNote(db, woke, actor);
     /* the reply names the checklist's change, so an edit that changed nothing else never reads unchanged */
     if (out.edit && out.checks && out.checks.did) out.edit.checklist = out.checks.did;
     if (out.edit && out.edit.hand) out.hand = out.edit.hand;
@@ -834,6 +837,26 @@ export function taskUpdate(db, input = {}, actor) {
     if (edit.inHand) out.block = blockOf(db, resolveRecord(db, String(id).trim(), { kinds: ['task'], day: actorOf(actor).day }).key, { now: clockOf(actor).getTime(), reader: actorOf(actor).session || null }).text;
     return out;
   });
+}
+
+/* task update's wake corrects an inbox task's wake (or sets next-session on its track),
+   as task edit --wake alone does; a move off a track stays with task edit and place. */
+function wakeTarget(db, id, wake, actor) {
+  const e = target(db, id, ['task'], actorOf(actor).day, 'edit');
+  const on = db.stmt('SELECT track FROM track_items WHERE task = ?').get(e.key);
+  if (on && !isNextSession(wake)) {
+    throw new UsageError(e.front.id + ' is on ' + labelOf(db, on.track) + ': --wake corrects an inbox task\'s wake, or sets next-session on its track; moving it off its track is a filing (task edit '
+      + e.front.id + ' with --tier and --wake, or the place tool)');
+  }
+  return { key: e.key, was: e.front.wake };
+}
+
+/* the wake's change goes in the task's journal, so a reader sees why its due date moved */
+function wakeNote(db, woke, actor) {
+  const now = loadEntry(db, woke.key).front.wake;
+  if (JSON.stringify(now ?? null) === JSON.stringify(woke.was ?? null)) return;
+  const c = actorOf(actor);
+  addNote(db, woke.key, { at: c.at, actor: c.by, body: 'Wake ' + (woke.was ? 'moved from ' + wakeWords(db, woke.was) + ' to ' : 'set to ') + wakeWords(db, now) + '.' });
 }
 
 /* A close's leftover may name an open checklist step by its number (check) in place of a

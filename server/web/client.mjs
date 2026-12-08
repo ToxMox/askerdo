@@ -115,6 +115,8 @@ function stripHtml(d) {
     return href ? '<a class="' + cls + '" href="' + esc(href) + '">' + inner + '</a>' : '<button type="button" class="' + cls + '" data-k="' + esc(a.k) + '">' + inner + '</button>';
   };
   return '<div class="pstrip"><div class="sh">' + (d.id ? '<span class="id">' + esc(d.id) + '</span>' : '') + '<span class="nm">' + esc(d.name) + '</span>'
+    // the ↗ after the name opens its page, the press on the map only selects
+    + (d.board ? '<a class="go" href="' + esc(urlOf(d.board)) + '" aria-label="Open ' + esc(d.board) + '">↗</a>' : '')
     + d.chips.map((c) => '<span class="chip ' + c[1] + '">' + esc(c[0]) + '</span>').join('') + '</div>'
     + '<dl class="facts">' + d.facts.map((f) => '<dt>' + esc(f[0]) + '</dt><dd>' + val(f) + '</dd>').join('') + '</dl>'
     + '<div class="acts">' + d.acts.map(act).join('') + (d.hint ? '<span class="hint">' + esc(d.hint) + '</span>' : '') + '</div></div>';
@@ -189,9 +191,13 @@ function render(anim) {
   // the picture starts below the crumbs, however many lines they wrap to
   gv.style.paddingTop = Math.max(0, pic.querySelector('.gbar').offsetHeight + 8 - 46) + 'px';
   let out = drawNow(P);
-  // a selection the picture no longer draws (a task finished since, an old link) lets go
-  if (V.sel && !out.hits.some((h) => h.k === V.sel)) {
-    V = { ...V, sel: null };
+  // a selection the picture no longer draws (a task finished since, an old link) lets go; a pipe or a
+  // folded group's portal holds while its block draws, since the press opens the group and its portal goes;
+  // a row unfolded there that its block no longer lists folds back to the pipe
+  const drawn = (k) => out.hits.some((h) => h.k === k || (k.startsWith('prt:') && !k.includes('|') && h.k.startsWith(k + '|')));
+  const pipe = V.sel ? V.sel.split('|')[0] : '';
+  if (V.sel && !drawn(V.sel)) {
+    V = { ...V, sel: pipe !== V.sel && drawn(pipe) ? pipe : null };
     history.replaceState(null, '', addressOf(V));
     P = shown();
     out = drawNow(P);
@@ -280,13 +286,6 @@ function select(v) {
   render();
 }
 
-/* a pressed portal scrolls its lit twin into view */
-function twinIntoView(k) {
-  setTimeout(() => {
-    const t = [...document.querySelectorAll('#pic .hit.lit[data-k^="prt:"]')].find((e) => e.dataset.k !== k);
-    if (t) t.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, 60);
-}
 function press(k) {
   if (!G || !V) return;
   let r = null;
@@ -301,7 +300,7 @@ function press(k) {
     // a jump to a task on another workstream opens its page
     if (r.view.level === 2 && !canDraw(G.P, r.view) && k.startsWith('jump:')) location.href = urlOf(k.slice(5));
     else if (r.dir) go(r.view, r.dir, r.from);
-    else { select(r.view); if (k.startsWith('prt:')) twinIntoView(k); }
+    else select(r.view);
   } else if (r.open) {
     const o = G.P.ov.find((x) => x.id === r.open);
     if (/^WS-\d+$/.test(r.open) && (!o || o.opens)) go({ level: 1, ws: r.open, tr: null, sel: null }, 1, 'ws:' + r.open);

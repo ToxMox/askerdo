@@ -4,7 +4,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, start, world } from './world.ts'
 import { bandModel } from '../../../lib/mod-core.mjs'
 import { runsInCaller } from '../../../lib/caller-runs.mjs'
-import { PLUGIN, FLAG, DONE, SAVING, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, oneQuestion, threeQuestions } from './band-kit.ts'
+import { PLUGIN, FLAG, DONE, SAVING, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, oneQuestion, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
   /* on a board slower than the 400 ms bound the done state draws alone at the bound, and the
@@ -29,10 +29,10 @@ describe('the band', () => {
     const atReload = await slowStep(200)
     const atTake = await slowStep(200)
     const gated = await slowStep(2000)
-    const once = (ids: string[]) => ids.every((id, i) => id !== ids[i + 1])
-    /* the turn's take landed: its prompt went */
-    expect([atBound, atReload, atTake, w.prompts.length]).toEqual([['band', 'pane', 'q Q106'], [], [], 1])
-    expect([gated.includes('band'), once(gated)]).toEqual([true, true])
+    /* the reload arms the gate, which opens a gather later (850 ms) with the take folded in: one band draw,
+       none on either's arrival; the turn's take landed: its prompt went */
+    expect([atBound, atReload, atTake, w.prompts.length]).toEqual([['band', 'pane', 'q Q106'], [], ['band'], 1])
+    expect(gated.includes('band')).toBe(false)
     await ui.unmount()
   })
 
@@ -54,11 +54,24 @@ describe('the band', () => {
     expect(w.questions.map((q: any) => q.id)).toEqual(['Q108'])
     await pane.unmount()
     w.slowAnswers = false
-    w.questions.push({ id: 'Q110', name: 'lock', blocking: false, subscribers: ['sess-1'], pick: null, options: [{ type: 'a', option: 'go' }] })
+    /* a go-ahead as the board stores it, four steps and one of them one-way */
+    w.questions.push({ id: 'Q110', name: 'lock', blocking: false, subscribers: ['sess-1'], pick: null, kind: 'go',
+      shape: { runs: [{ step: 'stop the board' }, { step: 'move the store', oneWay: true }, { step: 'start the board' }, { step: 'read it back' }] },
+      options: [{ type: 'a', option: 'go', getsYou: 'the four steps run' }, { type: 'b', option: 'Hold', getsYou: 'nothing runs' }] })
     w.marker += '+'
     await w.clock.advance(15000)
     await w.clock.settle()
     const ui = await mount($, 'desktop')
+    /* its row carries the kind's icon and its fact, its card the kind and its first steps; narrowing,
+       the fact gives way before the chips' words */
+    expect(await Promise.all(['qkind-Q110', 'qfact-Q110', 'qc-kind-Q110', 'qc-lead-Q110'].map(async (key) => !!(await ui.find({ key }))))).toEqual([true, true, true, true])
+    const ways: string[] = []
+    for (let cols = 100; cols >= 24; cols -= 2) {
+      const narrow = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...BAND, bodyColumns: cols } })
+      ways.push(String(!!(await narrow.find({ key: 'qfact-Q110' }))) + ' ' + String((await labels(narrow)).some((l: string) => l.includes('Hold'))))
+      await narrow.unmount()
+    }
+    expect([ways[0], ways.includes('false true'), ways.includes('true false')]).toEqual(['true true', true, false])
     w.fail.answer = 'store lock still held after 30000ms; nothing was written'
     await ui.press({ key: 'answer-110a' })
     await w.clock.settle()
@@ -435,7 +448,8 @@ describe('the band', () => {
 })
 
 describe('toasts and the alert', () => {
-  test('a track newly waiting toasts and sends the tray alert', async ($: any, on: any) => {
+  /* 45 s on the kit's clock ticks the 250 ms lag probe 180 times: 2 to 4 s alone, past 5 s under load */
+  test('a track newly waiting toasts and sends the tray alert', HEAVY, async ($: any, on: any) => {
     const w = world(on)
     w.boardUrl = BOARD
     await start($, w)

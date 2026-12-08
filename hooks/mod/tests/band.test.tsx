@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, pressRow, start, twiceAtMost, world } from './world.ts'
 import { deskCells, PAGE_BOUNDS, pageCounts, rowNeed } from '../../../lib/mod-core.mjs'
-import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, drawnCells, oneQuestion, threeQuestions } from './band-kit.ts'
+import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, drawnCells, PX, oneQuestion, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
   /* on the desktop the status row always draws */
@@ -81,7 +81,7 @@ describe('the band', () => {
         expect((await ui.find({ key: 'qc-crux-Q106' }))?.children[0].props.italic).toBe(true)
         const foot = (await ui.find({ key: 'qc-foot-Q106' }))!
         expect(foot.children[0].props.color).toBe('inactive')
-        expect(foot.text).toMatch(/blocking.*3h/)
+        expect(foot.text).toMatch(/3h/)
         /* a chip's card: the catch in the warning color, the one-way line only where the undo says so, the press */
         expect((await ui.find({ key: 'oc-catch-106b' }))?.children[0].props.color).toBe('warning')
         expect([!!(await ui.find({ key: 'oc-oneway-106a' })), !!(await ui.find({ key: 'oc-oneway-106b' }))]).toEqual([true, false])
@@ -137,7 +137,7 @@ describe('the band', () => {
        narrower still, the mark, the chips and the age stay the row and the name draws
        whole under them, across at most two lines; a name that fits keeps one row */
     const gaps: number[] = []
-    for (const [cols, words, own, name] of [[62, true, false, 'store shape'], [40, false, false, 'store shape'], [28, false, true, 'store shape for every board']] as const) {
+    for (const [cols, words, own, name] of [[62, true, false, 'store shape'], [43, false, false, 'store shape'], [28, false, true, 'store shape for every board']] as const) {
       w.questions[0].name = name
       w.marker = 'name#' + cols
       await w.clock.advance(15000)
@@ -151,12 +151,13 @@ describe('the band', () => {
       /* the fold ring ends the first line, the name under it keeping the whole row */
       expect(JSON.stringify((top || (await pane.find({ key: 'q-Q106' })))!.children.at(-1)).includes('"unfold-Q106"')).toBe(true)
       gaps.push((top || (await pane.find({ key: 'q-Q106' })))!.props.columnGap)
-      /* the row's counted width is what it draws, words or the letters with the pick's bare star, never short of it */
+      /* the row's counted width is what it draws, words or the letters with the pick's bare star, never short of it;
+         the kind's icon and its gap beside the mark */
       if (!own) {
         const row = (await pane.find({ key: 'q-Q106' }))!
         const age = (await pane.find({ key: 'qage-Q106' }))!.text
         const said = { name: 'Q106  ' + name, pick: 'b', answers: [{ letter: 'a', option: 'one file' }, { letter: 'b', option: 'many files' }] }
-        const over = rowNeed(said, { surface: 'desktop', age, unfold: true }, words, Infinity, row.props.columnGap) - drawnCells(row)
+        const over = rowNeed(said, { surface: 'desktop', age, unfold: true }, words, Infinity, row.props.columnGap) + 16 / PX + 1 - drawnCells(row)
         expect([cols, over >= 0 && over < 0.5]).toEqual([cols, true])
       }
       if (own) {

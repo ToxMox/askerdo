@@ -8,13 +8,13 @@ import { actorOf, clockOf, isFullStamp, kebab, logVerb, mintKey, pcOfCall, putHa
 import { TrackRefusal, loadRecord, recordOf, trackGraph } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
 import {
-  CHAIN_NO, NEWEST_FIRST, acquireLease, chainOf, holderPlain, isStalled, noHandoff, openLeaves, parkTrack, projectInbox, quietSince, releaseLease, splinter, stateOf, takeOver, unparkOf, MOVES,
+  CHAIN_NO, LAID, NEWEST_FIRST, acquireLease, chainOf, holderPlain, isStalled, layOut, noHandoff, openLeaves, parkTrack, projectInbox, quietSince, releaseLease, splinter, stateOf, takeOver, unparkOf, MOVES,
 } from './tracks.mjs';
 import { CLI, UNTAKEN_MAX, ageText, checkpointOf, goalNote, growthLines, kickoffInput, kickoffText, mentions, untakenTracks, workstreamHead } from './kickoff.mjs';
 import { foundWork, inboxOffers } from './found.mjs';
 import { reviewHead, trackReview } from './coverage.mjs';
 import { handKeys, letGoHand, noteRecord, restateGoal } from './work.mjs';
-import { applyOps, cutLines, opsProblems, staleToolsLine, stateProblems, waitingOf, whereProblems } from '../handoff-text.mjs';
+import { applyOps, cutLines, opsProblems, reviewStep, staleToolsLine, stateProblems, waitingOf, whereProblems } from '../handoff-text.mjs';
 import { layLeftovers } from './leftovers.mjs';
 import { workersOf } from './runs.mjs';
 import { boardVersion } from '../version.mjs';
@@ -108,7 +108,7 @@ function taskGrowth(db, trackKey, since, until) {
 
 /* The payload as the PC's check left it; refusals name the field. */
 /* the keys a current caller sends; an older session's renamed key is refused, never dropped */
-const WRITE_KEYS = ['track', 'focus', 'state', 'whereWeWere', 'rulings', 'waitingOnUser', 'verify', 'depth', 'session', 'pc', 'status', 'parkReason', 'created', 'growth', 'leftovers', 'taskNotes', 'nextPc', 'goal'];
+const WRITE_KEYS = ['track', 'focus', 'state', 'whereWeWere', 'rulings', 'waitingOnUser', 'verify', 'depth', 'session', 'pc', 'status', 'parkReason', 'created', 'growth', 'leftovers', 'taskNotes', 'nextPc', 'goal', 'nextTrack'];
 
 /* the board never learns the caller's version, so a name a release stopped
    sending is what says the caller is older: name, first release without it */
@@ -132,6 +132,7 @@ function checkPayload(input) {
   if (input.created !== undefined && !isFullStamp(input.created)) e.push('created is a full local stamp');
   if (input.taskNotes !== undefined && !(Array.isArray(input.taskNotes) && input.taskNotes.every(taskNoteOk))) e.push(TASK_NOTES);
   if (input.goal !== undefined && input.goal !== null && (!text(input.goal) || input.goal.trim().length > GOAL_MAX)) e.push('goal is what the track is doing now, text of at most ' + GOAL_MAX + ' characters');
+  if (input.nextTrack !== undefined && input.nextTrack !== null && !(text(input.nextTrack) && /^TR-\d+$/i.test(input.nextTrack.trim()))) e.push('nextTrack is the TR-n id of the track the next session should take');
   if (e.length) throw new TrackRefusal('handoff write: ' + e.join('; '));
   return { status, waiting: waiting.filter((w) => typeof w === 'string').map((w) => w.trim()), drops: waiting.filter((w) => typeof w !== 'string').map((w) => w.drop.trim()) };
 }
@@ -259,6 +260,27 @@ function knownPc(db, name, caller) {
   return hit;
 }
 
+/* an open track other than the one handed off; the same one names nothing */
+function nextTrackOf(db, ref, rec) {
+  const e = resolveRecord(db, ref.trim(), { kinds: ['track'] });
+  if (!e) throw new TrackRefusal('nextTrack names ' + ref.trim().toUpperCase() + ', which is no track');
+  if (e.key === rec.key) return null;
+  const t = loadRecord(db, e.key);
+  if (CLOSED.includes(t.fields.status)) throw new TrackRefusal('nextTrack names ' + t.fields.id + ', which is ' + t.fields.status + '; name an open track, or leave nextTrack out');
+  return t;
+}
+
+/* the review step the readout would ask for (reviewStep), when one is due and none plans to read the rest */
+function layReview(db, rec, session, actor) {
+  const r = trackReview(db, rec.key);
+  if (!r || !r.due || r.planned) return null;
+  const read = new Set((r.reading || []).flatMap((x) => x.tasks));
+  const rest = r.uncovered.filter((t) => !read.has(t.id));
+  if (!rest.length) return null;
+  const step = layOut(db, { track: rec.key, steps: [reviewStep(rest, checkpointOf(db, rec.key))], session, [LAID]: { bypass: true } }, actor).steps[0];
+  return { id: step.id, name: step.name };
+}
+
 /* writeHandoff(db, { track, focus, state, whereWeWere, rulings, waitingOnUser,
    verify, depth, session, pc, status, parkReason, created, leftovers }, actor). */
 export function writeHandoff(db, input = {}, actor) {
@@ -281,6 +303,8 @@ function writeOn(db, input, actor) {
     const session = (text(input.session) && input.session.trim()) || c.session || '';
     const pc = pcOfCall(input, c) || '';
     const nextPc = input.nextPc === undefined || input.nextPc === null || input.nextPc === '' ? undefined : knownPc(db, input.nextPc, pc);
+    /* the track the next session should take, whose resume command the close hands over instead */
+    const nextRec = text(input.nextTrack) ? nextTrackOf(db, input.nextTrack, rec) : null;
     /* the steps left go on the track before the handoff lands; the state carries the thinking */
     const none = input.leftovers === undefined || input.leftovers === null || (Array.isArray(input.leftovers) && !input.leftovers.length);
     const chain = chainRows(db, rec.key);
@@ -339,6 +363,8 @@ function writeOn(db, input, actor) {
         + (superseded.length ? ' and replaced ' + superseded.join(', ') : '') + '. Tell the user if that session is still working on it.';
     } else if (status === 'parked') junction = parkTrack(db, { track: rec.key, reason: h.fields.parkReason, session }, actor).junction;
     else if (mine) releaseLease(db, { session, track: rec.key, reason: 'handed off at ' + h.fields.id }, actor);
+    /* after the write the session holds no track to file a due review on, so the write lays it */
+    const reviewLaid = held && !mine ? null : layReview(db, rec, session, actor);
     const after = loadRecord(db, rec.key);
     const shown = handoffPayload(db, h);
     const ws = after.fields.workstream ? loadRecord(db, after.fields.workstream) : null;
@@ -351,13 +377,14 @@ function writeOn(db, input, actor) {
       /* read after the leftovers are laid, so the reply confirms or wires each */
       leaves: openLeaves(db, rec.key),
       /* the review readout, worded by the PC (reviewLine) */
-      review: reviewHead(trackReview(db, rec.key)), checkpoint: checkpointOf(db, rec.key),
+      review: reviewHead(trackReview(db, rec.key)), checkpoint: checkpointOf(db, rec.key), ...(reviewLaid ? { reviewLaid } : {}),
       workstream: workstreamHead(ws),
       inbox,
       /* the workstream's tracks with ready work no session holds, for the reply to name */
       untaken: untakenTracks(db, after.fields.workstream, rec.key, null, c.date.getTime()),
-      resume: '/askerdo resume ' + rec.fields.id,
-      next: 'Hand the user this line in a copy block' + (nextPc ? ', to run on ' + nextPc : '') + ': /askerdo resume ' + rec.fields.id,
+      resume: '/askerdo resume ' + (nextRec || rec).fields.id,
+      ...(nextRec ? { nextTrack: { id: nextRec.fields.id, name: nextRec.fields.name } } : {}),
+      next: 'Hand the user this line in a copy block' + (nextPc && !nextRec ? ', to run on ' + nextPc : '') + ': /askerdo resume ' + (nextRec || rec).fields.id,
       ...(warning ? { warning } : {}), ...(junction && junction.track ? { junction } : {}),
     };
   });

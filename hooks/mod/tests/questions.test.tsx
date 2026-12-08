@@ -3,7 +3,7 @@
  * and the desktop. */
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, pressAgain, pressRow, start, twiceAtMost, world } from './world.ts'
-import { gridWidths, questionsModel } from '../../../lib/mod-core.mjs'
+import { questionsModel, tickPicture } from '../../../lib/mod-core.mjs'
 import { ringKey } from '../questions.tsx'
 
 const PLUGIN = 'askerdo'
@@ -51,6 +51,12 @@ function decisionWorld(on: any) {
   return w
 }
 
+/* a look as the board stores it: its kind, its shape and its two verdicts in the options table */
+const LOOK = { id: 'Q120', name: 'the new cards', kind: 'look', ask: 'Do the new cards look right?', blocking: false, subscribers: ['sess-1'], pick: null,
+  shape: { where: 'this pane', try: [{ do: 'Open Home.', expect: 'Right now shows.' }, { do: 'Drag the pane narrow.', expect: 'Nothing is cut off.' }],
+    checked: ['four widths'], offscreen: ['the amber border'], board: ['**Found this arc:** 2 tasks. `askerdo track found TR-3` lists each.'] },
+  options: [{ type: 'a', option: 'Looks right', getsYou: 'the look closes', costsYou: '' }, { type: 'b', option: 'Something is off', getsYou: 'your words reopen the work', costsYou: '' }] }
+
 const keysWith = async (ui: any, prefix: string) =>
   (await ui.findAll({ type: 'Box' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith(prefix))
 
@@ -83,26 +89,27 @@ describe('the Questions pane', () => {
     Object.assign(w.questions[0], { track: 'TR-20', trackName: 'Settings in the pane', pc: 'desk PC' })
     Object.assign(w.questions[2], { track: 'TR-21', pc: 'laptop' })
     w.questions.push({ id: 'Q600', name: 'port for the board', ask: 'Which port?', blocking: false, session: 'sess-9', track: 'TR-22', pc: 'laptop',
-      subscribers: [], options: [{ type: 'a', option: 'last port' }, { type: 'b', option: 'any port' }] })
+      subscribers: [], options: [{ type: 'a', option: 'last port' }, { type: 'b', option: 'any port' }] }, LOOK)
     const bandOf = w.near
     w.near = (...a: any[]) => ({ ...bandOf(...a), here: { pc: 'desk PC' } })
     await start($, w)
     for (const surface of SURFACES) {
       const ui = await mountPane($, surface)
       /* its own two counted, the band's blocker from another track and Q600 from elsewhere apart */
-      expect((await ui.find({ key: 'questions-head' }))?.text).toMatch(/^2 \D*1 blocking\D*2 from elsewhere/)
+      expect((await ui.find({ key: 'questions-head' }))?.text).toMatch(/^3 \D*1 blocking\D*2 from elsewhere/)
       const boxes = await keysWith(ui, 'q')
-      expect(boxes.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q106', 'qline-Q107', 'qline-Q503', 'qline-Q600'])
+      expect(boxes.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q106', 'qline-Q107', 'qline-Q120', 'qline-Q503', 'qline-Q600'])
       const card = await ui.find({ key: 'qcard-Q106' })
       expect([card?.props.borderStyle, card?.props.borderDimColor, card?.props.paddingX]).toEqual(['round', true, 1])
       expect(card?.text).not.toContain('command names')
-      /* the id in bold leads the head with the short name, the ask under it, then the meta */
+      /* the status lines lead, then the top line (the kind and what waits, in warning ink while blocking) and the ask;
+         the id and name move to the dim foot line with the board link */
       const head = await ui.find({ key: 'qhead-Q106' })
-      expect(head?.children.map((b: any) => b.props.key)).toEqual(['qrev-Q106', 'qtitle-Q106', 'qask-Q106', 'qmeta-Q106'])
-      expect((await ui.find({ key: 'qid-Q106' }))?.children[0].props.bold).toBe(true)
-      expect((await ui.find({ key: 'qname-Q106' }))?.text).toBe('store shape')
+      expect(head?.children.map((b: any) => b.props.key)).toEqual(['qrev-Q106', 'qruling-Q106', 'qtop-Q106', 'qask-Q106'])
+      expect(JSON.stringify(await ui.find({ key: 'qtop-Q106' }))).toContain('"color":"warning"')
       expect((await ui.find({ key: 'qask-Q106' }))?.text).toBe(ASKED)
-      expect((await ui.find({ key: 'qmeta-Q106' }))?.text).toContain('blocking')
+      expect((await ui.find({ key: 'qmeta-Q106' }))?.text).toContain('Q106 store shape')
+      expect((card?.children || []).at(-1)?.props.key).toBe('qfootbox-Q106')
       /* a reversal's loud marker leads the head, naming the ruling, in the warning color */
       const rev = await ui.find({ key: 'qrev-Q106' })
       expect(rev?.text).toContain('REVERSAL of Q512 (store layout)')
@@ -123,7 +130,7 @@ describe('the Questions pane', () => {
       /* one chip header per group; a row leads with its marker and its id, then the name */
       expect((await keysWith(ui, 'qghead-')).filter((k: string) => /^qghead-Q\d+$/.test(k))).toEqual(['qghead-Q107', 'qghead-Q503', 'qghead-Q600'])
       const lead = (await ui.find({ key: 'qleft-Q503' }))!.children.map((b: any) => b.props.key)
-      expect(lead.slice(0, 2)).toEqual(['qdot-Q503', 'qrowid-Q503'])
+      expect(lead.slice(0, 3)).toEqual(['qdot-Q503', 'qrowkind-Q503', 'qrowid-Q503'])
       expect((await ui.find({ key: 'qrowid-Q503' }))?.text).toBe('Q503')
       expect((await ui.find({ key: 'qline-Q503' }))?.text).toContain('command names')
       expect((await ui.find({ key: 'pick-503a' }))?.props.hotkey).toBeUndefined()
@@ -132,9 +139,9 @@ describe('the Questions pane', () => {
     const ui = await mountPane($, 'terminal')
     await ui.press({ key: 'qrow-Q107' })
     const pinned = await keysWith(ui, 'q')
-    expect(pinned.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q107', 'qline-Q106', 'qline-Q503', 'qline-Q600'])
-    /* a record from before the ask: its name heads the card, once */
-    expect((await ui.find({ key: 'qname-Q107' }))?.text).toBe('mine, not blocking')
+    expect(pinned.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q107', 'qline-Q106', 'qline-Q120', 'qline-Q503', 'qline-Q600'])
+    /* a record from before the ask: its name rides the foot line, and no ask line draws */
+    expect((await ui.find({ key: 'qmeta-Q107' }))?.text).toContain('mine, not blocking')
     expect(await ui.find({ key: 'qask-Q107' })).toBeUndefined()
     /* the band's reads, no second poll and no read of its own */
     expect(w.reads.filter((r: any) => r.url.includes('/local/band?')).length).toBe(1)
@@ -146,11 +153,29 @@ describe('the Questions pane', () => {
     expect([!!(await ui.find({ key: 'qcard-Q600' })), w.cliRuns().filter((r: any) => r.args[0] === 'show' && r.args[1] === 'Q600').length]).toEqual([true, 1])
     await ui.press({ key: 'pick-600b' })
     expect(w.last('answer').args.slice(0, 4)).toEqual(['answer', 'Q600', '--pick', 'b'])
+    /* a look draws a row per thing to try; a press ticks one and answers nothing, and the
+       desktop's copy of the card draws the same tick */
+    const answers = w.cliRuns().filter((r: any) => r.args[0] === 'answer').length
+    await ui.press({ key: 'qrow-Q120' })
+    expect(await keysWith(ui, 'qtick-Q120-')).toEqual(['qtick-Q120-0', 'qtick-Q120-1'])
+    /* a board line is stored as markdown and draws with no raw asterisks or backticks */
+    expect((await ui.find({ key: 'qboard-Q120-0' }))?.text).toMatch(/^Found this arc: [^*`]*askerdo track found TR-3[^*`]*$/)
+    await ui.press({ key: 'tick-Q120-1' })
+    expect([(await ui.find({ key: 'qtick-Q120-0' }))?.text.includes('[ ]'), (await ui.find({ key: 'qtick-Q120-1' }))?.text.includes('[x]')]).toEqual([true, true])
+    expect(w.cliRuns().filter((r: any) => r.args[0] === 'answer').length).toBe(answers)
     await ui.unmount()
+    const desk = await mountPane($, 'desktop')
+    expect(JSON.stringify(await desk.find({ key: 'qtick-Q120-1' }))).toContain(tickPicture(true).alt)
+    expect(JSON.stringify(await desk.find({ key: 'qtick-Q120-0' }))).toContain(tickPicture(false).alt)
+    await desk.unmount()
+    /* a draw that throws keeps the last good one, so a card per kind could fail unseen */
+    expect(w.debugLogs.filter((l: string) => l.includes('a draw threw'))).toEqual([])
   })
 
-  /* The grid: three columns the header shares where every word fits whole, else the catch folds */
-  test('the grid keeps its columns with the header, folds the catch where a word no longer fits, and marks the pick row', async ($: any, on: any) => {
+  /* each answer is a tile (a desktop's) or a row (the terminal's): its badge press, the title with the pick
+     starred, what happens and the catch under it, and its token at the end; an older answer's fold ring ends a
+     desktop's row, the terminal's arrow follows its title */
+  test('each answer draws its badge press, the starred pick, what happens, the catch and its token, and a narrow pane wraps its title', async ($: any, on: any) => {
     const w = decisionWorld(on)
     w.questions[1].options[0].getsYou = 'simple: one place to read, one place to write, and no index to keep in step'
     const long = 'move check second throwaway question'
@@ -159,47 +184,25 @@ describe('the Questions pane', () => {
     for (const surface of SURFACES) {
       for (const columns of [120, 50]) {
         const ui = await mountPane($, surface, { ...PANE, bodyColumns: columns })
-        /* a desktop's fold rings end the last column, so they stand in one column at the
-           row's end and the option column keeps its share of the whole row; the header keeps their room */
-        const ring = surface === 'desktop'
-        const heads = (await ui.find({ key: 'qcols-Q106' }))!.children
-        if (ring) expect(heads.at(-1).children.at(-1).props.key).toBe('qcol-ring-Q106')
-        const head = heads.map((b: any) => b.props.width)
-        /* a desktop's shares follow each column's longest text, what happens and catch never
-           under a fifth; the option's its longest title on one line, at most a third */
-        const grow = heads.map((b: any) => b.props.flexGrow)
-        if (surface === 'desktop') {
-          const sum = grow.reduce((a: number, b: number) => a + b, 0)
-          expect(Math.max(...grow)).toBe(grow[1])
-          expect(Math.min(...grow.slice(1)) * 5).toBeGreaterThanOrEqual(sum - 1)
-          const title = (STAR + ' many files').length / (columns - 10)
-          if (columns === 120) expect(grow[0] / sum > title && grow[0] * 4 < sum).toBe(true)
-          else expect(Math.abs(grow[0] * 3 - sum)).toBeLessThanOrEqual(2)
-        }
         for (const tok of ['106a', '106b']) {
-          const cells = (await ui.find({ key: 'ocells-' + tok }))!.children
-          /* the option column shares the header's width (a desktop's its weight); the title wraps beside its chip */
-          expect([cells[0].props.width, cells[0].props.flexGrow]).toEqual([head[0], grow[0]])
-          if (surface === 'desktop' && columns === 120) expect(cells.map((b: any) => b.props.flexGrow)).toEqual(grow)
-          /* the terminal's arrow follows the title, only where the option has slots; a
-             desktop's ring ends the row, a row without one keeping its room */
-          expect(cells.length).toBe(heads.length)
-          const [chip, title, arrow] = cells[0].children
-          expect([chip.props.key, title.props.key]).toEqual(['ochip-' + tok, 'otitle-' + tok])
-          const after = ring ? cells.at(-1).children.at(-1) : arrow
-          expect(JSON.stringify(after || null).includes('"unfold-' + tok + '"')).toBe(tok === '106b')
-          if (surface === 'desktop') expect(cells[0].props.alignItems).toBe('flex-start')
-          /* the letter draws once: a desktop's badge with its keyed blank press laid
-             over it, cut to the badge; the terminal's [ a ] its label */
+          const cells = (await ui.find({ key: 'ocells-' + tok }))!
+          const keys = cells.children.map((b: any) => String(b.props.key))
+          /* a desktop's token ends the title's line, so what happens and the catch run the tile's full width */
+          const tokHome = surface === 'desktop' ? (await ui.find({ key: 'ohead-' + tok }))! : cells
+          expect([keys[0], JSON.stringify(tokHome).includes('"otok-' + tok + '"')]).toEqual([surface === 'desktop' ? 'ochip-' + tok : 'ocell-' + tok, true])
+          expect((await ui.find({ key: 'otok-' + tok }))?.text).toBe(tok)
+          expect(JSON.stringify(cells).includes('"unfold-' + tok + '"')).toBe(tok === '106b')
+          /* the letter draws once: a desktop's badge with its keyed blank press laid over it, cut to the badge;
+             the terminal's [ a ] its label */
+          const chip = (await ui.find({ key: 'ochip-' + tok }))!
           const press = surface === 'desktop' ? chip.children[1].children[0].children[0] : chip.children[0]
           expect(press).toMatchObject({ type: 'Button', props: { key: 'pick-' + tok, hotkey: tok.slice(-1) } })
           expect(press.props.label.trim()).toBe(surface === 'desktop' ? '' : tok.slice(-1))
           if (surface === 'desktop') {
-            /* the cell holds the badge and its press, nothing else, no stray dot */
             expect([chip.children.length, chip.children[0].type, chip.children[1].props.overflow]).toEqual([2, 'Svg', 'hidden'])
             expect(chip.children[0].props.alt).toContain(tok === '106b' ? 'the pick' : 'Option a')
           }
-          /* every row padded alike; a desktop's each a tile, the pick's outlined in sky; the terminal's pick tinted */
+          /* a desktop's each a tile, the pick's outlined in sky; the terminal's pick tinted */
           const tile = (await ui.find({ key: 'opt-' + tok }))!.props
           if (surface === 'desktop') expect([tile.paddingX, tile.borderStyle, tile.borderColor === '#00AEEF']).toEqual([1, 'round', tok === '106b'])
           else expect([tile.paddingX, tile.borderStyle, !!tile.backgroundColor]).toEqual([1, undefined, tok === '106b'])
@@ -207,20 +210,10 @@ describe('the Questions pane', () => {
         if (surface === 'terminal') expect((await ui.find({ key: 'pick-106b' }))?.props.variant).toBe('primary')
         expect((await ui.find({ key: 'otitle-106b' }))?.text).toContain(STAR + ' many files')
         expect((await ui.find({ key: 'otitle-106a' }))?.text).not.toContain(STAR)
-        const fold = await ui.find({ key: 'ohappens-106a' })
-        if (columns === 120) {
-          expect([head.length, fold]).toEqual([3, undefined])
-          expect((await ui.find({ key: 'ocatch-106a' }))?.text).toBe('merge churn')
-        } else {
-          expect(head.length).toBe(2)
-          expect(fold?.text).toContain('simple')
-          expect((await ui.find({ key: 'ocatch-106a' }))?.text).toContain('merge churn')
-        }
+        expect([(await ui.find({ key: 'ogets-106a' }))?.text.includes('simple'), (await ui.find({ key: 'ocatch-106a' }))?.text.includes('merge churn')]).toEqual([true, true])
         await ui.unmount()
       }
     }
-    /* the switch is by the card's words, so short ones keep three columns where these fold */
-    expect(gridWidths(50, 'desktop', [{ option: 'yes', gets: 'done', catch: 'none', slots: [] }]).two).toBe(false)
     /* in the narrowest pane a title wraps at its spaces, no word cut to dots;
        an index row's name ends at a word before its chips, which draw whole */
     const ui = await mountPane($, 'desktop', { ...PANE, bodyColumns: 28 })
@@ -403,6 +396,24 @@ describe('the Questions pane', () => {
        and its turn have landed, never a draw an answer */
     expect(twiceAtMost(await pressRow(w, 'answer', 'send'), 2)).toBe(true)
     await band.unmount()
+    await ui.unmount()
+  })
+
+  /* a press made while the asking turn still runs is that turn's note; a turn that ends before
+     another step carries it starts the next turn with it, as the same press made idle does */
+  test('an answer pressed mid-turn that the turn never carried starts the next turn when it ends', async ($: any, on: any) => {
+    const w = decisionWorld(on)
+    await start($, w)
+    const ui = await mountPane($, 'desktop')
+    await $.turn.start({ text: 'work', turnId: 't1' })
+    await ui.press({ key: 'pick-106b' })
+    await ui.press({ key: 'qnow-Q106' })
+    await w.clock.advance(4000)
+    await w.clock.settle()
+    expect(w.prompts.length).toBe(0)
+    await $.turn.complete({ answer: 'Done.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    await w.clock.settle()
+    expect(w.prompts.filter((p: string) => p.includes('106b')).length).toBe(1)
     await ui.unmount()
   })
 
@@ -599,20 +610,26 @@ describe('the Questions pane', () => {
   let left: any
   test('the session\'s own slices are mirrored into its state as they change', async ($: any, on: any) => {
     const w = decisionWorld(on)
+    w.questions.push(LOOK)
     on('state.set', ($: any, e: any, next: any) => { if (e.key === 'snapshot') left = e.value; return next(e) })
     await start($, w)
     const ui = await mountPane($, 'terminal')
+    /* a look's tick rides the snapshot */
+    await ui.press({ key: 'qrow-Q120' })
+    await ui.press({ key: 'tick-Q120-0' })
+    await ui.press({ key: 'qrow-Q106' })
     await ui.press({ key: 'pick-106b' })
     await ui.press({ key: 'qqueue-Q106' })
     await ui.press({ key: 'pick-107a' })
     await ui.input({ key: 'qnote-Q107', text: 'typed before the respawn', kind: 'change' })
     await w.clock.advance(1000)
     await w.clock.settle()
-    expect([left.view.tab, left.q.strip, left.queue.map((q: any) => q.id + q.letter)]).toEqual(['questions', { Q107: 'a' }, ['Q106b']])
+    expect([left.view.tab, left.q.strip, left.queue.map((q: any) => q.id + q.letter), left.q.ticks.Q120.on]).toEqual(['questions', { Q107: 'a' }, ['Q106b'], [0]])
     await ui.unmount()
   })
-  test('a respawned copy draws the tab, the open strip, the typed note and the queue its last copy left, with no loading line', async ($: any, on: any) => {
+  test('a respawned copy draws the tab, the open strip, the typed note, the ticks and the queue its last copy left, with no loading line', async ($: any, on: any) => {
     const w = decisionWorld(on)
+    w.questions.push(LOOK)
     on('state.get', ($: any, e: any, next: any) => e.key === 'snapshot' ? { value: { value: left, version: 1 } } : next(e))
     /* the engine asks the fresh copy to draw before its session.start lands */
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE_ID, props: PANE })
@@ -622,6 +639,8 @@ describe('the Questions pane', () => {
     expect((await ui.find({ key: 'qsendcount-Q107' }))?.text).toMatch(/^1 answer/)
     await start($, w)
     expect(!!(await ui.find({ key: 'qstrip-Q107' }))).toBe(true)
+    await ui.press({ key: 'qrow-Q120' })
+    expect((await ui.find({ key: 'qtick-Q120-0' }))?.text).toContain('[x]')
     await ui.unmount()
   })
 })
@@ -647,35 +666,43 @@ describe('the band\'s buttons and name', () => {
 })
 
 describe('the ask tool\'s decision fields', () => {
-  test('crux and the option slots pass through to register as given', async ($: any, on: any) => {
+  /* the kind's own fields reach register, with the fields a board one release behind reads beside them */
+  test('the tool\'s kind fields reach register, with the legacy fields beside them', async ($: any, on: any) => {
     const w = world(on)
     await start($, w)
     const options = [
-      { type: 'a', option: 'one', getsYou: 'simple', costsYou: '' },
-      { type: 'b', option: 'many', getsYou: 'isolation', costsYou: 'more files', headline: 'Each record its own file.',
-        whyPick: 'no churn', whyNot: 'more to scan', undo: 'painful: a migration' },
+      { type: 'a', option: 'One file', then: 'simple to read' },
+      { type: 'b', option: 'Many files', then: 'each record apart', catch: 'more files to scan' },
     ]
-    const r = await $.tool.call({ tool: 'mcp__askerdo__ask', name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
-      crux: 'Two writers at once.', options, pick: 'b' })
+    const r = await $.tool.call({ tool: 'mcp__askerdo__ask', kind: 'choice', name: 'store shape', ask: ASKED, blocking: true,
+      because: 'two writers touch the store at once', options, pick: 'b' })
     expect(r.result).toContain('Registered Q512')
     const sent = JSON.parse(w.last('register').stdin)
-    expect(sent.crux).toBe('Two writers at once.')
-    expect(sent.options).toEqual(options)
+    expect([sent.kind, sent.because, sent.pick]).toEqual(['choice', 'two writers touch the store at once', 'b'])
+    expect(sent.options.map((o: any) => [o.then, o.catch, o.getsYou, o.costsYou])).toEqual([
+      ['simple to read', undefined, 'simple to read', ''],['each record apart', 'more files to scan', 'each record apart', 'more files to scan']])
+    expect(sent.gist).toBeTruthy()
+    /* a look sends no answers of its own: the board's two verdicts ride beside it, with no pick */
+    await $.tool.call({ tool: 'mcp__askerdo__ask', kind: 'look', name: 'the new cards', ask: 'Do the new cards look right?', blocking: false,
+      where: 'this pane', try: [{ do: 'Open Home.', expect: 'Right now shows.' }] })
+    const look = JSON.parse(w.last('register').stdin)
+    expect([look.kind, look.try.length, look.options.map((o: any) => o.type), look.pick]).toEqual(['look', 1, ['a', 'b'], null])
     const schema = w.tools.find((t: any) => t.name === 'ask').inputSchema
-    expect(Object.keys(schema.properties.options.items.properties)).toEqual(
-      ['type', 'option', 'getsYou', 'costsYou', 'headline', 'whyPick', 'whyNot', 'undo', 'go'])
-    expect(schema.properties.crux.type).toBe('string')
+    expect(Object.keys(schema.properties.options.items.properties)).toEqual(['type', 'option', 'then', 'catch', 'go'])
+    expect(schema.required).toContain('kind')
   })
 
   /* the one question that frees a planned set of moves is the user's alone to answer */
   test('a go option needs gates and reaches register, and a session records its answer only from a message of the user', async ($: any, on: any) => {
     const w = world(on)
     await start($, w)
-    const options = [{ type: 'a', option: 'move them', go: true }, { type: 'b', option: 'ask each' }]
-    const ask = { tool: 'mcp__askerdo__ask', name: 'the moves', ask: ASKED, gist: 'Six moves.', blocking: true, options, pick: 'a' }
+    const options = [{ type: 'a', option: 'Move them', then: 'the six moves file', go: true }, { type: 'b', option: 'Ask each', then: 'one question per move' }]
+    const ask = { tool: 'mcp__askerdo__ask', kind: 'go', name: 'the moves', ask: 'May the six moves go ahead?', blocking: true,
+      runs: [{ step: 'File the six moves' }, { step: 'Push the branch', oneWay: true }], options, pick: 'a' }
     expect((await $.tool.call(ask)).deny).toContain('needs gates')
     await $.tool.call({ ...ask, gates: ['T-42'] })
-    expect(JSON.parse(w.last('register').stdin).options[0].go).toBe(true)
+    const sent = JSON.parse(w.last('register').stdin)
+    expect([sent.options[0].go, sent.runs[1].oneWay]).toEqual([true, true])
     w.questions.push({ id: 'Q600', name: 'the moves', blocking: true, goOption: 'a', created: new Date(Date.now() - 1000).toISOString(), options })
     const early = await w.call($, { tool: 'mcp__askerdo__answer', id: 'Q600', pick: 'a' })
     await $.prompt.submit({ text: 'Q600 a' })
@@ -683,16 +710,17 @@ describe('the ask tool\'s decision fields', () => {
     expect([String(early.deny).includes('press its card'), String(named.result).includes('600a'), w.last('answer').args.includes('--user')]).toEqual([true, true, true])
   })
 
-  test('a slot that is not text is refused before the CLI', async ($: any, on: any) => {
+  test('a field that is not text, an old field and a missing kind are refused before the CLI', async ($: any, on: any) => {
     const w = world(on)
     await start($, w)
     const before = w.cliRuns().length
-    const r = await $.tool.call({ tool: 'mcp__askerdo__ask', name: 'n', ask: ASKED, gist: 'g', blocking: false, crux: 3,
-      options: [{ type: 'a', option: 'x', undo: ['easy'] }], pick: 'a' })
-    expect(r.deny).toContain('options[0].undo must be text')
-    expect(r.deny).toContain('crux must be text')
+    const r = await $.tool.call({ tool: 'mcp__askerdo__ask', kind: 'general', name: 'n', ask: ASKED, blocking: false, why: 'w', crux: 'c',
+      options: [{ type: 'a', option: 'x', catch: ['easy'] }], pick: 'a' })
+    expect(r.deny).toContain('options[0].catch must be text')
+    expect(r.deny).toContain('crux is not a field')
+    expect((await $.tool.call({ tool: 'mcp__askerdo__ask', name: 'n', ask: ASKED, blocking: false })).deny).toContain('kind is required')
     /* a subagent's ask registers nothing and is sent to the session that dispatched it */
-    const sub = await $.tool.call({ tool: 'mcp__askerdo__ask', name: 'n', ask: ASKED, gist: 'g', blocking: false, agentId: 'a1' })
+    const sub = await $.tool.call({ tool: 'mcp__askerdo__ask', kind: 'general', name: 'n', ask: ASKED, blocking: false, why: 'w', agentId: 'a1' })
     expect(sub.deny).toContain('the session that dispatched it')
     expect(w.cliRuns().length).toBe(before)
   })

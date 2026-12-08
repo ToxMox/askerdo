@@ -4,14 +4,19 @@
 
 const FULL_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/;
 
+const jsonLine = (v) => JSON.stringify(v).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+/* a value nested one level past what the file form holds (a question's shape lists) rides as one JSON line */
+const nested = (s) => { if (!/^[[{]/.test(s)) return null; try { const v = JSON.parse(s); return v && typeof v === 'object' ? v : null; } catch { return null; } };
+
 export function fmScalar(v) {
   if (typeof v === 'boolean' || typeof v === 'number') return String(v);
+  if (v && typeof v === 'object') return jsonLine(v);
   const s = String(v);
   if (FULL_STAMP.test(s)) return s;
   if (s === '' || /^\s|\s$/.test(s) || s.includes(':') || s.includes('#')
     || /[\r\n\u2028\u2029]/.test(s) || s.startsWith('"')
-    || s === 'true' || s === 'false' || /^\d+$/.test(s)) {
-    return JSON.stringify(s).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    || s === 'true' || s === 'false' || /^\d+$/.test(s) || nested(s)) {
+    return jsonLine(s);
   }
   return s;
 }
@@ -20,13 +25,15 @@ function parseScalar(s) {
   if (s.startsWith('"')) {
     try { return JSON.parse(s); } catch { throw new Error('bad quoted scalar: ' + s); }
   }
+  const v = nested(s);
+  if (v) return v;
   if (s === 'true') return true;
   if (s === 'false') return false;
   if (/^\d+$/.test(s)) return Number(s);
   return s;
 }
 
-/* Keys in file order: a list, a one-level map, a scalar, or [] for a bare `key:`. */
+/* Keys in file order: a list, a one-level map, a scalar (a nested value as one JSON line), or [] for a bare `key:`. */
 export function parseFront(text) {
   const front = {};
   const lines = text.split('\n');

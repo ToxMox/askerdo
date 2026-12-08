@@ -10,15 +10,12 @@ import { endWords } from './bypass-rows.mjs';
 /* The working-rule line each value writes into the rules in force; the settings'
    examples read these same lines. */
 export const RULE_TEXT = {
+  /* each preset states both what to write and what to run; the built-in one defers to the project */
   'tests.policy': {
-    few: 'Few tests: one only for a failure someone would actually hit or a standing ruling, one per behaviour at the cheapest layer, extending an existing test first; never a test per item; report tests added and removed.',
-    standard: 'Tests as the change needs, extending existing test files first.',
-    off: 'Write no new tests.',
-  },
-  'tests.fullRun': {
-    end: 'While working, run only the test files you touch. Run the full suite once, at the end, before the last commit, unless nothing a test could observe changed: for wording that no test or fixture reads, a comment or a doc, check that the file loads and that generated files are current, and say that is what you ran. Take the starting count from the dispatch (its brief or its run details), never a before run.',
-    merge: 'While working, run only the test files you touch; skip the full suite, it runs after the merge.',
-    never: 'Run only the test files you touch; never the full suite.',
+    few: 'Few tests: one only for a failure someone would actually hit or a standing ruling, one per behaviour at the cheapest layer, extending an existing test first; never a test per item; report tests added and removed. Run the quickest tests that can catch what your change might break, and the full suite only when the change reaches past them.',
+    standard: 'Write tests as the change needs, extending existing test files first, and run them the way the project says.',
+    thorough: 'Test every behaviour the change adds or alters, extending existing test files first, and run the full suite before each commit.',
+    off: 'Write no new tests, and run tests only when the task asks for a run.',
   },
   'tests.pinWording': { false: 'Never pin exact wording or bytes of output in a test; check the meaningful part.' },
   'dispatch.stateNote': { true: 'When the dispatch (its brief or its run details) names a -state.md note, keep it current: done with commit hashes, next, and a CONTINUE: line (CONTINUE: none when the work is done, else the next step).' },
@@ -79,18 +76,11 @@ export const SETTINGS = Object.freeze({
   },
   /* the working rules; the built-in values are the built-in rules */
   'tests.policy': {
-    kind: 'choice', values: ['few', 'standard', 'off'], def: 'few', rule: true, label: 'How many tests', takes: 'rules',
-    line: 'How many tests a change gets: few, as needed, or none.',
-    changes: 'Writes the matching line into the rules in force, which every session and agent reads.',
-    choices: { few: 'few', standard: 'as needed', off: 'none' },
+    kind: 'choice', values: ['few', 'standard', 'thorough', 'off'], def: 'standard', rule: true, label: 'Testing', takes: 'rules',
+    line: 'How many tests a change gets and which runs it pays for: few, as the project does, thorough, or none.',
+    changes: 'Writes the matching testing line into the rules in force, which every session and agent reads: which tests to write and which to run.',
+    choices: { few: 'few', standard: 'as the project does', thorough: 'thorough', off: 'none' },
     example: { kind: 'values', values: RULE_TEXT['tests.policy'] },
-  },
-  'tests.fullRun': {
-    kind: 'choice', values: ['end', 'merge', 'never'], def: 'end', rule: true, label: 'Full test suite', takes: 'rules',
-    line: 'When the whole suite runs: at the end, after a merge, or never.',
-    changes: 'Writes the matching line into the rules in force: when an agent runs the full suite, and what it runs while it works.',
-    choices: { end: 'at the end', merge: 'after a merge', never: 'never' },
-    example: { kind: 'values', values: RULE_TEXT['tests.fullRun'] },
   },
   'tests.pinWording': {
     kind: 'bool', def: false, rule: true, label: 'Exact wording in tests', takes: 'rules',
@@ -225,10 +215,10 @@ function contractFamily() {
       example: { kind: 'pair', a: ['Off', 'Done, files, logs and the next step, in any order.'], b: ['On', 'Done and tests first; files and logs under the fold; the footer last.'] },
     },
     'contract.decision': {
-      kind: 'bool', def: true, label: 'Decision tables', takes: 'reply',
-      line: 'A question with options comes as a small table with a token to answer.',
-      changes: 'Each option gets a row: what it gets you, what it costs, and a short token you answer with. Off, the options come as prose.',
-      example: { kind: 'pair', a: ['Off', 'Either put the tab first, near Home, or last, keeping the order.'], b: ['On', 'a  first  near Home\nb  last  keeps the order\nAnswer with a or b.'] },
+      kind: 'bool', def: true, label: 'Question shapes', takes: 'reply',
+      line: 'A question comes in the shape of its kind, with a token to answer.',
+      changes: 'A look, a choice, a go-ahead and a general question each have their own layout, ending in a table where each answer has what happens, its catch and a short token you answer with. Off, a question the session writes itself gives its options in prose.',
+      example: { kind: 'pair', a: ['Off', 'Either put the tab first, near Home, or last, keeping the order.'], b: ['On', 'Choice: where should the tab go?\na  first  near Home\nb  last  keeps the order\nAnswer with a or b.'] },
     },
     'contract.diff': {
       kind: 'bool', def: true, label: 'Diff blocks', takes: 'reply',
@@ -376,7 +366,10 @@ export const TAKES_EFFECT = Object.freeze({
   placement: 'At once, on any PC: the board reads it on each filing.',
 });
 /* settings that are gone; a stored value is ignored, a new set refused in these words */
-export const RETIRED = Object.freeze({ 'contract.name': 'The name setting is retired: the contract always says "the user" (contract.name)' });
+export const RETIRED = Object.freeze({
+  'contract.name': 'The name setting is retired: the contract always says "the user" (contract.name)',
+  'tests.fullRun': 'The full test suite setting is retired: Testing (tests.policy) says which runs a change gets (tests.fullRun)',
+});
 const retired = (key) => { if (Object.hasOwn(RETIRED, key)) throw new UsageError(RETIRED[key]); };
 const specOf = (key) => (Object.hasOwn(SETTINGS, key) ? SETTINGS[key] : Object.hasOwn(PC_SETTINGS, key) ? PC_SETTINGS[key] : null);
 
@@ -751,8 +744,9 @@ export const BUILTIN_LINES = Object.freeze([
   { slug: 'lay-out-first', text: "Lay a line of work out on its track before starting it. A task's worker lists its own work as steps on that task. Make a separate task only when a different worker will do the work or another task must wait for it, and record what the new task depends on. Take the next task from the ready set." },
   /* a loose end goes where it comes back on its own, off the track only on the user's word; an agent names its own in its final response */
   { slug: 'nothing-left-behind', for: 'session', text: "Give anything left undone (work for later, a limit you named, a check still owed, a finding left unfixed) the nearest home that comes back on its own: a task at a real place on your track, else a question that asks the user where it goes, a decision or a knowledge record, unless the user drops it. A closed task's note, handoff prose, a state doc, a scratch file or a reply is not a home." },
-  /* the session places review stations by judgement; the board keeps the ledger */
-  { slug: 'review-stations', text: "Put a review station on the track after each wave of parallel lanes, where work touched code another lane or track also touched, once five finished code tasks sit unreviewed, and before anything that ships, project-wide when it ships other tracks' work. A review task (labelled review) covers what finished before it started, and the tasks after it wait on it." },
+  /* the session places review stations by judgement; the board keeps the ledger.
+     shipping means a round's end, so a fix about to go to a device is not a station */
+  { slug: 'review-stations', text: "Put a review station on the track after each parallel wave, where lanes or tracks touched the same code, at five unreviewed code tasks, and once per round, after its last fixes and before a device test or release, project-wide when it ships other tracks' work. A review task (labelled review) covers what finished before it; later tasks wait on it, and fixing its findings needs no further review." },
   { slug: 'process', text: "Add no gate, guard, review stage or safety rule the user did not ask for unless you can name the failure it prevents; a new standing one waits for their yes, and a struck rule's code comes out with it." },
   { slug: 'naming', text: "Never coin ids in the board's namespaces (Q, T-, K-, TR-, WS-, P-) for anything else: name rows and steps plainly ('Row 1 (email)') and tell agents so in briefs that label rows. Name generated things for what they are, never with pieces of the user's name or login." },
   { slug: 'asking', for: 'session', text: "Fix and report a defect in your own task that has one right fix, never offer it as a choice; deferral is the user's call. Offer no workaround, data-losing or broken option; every menu has a none-of-these way out, a declined topic drops, and a recorded go is never re-asked. Your own cleanup is never a question; other deletes wait for a dry-run count and the user's yes." },
@@ -795,9 +789,11 @@ const sizeText = (soft, guardOn) => "Size a brief so one agent finishes it befor
   + '; judge a lane by whether it handed work on, and never report its token count as news.';
 const ruleText = (key, v, eff) => {
   if (key === 'agent.soft') return sizeText(v, eff.settings['agent.on'].value === true);
+  /* a policy that writes no tests needs no line on how to write them */
+  if (key === 'tests.pinWording' && eff.settings['tests.policy'].value === 'off') return '';
   return (RULE_TEXT[key] && RULE_TEXT[key][String(v)]) || '';
 };
-const RULE_KEYS = ['tests.policy', 'tests.fullRun', 'tests.pinWording', 'dispatch.stateNote', 'dispatch.outputRule', 'agent.soft'];
+const RULE_KEYS = ['tests.policy', 'tests.pinWording', 'dispatch.stateNote', 'dispatch.outputRule', 'agent.soft'];
 
 /* The one renderer: every surface (the injected block, show-effective --rules,
    the main session's section) prints this. Two blocks: the session's and its
@@ -1060,8 +1056,8 @@ export function tabsOf(rows, { board, place } = {}) {
       : 'The depth meter is off, so sessions never say when to hand off.'),
     agents: () => (r('agent.on').value ? 'The agent guard is on: a hand-off note at ' + kWords(r('agent.soft').value) + ' tokens, an urgent one at ' + kWords(r('agent.hard').value)
       : 'The agent guard is off') + (r('dispatch.inject').value ? '; every brief carries the rules in force.' : '; briefs go out as written.'),
-    tests: () => ({ few: 'Few tests per change', standard: 'Tests as each change needs', off: 'No new tests' }[r('tests.policy').value]
-      + '; ' + { end: 'the full suite runs once at the end', merge: 'the full suite runs after the merge', never: 'the full suite never runs' }[r('tests.fullRun').value]
+    tests: () => ({ few: 'Few tests, and only the runs that can catch a break', standard: 'Tests and runs as the project does',
+      thorough: 'A test for every behaviour changed, and the full suite before each commit', off: 'No new tests, and runs only when asked' }[r('tests.policy').value]
       + '; tests ' + (r('tests.pinWording').value ? 'may pin' : 'never pin') + ' exact wording.'),
     /* the rules in force come from the board's profiles */
     rules: () => (board ? mine + ' line' + (mine === 1 ? '' : 's') + ' of yours and ' + (lines.length - mine) + ' built in ' + (place ? 'apply ' + place : 'reach this session') + '.'

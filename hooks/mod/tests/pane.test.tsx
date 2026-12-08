@@ -187,10 +187,10 @@ describe('the AskerDo pane', () => {
     await w.clock.settle()
     w.panesSpin = 1300
     let named: any
-    for (let k = 0; k < 12 && !named; k++) {
-      await w.clock.advance(250)
-      if (!w.panesSpin) named = (await helds())[0]
-    }
+    for (let k = 0; k < 12 && w.panesSpin; k++) await w.clock.advance(250)
+    /* the next lag tick reads the hold, as below */
+    await w.clock.advance(250)
+    named = (await helds())[0]
     expect([held(named), named && /redraw check/.test(named.r)]).toEqual([true, true])
     /* busy in a timer's host call: the Questions tab's age timer, whose pane read holds; the kit runs a
        host call's hook after the body's synchronous part, so the row may name it as the last body before the hold */
@@ -353,7 +353,8 @@ describe('the AskerDo pane', () => {
       expect(await ui.find({ key: 'askerdo-status-left' })).toBeDefined()
       /* the local board has no picture, so where we stand draws nothing and one line says why;
          the desktop keeps the held track's two ways back, each its board page's link with nothing to draw */
-      expect([!!(await textOf(ui, 'graph-why')), await ui.find({ key: 'graph-pic' })]).toEqual([true, undefined])
+      /* the desktop opens on Right now, which draws in place of the why */
+      expect([!!(await textOf(ui, 'graph-why')), await ui.find({ key: 'graph-pic' })]).toEqual([surface !== 'desktop', undefined])
       for (const key of ['graph-mine', 'graph-all']) expect(/"href":"[^"]+\/r\//.test(JSON.stringify(await ui.find({ key })) || '')).toBe(surface === 'desktop')
       /* the board link follows the tab: Home and Tracks the overview, Questions this project's open set */
       const links = []
@@ -479,8 +480,14 @@ describe('the AskerDo pane', () => {
     w.fetchBy['/local/overview'] = () => gives({ ws: [{ id: 'WS-11', name: 'the board', open: 3, running: 1, unconfirmed: 0, ready: 2, tracks: [] },
       { id: 'WS-12', name: 'far board', open: 1, running: 1, unconfirmed: 0, ready: 0, tracks: far.tracks }] })
     w.fetchBy['/local/graph/WS-12'] = async () => { await w.clock.sleep(200); return gives({ view: far }) }
+    /* Right now's card, a question gating it and a step naming another task; three agent runs, as the board read gives them */
+    w.rightNow = { track: 'TR-3', road: [{ id: 'T-41', name: 'band row', is: 'running' }], cards: [{ id: 'T-41', key: 'kT-41', name: 'band row', status: 'open',
+      summary: 'The band draws its row.', description: '', steps: [{ n: 1, text: 'Draw it beside T-50', done: false }], gate: { id: 'Q48', name: 'one pane' }, runs: [], commit: null },
+      ...[43, 44, 45].map((n, i) => ({ id: 'T-' + n, key: 'kT-' + n, name: 'lane ' + n, status: 'open', summary: '', description: '', steps: [], gate: null,
+        runs: [{ run: 90 + i, worker: 'agent', agentId: 'ag-' + n, job: 'T-' + n + ' lane ' + n, session: 's1', stateNote: '', started: '2026-12-06T23:29:17Z', heard: '2026-12-06T23:29:17Z' }], commit: null }))] }
+    const pages = async (ui: any, ids: string[]) => { const got = (await ui.findAll({ type: 'Link' })).map((l: any) => String(l.props.href).split('/r/')[1]); return ids.filter((x) => !got.includes(x)) }
     await start($, w)
-    const pic = async (ui: any) => (await ui.find({ key: 'graph-pic' }))!.children[0].props
+    const pic = async (ui: any) => (await ui.find({ key: 'graph-pic-0' }))!.children[0].props
     const has = async (ui: any, id: string) => !!(await ui.find({ key: 'gline-' + id }))
     /* the first tree (Home, no tab press) waits for that read and draws shut, one line of the held
        track's counts; its heading's press opens it and saves that */
@@ -492,8 +499,38 @@ describe('the AskerDo pane', () => {
     expect([first, await shut.find({ key: 'graph-pic' })]).toEqual([false, undefined])
     expect(await textOf(shut, 'graph-sum')).toMatch(/TR-3\b.*\b2 open\b.*\b3 done/)
     await shut.press({ key: 'fold-graph' })
-    expect([!!(await shut.find({ key: 'graph-pic' })), w.stored.folds.graph]).toEqual([true, true])
+    await w.clock.advance(1000)
+    /* each id Right now draws opens its board page: the held track's, the row's task and its question; the gated row's Answer press */
+    expect(await pages(shut, ['TR-3', 'kT-41'])).toEqual([])
+    expect(JSON.stringify(await shut.find({ key: 'rn-T-41-self-gateid' }) || '')).toContain('/r/Q48"')
+    expect(await shut.find({ key: 'rn-T-41-self-answer' })).toBeDefined()
+    /* a row's press unfolds its checklist, where the step naming T-50 links it and stays one sentence; it stays open through a redraw */
+    await shut.press({ key: 'rn-T-41-self-head-p' })
+    await w.clock.settle()
+    expect(await pages(shut, ['T-50'])).toEqual([])
+    expect((await shut.findAll({ type: 'Text' })).filter((t: any) => /beside T-50/.test(plain(t.text))).map((t: any) => plain(t.text))).toContain('1. Draw it beside T-50')
+    /* a row for each agent the board runs, its name not naming its task again */
+    const row = async (id: string) => [!!(await shut.find({ key: 'rn-' + id + '-ag-' + id.slice(2) })), await textOf(shut, 'rn-' + id + '-ag-' + id.slice(2) + '-name')]
+    expect(await Promise.all(['T-43', 'T-44', 'T-45'].map(row))).toEqual(['lane 43', 'lane 44', 'lane 45'].map((n) => [true, n]))
+    /* each row's time running counts from its run's start in the read */
+    expect(await textOf(shut, 'rn-T-43-ag-43-ring')).toMatch(/\d/)
     await shut.unmount()
+    const again = await mount($, 'desktop', 'home')
+    await w.clock.settle()
+    expect(await again.find({ key: 'rn-T-41-self-more' })).toBeDefined()
+    /* with nothing in work the view names the track's next ready task on its tile */
+    const was = w.rightNow
+    w.rightNow = { ...was, cards: [], road: [{ id: 'T-60', name: 'write the tests', is: 'ready' }] }
+    w.change()
+    await w.clock.advance(2000)
+    expect(await textOf(again, 'rn-next')).toContain('write the tests')
+    w.rightNow = was
+    w.change()
+    await w.clock.advance(2000)
+    /* Right now is the default view; a press on the lines keeps them for the session */
+    await again.press({ key: 'graph-mine' })
+    expect([!!(await again.find({ key: 'graph-pic' })), w.stored.folds.graph]).toEqual([true, true])
+    await again.unmount()
     for (const surface of SURFACES) {
       const ui = await mount($, surface, 'home')
       await w.clock.settle()
@@ -512,14 +549,16 @@ describe('the AskerDo pane', () => {
         walk(await ui.find({ key: 'graph-legend' }))
         const marks = kinds.filter((k) => k === 'mark').length
         expect([marks > 0, marks]).toEqual([true, kinds.filter((k) => k === 'words').length])
-        /* a station's first press selects it and fills the strip; its second opens the task's page */
+        /* a station's first press selects it and fills the strip; the strip's ↗ and its own row's open the task's page */
         const zone = async (k: string) => String((await ui.findAll({ type: 'Box' })).map((z: any) => String(z.key)).find((x: string) => x.startsWith('gz-' + k + '-')))
         await ui.press({ key: (await zone('stn:T-42')).replace(/^gz-/, 'gzp-') })
         expect(await textOf(ui, 'graph-strip-stn:T-42')).toContain('home picture')
-        /* the station's own press and the strip's first act both open the page now */
         expect((await ui.findAll({ type: 'Link' })).filter((l: any) => String(l.props.href).endsWith('/r/kT-42')).length).toBe(2)
+        expect(await ui.find({ key: 'strip-board' })).toBeDefined()
       } else {
         expect([await has(ui, 'TR-3'), await has(ui, 'TR-5'), await has(ui, 'TR-6')]).toEqual([true, true, true])
+        /* the terminal's Right now lines link the task, the step's id and the gating question */
+        expect(await pages(ui, ['kT-41', 'T-50', 'Q48'])).toEqual([])
         expect([await ui.find({ key: 'graph-legend' }), await ui.find({ key: 'graph-mine' })]).toEqual([undefined, undefined])
       }
       if (surface === 'desktop') {
@@ -555,6 +594,30 @@ describe('the AskerDo pane', () => {
     expect([JSON.stringify(await narrow.find({ key: 'graph-crumbs' })).includes('"wrap":"wrap"'), crumbWords.length > 28,
       crumbWords === wholeCrumb || (crumbWords.endsWith('…') && wholeCrumb.startsWith(cutAt + ' '))]).toEqual([true, true, true])
     await narrow.unmount()
+    /* a track past one Svg's height draws as stacked pieces with every press in one layer over them all (a piece's
+       column once lay over the presses of the pieces above it), and a press redraws the frame from the same sources */
+    const held = view.tracks[0]
+    const chain = Array.from({ length: 100 }, (_, i) => task('T-' + (300 + i), 'step ' + i, 'open', i ? ['after T-' + (299 + i)] : []))
+    view.tracks[0] = { ...held, ...tv('TR-3', held.name, 'active', chain, chain.slice(1).map((t: any, i: number) => ({ task: t.id, on: 'T-' + (300 + i), done: false }))) }
+    w.change()
+    await w.clock.advance(2000)
+    const tall = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 28 })
+    await w.clock.settle()
+    const layer = async () => {
+      const kids = (await tall.find({ key: 'graph-pic' }))!.children.flat().map((k: any) => String(k.props.key))
+      const frame = (await tall.find({ key: 'graph-pic-frame' }))!.children.flat().map((u: any) => JSON.stringify(u.props.source || u.children[0].props.source))
+      return { pieces: kids.filter((k: string) => k.startsWith('graph-pic-at-')).length, zonesAfter: kids.findIndex((k: string) => k.startsWith('gzc-')) > kids.findLastIndex((k: string) => k.startsWith('graph-pic-at-')),
+        zones: kids.filter((k: string) => k.startsWith('gzc-')).length, all: (await tall.findAll({ type: 'Box' })).filter((b: any) => String(b.key).startsWith('gzc-')).length, frame: [...new Set(frame)] }
+    }
+    const before = await layer()
+    expect([before.pieces > 1, before.zonesAfter, before.zones]).toEqual([true, true, before.all])
+    await tall.press({ key: String((await tall.findAll({ type: 'Box' })).map((z: any) => String(z.key)).find((x: string) => x.startsWith('gz-stn:T-340-'))).replace(/^gz-/, 'gzp-') })
+    const after = await layer()
+    expect([after.zonesAfter, after.zones, after.frame]).toEqual([true, after.all, before.frame])
+    await tall.unmount()
+    view.tracks[0] = held
+    w.change()
+    await w.clock.advance(2000)
     /* a far workstream's read that lands after another press leaves the view where that press put it */
     const ui = await mount($, 'desktop', 'home')
     await w.clock.settle()

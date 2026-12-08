@@ -1,7 +1,7 @@
 ---
 name: run-tests
 title: Run the tests without wasting time
-summary: "The test rules in force from the profiles, then scripts/run-tests.mjs: targeted files while working (plugin ones too), the full suite when tests.fullRun says, the plugin set when the mod changed."
+summary: "The test rules in force from the profiles, then scripts/run-tests.mjs: targeted files while working (plugin ones too), the full suite when the rules in force say, the plugin set when the mod changed."
 triggers:
   words: [run the tests, test suite, full suite, run node --test]
   commands: ['node --test', 'claude plugin test', run-tests.mjs]
@@ -25,7 +25,7 @@ Any session or agent about to run `node --test` or `claude plugin test` in this 
 
 ### 1. Read the test rules in force
 
-The policy lives in the profiles, not here: `tests.policy` (few, standard, off), `tests.fullRun` (end, merge, never) and `tests.pinWording`, resolved for your track, task or project, narrowest wins. Where the mod runs, the rules in force already ride your session prompt and every agent brief, so read them there; this command shows each rule and where it came from, for a session without the mod or when a rule's source matters.
+The policy lives in the profiles, not here: `tests.policy` (few, standard, thorough, off: which tests to write and which to run) and `tests.pinWording`, resolved for your track, task or project, narrowest wins. Where the mod runs, the rules in force already ride your session prompt and every agent brief, so read them there; this command shows each rule and where it came from, for a session without the mod or when a rule's source matters.
 
 ```sh
 askerdo profile show-effective <tr-or-task-or-dir> --rules
@@ -45,9 +45,9 @@ The console shows only each failing test (file and line, name, the assertion's m
 node scripts/run-tests.mjs <files>
 ```
 
-### 4. Run the full suite when tests.fullRun says
+### 4. Run the full suite when the rules in force say
 
-`end`: once, right before the final commit. `merge`: skip it, the orchestrator runs one after each merge. `never`: skip it. A brief's own instruction for this lane stands beside the rule. Never rerun it to double check.
+The testing line of the rules in force says when, and so may a profile rule line of your own. A brief's own instruction for this lane stands beside them. Never rerun it to double check.
 
 ```sh
 node scripts/run-tests.mjs

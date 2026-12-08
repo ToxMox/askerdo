@@ -67,6 +67,7 @@ test('a handoff lets the lease go and the track waits; parked, its handoff parks
   assert.deepEqual([(await openRow()).state, (await openRow()).handoff], ['active', null]);
   /* the runs end in the write's own transaction, so a refused write leaves them open */
   await assert.rejects(handoff(tr.id, 'a1', { nextPc: 'no-such-pc' }), /nextPc/);
+  await assert.rejects(handoff(tr.id, 'a1', { nextTrack: 'TR-99999' }), /nextTrack/);
   assert.equal((await boardCall('heldTask', { session: 'a1' })).length, tasks.length);
   /* the waiting lines go by waitingOnUser in, stored and out */
   /* a goal said again as it stands changes nothing */
@@ -74,7 +75,9 @@ test('a handoff lets the lease go and the track waits; parked, its handoff parks
   assert.deepEqual([h.goalWas, (await boardCall('trackSummary', { track: tr.id })).goalRestated], [undefined, null]);
   /* a track born with no goal gets its first one set, never restated from its name */
   const bare = await line('a0');
-  const set = await handoff(bare.id, 'a0', { goal: 'Ship the bare line.' });
+  /* a handoff naming the track the next session takes hands over that track's command */
+  const set = await handoff(bare.id, 'a0', { goal: 'Ship the bare line.', nextTrack: tr.id });
+  assert.deepEqual([set.resume, set.nextTrack && set.nextTrack.id], ['/askerdo resume ' + tr.id, tr.id]);
   assert.deepEqual([set.goalWas, (await boardCall('trackSummary', { track: bare.id })).goalRestated, (await boardCall('trackSummary', { track: bare.id })).goal], [undefined, null, 'Ship the bare line.']);
   const waitingRow = await openRow();
   assert.deepEqual([waitingRow.state, waitingRow.handoff, waitingRow.workstream, waitingRow.verify.map((v) => v.path)], ['waiting', h.id, tr.ws, ['C:/repo']]);
@@ -351,7 +354,7 @@ test('a handoff lays its leftovers out on the track with their edges, each namin
   const tagged = await pc.writeTrackHandoff(tr.id, tiered({ last: 'the release tag is the last thing the line does', after: [fixes.id], here: { before: [fixes.id] } }), { pc: 'pc1' });
   assert.ok(tagged.steps[0].asked.id && !tagged.steps[0].id, JSON.stringify(tagged.steps));
   /* a last that names after says it once */
-  const askedLine = (await boardCall('show', { id: tagged.steps[0].asked.id })).gist.split(/\n/).find((l) => l.startsWith('**Asked:**'));
+  const askedLine = (await boardCall('show', { id: tagged.steps[0].asked.id })).options.find((o) => o.option === 'Put it where asked').getsYou;
   assert.equal(askedLine.split(fixes.id).length, 2, askedLine);
   assert.ok(!(await boardCall('trackView', { track: tr.id })).tasks.some((t) => t.name === 'Tag the release'));
 
@@ -393,11 +396,16 @@ test('a handoff written through the launcher keeps its loose-file lists on the P
   const gone = await boardCall('createRecord', { ...inbox, name: 'Ask about the font' }, { session: 'e1' });
   await boardCall('editRecord', { id: gone.id, status: 'dropped' });
   const asked = async () => (await boardCall('list', {})).length + (await boardCall('list', { snoozed: true })).length;
-  const before = await asked();
+  let before;
   /* an agent run on a branch with no remote is named by the write, and the PC says it is not pushed */
   const lane = (await boardCall('openRun', { tasks: [ids[1]], worker: 'agent', agentId: 'ag-e', job: 'lane-e', repo, branch: 'main' }, { session: 'e1' })).run;
   let h;
   try {
+    /* a filing asked of the user names this sandbox's launcher in its show command, never the live one */
+    const ask = await runCli(['track', 'capture', '--track', tr.id, '--name', 'Tidy the notes', '--description', 'Done when the notes are tidy.',
+      '--tier', '2', '--last', 'nothing on the line needs it sooner', '--session', 'e1'], { env });
+    assert.ok(ask.code === 0 && ask.out.includes(pc.launcherHere(env) + ' show Q') && !ask.out.includes('.claude/askerdo/cli.mjs'), ask.out + ask.err);
+    before = await asked();
     const input = JSON.stringify({ focus: 'Go on.', state: 'Work.', session: 'e1', verifyFirst: [{ path: repo, files: [{ path: 'notes.txt', disposition: 'commit' }], ...owned }] });
     const w = await runCli(['handoff', 'write', tr.id, '--json'], { env, input });
     assert.equal(w.code, 0, w.err);
@@ -645,9 +653,11 @@ test('a due review line carries its review step, and the step as printed lays a 
     for (const [i, o] of open.entries()) if (o.holdsDone) await boardCall('addEdge', { task: done.id, on: ids[i], reason: 'r' });
     sha += 1;
     await boardCall('commitLink', { repo: 'r', sha: String(sha).repeat(40), task: done.id, via: 'message', at: new Date().toISOString(), added: 9, removed: 0 }, { actor: 'cli' });
-    await boardCall('taskUpdate', { id: done.id, status: 'done' }, { session: s });
+    /* the review falls due while the track is held, since a handoff lays a due review itself */
     await handoff(on.id, s);
-    const cmd = /Run: `(.*)`/.exec((await resume(on.id, s)).kickoff)[1];
+    await resume(on.id, s);
+    await boardCall('taskUpdate', { id: done.id, status: 'done' }, { session: s });
+    const cmd = /Run: `(.*)`/.exec((await boardCall('trackKickoff', { track: on.id }, { session: s })).kickoff)[1];
     /* the step is the holder's to lay out; another session reads the count alone */
     const reads = [await resume(on.id, 'reader', { move: 'read only' }), await boardCall('trackKickoff', { track: on.id }, { session: 'reader' }), await boardCall('trackKickoff', { track: on.id }, { session: s })];
     assert.deepEqual(reads.map((r) => [r.kickoff.includes('Review due'), r.kickoff.includes('track layout')]), [[true, false], [true, false], [true, true]], next);
@@ -658,6 +668,19 @@ test('a due review line carries its review step, and the step as printed lays a 
     const close = now.find((t) => t.name === 'Close it');
     if (close) assert.ok(close.column > now.find((t) => t.id === step.id).column, next);
   }
+  /* a handoff with a review due lays the step itself, which then plans it; the next write lays none */
+  const hl = await line('p handoff');
+  await boardCall('settingsSet', { key: 'review.tasks', value: 1, at: 'track', record: hl.id }, { actor: 'cli' });
+  const built = await boardCall('capture', { track: hl.id, name: 'built' });
+  await boardCall('commitLink', { repo: 'r', sha: 'e'.repeat(40), task: built.id, via: 'message', at: new Date().toISOString(), added: 9, removed: 0 }, { actor: 'cli' });
+  await boardCall('taskUpdate', { id: built.id, status: 'done' }, { session: 'p handoff' });
+  const wrote = await handoff(hl.id, 'p handoff');
+  assert.ok(wrote.reviewLaid && wrote.review.planned === wrote.reviewLaid.id, JSON.stringify(wrote.review));
+  /* a tier 2 filing after the handoff is refused, naming first the track this session handed off */
+  await assert.rejects(boardCall('createRecord', { name: 'Speaker research notes', description: 'Found after the handoff.', tier: 2 }, { session: 'p handoff' }),
+    (e) => e.data.offers[0].track === hl.id && e.data.offers[0].tier === 3);
+  await resume(hl.id, 'p handoff');
+  assert.equal((await handoff(hl.id, 'p handoff')).reviewLaid, undefined);
 });
 
 test('a question still open is listed once, though the handoff carried it too', () => {

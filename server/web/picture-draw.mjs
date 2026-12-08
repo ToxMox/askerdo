@@ -1,7 +1,7 @@
 /* The redrawn workstream picture: the approved mock's drawing
    at three zoom levels, every idea on, for
    the board page and the pane. Pure: P is picture-model.mjs's data, text widths come from the caller. */
-import { HOLD_WORDS, PANE_DARK, PANE_FONT, PANE_LIGHT, PORTAL_ICON, esc, leftWords, longWords as longAt, runnerOf, whenWords as whenAt, wordWords } from './draw.mjs';
+import { HOLD_WORDS, PANE_DARK, PANE_FONT, PANE_LIGHT, esc, leftWords, longWords as longAt, runnerOf, whenWords as whenAt, wordWords } from './draw.mjs';
 
 // a track's amber flag: the user's hold before a stall
 function flagOf(t) { return t.hold ? HOLD_WORDS : t.stalled; }
@@ -10,14 +10,14 @@ function flagOf(t) { return t.hold ? HOLD_WORDS : t.stalled; }
 var WEB = { font: 'Geist, "Segoe UI", system-ui, sans-serif', title: 16, name: 15, small: 12.5, idfs: 11.5, lh: 19.5, slh: 17,
   c: { bg: '#141428', text: '#EAEDF5', sec: '#9BA3B5', dim: '#737C92', line: '#59637E', sky: '#26C3FF', ready: '#4CC9FF', wait: '#7E89A6', cross: '#9BB0D3', crit: '#F4F6FB',
     amber: '#FFD966', lav: '#C4B5FD', card: 'rgba(255,255,255,0.045)', card2: 'rgba(255,255,255,0.075)', skyBg: 'rgba(38,195,255,0.10)', lavBg: 'rgba(196,181,253,0.07)',
-    amberBg: 'rgba(255,217,102,0.08)', edge: 'rgba(255,255,255,0.13)', edge2: 'rgba(255,255,255,0.24)', link: '#4CC9FF', hole: '#08081a', arrow: '#EAEDF5' } };
+    amberBg: 'rgba(255,217,102,0.08)', edge: 'rgba(255,255,255,0.13)', edge2: 'rgba(255,255,255,0.24)', link: '#4CC9FF', pipeHi: '#5a5f86', pipeLo: '#3c4062', rimHi: '#747aa3', rimLo: '#4e537a' } };
 // the pane's colours are p-<name> tokens its own style resolves per theme; an img's Svg loads no web font
 var PANE_KEYS = ['bg', 'text', 'sec', 'dim', 'line', 'sky', 'ready', 'wait', 'cross', 'crit', 'amber', 'lav'];
 var PANE_MORE = {
   dark: { card: 'rgba(255,255,255,0.035)', card2: 'rgba(255,255,255,0.07)', skyBg: 'rgba(38,195,255,0.10)', lavBg: 'rgba(185,174,240,0.07)', amberBg: 'rgba(219,147,0,0.10)',
-    edge: 'rgba(255,255,255,0.12)', edge2: 'rgba(255,255,255,0.22)', link: '#6da7ec', hole: '#0b0b0a', arrow: '#f0efec' },
+    edge: 'rgba(255,255,255,0.12)', edge2: 'rgba(255,255,255,0.22)', link: '#6da7ec', pipeHi: '#6A6964', pipeLo: '#4A4945', rimHi: '#83827C', rimLo: '#5C5B57' },
   light: { card: 'rgba(11,11,11,0.03)', card2: 'rgba(11,11,11,0.06)', skyBg: 'rgba(2,132,199,0.08)', lavBg: 'rgba(109,91,208,0.07)', amberBg: 'rgba(166,106,0,0.08)',
-    edge: 'rgba(11,11,11,0.12)', edge2: 'rgba(11,11,11,0.24)', link: '#184f95', hole: '#3d3c39', arrow: '#ffffff' }
+    edge: 'rgba(11,11,11,0.12)', edge2: 'rgba(11,11,11,0.24)', link: '#184f95', pipeHi: '#d3d1ca', pipeLo: '#b3b1aa', rimHi: '#e9e7e1', rimLo: '#c8c6bf' }
 };
 var PANE = { font: PANE_FONT, title: 15, name: 14, small: 12, idfs: 11, lh: 19, slh: 16.5, c: {} };
 PANE_KEYS.concat(Object.keys(PANE_MORE.dark)).forEach(function (k) { PANE.c[k] = 'p-' + k; });
@@ -34,9 +34,12 @@ var CLS = '.apic .hit{cursor:pointer}.apic .hz{transition:fill .12s}.apic .hit:h
 // the picture's own rules: an img's Svg sees no page style; the pane's only for the tokens it uses
 function styleOf(skin, inner) {
   if (skin !== 'pane') return '<style>' + CLS + '</style>';
-  var used = {}, re = /"p-(\w+)"/g, m;
-  while ((m = re.exec(inner))) used[m[1]] = 1;
-  var rules = function (C) { return Object.keys(used).filter(function (k) { return C[k]; }).map(function (k) { return '.apic [fill="p-' + k + '"]{fill:' + C[k] + '}.apic [stroke="p-' + k + '"]{stroke:' + C[k] + '}'; }).join(''); };
+  var used = {}, stops = {}, re = /(stop-color=)?"p-(\w+)"/g, m;
+  while ((m = re.exec(inner))) (m[1] ? stops : used)[m[2]] = 1;
+  var rules = function (C) {
+    return Object.keys(used).filter(function (k) { return C[k]; }).map(function (k) { return '.apic [fill="p-' + k + '"]{fill:' + C[k] + '}.apic [stroke="p-' + k + '"]{stroke:' + C[k] + '}'; }).join('') +
+      Object.keys(stops).filter(function (k) { return C[k]; }).map(function (k) { return '.apic [stop-color="p-' + k + '"]{stop-color:' + C[k] + '}'; }).join('');
+  };
   return '<style>' + CLS + rules(paneColours(false)) + '@media (prefers-color-scheme: dark){' + rules(paneColours(true)) + '}</style>';
 }
 
@@ -131,10 +134,12 @@ function txt(x, y, s, px, fill, o) {
     (o.anchor ? ' text-anchor="' + o.anchor + '"' : '') + (o.ls ? ' letter-spacing="' + o.ls + '"' : '') + (o.deco ? ' text-decoration="' + o.deco + '"' : '') + '>' + esc(plain(String(s))) + '</text>';
 }
 // a press over the thing's whole footprint; on the board its zone, 4 px past each side, also takes the hover (the pane lays its own)
-function hitG(X, k, x, y, w, h, extra, rx) {
+// a shape (a path) lights in place of the 4 px box, as a folder's own outline
+function hitG(X, k, x, y, w, h, extra, rx, shape) {
   X.hits.push({ k: k, x: n1(x), y: n1(y), w: n1(w), h: n1(h) });
   var g = '<g class="hit' + (extra ? ' ' + extra : '') + '" data-k="' + esc(k) + '">';
   if (X.skin === 'pane') return g;
+  if (shape) return g + '<path class="hz" d="' + shape + '" fill="transparent"/>';
   var x0 = Math.max(0, x - 4), x1 = Math.min(X.W, x + w + 4);
   return g + '<rect class="hz" x="' + n1(x0) + '" y="' + n1(y - 4) + '" width="' + n1(x1 - x0) + '" height="' + n1(h + 8) + '" rx="' + n1((rx || 6) + 4) + '" fill="transparent"/>';
 }
@@ -155,6 +160,21 @@ function stationMark(t, x, y, C, sel) {
   if (t.st === 'gated') return s + '<circle cx="' + x + '" cy="' + y + '" r="7.5" fill="' + C.bg + '" stroke="' + C.amber + '" stroke-width="2.6"/><circle cx="' + x + '" cy="' + y + '" r="2.2" fill="' + C.amber + '"/>';
   if (t.st === 'done') return s + '<circle cx="' + x + '" cy="' + y + '" r="6.5" fill="' + C.bg + '" stroke="' + C.wait + '" stroke-width="2"/><circle cx="' + x + '" cy="' + y + '" r="10" fill="none" stroke="' + C.crit + '" stroke-width="1.3"/>';
   return s + '<circle cx="' + x + '" cy="' + y + '" r="6.5" fill="' + C.bg + '" stroke="' + C.wait + '" stroke-width="2.2"/>';
+}
+// a warp pipe side on: a round body and a flared rim at its mouth, a third taller, each one smooth gradient
+// top to bottom, the rim's a step lighter, no outline; the flow's arrow inside the rim, in the critical line's colour on a
+// critical link. The pane's greys, since colour means state
+var PIPE_RIM = 9, PIPE_RIM_H = 20, PIPE_H = 15;
+// the two gradients, once a picture: every pipe names them, so a pipe carries no gradient of its own
+function pipeDefs(C) {
+  var g = function (id, a, b) { return '<linearGradient id="' + id + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + a + '"/><stop offset="1" stop-color="' + b + '"/></linearGradient>'; };
+  return '<defs>' + g('pgb', C.pipeHi, C.pipeLo) + g('pgr', C.rimHi, C.rimLo) + '</defs>';
+}
+function pipeShape(C, x, cy, w, into, crit) {
+  var tube = function (tx, tw, th, id) { return '<rect x="' + n1(tx) + '" y="' + n1(cy - th / 2) + '" width="' + n1(tw) + '" height="' + th + '" rx="2" fill="url(#' + id + ')"/>'; };
+  var rx0 = into ? x + w - PIPE_RIM : x, bx = into ? x : x + PIPE_RIM - 2, ax = rx0 + PIPE_RIM / 2 - 1.5;
+  return tube(bx, w - PIPE_RIM + 2, PIPE_H, 'pgb') + tube(rx0, PIPE_RIM, PIPE_RIM_H, 'pgr') +
+    '<path d="M' + n1(ax) + ' ' + n1(cy - 3.4) + 'l3.2 3.4l-3.2 3.4" fill="none" stroke="' + (crit ? C.crit : C.text) + '" stroke-width="' + (crit ? 2.2 : 1.5) + '" stroke-linecap="round" stroke-linejoin="round"' + (crit ? '' : ' opacity="0.8"') + '/>';
 }
 // side work put aside, unlike the finished run's solid pill: a dashed outline holding three open stations
 function sideFoldMark(x, y, w, h, C, sw) {
@@ -207,20 +227,14 @@ function iconSvg(X, name, x, y, size) {
   }).trim();
 }
 
-// the tunnel mouth from the icon set, in the line's own colour, its hole dark; the same arch at both ends,
-// its light arrow pointing down at the dive and up at the exit
-function portalSvg(X, x, y, size, col, lw, end) {
-  var body = String((X.icons && X.icons.portal) || PORTAL_ICON).replace(/class="hole"/g, 'fill="' + X.C.hole + '" stroke="none"');
-  body = body.replace(end === 'dive' ? /<path class="up"[^>]*\/>/g : /<path class="dn"[^>]*\/>/g, '').replace(/class="(dn|up)"/g, 'fill="' + X.C.arrow + '" stroke="none"');
-  return '<svg x="' + n1(x - size / 2) + '" y="' + n1(y - size / 2) + '" width="' + size + '" height="' + size + '" viewBox="0 0 16 16" overflow="visible"><g fill="none" stroke="' + col + '" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' + body + '</g></svg>';
-}
-
 /* ================= the trace: what a selection waits on and frees ================= */
 export function traceSet(P, V, key) {
   var lit = {}, T = P.tasks || {};
   if (!key || key.indexOf('grp:') === 0) return null;
   var i = key.indexOf(':'), kind = key.slice(0, i), id = key.slice(i + 1);
   lit[key] = 1;
+  // a task unfolded in its host's folder keeps the host's trace, so the map stays as the host's press left it
+  if (kind === 'blk') { kind = 'stn'; id = blkIds(key).at; lit['stn:' + id] = 1; }
   if (kind === 'prt') { var pi = portIds(key); pi.ends.forEach(function (x) { lit['stn:' + x] = 1; var tt = T[x]; if (tt) lit['tr:' + tt.tr] = 1; }); return lit; }
   if (kind === 'stn') {
     var up = [id], dn = [id];
@@ -1045,6 +1059,21 @@ function railPlan(M, spine, T, sel) {
     }
     g.members.push(i); gOf[i] = g;
   });
+  // a lone task that waits on nothing and feeds the main line sits just above the first task it feeds, inside
+  // its box, or above the head of that task's chain so a chain is never split; the rest of its links stay pipes. Each
+  // feeder of a shared task moves on its own, since one group gathers every feeder of that task
+  groups = groups.filter(function (g) {
+    if (g.kind !== 'feeds') return true;
+    g.members = g.members.filter(function (i) {
+      var fed = rs[i].filter(function (x) { return inMain[x]; }), f = !rp[i].length && fed.length && fed.length === rs[i].length ? fed.sort(function (a, b) { return mrow(a) - mrow(b); })[0] : null;
+      if (!f) return true;
+      var b = main.boxOf[f], u = b ? main.units.filter(function (x) { return x.indexOf(f) >= 0; })[0] : null, at = u ? u[0] : f;
+      main.seq.splice(mrow(at), 0, i); inMain[i] = 1; delete gOf[i];
+      if (b) main.boxOf[i] = b;
+      return false;
+    });
+    return g.members.length > 0;
+  });
   var kOrd = { off: 0, feeds: 1, own: 2 };
   groups.sort(function (a, b) { return kOrd[a.kind] - kOrd[b.kind] || mrow(a.root) - mrow(b.root); });
   groups.forEach(function (g) {
@@ -1083,9 +1112,11 @@ function railPlan(M, spine, T, sel) {
   // pressed, the selected station's, or every group holding an end of the pressed portal's tunnels
   var nSide = groups.reduce(function (s, g) { return s + g.members.length; }, 0), open = {};
   if (sel) {
-    var reachI = sel.indexOf('stn:') === 0 ? [sel.slice(4)] : sel.indexOf('prt:') === 0 ? portIds(sel).ends : [];
+    var spi = portIds(sel), reachI = sel.indexOf('stn:') === 0 ? [sel.slice(4)] : sel.indexOf('prt:') === 0 ? spi.ends : sel.indexOf('blk:') === 0 ? [blkIds(sel).at] : [];
     if (sel.indexOf('grp:') === 0) open[sel] = 1;
-    reachI.forEach(function (i) { if (gOf[i]) open[gOf[i].key] = 1; });
+    // a pipe's far end opens its group only below the pressed one, so nothing above the pressed row moves
+    var gAt = !spi.ins.length || spi.ins.some(function (i) { return !gOf[i]; }) ? -1 : spi.ins.reduce(function (m, i) { return Math.min(m, groups.indexOf(gOf[i])); }, groups.length);
+    reachI.forEach(function (i) { if (gOf[i] && groups.indexOf(gOf[i]) >= gAt) open[gOf[i].key] = 1; });
   }
   groups.forEach(function (g) {
     g.folded = nSide > FOLD_AT && !open[g.key] && g.members.length > 1;
@@ -1101,7 +1132,7 @@ function railPlan(M, spine, T, sel) {
     g.lands = Object.keys(lands);
   });
   var boxOf = {}; [main].concat(groups.map(function (g) { return g.lay; })).forEach(function (L) { for (var i in L.boxOf) boxOf[i] = L.boxOf[i]; });
-  return { main: main, groups: groups, gOf: gOf, tunnels: tunnels, surf: surf, boxOf: boxOf, nSide: nSide, trunk: sp };
+  return { main: main, groups: groups, gOf: gOf, tunnels: tunnels, surf: surf, boxOf: boxOf, nSide: nSide, trunk: sp, rs: rs, rp: rp };
 }
 // a track's rail plan under a selection, as the narrow picture lays it
 export function railOf(P, V) {
@@ -1112,8 +1143,13 @@ export function railOf(P, V) {
 function portKey(end, i, others) { return 'prt:' + end + ':' + (end === 'dive' ? i + '>' + others.join('+') : others.join('+') + '>' + i); }
 // a folded group's portal: prt:fdive: or prt:fexit: and its tunnels A>B joined by a plus
 function foldKey(end, links) { return 'prt:f' + end + ':' + links.map(function (l) { return l.join('>'); }).join('+'); }
+// a task pressed inside the connection block: blk:A>B keeps A's folder and its rows, B's row unfolded
+function blkIds(k) { var j = k.indexOf('>'); return { at: k.slice(4, j), c: k.slice(j + 1) }; }
+// a task unfolded in a pipe's block: the pipe's key, a bar, the task, so the pipe's rows and trace stay
+function unfOf(k) { var j = String(k || '').indexOf('|'); return j < 0 ? null : k.slice(j + 1); }
 // ins are the pressed end's stations, others the far ends', ends both
 function portIds(k) {
+  k = String(k || '').split('|')[0];
   var none = { end: null, at: null, ins: [], others: [], ends: [], links: [] };
   var fm = /^prt:f(dive|exit):(.+)$/.exec(k || '');
   if (fm) {
@@ -1133,6 +1169,20 @@ function stateWords(t, P) {
   if (t.st === 'done') return 'done';
   return 'waits on ' + waitsOf(t).length;
 }
+// a folder's top edge: from l to r along base, a soft downturn of d px at each end, the tab from tl to tr rising to tt
+function edgePath(l, base, tl, tr, tt, r, d) {
+  return 'M' + n1(l) + ' ' + n1(base + d) + 'Q' + n1(l) + ' ' + n1(base) + ' ' + n1(l + d) + ' ' + n1(base) + 'H' + n1(tl) + 'V' + n1(tt + 4) +
+    'Q' + n1(tl) + ' ' + n1(tt) + ' ' + n1(tl + 4) + ' ' + n1(tt) + 'H' + n1(tr - 4) + 'Q' + n1(tr) + ' ' + n1(tt) + ' ' + n1(tr) + ' ' + n1(tt + 4) +
+    'V' + n1(base) + 'H' + n1(r - d) + 'Q' + n1(r) + ' ' + n1(base) + ' ' + n1(r) + ' ' + n1(base + d);
+}
+// a closed folder's outline: the edge's own shape, its sides dropping from its turned-down ends to bottom,
+// where they turn in by d as the ends turn down
+function folderPath(l, base, tl, tr, tt, r, d, bottom) {
+  return 'M' + n1(l) + ' ' + n1(bottom - d) + 'V' + n1(base + d) + edgePath(l, base, tl, tr, tt, r, d).replace(/^M[\d.]+ [\d.]+/, '') +
+    'V' + n1(bottom - d) + 'Q' + n1(r) + ' ' + n1(bottom) + ' ' + n1(r - d) + ' ' + n1(bottom) + 'H' + n1(l + d) + 'Q' + n1(l) + ' ' + n1(bottom) + ' ' + n1(l) + ' ' + n1(bottom - d) + 'Z';
+}
+// the tab alone, closed along its base, for its fill
+function tabPath(tl, tr, tt, base) { return 'M' + n1(tl) + ' ' + n1(base) + 'V' + n1(tt + 4) + 'Q' + n1(tl) + ' ' + n1(tt) + ' ' + n1(tl + 4) + ' ' + n1(tt) + 'H' + n1(tr - 4) + 'Q' + n1(tr) + ' ' + n1(tt) + ' ' + n1(tr) + ' ' + n1(tt + 4) + 'V' + n1(base) + 'Z'; }
 function drawTrack(X) {
   var P = X.P, V = X.V, T = P.tasks || {}, tr = trackOf(P, V.tr), C = X.C, sk = X.sk, W = X.W, f = X.tw;
   var Wd = tr && P.ws[tr.ws];
@@ -1140,19 +1190,26 @@ function drawTrack(X) {
   var M = trackModel(P, Wd, tr), lit = X.lit, steps = critSteps(Wd), sel = V.sel;
   var parts = [], under = [], pos = {}, railMode = false, RK = 1, spine = list(tr.spine), trains = [];
   var pad = W < 420 ? 6 : 20, top = X.top;
+  /* on the rails each task wears a folder: TP the tab's side pad, GOR the ↗'s room in a pressed tab, FD the edge's
+     drop under the id line (3 px clear of a pipe rim's foot), FT the room it adds, FS and FTN the edge's gap to the row's
+     right and its ends' downturn, FW a 438 px pane's row; pf the row whose folder drawBlock closes in sky */
+  var TP = 5, GOR = 15, FD = 5, FT = 9, FS = 12, FTN = 3, FW = 362, RP = FS + 8, pf = null;
   var inWs = function (id) { var t = T[id]; return !!(t && Wd.tracks.some(function (x) { return x.id === t.tr; })); };
   var lin = function (a, b) { return lit ? (lit['stn:' + a] && lit['stn:' + b] ? 'lit' : 'dimmed') : ''; };
   var lineCol = function (a, b) { return steps[a + '>' + b] ? [C.crit, 5] : [C.line, 3.5]; };
   // a station and its words are one press: lab places its words, idOnly a finished junction's id alone
   var stn = function (t, x, y, lab) {
-    var k = 'stn:' + t.id, on = sel === k, n0 = X.hits.length, b = { x: x - 14, y: y - 14, r: x + 14, b: y + 14 }, L = null;
+    var k = 'stn:' + t.id, on = sel === k || !!(blkAt && blkAt.at === t.id), n0 = X.hits.length, b = { x: x - 14, y: y - 14, r: x + 14, b: y + 14 }, L = null;
     if (lab) {
-      L = lab.idOnly ? { s: txt(lab.x, lab.y, t.id, sk.idfs, C.sec, { wt: 700 }), r: lab.x + f(t.id, sk.idfs, 700), b: lab.y + 5 } : label(t, lab.x, lab.y, lab.w);
+      L = lab.idOnly ? { s: txt(lab.x, lab.y, t.id, sk.idfs, lab.on ? C.text : C.sec, { wt: 700 }), r: lab.x + f(t.id, sk.idfs, 700), b: lab.y + 5 } : label(t, lab.x, lab.y, lab.w);
       b = { x: Math.min(b.x, lab.x - 4), y: Math.min(b.y, lab.y - 15), r: Math.max(b.r, L.r + 4), b: Math.max(b.b, L.b) };
     }
-    var s = '<g' + cls(k, lit) + '>' + hitG(X, k, b.x, b.y, b.r - b.x, b.b - b.y, '', 8) + '<rect x="' + (x - 14) + '" y="' + (y - 14) + '" width="28" height="28" fill="transparent"/>' + scaled(stationMark(t, x, y, C, on), x, y, RK) + (L ? L.s : '') + '</g>';
-    // its zone goes under the answer chip's in its words, so it is laid first
-    if (X.hits.length - 1 > n0) X.hits.splice(n0, 0, X.hits.pop());
+    var nL = X.hits.length, fz = lab && (lab.fz || L.fz), mark = '<rect x="' + (x - 14) + '" y="' + (y - 14) + '" width="28" height="28" fill="transparent"/>' + scaled(stationMark(t, x, y, C, on), x, y, RK), s;
+    // on the rails the zone is the folder, tab top to the row's foot between the edge's ends, the mark its own
+    if (fz) { var fb = Math.max(fz.b || 0, L.b); s = '<g' + cls(k, lit) + '>' + hitG(X, k, fz.l, fz.t, fz.r - fz.l, fb - fz.t, '', 0, folderPath(fz.l, fz.base, fz.tl, fz.tr, fz.t, fz.r, FTN, fb)) + hitG(X, k, x - 14, y - 14, Math.min(28, fz.l - x + 14), 28, '', 8) + mark + '</g>' + L.s + '</g>'; }
+    else s = '<g' + cls(k, lit) + '>' + hitG(X, k, b.x, b.y, b.r - b.x, b.b - b.y, '', 8) + mark + (L ? L.s : '') + '</g>';
+    // its zones go under the answer chip's in its words, so they are laid first
+    if (X.hits.length > nL && nL > n0) X.hits.splice.apply(X.hits, [n0, 0].concat(X.hits.splice(nL)));
     if (!railMode && t.st === 'now') trains.push({ k: k, x: x, y: y, session: t.session });
     return s + '</g>';
   };
@@ -1170,28 +1227,62 @@ function drawTrack(X) {
   // on the rails the train rides in the words, ahead of the state line
   var trainW = function (t) { return railMode && t.st === 'now' ? (t.session ? 26 : 15) * RK + 5 : 0; };
   // the word takes a third line where it needs one (an unconfirmed row's who, where and when at 238 px), never a cut
-  var labLines = function (t, w) { return { name: wrap(X, t.name, w, sk.name, 600, w < 150 ? 4 : 3), st: wrap(X, stateWords(t, P), w - trainW(t), sk.small, 500, 3) }; };
-  // the rail sets portsLine, which draws a station's portals on its id line after its id
-  var portsLine = null;
-  var idEnd = function (t, x) {
-    var a = t.ans && P.ans && P.ans[t.ans];
-    return x + f(t.id, sk.idfs, 700) + 8 + (t.fresh ? f(t.fresh, sk.idfs, 700) + 18 : 0) + (a ? ansW(X, a) + 8 : 0);
+  // on the rails a row's words keep RP off its right, inside the closed outline 12 px short of it
+  var labLines = function (t, w) { if (railMode) w -= RP; return { name: wrap(X, t.name, w, sk.name, 600, w < 150 ? 4 : 3), st: wrap(X, stateWords(t, P), w - trainW(t), sk.small, 500, 3) }; };
+  // the rail sets pipeRow, which lays a station's id line: the pipe it comes from, its id, the pipe it leads on to, its tags
+  var pipeRow = null;
+  // the ↗ that opens a task on the board, its zone ending 3 px in from cr; the pressed task's own row
+  // carries one too, on the rail in its tab; a pipe pressed on a row presses its task
+  var blkAt = sel && sel.indexOf('blk:') === 0 ? blkIds(sel) : null;
+  var GO_W = 28, pressed = sel && sel.indexOf('stn:') === 0 ? sel.slice(4) : sel && sel.indexOf('blk:') === 0 ? blkIds(sel).at : portIds(sel).at;
+  var goMark = function (id, cr, cy) {
+    var gx = cr - 17;
+    return hitG(X, 'open:' + id, cr - GO_W - 3, cy - 11, GO_W, 22, '', 8) + '<g data-m="go ' + id + ' ' + n1(gx) + ' ' + n1(cy) + '"><path d="M' + n1(gx - 4) + ' ' + n1(cy + 4) + 'L' + n1(gx + 4) + ' ' + n1(cy - 4) +
+      'M' + n1(gx - 2) + ' ' + n1(cy - 4) + 'H' + n1(gx + 4) + 'V' + n1(cy + 2) + '" fill="none" stroke="' + C.sky + '" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g></g>';
   };
-  var labH = function (t, w) { var L = labLines(t, w), e = portsLine ? portsLine(t, idEnd(t, 0), 0, w, 0, true).extra : 0; return 15 + e + L.name.length * sk.lh + L.st.length * sk.slh + 4; };
+  // a rail row's words' right edge, as label lays them at the selected weight
+  var wordsR = function (t, x, w) {
+    var L = labLines(t, w), pr = pipeRow(t, x, 0, w, tagsW(t), true), r = Math.max(pr.r, x + f(t.id, sk.idfs, 700)) + (tagsW(t) ? 8 + tagsW(t) : 0);
+    L.name.forEach(function (l) { r = Math.max(r, x + f(l, sk.name, 600)); });
+    L.st.forEach(function (l) { r = Math.max(r, x + trainW(t) + f(l, sk.small, 500)); });
+    return r;
+  };
+  var tagsW = function (t) { var a = t.ans && P.ans && P.ans[t.ans]; return (t.fresh ? f(t.fresh, sk.idfs, 700) + 12 : 0) + (t.fresh && a ? 6 : 0) + (a ? ansW(X, a) : 0); };
+  // the row the connection block hangs under, whose folder holds it
+  var host = function (t) { return !!(railMode && conn && conn.at === t.id); };
+  // a folder adds the room under its edge, and one holding the block the foot it closes at
+  var foldH = function (t) { return railMode ? FT + (host(t) ? 4 : 0) : 0; };
+  var labH = function (t, w) { var L = labLines(t, w), e = pipeRow ? pipeRow(t, 0, 0, w, tagsW(t), true).extra : 0; return 15 + e + L.name.length * sk.lh + L.st.length * sk.slh + 4 + foldH(t); };
   // the words drawn, their right edge and their foot
   var label = function (t, x, y, w) {
-    var L = labLines(t, w), s = '', yy = y, r = x + f(t.id, sk.idfs, 700) + 2;
-    s += txt(x, yy, t.id, sk.idfs, C.sec, { wt: 700, ls: 0.3 });
-    var tx = x + f(t.id, sk.idfs, 700) + 8;
+    var L = labLines(t, w), s = '', yy = y, pr = pipeRow ? pipeRow(t, x, yy, w, tagsW(t)) : null, ix = pr ? pr.idX : x;
+    var r = ix + f(t.id, sk.idfs, 700) + 2;
+    /* the id in a dim tab on an edge that stops short of the row's right, or just past its words on a wide pane;
+       the pressed row and the block's host close in sky in drawBlock, the pressed tab carrying the ↗ */
+    var fb = y + 4 + FD, ftt = y - 14, fon = railMode && (pressed === t.id || host(t));
+    // a host's folder keeps its edge's ends at every width, the block wrapping inside them
+    var fr = railMode ? Math.min(x + w, Math.max(x + FW, wordsR(t, x, w) + 20)) : 0, el = railMode ? Math.min(x, pr.tabL) - 2 - FTN : 0, fz = null;
+    if (railMode) {
+      fz = { l: el, r: fr - FS, t: ftt, base: fb, tl: pr.tabL, tr: pr.tabR };
+      if (fon) pf = { t: t.id, l: el, r: fr - FS, base: fb, tl: pr.tabL, tr: pr.tabR, tt: ftt };
+      else s += '<path data-m="tab ' + t.id + '" d="' + tabPath(pr.tabL, pr.tabR, ftt, fb) + '" fill="' + C.card2 + '"/>' +
+        '<path data-m="edge ' + t.id + '" d="' + edgePath(el, fb, pr.tabL, pr.tabR, ftt, fr - FS, FTN) + '" fill="none" stroke="' + C.edge2 + '" stroke-width="1"/>';
+      if (pressed === t.id) s += goMark(t.id, ix + f(t.id, sk.idfs, 700) + 28, y - 4);
+    }
+    s += txt(ix, yy, t.id, sk.idfs, fon ? C.text : C.sec, { wt: 700, ls: 0.3 });
+    var tx = pr ? pr.tagX : ix + f(t.id, sk.idfs, 700) + 8;
     if (t.fresh) { s += freshTag(X, tx, yy - 4, t.fresh); r = tx + f(t.fresh, sk.idfs, 700) + 12; tx += f(t.fresh, sk.idfs, 700) + 18; }
     var a = t.ans && P.ans && P.ans[t.ans];
     if (a) { s += ansChip(X, tx, yy - 4, a, 'ans:' + t.ans); r = tx + ansW(X, a); }
-    if (portsLine) { var pl = portsLine(t, idEnd(t, x), yy, x + w, x, false); s += pl.s; r = Math.max(r, pl.r); yy += pl.extra; }
-    L.name.forEach(function (l) { yy += sk.lh; s += txt(x, yy, l, sk.name, C.text, { wt: sel === 'stn:' + t.id ? 600 : 450 }); r = Math.max(r, x + f(l, sk.name, 600)); });
+    if (pr) { s += pr.s; r = Math.max(r, pr.r); yy += pr.extra; }
+    if (railMode) yy += FT;
+    // on the wide line the pressed row's ↗ ends its words' column, or clears its id line where that runs longer
+    else if (pressed === t.id) s += goMark(t.id, Math.max(x + w + 3, r + GO_W + 6), y - 4);
+    L.name.forEach(function (l) { yy += sk.lh; s += txt(x, yy, l, sk.name, C.text, { wt: sel === 'stn:' + t.id || (blkAt && blkAt.at === t.id) ? 600 : 450 }); r = Math.max(r, x + f(l, sk.name, 600)); });
     var sc = t.st === 'now' || t.st === 'left' ? C.sky : t.st === 'ready' ? C.ready : t.st === 'gated' ? C.amber : C.sec;
     var ti = trainW(t);
     L.st.forEach(function (l, n) { yy += n ? sk.slh - 2 : sk.slh; if (!n && ti) s += scaled(t.session ? engine(x, yy - 4, C) : car(x, yy - 4, C), x, yy - 4, RK); s += txt(x + ti, yy, l, sk.small, sc, { wt: 500 }); r = Math.max(r, x + ti + f(l, sk.small, 500)); });
-    return { s: s, r: r, b: yy + 5 };
+    return { s: s, r: r, b: yy + 5, fz: fz };
   };
   // links to other tracks
   var leftChips = [], rightChips = [], topChips = {}, inline = {};
@@ -1381,6 +1472,7 @@ function drawTrack(X) {
         var t = T[p.id], cx = px + 12, lv = leaves(t) && wrap(X, leaves(t), p.w - 6, sk.small, 650, 1)[0];
         pos[p.id] = { x: cx, y: y0, w: 0, h: 0 };
         parts.push(stn(t, cx, y0, { x: cx - 10, y: y0 + 32, idOnly: true }));
+        if (pressed === p.id) parts.push(goMark(p.id, cx - 13 + p.w, y0 + 28));
         if (lv) parts.push(hitG(X, 'trk:' + t.leaves, cx - 10, y0 + 32 + sk.slh - 13, Math.max(f(lv, sk.small, 650), f('leaves here', sk.small, 400)), 2 * sk.slh, '', 4) +
           txt(cx - 10, y0 + 32 + sk.slh, lv, sk.small, C.link, { wt: 650, deco: 'underline' }) + txt(cx - 10, y0 + 32 + 2 * sk.slh, 'leaves here', sk.small, C.sec) + '</g>');
         if (lineStart === null) lineStart = cx;
@@ -1490,18 +1582,27 @@ function drawTrack(X) {
   list(tr.junctions).forEach(function (j) {
     var t = T[j]; if (!t) return;
     // the side track's name gives way so "leaves here" keeps the line
-    var lv = leaves(t) && wrap(X, leaves(t), lw - f('leaves here', sk.small, 400) - 6, sk.small, 650, 1)[0]; pos[j] = { x: x0n, y: yN + 8, w: 0, h: 0 };
-    parts.push(stn(t, x0n, yN + 8, { x: nameX, y: yN + 4, idOnly: true }));
-    if (lv) parts.push(hitG(X, 'trk:' + t.leaves, nameX, yN + 4 + sk.slh - 13, f(lv, sk.small, 650) + 6 + f('leaves here', sk.small, 400), sk.slh, '', 4) +
-      txt(nameX, yN + 4 + sk.slh, lv, sk.small, C.link, { wt: 650, deco: 'underline' }) + txt(nameX + f(lv, sk.small, 650) + 6, yN + 4 + sk.slh, 'leaves here', sk.small, C.sec) + '</g>');
+    var lv = leaves(t) && wrap(X, leaves(t), lw - RP - f('leaves here', sk.small, 400) - 6, sk.small, 650, 1)[0]; pos[j] = { x: x0n, y: yN + 8, w: 0, h: 0 };
+    /* its id in a tab on E1's edge like every row, the side track's line under the edge; a press closes its
+       folder in sky round both, its ↗ in the tab after its id */
+    var jy = yN + 4, jon = pressed === j, jw = f(j, sk.idfs, 700), jl = nameX - TP, jr = nameX + jw + TP + (jon ? GOR : 0), jb = jy + 4 + FD, jly = jy + FT + sk.slh;
+    var lvW = lv ? f(lv, sk.small, 650) + 6 + f('leaves here', sk.small, 400) : 0, jfr = Math.min(nameX + lw, Math.max(nameX + FW, nameX + Math.max(jw + TP + GOR, lvW) + 20));
+    var jfoot = Math.max(lv ? jly + 6 : 0, jb + 14);
+    if (jon) { var jd = folderPath(jl - 2 - FTN, jb, jl, jr, jy - 14, jfr - FS, FTN, jfoot); parts.push('<g data-m="folder ' + j + '"><path d="' + jd + '" fill="' + C.bg + '"/><path d="' + jd + '" fill="' + C.skyBg + '" stroke="' + C.sky + '" stroke-width="1.4"/></g>'); }
+    else parts.push('<path data-m="tab ' + j + '" d="' + tabPath(jl, jr, jy - 14, jb) + '" fill="' + C.card2 + '"/><path data-m="edge ' + j + '" d="' + edgePath(jl - 2 - FTN, jb, jl, jr, jy - 14, jfr - FS, FTN) + '" fill="none" stroke="' + C.edge2 + '" stroke-width="1"/>');
+    parts.push(stn(t, x0n, yN + 8, { x: nameX, y: jy, idOnly: true, on: jon, fz: { l: jl - 2 - FTN, r: jfr - FS, t: jy - 14, base: jb, tl: jl, tr: jr, b: jfoot } }));
+    if (jon) parts.push(goMark(j, nameX + jw + 28, jy - 4));
+    if (lv) parts.push(hitG(X, 'trk:' + t.leaves, nameX, jly - 13, lvW, sk.slh, '', 4) +
+      txt(nameX, jly, lv, sk.small, C.link, { wt: 650, deco: 'underline' }) + txt(nameX + f(lv, sk.small, 650) + 6, jly, 'leaves here', sk.small, C.sec) + '</g>');
     if (firstY === null) firstY = yN + 8;
-    yN += 48;
+    // spaced as a row with one line under its edge
+    yN += 41 + FT + (lv ? sk.slh : 0);
   });
-  // each station's tunnels: its exits in one portal and its dives in another, both on its id line
+  // each station's far links: the ones it comes from share a pipe before its id, the ones it leads on to a pipe after it
   var ports = {};
   var portOf = function (i) { return (ports[i] = ports[i] || { dive: [], exit: [] }); };
   R.tunnels.forEach(function (l) { portOf(l[0]).dive.push(l[1]); portOf(l[1]).exit.push(l[0]); });
-  // portAt keeps where each tunnel's two ends are drawn, end:A>B, for a pressed route
+  // portAt keeps where each link's two pipes are drawn, end:A>B, for a pressed route
   var selP = portIds(sel), selL = {}, portAt = {}, lastFoot = 0;
   selP.links.forEach(function (k) { selL[k] = 1; });
   var portLit = function (links) {
@@ -1510,16 +1611,86 @@ function drawTrack(X) {
     return links.some(function (k) { var ab = k.split('>'); return lit['stn:' + ab[0]] && lit['stn:' + ab[1]]; }) ? 'lit' : 'dimmed';
   };
   var byNum = function (a, b) { var m = /(\d+)$/; return +(m.exec(a) || [0, 0])[1] - +(m.exec(b) || [0, 0])[1]; };
-  // a station's portals after its id: exits then dives, each its arch, a count when it stacks and the other ends' ids;
-  // one that does not fit after what is there starts a line of its own, its ids wrapping under their first
-  portsLine = function (t, px, yb, xr, xl, dry) {
-    var pp = ports[t.id];
-    return portsRow(pp ? ['exit', 'dive'].filter(function (end) { return pp[end].length; }).map(function (end) {
-      var others = pp[end].slice().sort(byNum);
-      return { end: end, at: t.id, others: others, links: others.map(function (o) { return end === 'dive' ? t.id + '>' + o : o + '>' + t.id; }), key: portKey(end, t.id, others) };
-    }) : [], px, yb, xr, xl, dry);
+  // a pipe: the flared rim is its mouth, against its own task, and its body carries the far tasks' ids, each led by its
+  // state mark: the mark tight against its id, the next mark four times as far off, so each pair reads alone
+  var PIPE = { h: PIPE_H, lip: PIPE_RIM, lipH: PIPE_RIM_H, mk: 3.5, pair: 2.5, sep: 10, gap: 4, far: 5, mouth: 4, max: 3 };
+  var pidW = function (o) { return f(o, sk.idfs, 700) + 0.3 * String(o).length; };
+  var pipeW = function (others, n) {
+    var w = PIPE.lip + PIPE.mouth + PIPE.far + (n - 1) * PIPE.sep;
+    for (var k = 0; k < n; k++) w += 2 * PIPE.mk + PIPE.pair + pidW(others[k]);
+    return others.length > n ? w + PIPE.sep + pidW('+' + (others.length - n)) : w;
   };
-  // a folded group's portals: one per end, the outside stations' ids beside it
+  // the far station in miniature: the rail's own marks at a pipe's size, the waiting grey a step brighter to read on the body
+  var pipeMark = function (t, x, y) {
+    var r = PIPE.mk, c = function (rr, fill, stroke, sw) { return '<circle cx="' + n1(x) + '" cy="' + n1(y) + '" r="' + rr + '" fill="' + fill + '"' + (stroke ? ' stroke="' + stroke + '" stroke-width="' + sw + '"' : '') + '/>'; };
+    if (!t) return c(r - 0.7, C.bg, C.sec, 1.4);
+    if (t.review) {
+      var h = r + 0.9, col = t.st === 'now' ? C.sky : t.st === 'ready' ? C.ready : t.st === 'gated' ? C.amber : C.sec;
+      return '<path d="M' + n1(x) + ' ' + n1(y - h) + 'L' + n1(x + h) + ' ' + n1(y) + 'L' + n1(x) + ' ' + n1(y + h) + 'L' + n1(x - h) + ' ' + n1(y) + 'Z" fill="' + (t.st === 'now' ? C.sky : C.bg) + '" stroke="' + col + '" stroke-width="1.4" stroke-linejoin="round"/>';
+    }
+    if (t.st === 'now') return c(r, C.sky);
+    if (t.st === 'left') return c(r - 0.7, C.bg, C.sky, 1.4) + '<path d="M' + n1(x) + ' ' + n1(y - r) + 'A' + r + ' ' + r + ' 0 0 0 ' + n1(x) + ' ' + n1(y + r) + 'Z" fill="' + C.sky + '"/>';
+    if (t.st === 'ready') return c(r - 0.8, C.bg, C.ready, 1.6);
+    if (t.st === 'gated') return c(r - 0.8, C.bg, C.amber, 1.6);
+    if (t.st === 'done') return c(r - 0.4, C.sec);
+    return c(r - 0.7, C.bg, C.sec, 1.4);
+  };
+  var drawPipe = function (sp, n, x, yb) {
+    var into = sp.end === 'exit', others = sp.others, w = pipeW(others, n), cy = yb - 4, h2 = PIPE.h / 2, links = sp.links, more = others.length - n;
+    var crit = links.some(function (k) { return steps[k]; }), col = crit ? C.crit : C.line, lc = portLit(links);
+    var tip = others.map(function (o) { return o + ' ' + (T[o] ? T[o].name : ''); }).join('; ');
+    var s = '<g data-m="pipe ' + sp.end + ' ' + sp.at + ' ' + n1(x) + ' ' + n1(cy) + ' ' + n1(w) + ' ' + others.join(',') + '">' + hitG(X, sp.key, x - 1, cy - 10, w + 2, 20, lc, 6);
+    X.hits[X.hits.length - 1].tip = tip;
+    if (X.skin !== 'pane') s += '<title>' + esc(tip) + '</title>';
+    // a pressed pair, each pipe's body and rim washed sky inside its own outline, no ring round it
+    var shape = pipeShape(C, x, cy, w, into, crit);
+    if (lit && selP.end && lc === 'lit') {
+      var bx0 = into ? x : x + PIPE.lip - 2, rx0 = into ? x + w - PIPE.lip : x, wash = '" rx="2" fill="' + C.sky + '" opacity="0.38"/>';
+      s += shape + '<rect x="' + n1(bx0) + '" y="' + n1(cy - PIPE.h / 2) + '" width="' + n1(w - PIPE.lip + 2) + '" height="' + n1(PIPE.h) + wash +
+        '<rect x="' + n1(rx0) + '" y="' + n1(cy - PIPE.lipH / 2) + '" width="' + n1(PIPE.lip) + '" height="' + n1(PIPE.lipH) + wash + shape.slice(shape.indexOf('<path'));
+    } else s += shape;
+    var cx = into ? x + PIPE.far : x + PIPE.lip + PIPE.mouth, step = 2 * PIPE.mk + PIPE.pair;
+    others.slice(0, n).forEach(function (o, k) {
+      var k2 = into ? o + '>' + sp.at : sp.at + '>' + o, on = !(selP.end && lc === 'lit') || sp.whole ? true : !!selL[k2];
+      if (sp.whole && selP.end && lc === 'lit') on = links.some(function (q) { return selL[q] && q.split('>')[into ? 0 : 1] === o; });
+      s += '<g' + (on ? '' : ' opacity="0.35"') + '>' + pipeMark(T[o], cx + PIPE.mk, cy);
+      cx += step;
+      s += txt(cx, yb, o, sk.idfs, C.text, { wt: 700, ls: 0.3 }) + '</g>';
+      cx += pidW(o);
+      if (k < n - 1 || more > 0) cx += PIPE.sep;
+    });
+    if (more > 0) s += txt(cx, yb, '+' + more, sk.idfs, C.sec, { wt: 700, ls: 0.3 });
+    links.forEach(function (k) { portAt[sp.end + ':' + k] = { x: into ? x + w : x, y: cy }; });
+    X.pipes = true;
+    return s + '</g></g>';
+  };
+  // a station's id line: the pipe it comes from, a tight gap, its id, a tight gap, the pipe it leads on to, then its tags.
+  // a pipe shows up to three ids then +N, fewer where the line is short; only then does the second pipe take a line under the id
+  pipeRow = function (t, x, yb, w, tw, dry) {
+    var pp = ports[t.id] || { dive: [], exit: [] }, idw = pidW(t.id), G = PIPE.gap;
+    var mk = function (end) {
+      var others = pp[end].slice().sort(byNum);
+      return others.length ? { end: end, at: t.id, others: others, links: others.map(function (o) { return end === 'dive' ? t.id + '>' + o : o + '>' + t.id; }), key: portKey(end, t.id, others) } : null;
+    };
+    var pin = mk('exit'), pout = mk('dive');
+    // the tab pads the id; its room for the pressed ↗ counts whether pressed or not, so a press moves no pipe
+    var gin = pressed === t.id ? GOR : 0, iw = idw + 2 * TP + GOR;
+    if (!pin && !pout) return { idX: x, tagX: x + f(t.id, sk.idfs, 700) + TP + gin + 8, s: '', r: x + idw + TP + gin, extra: 0, tabL: x - TP, tabR: x + idw + TP + gin };
+    var cap = function (sp) { return sp ? Math.min(PIPE.max, sp.others.length) : 0; }, nIn = cap(pin), nOut = cap(pout), tags = tw ? 8 + tw : 0;
+    var need = function (ni, no) { return (ni ? pipeW(pin.others, ni) + G : 0) + iw + (no ? G + pipeW(pout.others, no) : 0) + tags; };
+    while (need(nIn, nOut) > w && (nIn > 1 || nOut > 1)) { if (nOut > 1 && nOut >= nIn) nOut--; else nIn--; }
+    var below = !!pout && need(nIn, nOut) > w;
+    if (below) {
+      // the id line rides above the edge, but a pipe on its own line under it sits in the folder, RP off its right
+      nOut = cap(pout); while (nOut > 1 && pipeW(pout.others, nOut) > w - RP) nOut--;
+      nIn = cap(pin); while (nIn > 1 && need(nIn, 0) > w) nIn--;
+    }
+    var idX = x + (pin ? pipeW(pin.others, nIn) + G + TP : 0), idR = idX + idw + TP + gin, ox = below ? x : idR + G, outW = pout ? pipeW(pout.others, nOut) : 0;
+    var s = '';
+    if (!dry) { if (pin) s += drawPipe(pin, nIn, x, yb); if (pout) s += drawPipe(pout, nOut, ox, below ? yb + 21 : yb); }
+    return { idX: idX, tagX: (pout && !below ? ox + outW : idR) + 8, s: s, r: Math.max(idR, pout ? ox + outW : 0), extra: below ? 21 : 0, tabL: idX - TP, tabR: idR };
+  };
+  // a folded group's pipes: one per end, the outside stations' ids on it
   var foldSpecs = function (g) {
     return ['exit', 'dive'].filter(function (end) { return g.ports[end].length; }).map(function (end) {
       var ls = g.ports[end].slice().sort(function (a, b) { return byNum(a[0], b[0]) || byNum(a[1], b[1]); }), others = [];
@@ -1527,45 +1698,74 @@ function drawTrack(X) {
       return { end: end, at: g.key, others: others.sort(byNum), links: ls.map(function (l) { return l.join('>'); }), key: foldKey(end, ls), whole: true };
     });
   };
-  var XP = { tw: function (s, px, wt) { return X.tw(s, px, wt) + 0.3 * String(s).length; } };
-  var portsRow = function (specs, px, yb, xr, xl, dry) {
-    var s = '', r = px, line = 0, cx = px;
-    if (!specs.length) return { s: '', r: px, extra: 0 };
-    specs.forEach(function (sp) {
-      var end = sp.end, i = sp.at, others = sp.others, links = sp.links;
-      var cnt = links.length > 1 ? String(links.length) : '', cw = cnt ? f(cnt, sk.idfs, 700) + 10 : 0, head = PS + 4 + (cw ? cw + 5 : 0);
-      // a fold row's words run long, so its portal keeps its ids on one line or takes a line of its own
-      // measured with the 0.3 px a character the ids are drawn spaced by, as wl below
-      var ids = joinAnd(others), need = sp.whole ? f(ids, sk.idfs, 700) + 0.3 * ids.length : f(others[0] + ',', sk.idfs, 700);
-      if (cx > xl && cx + head + need > xr) { line++; cx = xl; }
-      // the ids break by their spaced width too, so no line runs past xr
-      var yl = yb + line * 16, lx = cx + head, L = wrap(XP, joinAnd(others), xr - lx, sk.idfs, 700, 3);
-      var wl = L.map(function (l) { return f(l, sk.idfs, 700) + 0.3 * l.length; }), right = lx + Math.max.apply(null, wl);
-      if (!dry) {
-        var key = sp.key, crit = links.some(function (k) { return steps[k]; }), col = crit ? C.crit : C.line, lwd = n1((crit ? 5 : 3) * RK);
-        // the arch's base sits half a px under the id's baseline
-        var yc = yl + 0.5 - 12.6 + PS / 2, lc = portLit(links), tip = others.map(function (o) { return o + ' ' + (T[o] ? T[o].name : ''); }).join('; ');
-        var x1 = cx - 3, y1 = yl - 13, h = 18 + (L.length - 1) * 16;
-        s += '<g data-m="prt ' + end + ' ' + i + ' ' + n1(cx + PS / 2) + ' ' + n1(yc) + ' ' + PS + ' ' + n1(lx) + ' ' + n1(right) + ' ' + others.join(',') + '">' + hitG(X, key, x1, y1, right - x1 + 3, h, lc, 6);
-        X.hits[X.hits.length - 1].tip = tip;
-        if (X.skin !== 'pane') s += '<title>' + esc(tip) + '</title>';
-        // a pressed pair: each portal ringed in sky with its ids
-        if (lit && selP.end && lc === 'lit') s += '<rect x="' + n1(x1) + '" y="' + n1(y1) + '" width="' + n1(right - x1 + 3) + '" height="' + h + '" rx="6" fill="none" stroke="' + C.sky + '" stroke-width="1.6" opacity="0.9"/>';
-        s += portalSvg(X, cx + PS / 2, yc, PS, col, lwd, end);
-        if (cnt) s += '<rect x="' + n1(cx + PS + 4) + '" y="' + n1(yl - 11.5) + '" width="' + n1(cw) + '" height="15" rx="7.5" fill="' + C.bg + '" stroke="' + col + '" stroke-width="1.2"/>' + txt(cx + PS + 4 + cw / 2, yl, cnt, sk.idfs, C.text, { wt: 700, anchor: 'middle' });
-        L.forEach(function (l, n) { s += txt(lx, yl + n * 16, l, sk.idfs, C.dim, { wt: 700, ls: 0.3 }); });
-        s += '</g></g>';
-        links.forEach(function (k) { portAt[end + ':' + k] = { x: cx + PS / 2, y: yc }; });
-      }
-      line += L.length - 1; cx = lx + wl[wl.length - 1] + 12; r = Math.max(r, right);
-    });
-    return { s: s, r: r, extra: line * 16 };
-  };
   var BI = 6, BL = x0n - 12, BR = W - (pad < 10 ? 4 : 14), boxes = [];
   // a heading in spaced capitals: the letter spacing measured per line, so a line is cut only past three;
   // heads keeps each side group heading's band, which a pressed route skips
   var heads = [];
   var XS ={ tw: function (s, px, wt) { return X.tw(s, px, wt) + 1.1 * String(s).length; } };
+  /* the connection block: under the pressed task's row, the tasks a pipe joins it to, the ones it comes
+     from then the ones it leads on to; a station press shows all its pipes' ends, a pipe press that pipe's. at is the row it
+     hangs under, mid the pressed task, named in its caption and never a row */
+  var order = R.main.seq.concat.apply(R.main.seq, R.groups.map(function (g) { return g.lay.seq; }));
+  var inOrder = function (a) { return a.slice().sort(function (p, q) { return order.indexOf(p) - order.indexOf(q); }); };
+  var conn = null;
+  if (sel) {
+    // only the far links, the ones a pipe draws; a line's neighbours are already in view
+    var far = function (c, a, b) { return R.tunnels.filter(function (l) { return l[a] === c; }).map(function (l) { return l[b]; }).sort(byNum); };
+    var cpi = portIds(sel), near = function (c) { return { mid: [c], from: far(c, 1, 0), to: far(c, 0, 1) }; };
+    if (sel.indexOf('stn:') === 0 && R.rp[sel.slice(4)]) conn = Object.assign({ at: sel.slice(4) }, near(sel.slice(4)));
+    else if (blkAt && R.rp[blkAt.at]) conn = Object.assign({ at: blkAt.at, unf: blkAt.c }, near(blkAt.at));
+    else if (cpi.end) { var cdv = /dive$/.test(cpi.end), cin = inOrder(cpi.ins); conn = { at: cin[0], mid: cin, from: cdv ? [] : cpi.others.slice().sort(byNum), to: cdv ? cpi.others.slice().sort(byNum) : [], pipe: sel.split('|')[0], unf: unfOf(sel) }; }
+    if (conn && (!conn.from.length && !conn.to.length || order.indexOf(conn.at) < 0)) conn = null;
+  }
+  // a task in the block presses itself there, unfolding its row in place; the same press folds it
+  var connKey = function (id) { return id === conn.at ? 'stn:' + id : conn.pipe ? conn.pipe + '|' + id : 'blk:' + conn.at + '>' + id; };
+  var CONN_MAX = 5, CPIPE = PIPE.lip + 13;
+  // the block inside its host row's closed folder, under a thin rule, each id with its ↗ after it
+  var drawConn = function (y0, fold) {
+    var cl = fold.l, cr = fold.r, mx = cl + 13, tx = mx + 13, room = cr - 10 - tx, F = conn.from, Tt = conn.to;
+    var nf = Math.min(F.length, Math.max(CONN_MAX - Tt.length, Math.min(F.length, 3))), nt = Math.min(Tt.length, CONN_MAX - nf);
+    var cs = conn.mid.length === 1 ? conn.mid[0] : joinAnd(conn.mid), cw = (cs + ': ' + [F.length ? 'comes from ' + F.length : '', Tt.length ? 'leads on to ' + Tt.length : ''].filter(Boolean).join(', ')).toUpperCase();
+    var cap = wrap(XS, cw, cr - cl - 46, sk.idfs, 700, 3), s = '<path d="M' + n1(cl + 8) + ' ' + n1(y0 + 1) + 'H' + n1(cr - 8) + '" stroke="' + C.sky + '" stroke-width="1" stroke-opacity="0.45"/>', y = y0 + 20;
+    cap.forEach(function (l, n) { s += txt(cl + 13, y + n * 15, l, sk.idfs, C.dim, { wt: 700, ls: 1.1 }); });
+    // the close mark in the top right corner clears the press, as the ground does
+    var qx = cr - 17, qy = y0 + 16;
+    s += hitG(X, 'clr', cr - 31, y0 + 3, 28, 26, '', 8) + '<g data-m="close"><circle cx="' + n1(qx) + '" cy="' + n1(qy) + '" r="9" fill="none" stroke="' + C.line + '" stroke-width="1.2"/>' +
+      '<path d="M' + n1(qx - 3.5) + ' ' + n1(qy - 3.5) + 'l7 7M' + n1(qx + 3.5) + ' ' + n1(qy - 3.5) + 'l-7 7" stroke="' + C.sec + '" stroke-width="1.6" stroke-linecap="round"/></g></g>';
+    y += (cap.length - 1) * 15 + 12;
+    var crit = function (a, b) { return !!steps[a + '>' + b]; };
+    var row = function (id, pin, pout) {
+      var t = T[id], yb = y + 12, cy = yb - 4, x = tx, g = '', open = !!t && conn.unf === id;
+      if (pin) { g += pipeShape(C, x, cy, CPIPE, true, pin.crit); x += CPIPE + PIPE.gap; }
+      g += txt(x, yb, id, sk.idfs, C.sec, { wt: 700, ls: 0.3 }); x += pidW(id);
+      var goAt = x + 28;
+      x += 18;
+      if (pout) { x += PIPE.gap; g += pipeShape(C, x, cy, CPIPE, false, pout.crit); x += CPIPE; }
+      // unfolded, its whole name, its state and the ids it waits on, never cut
+      var wo = t ? waitsOf(t) : [], wst = t && !WORD_OF[t.st] && t.st !== 'gated' && t.st !== 'done';
+      var sw = !t ? '' : open && wst && wo.length ? 'waits on ' + joinAnd(wo) : stateWords(t, P), sc = !t ? C.sec : t.st === 'now' || t.st === 'left' ? C.sky : t.st === 'ready' ? C.ready : t.st === 'gated' ? C.amber : C.sec;
+      var swW = sw ? f(sw, sk.small, 500) : 0, beside = sw && x + 8 + swW <= cr - 8;
+      if (beside) g += txt(x + 8, yb, sw, sk.small, sc, { wt: 500 });
+      var nm = t ? wrap(X, t.name, room, sk.name, 600, open ? 0 : 2) : [], yy = yb;
+      nm.forEach(function (l) { yy += sk.lh; g += txt(tx, yy, l, sk.name, C.text, { wt: open ? 600 : 450 }); });
+      if (sw && !beside) wrap(X, sw, room, sk.small, 500, open ? 0 : 2).forEach(function (l) { yy += sk.slh; g += txt(tx, yy, l, sk.small, sc, { wt: 500 }); });
+      if (open && !wst && wo.length) wrap(X, 'waits on ' + joinAnd(wo), room, sk.small, 500).forEach(function (l) { yy += sk.slh; g += txt(tx, yy, l, sk.small, C.sec, { wt: 500 }); });
+      var mk = t ? scaled(stationMark(t, mx, cy, C, false), mx, cy, RK) : '';
+      if (open) s += '<rect data-m="unfold ' + id + '" x="' + n1(cl + 5) + '" y="' + n1(y - 3) + '" width="' + n1(cr - cl - 10) + '" height="' + n1(yy + 8 - y) + '" rx="8" fill="' + C.skyBg + '" stroke="' + C.sky + '" stroke-opacity="0.6" stroke-width="1"/>';
+      s += hitG(X, connKey(id), cl + 3, y - 3, cr - cl - 6, yy + 8 - y, '', 8) + '<g data-m="conn ' + id + '">' + mk + g + '</g></g>';
+      // the ↗ after its id is the one press here that opens the task on the board
+      s += goMark(id, goAt, cy);
+      y = yy + 12;
+    };
+    var more = function (n) { if (n > 0) { s += txt(tx, y + 11, '+' + n + ' more', sk.small, C.sec, { wt: 600 }); y += 22; } };
+    F.slice(0, nf).forEach(function (id) { row(id, null, { crit: conn.mid.some(function (m) { return crit(id, m); }) }); });
+    more(F.length - nf);
+    Tt.slice(0, nt).forEach(function (id) { row(id, { crit: conn.mid.some(function (m) { return crit(m, id); }) }, null); });
+    more(Tt.length - nt);
+    var h = y - y0 + 2;
+    parts.push('<g data-m="block ' + conn.at + ' ' + n1(cl) + ' ' + n1(y0) + ' ' + n1(cr) + ' ' + n1(y0 + h) + '">' + s + '</g>');
+    return y0 + h;
+  };
   // one block's rows: a box's caption at its head, then each station, its portals on its id line
   var drawBlock = function (L) {
     L.boxes.forEach(function (b) { var ms = L.seq.filter(function (i) { return L.boxOf[i] === b; }); b.first = ms[0]; b.last = ms[ms.length - 1]; });
@@ -1578,10 +1778,19 @@ function drawTrack(X) {
         yN += 22 + (bl.length - 1) * 15;
       }
       pos[i] = { x: x0n, y: yN + 8, w: 0, h: 0 };
+      var fIdx = parts.length; pf = null;
       parts.push(stn(t, x0n, yN + 8, { x: nameX, y: yN + 4, w: lw - inner }));
       yN += labH(t, lw - inner) + 4; lastFoot = yN - 15;
       // the first chip stands 8 px under its station's words and 17 over the next id, so it reads as its own station's
-      inline[i].forEach(function (ch, n) { var y1 = n ? yN + 1 : yN - 8, hh = addChip(ch, y1, nameX, chipLit(i, ch), inner); yN = y1 + hh + 3; lastFoot = y1 + hh; });
+      inline[i].forEach(function (ch, n) { var y1 = n ? yN + 1 : yN - 8, hh = addChip(ch, y1, nameX, chipLit(i, ch), inner + RP); yN = y1 + hh + 3; lastFoot = y1 + hh; });
+      // the rows under it move down past the block
+      var fold = pf && pf.t === i ? pf : null;
+      if (fold && conn && i === conn.at) { lastFoot = drawConn(lastFoot, fold); yN = lastFoot + 5; }
+      // the folder closes in sky round its words and the block, over an opaque ground so the dimmed map never shows through
+      if (fold) {
+        var fd = folderPath(fold.l, fold.base, fold.tl, fold.tr, fold.tt, fold.r, FTN, conn && i === conn.at ? lastFoot : lastFoot + 2);
+        parts.splice(fIdx, 0, '<g data-m="folder ' + i + '"><path d="' + fd + '" fill="' + C.bg + '"/><path d="' + fd + '" fill="' + C.skyBg + '" stroke="' + C.sky + '" stroke-width="1.4"/></g>');
+      }
       // the box closes 10 px under its last words, chip or portal, and the next words start 19 px under it
       if (bx && i === bx.last) { bx.bot = lastFoot + 10; yN = bx.bot + 5; }
       yN += 18;
@@ -1597,22 +1806,31 @@ function drawTrack(X) {
     yN += 24 + (hl.length - 1) * 15;
     heads.push([y0 - 12, y0 + (hl.length - 1) * 15 + 5]);
     if (!g.folded) { parts.push('<g data-m="head ' + g.key + '">' + head + '</g>'); drawBlock(g.lay); return; }
-    // its portals follow its count on the count's line; its ids name the stations a tunnel reaches bright
+    // its pipes flank its id list: the one it comes from before the first id, the one it leads on to after the last;
+    // its ids name the stations a pipe reaches bright
     var n = g.members.length, w1 = n + (n === 1 ? ' task, folded' : ' tasks, folded') + (g.states.length ? ': ' + foldWords(g.states) : '');
-    var wl1 = wrap(X, w1, lw, sk.small, 650), dl = (wl1.length - 1) * sk.slh, il = wrap(X, joinAnd(g.members.slice().sort(byNum)), lw, sk.small, 700);
-    var specs = foldSpecs(g), px = nameX + f(wl1[wl1.length - 1], sk.small, 650) + 10, pe = portsRow(specs, px, 0, nameX + lw, nameX, true).extra;
-    var bxw = n1(11 * RK), bh = n1(34 * RK), zb = yN + 9 + dl + pe + sk.slh * il.length + 6, yIds = yN + 9 + dl + pe;
+    var wl1 = wrap(X, w1, lw, sk.small, 650), dl = (wl1.length - 1) * sk.slh;
+    var specs = foldSpecs(g), fin = specs.filter(function (e) { return e.end === 'exit'; })[0], fout = specs.filter(function (e) { return e.end === 'dive'; })[0];
+    var fitN = function (sp, room) { var k = Math.min(PIPE.max, sp.others.length); while (k > 1 && pipeW(sp.others, k) > room) k--; return k; };
+    var pitch = specs.length ? 21 : sk.slh, right = nameX + lw, nIn = fin ? fitN(fin, lw - 44) : 0, nOut = fout ? fitN(fout, lw) : 0;
+    var yIds = yN + 9 + dl + pitch, fx = nameX + (fin ? pipeW(fin.others, nIn) + PIPE.gap : 0), fy = yIds, idsS = '', mem = g.members.slice().sort(byNum);
+    mem.forEach(function (m, k) {
+      var sep = k === mem.length - 1 ? '' : k === mem.length - 2 ? 'and' : ',', on = g.lands.indexOf(m) >= 0;
+      var mw = f(m, sk.small, 700), sw = sep ? f(sep, sk.small, 500) + (sep === ',' ? 0 : 3.5) : 0;
+      if (fx > nameX && fx + mw + sw > right) { fx = nameX; fy += pitch; }
+      idsS += txt(fx, fy, m, sk.small, on ? C.text : C.dim, { wt: on ? 700 : 500 });
+      if (sep) idsS += txt(fx + mw + (sep === ',' ? 0 : 3.5), fy, sep, sk.small, C.dim, { wt: 500 });
+      fx += mw + sw + (sep ? 3.5 : 0);
+    });
+    var ox = fx + PIPE.gap;
+    if (fout && ox + pipeW(fout.others, nOut) > right) { ox = nameX; fy += pitch; }
+    var bxw = n1(11 * RK), bh = n1(34 * RK), zb = fy + (specs.length ? 9 : 6);
     X.sideFold = true;
-    var idLine = function (l, y) {
-      return '<text x="' + n1(nameX) + '" y="' + n1(y) + '" font-size="' + sk.small + '">' + l.split(/([A-Za-z]+-\d+)/).filter(Boolean).map(function (p) {
-        var on = g.lands.indexOf(p) >= 0;
-        return '<tspan fill="' + (on ? C.text : C.dim) + '" font-weight="' + (on ? 700 : 500) + '">' + esc(p) + '</tspan>';
-      }).join('') + '</text>';
-    };
     parts.push('<g data-m="fold ' + g.key + ' ' + n + ' ' + pad + ' ' + n1(y0 - 12) + ' ' + g.lands.join(',') + '">' + hitG(X, g.key, pad, y0 - 12, W - 2 * pad, zb - y0 + 12, lit ? 'dimmed' : '', 8) + head +
       sideFoldMark(x0n - bxw, yN - 4, 2 * bxw, bh, C, 1.6 * RK) +
-      wl1.map(function (l, k) { return txt(nameX, yN + 9 + k * sk.slh, l, sk.small, C.sec, { wt: 650 }); }).join('') + il.map(function (l, k) { return idLine(l, yIds + sk.slh * (k + 1)); }).join('') + '</g></g>');
-    parts.push(portsRow(specs, px, yN + 9 + dl, nameX + lw, nameX, false).s);
+      wl1.map(function (l, k) { return txt(nameX, yN + 9 + k * sk.slh, l, sk.small, C.sec, { wt: 650 }); }).join('') + idsS + '</g></g>');
+    if (fin) parts.push(drawPipe(fin, nIn, nameX, yIds));
+    if (fout) parts.push(drawPipe(fout, nOut, ox, fy));
     g.foldY = yN + 8;
     yN = zb + 14;
   });
@@ -1668,10 +1886,115 @@ function drawTrack(X) {
 /* ================= the picture ================= */
 function finish(X, W, H, inner, pos) {
   var w = Math.round(W), h = Math.round(H), font = X.sk.font.replace(/'/g, '');
-  var svg = '<svg xmlns="http://www.w3.org/2000/svg" class="apic" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" font-family=\'' + font + '\' role="img" aria-label="Where we stand">' +
-    styleOf(X.skin, inner) + inner + '</svg>';
-  // sideFold: a side group drew folded, so the legend names its mark
-  return { svg: svg, w: w, h: h, pos: pos, hits: X.hits, sideFold: !!X.sideFold };
+  var defs = X.pipes ? pipeDefs(X.C) : '', pre = styleOf(X.skin, defs + inner) + defs;
+  // sideFold: a side group drew folded, so the legend names its mark; pre, inner and font let the pane cut it in pieces
+  return { svg: svgOf(font, w, 0, h, pre + inner), w: w, h: h, pos: pos, hits: X.hits, sideFold: !!X.sideFold, pipes: !!X.pipes, pre: pre, inner: inner, font: font };
+}
+function svgOf(font, w, top, h, body) {
+  return '<svg xmlns="http://www.w3.org/2000/svg" class="apic" width="' + w + '" height="' + h + '" viewBox="0 ' + top + ' ' + w + ' ' + h + '" font-family=\'' + font + '\' role="img" aria-label="Where we stand">' + body + '</svg>';
+}
+
+/* ================= the pane's stacked pieces ================= */
+// the drawing's top-level elements, each whole; a quoted value may hold a > (a route's data-m names A>B)
+function topEls(inner) {
+  var out = [], re = /<(\/?)[a-zA-Z][\w:-]*(?:"[^"]*"|'[^']*'|[^>"'])*?(\/?)>/g, m, d = 0, at = 0;
+  while ((m = re.exec(inner))) {
+    if (d === 0) at = m.index;
+    if (m[1]) d--; else if (!m[2]) d++;
+    if (d === 0) out.push(inner.slice(at, re.lastIndex));
+  }
+  return out;
+}
+// the ys a path's points and control points reach, which hold its whole shape
+function pathYs(d, put) {
+  var t = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g) || [], i = 0, c = 'M', cx = 0, cy = 0, sx = 0, sy = 0;
+  var N = { M: 2, L: 2, T: 2, Q: 4, S: 4, C: 6, A: 7, H: 1, V: 1, Z: 0 };
+  while (i < t.length) {
+    if (/[a-zA-Z]/.test(t[i])) c = t[i++];
+    var C = c.toUpperCase(), rel = c !== C, n = N[C];
+    if (n === undefined) return;
+    if (!n) { cx = sx; cy = sy; continue; }
+    var a = [];
+    for (var k = 0; k < n; k++) { if (i >= t.length || /[a-zA-Z]/.test(t[i])) return; a.push(+t[i++]); }
+    if (C === 'H') { cx = rel ? cx + a[0] : a[0]; continue; }
+    if (C === 'V') { cy = rel ? cy + a[0] : a[0]; put(cy); continue; }
+    if (C === 'A') { var ey = rel ? cy + a[6] : a[6]; put(cy - a[1]); put(cy + a[1]); put(ey - a[1]); put(ey + a[1]); cx = rel ? cx + a[5] : a[5]; cy = ey; }
+    else {
+      for (var j = 1; j < n; j += 2) put(rel ? cy + a[j] : a[j]);
+      var nx = rel ? cx + a[n - 2] : a[n - 2], ny = rel ? cy + a[n - 1] : a[n - 1];
+      cx = nx; cy = ny;
+    }
+    if (C === 'M') { sx = cx; sy = cy; c = rel ? 'l' : 'L'; }
+  }
+}
+// an element's top and foot; a nested Svg (an icon) counts as its box, its own coordinates aside
+function extentOf(s) {
+  var lo = Infinity, hi = -Infinity, re = /<([a-zA-Z]+)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>|<\/svg>/g, m, skip = 0;
+  var put = function (v) { if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; } };
+  var at = function (s2, k) { var x = new RegExp('\\s' + k + '="(-?[\\d.]+)"').exec(s2); return x ? +x[1] : null; };
+  while ((m = re.exec(s))) {
+    if (!m[1]) { if (skip) skip--; continue; }
+    if (skip) { if (m[1] === 'svg' && !m[3]) skip++; continue; }
+    var tag = m[1], a = m[2], y = at(a, 'y');
+    if (tag === 'rect' || tag === 'image' || tag === 'svg') { if (y !== null) { put(y); put(y + (at(a, 'height') || 0)); } if (tag === 'svg' && !m[3]) skip = 1; }
+    else if (tag === 'circle' || tag === 'ellipse') { var cy = at(a, 'cy'), r = at(a, tag === 'circle' ? 'r' : 'ry') || 0; if (cy !== null) { put(cy - r); put(cy + r); } }
+    else if (tag === 'text') { var fs = at(a, 'font-size') || 16; if (y !== null) { put(y - fs); put(y + fs * 0.4); } }
+    else if (tag === 'line') { put(at(a, 'y1')); put(at(a, 'y2')); }
+    else if (tag === 'path') { var d = /\sd="([^"]*)"/.exec(a); if (d) pathYs(d[1], put); }
+  }
+  return [lo, hi];
+}
+/* The picture as pieces stacked top to bottom, each within lim.px tall and lim.chars long, so the pane draws it whole.
+   A seam falls only where nothing but a bare line crosses, so no box, pipe, group, block or press zone straddles one,
+   and on a multiple of 4 px, whole at the app's scales; keep: seams held from the picture before a press, where they
+   still fit. Each piece: { source, top, height, hits } in its own px. Null when one piece cannot hold its part */
+export function stackPicture(r, lim, keep) {
+  var els = topEls(r.inner).map(function (s) { var e = extentOf(s); return { s: s, lo: e[0], hi: e[1], line: /^<path\b(?:"[^"]*"|'[^']*'|[^>"'])*\/>$/.test(s) }; });
+  // where a seam may not fall: inside a solid element or a press zone, a px of slack each side
+  var solid = els.filter(function (e) { return !e.line && e.lo <= e.hi; }).map(function (e) { return [e.lo - 1, e.hi + 1]; })
+    .concat(r.hits.map(function (h) { return [h.y - 1, h.y + h.h + 1]; })).sort(function (a, b) { return a[0] - b[0]; });
+  var gaps = [], end = 0;
+  solid.forEach(function (b) { if (b[0] > end) gaps.push([end, b[0]]); end = Math.max(end, b[1]); });
+  if (end < r.h) gaps.push([end, r.h]);
+  var head = svgOf(r.font, r.w, 0, 0, '').length + 12 + r.pre.length;
+  var size = function (a, b) {
+    var n = head;
+    els.forEach(function (e, i) { if (e.lo < b && e.hi > a || !(e.lo <= e.hi) && a <= 0) n += e.s.length; });
+    return n;
+  };
+  // a piece reaches up to OVER px over the seam, inside its gap, so the two overlap and no hairline shows between them
+  var OVER = 4;
+  var ok = function (a, b) { return b - a + OVER <= lim.px && size(a - OVER, b) <= lim.chars; };
+  var gapAt = function (y) { return gaps.filter(function (g) { return g[0] <= y && y <= g[1]; })[0]; };
+  var tops = [0], a = 0;
+  (keep || []).forEach(function (y) { if (y > a && y < r.h && tops.length === keep.indexOf(y) + 1 && gapAt(y) && ok(a, y)) { tops.push(y); a = y; } });
+  while (r.h - a > 0 && !ok(a, r.h)) {
+    var cand = [];
+    gaps.forEach(function (g) {
+      var lo = Math.max(g[0], a + 1), hi = Math.min(g[1], a + lim.px - OVER);
+      if (lo > hi) return;
+      var y = Math.floor(Math.min(hi, (g[0] + g[1]) / 2) / 4) * 4;
+      if (y < lo) y = Math.ceil(lo / 4) * 4 <= hi ? Math.ceil(lo / 4) * 4 : Math.round((lo + hi) / 2);
+      cand.push(y);
+    });
+    var at = null;
+    for (var k = cand.length - 1; k >= 0 && at === null; k--) if (ok(a, cand[k])) at = cand[k];
+    // a solid part taller than a piece: cut through it, its two halves clipped where they meet
+    if (at === null) at = Math.floor((a + lim.px - OVER) / 4) * 4;
+    if (at <= a || size(a - OVER, at) > lim.chars) return null;
+    tops.push(at); a = at;
+  }
+  return tops.map(function (t, i) {
+    // over: how far it reaches above its seam; none for the first, or where a cut runs through a solid part
+    var b = i + 1 < tops.length ? tops[i + 1] : r.h, g = i && gapAt(t), over = g ? Math.max(0, Math.min(OVER, Math.floor(t - g[0]))) : 0, t0 = t - over, h = b - t0;
+    var body = els.filter(function (e) { return e.lo < b && e.hi > t0 || !(e.lo <= e.hi) && !i; }).map(function (e) { return e.s; }).join('');
+    // a zone's press lies in the piece that owns its rows, never in the overlap
+    var hits = r.hits.filter(function (z) { return z.y < b && z.y + z.h > t; }).map(function (z) {
+      var y0 = Math.max(z.y, t), y1 = Math.min(z.y + z.h, b);
+      return Object.assign({}, z, { y: n1(y0 - t0), h: n1(y1 - y0) });
+    });
+    return { source: svgOf(r.font, r.w, t0, h, r.pre + body), top: t0, height: h, over: over, hits: hits };
+  });
 }
 /* opt: { skin: 'web' | 'narrow' | 'pane', width, measure(text, px, weight), icons: { fav, quiet, block }, hover, top }.
    hits list every press zone in picture px, the later ones drawn over the earlier; a line's (line: true) lies over the stations it passes. */
@@ -1704,9 +2027,25 @@ function ownName(P, V) {
   return g && g.words === 'Off the main line' ? 'Side work off the main line' : 'Side work on its own';
 }
 function reviewWords(n) { return n + ' finished code task' + (n === 1 ? ' waits' : 's wait') + ' for a review'; }
+/* at a track's level every selection's strip ends with the way back, a press as the ground's */
 export function detail(P, V, key) {
+  var d = detailOf(P, V, key);
+  if (d && V && V.level === 2) d.acts = d.acts.concat([{ label: 'Show the whole track', k: 'clr' }]);
+  return d;
+}
+function detailOf(P, V, key) {
   if (!key) return null;
   var T = P.tasks || {}, i = key.indexOf(':'), kind = key.slice(0, i), id = key.slice(i + 1), when = lookWords(P);
+  if (kind === 'blk') {
+    var bk = blkIds(key), bd = detailOf(P, V, 'stn:' + bk.c);
+    if (bd) bd.hint = bk.c + ' is unfolded in ' + bk.at + "'s folder. Press it again to fold it back, or " + bk.at + ' or the ground to clear.';
+    return bd;
+  }
+  if (kind === 'prt' && unfOf(key)) {
+    var pu = unfOf(key), pd = detailOf(P, V, 'stn:' + pu);
+    if (pd) pd.hint = pu + ' is unfolded in the pipe\'s folder. Press it again to fold it back, or the ground to clear.';
+    return pd;
+  }
   var onTrack = function (x) { var tt = T[x]; return tt ? ' (on ' + trName(P, tt.tr) + ')' : ''; };
   var named = function (x) { return x + (T[x] ? ' ' + T[x].name : ''); };
   if (kind === 'stn') {
@@ -1736,16 +2075,17 @@ export function detail(P, V, key) {
     var a = t.ans && P.ans && P.ans[t.ans];
     if (a) d.facts.push(['Your answer', t.ans + ' (' + a.name + '): ' + a.tok + ', ' + a.said + '.']);
     if (t.fresh && when) d.facts.push(['Since ' + when, t.fresh === 'new' ? (t.st === 'now' ? 'filed and started after your last look' : 'filed after your last look') : t.fresh === 'started' ? 'started after your last look' : 'finished after your last look']);
-    d.acts.push({ label: 'Open ' + id, k: 'open:' + id });
-    d.hint = 'Press the station again to open it. Press the ground to clear.';
+    // the strip's ↗ after its name opens it on the board, as the block's do; a press on the map only selects
+    d.board = id;
     return d;
   }
-  // a portal names both ends of its tunnels; a group's heading opens it
+  // a pipe names both ends of its links; a group's heading opens it
   if (kind === 'prt') {
     var pi = portIds(key); if (!pi.ins.length || !pi.ins.every(function (x) { return T[x]; })) return null;
     var dv = pi.end === 'dive', at = joinAnd(pi.ins);
-    return { id: '', name: dv ? at + ' runs underground to ' + joinAnd(pi.others) : joinAnd(pi.others) + ' surfaces at ' + at, chips: [[pi.links.length > 1 ? pi.links.length + ' tunnels' : 'tunnel', '']],
-      facts: [[dv ? 'Frees' : 'Waits on', pi.others.map(named)]], acts: pi.others.slice(0, 2).map(function (o) { return { label: 'Open ' + o, k: 'open:' + o }; }), hint: 'The other end is lit, the route underground dashed. Press the ground to clear.' };
+    var many = pi.ins.length > 1;
+    return { id: '', name: dv ? at + (many ? ' lead on to ' : ' leads on to ') + joinAnd(pi.others) : at + (many ? ' come from ' : ' comes from ') + joinAnd(pi.others), chips: [[pi.links.length > 1 ? pi.links.length + ' far links' : 'far link', '']],
+      facts: [[dv ? 'Frees' : 'Waits on', pi.others.map(named)]], acts: pi.others.slice(0, 2).map(function (o) { return { label: 'Open ' + o, k: 'open:' + o }; }), hint: 'The pipe at the other end is lit, the way between them dashed. Press the pipe again or the ground to clear.' };
   }
   if (kind === 'grp') {
     var gk = id.split(':');
@@ -1789,7 +2129,7 @@ export function detail(P, V, key) {
   }
   if (kind === 'ans') {
     var a3 = P.ans && P.ans[id]; if (!a3) return null;
-    return { id: id, name: a3.name, chips: [['answered ' + a3.on, '']], facts: [['Your answer', a3.tok + ', ' + a3.said + '.'], ['What it settles', a3.settles]], acts: [{ label: 'Open ' + id, k: 'open:' + id }] };
+    return { id: id, name: a3.name, chips: [['answered ' + a3.on, '']], facts: [['Your answer', a3.tok + ', ' + a3.said + '.'], ['What it settles', a3.settles]], acts: [], board: id };
   }
   if (kind === 'ws') {
     var o = list(P.ov).filter(function (x) { return x.id === id; })[0]; if (!o) return null;
@@ -1801,7 +2141,8 @@ export function detail(P, V, key) {
     if (o.gated) d4.facts.push(['Waits on you', o.gated]);
     else if (o.needs) d4.facts.push(['Needs you', o.needs]);
     if (o.changed && when) d4.facts.push(['Since ' + when, o.changed]);
-    d4.acts.push({ label: 'Open ' + id, k: o.opens ? 'zoomws:' + id : 'open:' + id });
+    if (o.opens) d4.acts.push({ label: 'Open ' + id, k: 'zoomws:' + id });
+    else d4.board = id;
     if (o.gated && list(o.gatedQ).length) d4.acts.push({ label: 'Answer', k: 'answer:' + o.gatedQ[0], answer: true });
     d4.hint = o.opens ? 'Press the pill again to open the workstream.' : '';
     return d4;
@@ -1845,6 +2186,9 @@ export function legend(P, V, skin, opt) {
     it.push([box(34, 18, '<rect x="2" y="3" width="30" height="12" rx="6" fill="' + C.card2 + '" stroke="' + C.line + '" stroke-width="2"/>'), 'a finished run, folded']);
     // opt.sideFold: the drawn picture's sideFold, a side group drawn folded
     if (opt.sideFold) it.push([box(34, 18, sideFoldMark(2, 3, 30, 12, C, 1.4)), 'side work, folded']);
+    // opt.pipes: the drawn picture's pipes, a far link drawn at each of its ends
+    if (opt.pipes) it.push([box(44, 20, pipeDefs(C) + pipeShape(C, 1, 10, 42, false, false) + '<circle cx="20" cy="10" r="2.8" fill="' + C.bg + '" stroke="' + C.wait + '" stroke-width="1.4"/><path d="M26.5 10H36" stroke="' + C.text + '" stroke-width="2" stroke-linecap="round"/>'),
+      'a far link: a pipe before an id is where it comes from, a pipe after it where it leads']);
   } else {
     it.push([pillMk(C.skyBg, C.sky), 'active'], [pillMk(C.card, C.cross), 'waiting for a session'], [pillMk('none', C.text, true), 'new'], [pillMk(C.lavBg, C.lav), 'parked, dimmed']);
     it.push([rail(C.cross, 2.4), 'a wait, with its count'], [rail(C.lav, 2.2, '6 5'), 'opens when the one before ends']);
@@ -1914,11 +2258,14 @@ export function viewOf(path, query, P) {
   else if (path !== '/') return null;
   var s = q.sel || '';
   if (/^T-\d+$/.test(s)) V.sel = 'stn:' + s;
+  else if (/^T-\d+-T-\d+$/.test(s)) V.sel = 'blk:' + s.replace(/^(T-\d+)-/, '$1>');
   else if (/^TR-\d+-TR-\d+$/.test(s)) V.sel = 'link:' + s.replace(/^(TR-\d+)-/, '$1>');
   else if (/^WS-\d+-WS-\d+$/.test(s)) V.sel = 'wlink:' + s.replace(/^(WS-\d+)-/, '$1>');
   else if (/^TR-\d+$/.test(s)) V.sel = (V.level === 2 && s === V.tr ? 'bead:' : 'pill:') + s;
   else if (/^Q\d+$/.test(s)) V.sel = 'ans:' + s;
   else if (/^WS-\d+$/.test(s)) V.sel = 'ws:' + s;
+  // a pipe or portal, its first arrow written as a dash, with any task unfolded in its block after a bar
+  else if (/^f?(dive|exit):T-\d+[-+>T\d]*T-\d+(\|T-\d+)?$/.test(s)) V.sel = 'prt:' + s.replace(/(\d)-(?=T-)/, '$1>');
   return V;
 }
 
@@ -1927,7 +2274,7 @@ export function viewOf(path, query, P) {
    or one of { open: id, list: TR-n, answer: Qn, copy: path } for the surface to carry out */
 export function pressView(P, V, k) {
   var cur = { level: V.level, ws: V.ws, tr: V.tr, sel: V.sel };
-  if (!k) return { view: Object.assign(cur, { sel: null }), dir: 0, from: null };
+  if (!k || k === 'clr') return { view: Object.assign(cur, { sel: null }), dir: 0, from: null };
   var i = k.indexOf(':'), kind = i < 0 ? k : k.slice(0, i), id = i < 0 ? '' : k.slice(i + 1);
   var zoom = function (level, ws, tr, fromKey) {
     var dir = level > V.level ? 1 : -1, nv = { level: level, ws: ws || V.ws, tr: tr || null, sel: null };
@@ -1954,12 +2301,18 @@ export function pressView(P, V, k) {
     if (V.level === 1) { var Wd = P.ws[V.ws], t1 = V.sel && V.sel.indexOf('pill:') === 0 ? V.sel.slice(5) : Wd && Wd.tracks[0] && Wd.tracks[0].id; return t1 ? zoom(2, V.ws, t1, 'pill:' + t1) : { view: cur, dir: 0, from: null }; }
     return { view: cur, dir: 0, from: null };
   }
-  // a selection: the first press selects and traces, the second opens
+  /* a selection: the first press selects and traces; a second zooms a pill or workstream in; a second
+     on a task or a pipe clears it, as the ground does; a second on an unfolded block row folds it back, and a press
+     on the folder's own task clears; anything else stays selected, since only a ↗ opens the board */
   if (V.sel === k) {
     if (kind === 'pill') return zoom(2, V.ws, id, k);
-    if (kind === 'ws') return P.ws[id] ? zoom(1, id, null, k) : { open: id };
-    if (kind === 'stn') return { open: id };
+    if (kind === 'ws' && P.ws[id]) return zoom(1, id, null, k);
+    if (kind === 'ws' && list(P.ov).some(function (o) { return o.id === id && o.opens; })) return { open: id };
+    if (kind === 'blk') return { view: Object.assign(cur, { sel: 'stn:' + blkIds(k).at }), dir: 0, from: null };
+    if (kind === 'prt' && unfOf(k)) return { view: Object.assign(cur, { sel: k.split('|')[0] }), dir: 0, from: null };
+    if (kind === 'stn' || kind === 'prt') return { view: Object.assign(cur, { sel: null }), dir: 0, from: null };
   }
+  if (kind === 'stn' && V.sel && V.sel.indexOf('blk:') === 0 && blkIds(V.sel).at === id) return { view: Object.assign(cur, { sel: null }), dir: 0, from: null };
   cur.sel = k;
   return { view: cur, dir: 0, from: null };
 }

@@ -12,7 +12,7 @@ process.stdin.on('end', () => {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
-        permissionDecisionReason: 'The AskerDo dialog policy is "banned": ask in reply text instead (a decision table when options exist). Change the policy with /askerdo:configure.',
+        permissionDecisionReason: 'The AskerDo dialog policy is "banned": ask in reply text instead (a question block with its answer table when options exist). Change the policy with /askerdo:configure.',
       },
     }));
   }

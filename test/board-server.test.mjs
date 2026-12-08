@@ -3109,7 +3109,9 @@ test('a tray whose socket is gone answers 503, never an alert shown nowhere', as
      sees a dropped tray: the drop falls THROUGH to the demand, and a channel switched
      off 503s. */
   es.close();
-  const after = await post();
+  /* the server sees the socket go on its own loop, so under load a post can land before it does */
+  let after;
+  assert.ok(await pollUntil(async () => { after = await post(); return after.status !== 204; }, 5000), 'the server saw the drop');
   assert.equal(after.status, 503, 'nothing to start, and nothing behind the tray to catch it');
   assert.deepEqual(await after.json(), { error: 'no tray attached' });
   /* the stream was DROPPED, not merely reported: the next one answers the same

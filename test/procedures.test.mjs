@@ -412,8 +412,9 @@ test('the pointer note names the file and the run verb; a stale card says why', 
   assert.ok(note.startsWith('AskerDo procedure pointer (nothing was blocked): the command runs bump-version.ps1, which is procedure PR-2 Cut a release.'));
   assert.ok(note.includes('C:/src/proj/docs/procedures/release.md'));
   assert.ok(note.includes('The card is stale (gone: scripts/x.mjs)'));
-  /* a file that does not parse is reported by the scan, never on each pointer */
-  assert.ok(!pm.procNote({ ...CARD, stale: ['the file does not parse: x'] }, 'x').includes('The card is stale'));
+  /* a file that does not parse asks no re-check of its steps; it says the board cannot read it, and why */
+  const unread = pm.procNote({ ...CARD, stale: ['the file does not parse: summary is over 200 characters'] }, 'x');
+  assert.ok(!unread.includes('The card is stale') && /cannot read.*summary is over 200 characters/.test(unread), unread);
   assert.ok(note.includes('askerdo proc ran release clean'));
   assert.ok(!pm.procNote(CARD, 'x', { agent: true }).includes('proc ran'), 'T-12: a subagent is never asked to write the board');
   /* the mod records a command's run only for a card that opts in; then only a deviation is asked for */
@@ -448,11 +449,13 @@ test('/askerdo proc words, ran and scan parse; a deviated run needs its note', (
 });
 
 test('the Agent check names the testing rule only where a brief runs tests without it', () => {
-  const ids = (prompt) => agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. ' + prompt }, { rules: {} }).map((s) => s.id);
+  const rows = [{ rule: 'tests.policy', text: 'Few tests. Run the quickest tests that can catch what your change might break, and the full suite only when the change reaches past them.' }];
+  const ids = (prompt) => agentChecks({ prompt: 'Keep x-state.md. Final response under 2000 characters. ' + prompt }, { rules: { 'tests.policy': 'few' }, rows }).map((s) => s.id);
   assert.deepEqual(ids('Fix the band.'), []);
   assert.deepEqual(ids('Fix the band and run the tests.'), ['tests']);
-  assert.deepEqual(ids('Run the tests you change while working; do not run the full suite, the orchestrator does.'), []);
-  assert.deepEqual(ids('Run only the test files you touch, one full run at the end.'), []);
+  assert.deepEqual(ids('Run the quickest tests that catch what you might break; the full suite only when a change reaches past them.'), []);
+  /* the policy in force, not a fixed sentence */
+  assert.deepEqual(ids('Run only the test files you touch, one full run at the end.'), ['tests']);
   assert.deepEqual(ids('Run tests per docs/procedures/run-tests.md.'), []);
   assert.deepEqual(ids('Read your brief docs/briefs/lane.md, then run the suite.'), []);
   assert.deepEqual(ids('Targeted test files while working.'), ['tests'], 'half the rule is not the rule');

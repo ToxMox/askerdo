@@ -174,7 +174,9 @@ const LiveLine = (props: any, surface: any): any => {
     const parts = p.parts.map((x: any) => (x && typeof x === 'object' ? (x.color ? <Text color={String(x.color)}>{String(x.text || '')}</Text> : String(x.text || '')) : String(x)))
     return <Text {...(p.tabular ? { tabular: true } : {})} {...ink(p)} {...(wrap ? { wrap } : {})}>{parts}</Text>
   }
-  const line = <Text dimColor wrap={wrap || 'wrap'}>{String(p.text || '')}</Text>
+  /* an agent's detail with its words that need you in their own color */
+  const line = Array.isArray(p.tones) ? <Text wrap={wrap || 'wrap'}>{p.tones.map((t: any) => (t && t.color ? <Text color={String(t.color)}>{String(t.text || '')}</Text> : <Text dimColor>{String((t && t.text) || '')}</Text>))}</Text>
+    : <Text dimColor wrap={wrap || 'wrap'}>{String(p.text || '')}</Text>
   const b = p.bar
   const bar = b && b.pic && b.pic.source ? <Box flexShrink={0}><Svg source={String(b.pic.source)} alt={String(b.pic.alt || 'Depth bar')} width={b.pic.width} height={b.pic.height} /></Box>
     : b && b.glyph ? <Box flexShrink={0}><Text {...ink(b.ink)}>{String(b.glyph)}</Text></Box> : null

@@ -494,8 +494,14 @@ test('a task closes when the task its close names completes; a look or a when fa
   /* an empty workstream past a stall is a call; an empty inbox never is */
   const empty = w.createRecord(db, { kind: 'workstream', name: 'Empty', description: 'd' }, on('2026-10-01'));
   const inbox = w.createRecord(db, { kind: 'workstream', name: 'app: inbox', description: 'd', labels: ['inbox'] }, on('2026-10-01'));
+  /* a held track gone quiet is a call; a waiting track with no movement is none */
+  const quiet = tr.newTrack(db, { name: 'Held line', workstream: ws.id, session: 's3' }, on('2026-10-01', 's3'));
+  const waiting = tr.newTrack(db, { name: 'Waiting line', workstream: ws.id, session: 's4' }, on('2026-10-01', 's4'));
+  for (const l of [quiet, waiting]) tr.capture(db, { track: l.id, name: 'Open in ' + l.id }, on('2026-10-01'));
+  writeHandoff(db, { track: waiting.id, focus: 'Later.', state: 'Waits.', verify: [{ path: 'C:/repo' }], session: 's4' }, on('2026-10-01', 's4'));
   const judged = u.bandCalls(db, {}, on('2026-11-30')).rows.filter((x) => x.kind === 'judgment').map((x) => x.record);
   assert.ok(judged.includes(empty.key) && !judged.includes(inbox.key), String(judged));
+  assert.deepEqual([judged.includes(quiet.key), judged.includes(waiting.key)], [true, false], String(judged));
 });
 
 test('the dry run lists the catch-up without writing, upkeep on applies the same list, and its calls reach a session that holds nothing', () => {
@@ -526,7 +532,7 @@ test('the dry run lists the catch-up without writing, upkeep on applies the same
 
 /* the user's override of a record in use, decided by Allow or Keep (the user actor) */
 const o = await import('../server/verbs/override.mjs');
-const { importPurge } = await import('../server/verbs/purge.mjs');
+const { deleteKnowledge, importPurge } = await import('../server/verbs/purge.mjs');
 const { backup, pickCopy, restore } = await import('../server/maint.mjs');
 const { openDb } = await import('../server/db.mjs');
 const { migrate } = await import('../server/migrate.mjs');
@@ -664,6 +670,23 @@ test('an override batch rewrites tasks all or nothing and sets each close; a bat
   assert.deepEqual([byRuling.dryRun, byRuling.counts, byRuling.held, L.resolveRecord(db, loose.id) !== null], [true, { knowledge: 1, decision: 1 }, [], true]);
   importPurge(db, { ruling: cut.id, ids: named, yes: true }, on('2026-12-13'));
   assert.deepEqual([...named, now.id, cut.id].map((id) => L.resolveRecord(db, id) !== null), [false, false, true, true], 'the superseder and the ruling stay');
+
+  /* a direct delete on the user's words, or by its filer while unused; a replaced ruling goes only with its replacer */
+  const mine = w.createKnowledge(db, { type: 'gotcha', title: 'A one-off frame', global: true }, on('2026-12-13'));
+  assert.throws(() => deleteKnowledge(db, { ids: [mine.id] }, on('2026-12-13', 's2')), /user's word/);
+  const again = decide(db, { title: 'Tabs again', words: 'tabs', global: true, supersedes: [now.id] }, on('2026-12-13'));
+  assert.throws(() => deleteKnowledge(db, { ids: [again.id], words: 'drop it' }, on('2026-12-13', 's2')), /replaced/);
+  /* a ruling a rule line came from goes only once that line no longer cites it */
+  const line = pf.profileRule(db, { name: 'mine', op: 'add', slug: 'tabs-rule', text: 'Indent with tabs.', from: again.id }, on('2026-12-13', 's2'));
+  assert.throws(() => deleteKnowledge(db, { ids: [again.id, now.id], words: 'drop both' }, on('2026-12-13', 's2')), /rule tabs-rule on mine came from/);
+  assert.deepEqual(importPurge(db, { ruling: cut.id, ids: [again.id], yes: true }, on('2026-12-13')).held.map((h) => h.id), [again.id], 'a purge holds it too');
+  pf.profileRule(db, { name: 'mine', op: 'undo', history: line.history }, on('2026-12-13', 's2'));
+  const facts = () => db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'knowledge'").get().n;
+  const had = facts();
+  deleteKnowledge(db, { ids: [mine.id] }, on('2026-12-13'));
+  deleteKnowledge(db, { ids: [again.id, now.id], words: 'drop both' }, on('2026-12-13', 's2'));
+  const deleted = db.prepare("SELECT count(*) AS n FROM activity WHERE json_extract(line, '$.note') LIKE 'deleted %'").get().n;
+  assert.deepEqual([[mine.id, again.id, now.id].map((id) => L.resolveRecord(db, id)), facts(), deleted], [[null, null, null], had - 3, 3], 'one line each, no new record');
 });
 
 test('a scrub hides the text from the record, search and activity at once; unscrub puts it back inside 7 days; after that it reads as purged', () => {

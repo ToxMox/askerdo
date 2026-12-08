@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { freshBoard } from './helpers/board-db.mjs';
 
-const { putRecord, addNote } = await import('../server/records.mjs');
+const { putRecord, addNote, addDays, stampNow } = await import('../server/records.mjs');
 const g = await import('../server/verbs/graph.mjs');
 const t = await import('../server/verbs/tracks.mjs');
 const w = await import('../server/verbs/work.mjs');
@@ -376,7 +376,7 @@ test('task create with a track puts the task on that track, never in the inbox',
      asker subscribed; the inbox row names the question; a keep answer starts the count over; placing the task drops one still open */
   const third = { asked: runVerb(db, 'editRecord', { id: loose.id, wake: '2099-02-01' }, S).placed.asked.id };
   const ask = q.show(db, { id: third.asked });
-  assert.deepEqual([ask.status, ask.blocking, ask.session, ask.workstream], ['open', false, 's9', 'WS-1']);
+  assert.deepEqual([ask.status, ask.blocking, ask.session, ask.workstream, ask.kind, ask.options.length], ['open', false, 's9', 'WS-1', 'general', 3]);
   assert.deepEqual([inboxRow(loose.id).due, inboxRow(loose.id).asked], [true, third.asked], 'no new wake stored; the row names the question');
   q.answer(db, { id: third.asked, pick: 'b' }, { user: 'user' });
   for (const day of ['2099-03-01', '2099-04-01']) assert.equal(runVerb(db, 'editRecord', { id: loose.id, wake: day }, S).placed.asked, undefined);
@@ -427,6 +427,11 @@ test('a filing lands where its tier says, before the closing review, and a tier 
     w.taskUpdate(db, { id: station.id, inHand: true }, S5);
     const asked = runVerb(db, 'createRecord', { name: 'Tidy later', description: 'd', tier: 2, last, here: { before: [fix.id] } }, S5).asked;
     assert.ok(q.show(db, asked.id, null).options.find((o) => o.type === 'b').getsYou.includes(look.id), 'the row names the end it waits on');
+    /* the card's head is the work's name whole, the ask names only the rows, and the why says what the work is, past where it was found */
+    const long = 'Tidy the band rows so a long name wraps whole instead of ending in dots on a narrow pane, and the hover card shows it';
+    const card = q.show(db, runVerb(db, 'createRecord', { name: long, tier: 2, last, here: { before: [fix.id] },
+      description: 'Field bug from Sample (TR-9, 2026-12-01). The band cuts long names to dots. Fix: wrap them.' }, S5).asked.id, null);
+    assert.deepEqual([card.name, card.ask.includes('Tidy the band'), card.gist.includes('Sample'), card.gist.includes('cuts long names')], [long, false, false, true], JSON.stringify(card));
     const made = q.answer(db, { id: asked.id, pick: 'b' }, { user: 's5' }).placement.created;
     assert.deepEqual([made.after, made.before], [[look.id], []]);
   }
@@ -510,6 +515,8 @@ test('a filing lands where its tier says, before the closing review, and a tier 
     /* with no here nothing on the held track waits, so the question offers the place asked, ready now, talk and drop, no do-it-here press */
     const bare = q.show(db, go({ last }).asked.id, null);
     assert.deepEqual([bare.options.map((o) => o.type).join(''), bare.pick, bare.placement.here, bare.options.some((o) => /this track/i.test(o.option))], ['abcd', 'a', null, false], via);
+    /* asked as a general question, its why the work and the reason, each row with what happens */
+    assert.ok(bare.kind === 'general' && bare.shape.why && bare.options.every((o) => o.getsYou), via + ' ' + JSON.stringify(bare.shape));
     if (via === 'create') assert.throws(() => q.answer(db, { id: bare.id, pick: 'e' }, { user: 's1' }), (e) => /no option e/.test(e.message), 'a letter the question lacks is refused, never read as talk');
     if (via === 'create') assert.equal(q.answer(db, { id: bare.id, pick: 'a' }, { user: 's1' }).placement.created.track, line.id, 'its a creates it where asked');
     const had = count();
@@ -1026,8 +1033,9 @@ test('a filing into a workstream with no open track lands with today as its wake
   for (const [key, id] of [['ws000002', 'WS-2'], ['ws000003', 'WS-3']]) putRecord(db, { key, kind: 'workstream', fields: { id, key, name: id, status: 'open', labelHistory: [id + ' 2026-10-25'] }, body: '' });
   t.newTrack(db, { workstream: 'WS-2', name: 'Away line' }, 'cli');
   runVerb(db, 'bypassPress', { act: 'on', scope: 'session', session: 's1', until: 'time', minutes: 15 }, { user: 'tray' });
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400e3).toISOString().slice(0, 10);
+  /* the board's day is the local one (stampNow), never the UTC date, which runs ahead in an evening west of UTC */
+  const today = stampNow().slice(0, 10);
+  const yesterday = addDays(today, -1);
   const file = (p) => runVerb(db, 'createRecord', { name: 'Field bug', description: 'd', tier: 4, ...p }, S);
   const offerOf = (p) => { let o; assert.throws(() => file(p), (e) => Boolean(o = e.data.offers.find((x) => x.tier === 4 && x.workstream === p.workstream && !x.track))); return o; };
   const sent = ({ call: _c, flags: _f, free: _x, ...o }) => o;
@@ -1046,6 +1054,11 @@ test('a filing into a workstream with no open track lands with today as its wake
   const fired = offerOf({ workstream: 'WS-3', wake: yesterday, unplaced: 'a reply due then' });
   assert.equal(file(sent(fired)).wake, today);
   assert.throws(() => file({ workstream: 'WS-2', wake: today, unplaced: 'a reply due then' }), (e) => e.data.offers.every((o) => !o.wake || !/^\d{4}-/.test(o.wake) || o.wake > today));
+  /* task update corrects an inbox task's wake, the word today taken as the board's day, and journals the move */
+  const late = file({ workstream: 'WS-3', wake: addDays(today, 1), unplaced: 'a reply due then' });
+  runVerb(db, 'taskUpdate', { id: late.id, wake: 'today' }, S);
+  const back = runVerb(db, 'readRecord', late.id);
+  assert.deepEqual([JSON.stringify(back.wake).includes(today), Boolean(back.journal)], [true, true]);
 });
 
 test('Bypass times live at the default layer alone', () => {
@@ -1068,8 +1081,10 @@ test("the tray's switch line keeps the PC and end time past a long track name", 
 
 test('a go answer frees the session working its gated task until that task closes', () => {
   const { db, S, first, file } = bypassLine();
-  const asked = q.register(db, { name: 'the moves', gist: 'A planned set of moves.', projectDir: 'C:/r', session: 's1', blocking: true, ask: 'Move them (a, my pick) or not (b)?', pick: 'a', gates: [first.id],
+  const asked = q.register(db, { kind: 'general', name: 'the moves', why: 'A planned set of moves.', projectDir: 'C:/r', session: 's1', blocking: true, ask: 'Shall I make the moves?', pick: 'a', gates: [first.id],
     options: [{ type: 'a', option: 'yes', go: true }, { type: 'b', option: 'no' }] }, S, { strict: false, inherit: false });
+  /* the board's go line is its own, in shape.board and the register result */
+  assert.deepEqual([asked.board.length, q.show(db, asked.id, null).shape.board], [1, asked.board]);
   assert.ok(file('Before the answer').asked);
   assert.throws(() => q.answer(db, { id: asked.id, pick: 'a' }, S), /only the user/);
   q.answer(db, { id: asked.id, pick: 'a' }, { user: 's1' });
@@ -1100,4 +1115,25 @@ test("another session's running task is asked with no switch, and moves under on
   runVerb(db, 'bypassPress', { act: 'on', scope: 'every', until: 'off' }, { user: 'tray' });
   assert.equal(move().asked, undefined);
   assert.ok(on(other), 'under a switch it lands at the place named');
+});
+
+test("Right now reads the held track's road and a card per task the session or its agents hold, with the whole checklist, the open gate and the newest commit", () => {
+  const db = board();
+  const S = { session: 's1' };
+  const line = t.newTrack(db, { workstream: 'WS-1', name: 'Held line', session: 's1' }, S);
+  const mk = (name, p = {}) => runVerb(db, 'createRecord', { name, description: 'd', track: line.id, ...p }, 'cli');
+  const mine = mk('Mine', { description: 'Found by a sitting (TR-9, 2026-12-01). The pane draws the steps live.' });
+  const lane = mk('Lane');
+  mk('Look at it', { labels: ['look'], after: [mine.id, lane.id] });
+  for (const s of ['model', 'draw', 'measure']) g.addItem(db, { task: mine.id, text: s }, 'cli');
+  g.checkItem(db, { task: mine.id, item: 1 }, 'cli');
+  w.taskUpdate(db, { id: mine.id, inHand: true }, S);
+  openRun(db, { worker: 'agent', tasks: [lane.id], agentId: 'a-1', job: 'Right now view' }, S);
+  runVerb(db, 'commitLink', { repo: 'r', sha: 'b'.repeat(40), task: lane.id, via: 'message', at: new Date().toISOString(), added: 1, removed: 0 }, 'cli');
+  const r = runVerb(db, 'rightNow', { session: 's1', track: line.id }, null);
+  assert.deepEqual(r.road.map((x) => [x.is, !!x.look]), [['running', false], ['running', false], ['waiting', true]]);
+  const [a, b] = r.cards;
+  /* the summary skips where it was found, read from the record's own sections */
+  assert.deepEqual([a.id, a.summary, a.steps.map((s) => s.done), b.runs[0].job, b.commit.sha[0]], [mine.id, 'The pane draws the steps live.', [true, false, false], 'Right now view', 'b']);
+  assert.deepEqual(runVerb(db, 'rightNow', { session: 's2', track: line.id }, null).cards, [], 'another session holds none of them');
 });

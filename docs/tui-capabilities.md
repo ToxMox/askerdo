@@ -41,7 +41,7 @@ rule is added or removed. Grep the quoted phrase in the installed output style t
 | "Use the markdown the app actually renders" | a readout borrows the diff fence only when a red line must catch the eye, because a pass/fail checklist is a glyph-led list instead | The redirect still works, since a glyph-led list renders here too (row 3). The difference is that the diff fence is more valuable on this surface, being the only way to get green and red into a reply at all, so treat the narrowing as a preference rather than a ban |
 | "The fold." | the fold is a true full-width rule | `---` emits the literal three-character string, unstyled and never width-aware. The fold still marks the boundary, it is just quiet |
 
-Every other rule is surface-independent and applies unchanged: "Bottom line first", the footer rule ("Needs you:" / "Nothing needed yet:" / "Next up:" / "Done." always last), the em/en-dash ban, "No time estimates", "Decision tables", and "Reply tiers".
+Every other rule is surface-independent and applies unchanged: "Bottom line first", the footer rule ("Needs you:" / "Nothing needed yet:" / "Next up:" / "Done." always last), the em/en-dash ban, "No time estimates", "Question shapes", and "Reply tiers".
 
 ## 1. Summary
 

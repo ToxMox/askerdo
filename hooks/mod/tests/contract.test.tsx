@@ -3,8 +3,8 @@
  * under `claude plugin test`, both surfaces. */
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, pressRow, start, twiceAtMost, world } from './world.ts'
-import { GLYPHS, firstTellingCard, gridWidths } from '../../../lib/mod-core.mjs'
-import { PLUGIN, ASK, ASKED, SURFACES, HAND, BAND, OPTIONS, STYLE, compose, reply, checked, replyRow, engineReply, mountReply, turnEnd, RULES } from './contract-kit.ts'
+import { GLYPHS } from '../../../lib/mod-core.mjs'
+import { PLUGIN, ASK, SURFACES, HAND, BAND, OPTIONS, CHOICE, STYLE, choice, compose, reply, checked, replyRow, engineReply, mountReply, turnEnd, RULES } from './contract-kit.ts'
 
 describe('the first telling', () => {
   /* the tool's row is collapsed in the transcript, so the card draws
@@ -15,12 +15,10 @@ describe('the first telling', () => {
     on('ui.render', { component: 'ToolResult' }, () => ({ type: 'Box', props: { key: 'engine-row' }, children: [] }))
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't1' })
-    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-1', name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
-      crux: 'Two writers at once.', stakes: 'A migration later.', options: OPTIONS, pick: 'b' })
+    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-1', ...choice() })
     expect(r.result).toContain('Registered Q512')
     /* a reversal beside another ask of the turn keeps its marker and raises no flag */
-    const second = await w.call($, { tool: ASK, tool_use_id: 'tu-2', name: 'back to one file', ask: ASKED, gist: 'g', blocking: true,
-      revisits: ['Q500'], reversal: 'Two machines write now.', options: OPTIONS, pick: 'b' })
+    const second = await w.call($, { tool: ASK, tool_use_id: 'tu-2', ...choice({ name: 'back to one file', revisits: ['Q500'], reversal: 'Two machines write now.' }) })
     expect(second.deny).toBeUndefined()
     expect(second.result).toContain('Reversal of Q500')
     expect(second.result).not.toContain('Q512')
@@ -34,15 +32,14 @@ describe('the first telling', () => {
     /* the model's telling is passive, so the card lands at the once a second gate */
     await w.clock.advance(1000)
     await w.clock.settle()
-    expect((await onScreen.find({ key: 'qhead-Q512' }))?.text).toContain('store shape')
+    expect((await onScreen.find({ key: 'qmeta-Q512' }))?.text).toContain('store shape')
     await onScreen.unmount()
     for (const surface of SURFACES) {
       const ui = await mountReply($, surface, 'msg-2')
       expect(await ui.find({ key: 'engine-reply' })).toBeDefined()
-      expect((await ui.find({ key: 'qhead-Q512' }))?.text).toContain('store shape')
-      expect((await ui.find({ key: 'qcrux-Q512' }))?.text).toContain('Two writers at once.')
-      expect((await ui.find({ key: 'qstakes-Q512' }))?.props.text).toContain('A migration later.')
-      expect((await ui.find({ key: 'ogets-512a' }))?.text).toBe('simple')
+      expect((await ui.find({ key: 'qmeta-Q512' }))?.text).toContain('store shape')
+      expect((await ui.find({ key: 'qbecause-Q512' }))?.text).toContain('two writers at once')
+      expect((await ui.find({ key: 'ogets-512a' }))?.text).toContain('simple')
       /* the pick starred; a one-way undo says so in the catch (rule 15) */
       expect((await ui.find({ key: 'otitle-512b' }))?.text).toContain('\u2605')
       expect((await ui.find({ key: 'ocatch-512b' }))?.text).toContain('one-way')
@@ -63,11 +60,9 @@ describe('the first telling', () => {
     /* the desktop keys a block by its API message id, which no hook is handed;
        the row's text finds the turn's last reply, and only that one */
     const desk = await mountReply($, 'desktop', 'msg_01Ab-t0', ' And one more thing. ', { columns: 98, rows: 40 })
-    expect((await desk.find({ key: 'qhead-Q512' }))?.text).toContain('store shape')
-    /* a desktop reply's 98 columns are code-font cells, the pane's card at 88 of its own;
-       the head names the session that asked, where the board link follows */
-    const told = firstTellingCard({ id: 'Q512', name: 'store shape', options: OPTIONS, pick: 'b' })
-    expect((await desk.find({ key: 'qcols-Q512' }))!.children[0].props.flexGrow).toBe(gridWidths(88, 'desktop', told.options).weights.option)
+    /* a desktop reply's 98 columns are code-font cells, the pane's card at 88 of its own, wide enough for a
+       choice's answers side by side; the foot line names the session that asked, where the board link follows */
+    expect(await desk.find({ key: 'qsides-Q512' })).toBeDefined()
     expect((await desk.find({ key: 'qmeta-Q512' }))?.text).toContain('asked by this session')
     await desk.unmount()
     const deskEarly = await mountReply($, 'desktop', 'msg_01Cd-t0')
@@ -77,9 +72,8 @@ describe('the first telling', () => {
     /* reworded in place, Q512 keeps its id; the first card is one changed line with
        no chips, its press pins Q512 in the Questions tab, and the later reply draws the new card */
     await $.turn.start({ text: 'work', turnId: 't2' })
-    const three = [...OPTIONS, { type: 'c', option: 'a table', getsYou: 'queries', costsYou: 'a server' }]
-    const re = await w.call($, { tool: ASK, tool_use_id: 'tu-3', edits: 'Q512', name: 'store shape', ask: 'One file (a), many (b) or a table (c, my pick)?',
-      gist: 'One, many or a table?', blocking: true, options: three, pick: 'c' })
+    const three = [...CHOICE, { type: 'c', option: 'a table', then: 'queries', catch: 'a server' }]
+    const re = await w.call($, { tool: ASK, tool_use_id: 'tu-3', ...choice({ edits: 'Q512', ask: 'One file, many or a table?', options: three, pick: 'c' }) })
     expect(re.result).toContain('Q512')
     expect(w.last('question edit').args.slice(0, 3)).toEqual(['question', 'edit', 'Q512'])
     await replyRow($, 'msg-3', 'Q512 again, reworded.')
@@ -100,21 +94,20 @@ describe('the first telling', () => {
   })
 
   /* an answer or a drop made off the card reaches it too */
-  test('a slot unfolds on a press, and Pick answers through the CLI and marks the card answered; an answer or drop made elsewhere reaches the card at the band\'s next load', { timeoutMs: 15000 }, async ($: any, on: any) => {
+  test('Pick answers through the CLI and marks the card answered; an answer or drop made elsewhere reaches the card at the band\'s next load', { timeoutMs: 15000 }, async ($: any, on: any) => {
     const w = world(on)
     for (const id of ['Q512', 'Q513', 'Q514']) w.questions.push({ id, name: 'store shape', blocking: true, workstream: 'WS-11', options: OPTIONS, pick: 'b' })
     engineReply(on)
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't2' })
     for (const tu of ['tu-2', 'tu-3', 'tu-4']) {
-      await w.call($, { tool: ASK, tool_use_id: tu, name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true, options: OPTIONS, pick: 'b' })
+      await w.call($, { tool: ASK, tool_use_id: tu, ...choice() })
     }
     await replyRow($, 'msg-2')
     await turnEnd($, 't2')
     await w.clock.settle()
     const ui = await mountReply($, 'terminal', 'msg-2')
-    await ui.press({ key: 'unfold-512b' })
-    expect((await ui.find({ key: 'slot-512b-headline' }))?.text).toBe('Each record is its own file.')
+    expect((await ui.find({ key: 'qhead-Q512' }))?.text).toContain('Work stops')
     await ui.press({ key: 'pick-512b' })
     /* the reply's card answers through its strip too. Saving at the press, done once the write
        and its reload are in, and no surface asked more than twice */
@@ -141,6 +134,8 @@ describe('the first telling', () => {
     expect((await ui.find({ key: 'qdone-Q513' }))?.text).toContain('513a')
     expect(await ui.find({ key: 'pick-513a' })).toBeUndefined()
     expect((await ui.find({ key: 'qdone-Q514' }))?.text).toContain('Dropped')
+    /* answered or ended, no head still says work waits on it */
+    for (const id of ['Q512', 'Q513', 'Q514']) expect((await ui.find({ key: 'qhead-' + id }))?.text).not.toContain('Work stops')
     /* an ended card's press says its end */
     const toasted = w.toasts.length
     await ui.press({ key: 'stand-514a' })
@@ -153,15 +148,15 @@ describe('the first telling', () => {
     const w = world(on)
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't7' })
-    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-7', name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true,
-      crux: 'Two writers at once.', options: OPTIONS, pick: 'b' })
+    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-7', ...choice() })
     expect(r.result).toContain('Registered Q512')
     await replyRow($, 'msg-7')
     await turnEnd($, 't7')
     await w.clock.settle()
     const kept = w.stored.told
     expect(kept['tu-7'].id).toBe('Q512')
-    expect(kept['tu-7'].crux).toBe('Two writers at once.')
+    /* the kind payload is what the store keeps */
+    expect([kept['tu-7'].kind, kept['tu-7'].because]).toEqual(['choice', 'two writers at once'])
     expect(w.stored.toldAt['msg-7']).toEqual(['tu-7'])
   })
 
@@ -174,7 +169,7 @@ describe('the first telling', () => {
     engineReply(on)
     for (const surface of SURFACES) {
       const ui = await mountReply($, surface, 'msg-old')
-      expect((await ui.find({ key: 'qhead-Q77' }))?.text).toContain('port pick')
+      expect((await ui.find({ key: 'qmeta-Q77' }))?.text).toContain('port pick')
       expect((await ui.find({ key: 'qmeta-Q77' }))?.text).toMatch(/\b5m\b/)
       expect((await ui.find({ key: 'qcrux-Q77' }))?.text).toContain('Two services clash.')
       expect((await ui.find({ key: 'qdone-Q77' }))?.text).toContain('77a')
@@ -214,10 +209,10 @@ describe('the first telling', () => {
       children: [{ type: 'Text', props: {}, children: [e.props.text] }] }))
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't9' })
-    const asked = await w.call($, { tool: ASK, tool_use_id: 'tu-9', name: 'store shape', ask: ASKED, gist: 'g', blocking: true,
-      crux: 'Two writers at once.', options: OPTIONS, pick: 'b' })
+    const asked = await w.call($, { tool: ASK, tool_use_id: 'tu-9', ...choice() })
     /* the reply pastes the block the result hands back; lines it put inside the block go with it */
-    const block = String(asked.result).split('exactly, once:\n\n')[1].replace('Two writers', '- **Stakes:** a lost write\nTwo writers')
+    const block = String(asked.result).split('exactly, once:\n\n')[1].replace('**Why my pick:**', '- **Stakes:** a lost write\n**Why my pick:**')
+    expect(block).toContain('Stakes')
     /* the block goes in the footer, under its label */
     const full = ['Body before.', '', HAND + ' **Needs you:** ' + block].join('\n')
     await replyRow($, 'msg-9', full)
@@ -242,7 +237,7 @@ describe('the first telling', () => {
     expect((await drawn('terminal', 'msg-9', full)).text).toBe(full)
     /* a reply whose block is not found: the card beside the text, whole */
     await $.turn.start({ text: 'work', turnId: 't10' })
-    await w.call($, { tool: ASK, tool_use_id: 'tu-10', name: 'store shape', ask: ASKED, gist: 'g', blocking: true, options: OPTIONS, pick: 'b' })
+    await w.call($, { tool: ASK, tool_use_id: 'tu-10', ...choice() })
     await replyRow($, 'msg-10', 'Pick 513a or 513b, on the card.')
     await turnEnd($, 't10')
     await w.clock.settle()
@@ -274,7 +269,7 @@ describe('the first telling', () => {
     await $.turn.start({ text: 'work', turnId: 't12' })
     const pair = [] as string[]
     for (const tu of ['tu-12', 'tu-13']) {
-      const r = await w.call($, { tool: ASK, tool_use_id: tu, name: 'store shape', ask: ASKED, gist: 'g', blocking: false, options: OPTIONS, pick: 'b' })
+      const r = await w.call($, { tool: ASK, tool_use_id: tu, ...choice({ blocking: false }) })
       pair.push(String(r.result))
     }
     const ids = pair.map((r) => /Registered (Q\d+)/.exec(r)![1])
@@ -315,7 +310,7 @@ describe('the first telling', () => {
     }
     await $.turn.start({ text: 'work', turnId: 't12' })
     await replyRow($, 'msg-ask', 'Asking about the store.')
-    const asked = await w.call($, { tool: ASK, tool_use_id: 'tu-12', name: 'store shape', ask: ASKED, gist: 'g', blocking: true, options: OPTIONS, pick: 'b' })
+    const asked = await w.call($, { tool: ASK, tool_use_id: 'tu-12', ...choice() })
     await w.clock.settle()
     expect(await card('msg-ask', 'Asking about the store.')).toBe(false)
     const told = 'Here it is.\n\n' + String(asked.result).split('exactly, once:\n\n')[1]
@@ -326,7 +321,7 @@ describe('the first telling', () => {
     expect([await card('msg-ask', 'Asking about the store.'), await card('msg-told', told), await card('msg-after', 'Carrying on.')]).toEqual([false, true, false])
     /* no reply carries the block: nothing mid-turn, then the turn's last reply */
     await $.turn.start({ text: 'work', turnId: 't13' })
-    await w.call($, { tool: ASK, tool_use_id: 'tu-13', name: 'port pick', ask: ASKED, gist: 'g', blocking: true, options: OPTIONS, pick: 'a' })
+    await w.call($, { tool: ASK, tool_use_id: 'tu-13', ...choice({ name: 'port pick', pick: 'a' }) })
     await replyRow($, 'msg-plain', 'Over to you.')
     await w.clock.settle()
     expect(await card('msg-plain', 'Over to you.')).toBe(false)
@@ -399,11 +394,11 @@ describe('the mod section', () => {
     w.tracks[0].session = undefined
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't1' })
-    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-1', name: 'store shape', ask: ASKED, gist: 'One or many?', blocking: true, options: OPTIONS, pick: 'b' })
+    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-1', ...choice() })
     expect(r.result).toContain('L1b')
     /* a kept question rewords in place, keeping L1 */
-    const three = [...OPTIONS, { type: 'c', option: 'a table', getsYou: 'queries', costsYou: 'a server' }]
-    const re = await w.call($, { tool: ASK, tool_use_id: 'tu-1r', edits: 'L1', name: 'store shape', ask: ASKED, gist: 'One, many or a table?', blocking: true, options: three, pick: 'b' })
+    const three = [...CHOICE, { type: 'c', option: 'a table', then: 'queries', catch: 'a server' }]
+    const re = await w.call($, { tool: ASK, tool_use_id: 'tu-1r', ...choice({ edits: 'L1', options: three }) })
     expect(re.result).toContain('Reworded L1')
     await $.turn.complete({ answer: 'L1 waits.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
     expect((await w.call($, { tool: 'Bash', command: 'node ~/.claude/askerdo/cli.mjs register --json < q.json' })).deny).toContain('ask tool')
@@ -417,8 +412,8 @@ describe('the mod section', () => {
     expect(w.prompts.at(-1)).toContain('L1b')
     expect(await ui.find({ key: 'q-L1' })).toBeUndefined()
     await ui.unmount()
-    await w.call($, { tool: ASK, tool_use_id: 'tu-2', name: 'lock', ask: ASKED, gist: 'g', blocking: false, options: OPTIONS, pick: 'a' })
-    await w.call($, { tool: ASK, tool_use_id: 'tu-3', name: 'later', ask: ASKED, gist: 'g', blocking: false, options: OPTIONS, pick: 'a' })
+    await w.call($, { tool: ASK, tool_use_id: 'tu-2', ...choice({ name: 'lock', blocking: false, pick: 'a' }) })
+    await w.call($, { tool: ASK, tool_use_id: 'tu-3', ...choice({ name: 'later', blocking: false, pick: 'a' }) })
     /* a typed token goes to the session, which records each with the answer tool */
     await $.prompt.submit({ text: 'L2a' })
     expect((await w.call($, { tool: 'mcp__askerdo__answer', id: 'L2', pick: 'a' })).result).toContain('L2a')
@@ -442,8 +437,9 @@ describe('the mod section', () => {
     w.tracks[0].session = undefined
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't1' })
-    const options = [{ type: 'a', option: 'move them', go: true }, { type: 'b', option: 'ask each' }]
-    await w.call($, { tool: ASK, tool_use_id: 'tu-1', name: 'the moves', ask: ASKED, gist: 'Six moves.', blocking: true, options, pick: 'a', gates: ['T-42'] })
+    const options = [{ type: 'a', option: 'move them', then: 'the six moves file', go: true }, { type: 'b', option: 'ask each', then: 'one question per move' }]
+    await w.call($, { tool: ASK, tool_use_id: 'tu-1', kind: 'go', name: 'the moves', ask: 'May the six moves go ahead?', blocking: true,
+      runs: [{ step: 'File the six moves' }], options, pick: 'a', gates: ['T-42'] })
     expect((await w.call($, { tool: 'mcp__askerdo__answer', id: 'L1', pick: 'a' })).deny).toContain('press its card')
     await $.prompt.submit({ text: 'L1a' })
     expect((await w.call($, { tool: 'mcp__askerdo__answer', id: 'L1', pick: 'a' })).result).toContain('L1a')

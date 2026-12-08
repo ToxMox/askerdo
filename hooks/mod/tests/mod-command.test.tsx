@@ -1,7 +1,7 @@
 /* The one /askerdo command and its alias answering with no model turn under `claude plugin test`,
  * and the track taken over after /clear. */
 import { describe, expect, test } from 'claude-code/testing'
-import { COLD_START, start, world } from './world.ts'
+import { COLD_START, HEAVY, start, world } from './world.ts'
 import { NEEDS_TRACK, SUBCOMMANDS_LINE } from '../../../lib/mod-core.mjs'
 import { SET } from './mod-kit.ts'
 
@@ -272,7 +272,8 @@ describe('the alias after a hot reload', () => {
 })
 
 describe('/clear', () => {
-  test('the binding moves to the new session id at the first prompt, with its marker', async ($: any, on: any) => {
+  /* its 60 s on the kit's clock ticks the 250 ms lag probe 240 times: 2.6 s alone, past 5 s under load */
+  test('the binding moves to the new session id at the first prompt, with its marker', HEAVY, async ($: any, on: any) => {
     /* an agent's unsettled end goes on under the new id, so the stop still asks for its settle */
     const w = world(on, { store: { 'unsettled:sess-1': [{ run: 7, tasks: ['T-41'], job: 'lane', ended: new Date().toISOString(), session: 'sess-1' }] } })
     w.hand = [{ id: 'T-41', name: 'the fix' }]

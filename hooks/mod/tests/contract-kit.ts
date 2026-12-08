@@ -12,10 +12,17 @@ export const BAND = {
   hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100,
   scroll: { offset: 0, bodyRows: 11 }, view: {},
 }
+/* a question as the board and the store hold one from before the kinds */
 export const OPTIONS = [
   { type: 'a', option: 'one file', getsYou: 'simple', costsYou: 'merge churn' },
   { type: 'b', option: 'many files', getsYou: 'isolation', costsYou: '', undo: 'one-way: a migration', headline: 'Each record is its own file.' },
 ]
+/* the ask tool's payload, a choice; more overrides or adds fields */
+export const CHOICE = [
+  { type: 'a', option: 'one file', then: 'simple', catch: 'merge churn' },
+  { type: 'b', option: 'many files', then: 'isolation', catch: 'one-way: a migration' },
+]
+export const choice = (more: any = {}) => ({ kind: 'choice', name: 'store shape', ask: ASKED, blocking: true, because: 'two writers at once', options: CHOICE, pick: 'b', ...more })
 
 /* the output style as the engine's attachment carries it, its two per-surface sections at the end */
 export const STYLE = 'Rule one.\n\n### On the desktop app\n\nIntro.\n\n- a line\n- another\n\n### On the terminal and anywhere else\n\nIntro.\n\n- a line\n'
@@ -55,5 +62,5 @@ export const mountReply = ($: any, surface: string, id: string, text = 'Q512 wai
 export const turnEnd = ($: any, turnId: string) => $.turn.complete({ answer: 'done', durationMs: 5, isAborted: false, turnId, reason: 'answer' })
 export const RULES = {
   record: 'TR-3', inject: true, revision: 'r1', text: 'Rules in force (AskerDo rev r1, for TR-3):\n- Few tests. [built in]',
-  values: { 'tests.policy': 'few', 'tests.fullRun': 'end', 'tests.pinWording': false },
+  values: { 'tests.policy': 'few', 'tests.pinWording': false },
 }

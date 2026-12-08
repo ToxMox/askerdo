@@ -57,16 +57,28 @@ question already had. After a compaction, take the highest ID across the
 files and conversation memory and skip forward when unsure: gaps are
 harmless, collisions are not.
 
-Template:
+Every question is asked in the shape of its kind (the contract's
+Question shapes rule), and its file holds the same block the reply
+told, under the title. The four kinds:
+
+- `look`: the user looks at finished work and says whether it is right.
+- `choice`: the user picks one of two to six options.
+- `go`: the user approves a run of steps, part of it, or holds it.
+- `general`: anything that fits none of the three.
+
+Template, a choice:
 
 ```markdown
 ---
 id: Q4
+kind: choice
 name: store shape
-ask: One file for the whole queue (4a), or a file per question (4b, my pick)?
+ask: Should the queue keep one file, or a file per question?
 topic: open-questions-store
 status: open
 blocking: false
+waits: the store design waits on this
+undo: painful later, a migration
 created: 2026-08-14
 asked: 1
 pick: 4b
@@ -76,32 +88,100 @@ pick: 4b
 
 # Q4 store shape
 
-Came up while designing the question store. Decides edit safety and
-what a session must read at start.
+❓ Q4 (store shape) · 🔀 Choice · the store design waits on this · painful later, a migration
 
-Crux: whether two sessions ever edit the queue at once.
+**Should the queue keep one file, or a file per question?**
 
-| type | option | what happens | catch |
+**Why my pick:** two sessions can edit the queue at once, and separate files never clobber each other.
+
+|type|option|✅ you get|⚠️ the catch|
 |-|-|-|-|
-| 4a | single file | simplest possible store | every edit touches everything |
-| 4b * | file per question | isolated edits, filesystem as index | more files to manage |
+|4a|One file|the simplest store|every edit touches everything|
+|4b *|A file per question|isolated edits, the folder as the index|more files to manage|
 
 ## Answer
 (filled at close: what was chosen, and why)
 ```
 
-Field notes: `name` is the short human hook shown beside the ID everywhere
-(IDs never appear bare); `ask` is the question line: one plain question
-ending in a question mark that names the options inline with their
-tokens and the pick; the line under the title is why the question came
-up, never the ask again; `status` is `open`, `answered`, or `dropped`,
-flipped in place at close; `blocking: true` means work is waiting on the
-answer; `asked` counts tellings and is bumped each time the question is
-surfaced again; each option's `type` cell is its ANSWER TOKEN, the
-question's number and the option's letter (`4a`, `4b`), one token that
-names its question wherever it is read or typed; `pick` is the
-recommended token when there is one, marked "(my pick)" beside its
-option wherever the options render.
+The other kinds keep the same frontmatter with their own `kind`, and
+their own body between the ask and the table. A look (`kind: look`, no
+`pick`):
+
+```markdown
+❓ Q5 (settings tab look) · 👀 Look · Nothing waits on this · Something is off reopens the work
+
+**Does the new Settings tab look right?**
+
+📍 **Where:** the app's Settings tab, in this session.
+
+**Try these**
+
+1. **Open Settings.** The tab draws with every group folded.
+2. **Unfold Replies.** Each setting shows its one-line description.
+
+✅ **I already checked:** the tab draws whole at a narrow and a wide window.
+
+🔒 **Not on screen:** a setting saved on another machine, since none is.
+
+|type|answer|what happens|
+|-|-|-|
+|5a|Looks right|the look closes|
+|5b|Something is off|your words reopen the work|
+```
+
+A go (`kind: go`):
+
+```markdown
+❓ Q6 (release 1.4) · ▶️ Go-ahead · Work stops until you answer · One step cannot be taken back
+
+**Release 1.4 is ready. Go?**
+
+**A go runs, in order**
+
+1. The release branch merges into main.
+2. The tag v1.4 is pushed. ⚠️ **Cannot be taken back.**
+
+✅ **Checked:** the full test suite passes on the release commit.
+
+⚠️ **Not checked:** the installer on the older OS.
+
+|type|answer|what happens|catch|
+|-|-|-|-|
+|6a *|Go, all of it|both steps run|one-way: the tag|
+|6b|Go, but hold the tag|the merge runs; the tag waits for a second go||
+|6c|Hold|nothing runs; you say what should change first||
+```
+
+A general question (`kind: general`):
+
+```markdown
+❓ Q7 (log retention) · 💬 Question · Nothing waits on this
+
+**How long should the debug logs be kept?**
+
+**Why:** the log folder grew past a gigabyte last week. Nothing reads logs older than a day today.
+
+|type|answer|what happens|
+|-|-|-|
+|7a *|A week|older logs are removed at start|
+|7b|A day|only today's logs stay|
+```
+
+Field notes: `kind` is `look`, `choice`, `go` or `general`; `name` is
+the short human hook shown beside the ID everywhere (IDs never appear
+bare); `ask` is one short sentence a person would say, ending in a
+question mark and naming no options, since the answers carry them;
+`status` is `open`, `answered`, or `dropped`, flipped in place at close;
+`blocking: true` means work is waiting on the answer; `waits` and `undo`
+are the header's two facts (what waits on the answer, how hard it is to
+undo), left out when they say nothing; `asked` counts tellings and is
+bumped each time the question is surfaced again; each answer's `type`
+cell is its ANSWER TOKEN, the question's number and the answer's letter
+(`4a`, `4b`), one token that names its question wherever it is read or
+typed; `pick` is the recommended token when there is one, starred on its
+row; a look has none. Lists in the body are numbered, never checkboxes,
+so the user can name a step by its number. A choice's why-my-pick line
+sits just above its table, and the table is always last.
 
 Rulings: an answered question is a ruling.
 
@@ -113,21 +193,22 @@ Rulings: an answered question is a ruling.
   paragraph verbatim, and each option it did not choose with its catch.
   The reversal's text goes in `## Reversal`.
 - A question with `revisits` is stored blocking, its ask leading with
-  Reversal of Q-n, and its decision table too: every reply writes the full
+  Reversal of Q-n, and its block carries a bold `**Reversal of Q-n (name)**`
+  line under its header too: every reply writes the full
   copy in its footer, and on the desktop the mod hides it under the card and
   draws the footer under the last card, with one line in it that names the
   question and says it is on the card above. It may share a reply with other
   questions: its reversal line and the card's quoted ruling mark it.
 - `cites: [Q498]`: answered questions mentioned as context only. On the
-  model's path a Q-n label of an answered question in the ask, crux, gist,
-  stakes or option text that is in neither list is refused.
+  model's path a Q-n label of an answered question in the ask, the kind's
+  fields or an answer's text that is in neither list is refused.
 
 ## The index
 
 `questions/index.md` is regenerated on every set change (a registration,
 an answer, a drop): one table of the OPEN set, blockers first then oldest,
 each row carrying the ID and name as a link to the question's file
-(relative, same directory), a blocks chip, and the one-line gist. Links
+(relative, same directory), a blocks chip, the kind's word and the ask. Links
 inside a pane-rendered markdown file navigate the pane (measured
 2026-08-14), so the index is a jump table, not just an overview. Each
 question file's first body line links back (`[all open questions](index.md)`),
@@ -139,8 +220,8 @@ making pane navigation two-way.
    question answered straight away never touches disk.
 2. **Registered**: composing any later message while the question is still
    unanswered writes its file (`status: open`) and regenerates the index.
-3. **Surfaced**: the question is shown again in reply text as a decision
-   table, because `q` was typed or a repeat telling was warranted; bump
+3. **Surfaced**: the question is shown again in reply text as its block,
+   because `q` was typed or a repeat telling was warranted; bump
    `asked` each time.
 4. **Closed**: fill `## Answer` with the choice and its why (for a drop,
    record that it was dropped), flip `status`, regenerate the index.
@@ -174,17 +255,13 @@ index again and appears only past three. Paths are repo-relative
 
 Answers are typed: the option tokens from the first telling, each the
 question's number and the option's letter (`4b`), free words, or
-`drop Q4` to decline. Typing `q` prints the open set as decision
-tables, one block per question: the question line first (the ask, one
-plain question ending in a question mark that names the options inline
-with their tokens and the pick), then a one-line crux (the fact that
-decides it), then its options as a
-`| type | option | what happens | catch |` table, the same shape as the
-template above: the catch empty when there is none and "one-way" when
-the choice is hard to undo, and the recommended token starred (`4b *`)
-when there is one. The blocks carry the answerable
-core only; context is the file, one sidebar click away via the names
-line.
+`drop Q4` to decline. Typing `q` prints the open set, each question's
+block as its file holds it, in the shape it was asked in: the header
+line, the bold ask, the kind's body, then the answer table last, the
+catch empty when there is none and "one-way" when the answer cannot be
+taken back, and the recommended token starred (`4b *`) when there is
+one. Nothing else is printed; the file is one sidebar click away via the
+names line.
 
 ## Modes
 

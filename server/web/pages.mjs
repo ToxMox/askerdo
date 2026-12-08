@@ -3,6 +3,7 @@
    The picture alone is drawn by the page's script, which knows the box's width. */
 import { HOLD_WORDS, asleepWake, esc, farText, leftWords, mark, openSteps, parkedWords, readyWords, shortDate, stepsWords, waitingCount, wakeText } from './draw.mjs';
 import { shortTitle } from './data.mjs';
+import { KIND_WORDS } from '../ask-shape.mjs';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FACE_WORDS = {
@@ -130,7 +131,7 @@ const PICTURE = '<div id="pic"><div class="since" hidden></div><div class="gbox"
   + '<div class="urlline"></div><div class="pslot"></div><div class="legend"></div></div>';
 
 /* The data a picture page carries: P, the page it is, and the real favicon the drawing nests. */
-export const pictureData = (kit, P, page) => ({ P, page, icons: { fav: kit.icons.fav, portal: kit.icons.portal } });
+export const pictureData = (kit, P, page) => ({ P, page, icons: { fav: kit.icons.fav } });
 
 export function overviewPage(kit, m) {
   let agents = 0; let stalled = 0; let parked = 0; let live = 0;
@@ -208,7 +209,7 @@ export function workstreamPage(kit, m, at = null) {
     + '<p class="chain"><a class="link sky" href="/rulings?ws=' + encodeURIComponent(ws.id) + '">Rulings</a><a class="link sky" href="/activity?ws=' + encodeURIComponent(ws.id) + '">Activity</a></p>'
     + '<p class="lede plede"><span class="id">' + esc(ws.id) + '</span> &middot; where we stand: '
     + (at ? 'each station a task on its line, what it waits on before it.' : 'each track a pill on the workstream line, in the order they wait on each other.')
-    + ' Press one to see what it waits on and frees; press again to open it. '
+    + ' Press one to see what it waits on and frees; ' + (at ? 'once pressed, the ↗ on its row opens its page and a second press clears it; a task listed in its folder unfolds there on a press and folds back on the next. ' :'press again to open it. ')
     + (cp.n ? 'The longest chain left, the critical path, is <b style="color:var(--ink)">' + plural(cp.n, 'task', 'tasks') + '</b>, from ' + esc(cp.from) + ' to ' + esc(cp.to) + '. ' : '')
     + inboxWords(ws, m.stallDays) + '.</p>'
     + graph
@@ -483,11 +484,12 @@ function withoutEmpty(body) {
   }).join('\n');
 }
 
-/* A question's options with their slots, read only: the pick and the answer marked. */
+/* A question's options with their slots, read only: the pick and the answer marked; a shaped one labels its two cells by kind. */
 function optionsHtml(m) {
   if (!m.options || !m.options.length) return '';
   const pick = String((m.front && m.front.pick) || '').trim().toLowerCase();
-  const cells = (o) => [['gets you', o.getsYou], ['costs you', o.costsYou], ['why pick it', o.whyPick], ['why not', o.whyNot], ['undo', o.undo]].filter(([, v]) => v);
+  const [then, cost] = !m.shape ? ['gets you', 'costs you'] : m.shape.kind === 'choice' ? ['you get', 'the catch'] : ['what happens', 'catch'];
+  const cells = (o) => [[then, o.getsYou], [cost, o.costsYou], ['why pick it', o.whyPick], ['why not', o.whyNot], ['undo', o.undo]].filter(([, v]) => v);
   return '<section class="panel"><h2>Options</h2><ul class="tl-list opts">' + m.options.map((o) => {
     const t = String(o.type || '').trim().toLowerCase();
     const tags = (t && t === pick ? ' <span class="chip">my pick</span>' : '') + (t && t === m.chosen ? ' <span class="chip active">answered</span>' : '');
@@ -497,9 +499,43 @@ function optionsHtml(m) {
   }).join('') + '</ul></section>';
 }
 
+/* A shaped question's head as its card leads: the kind's word and the two facts as chips, then the ask. */
+function shapeHead(s, at, keys) {
+  const facts = [[s.facts.waits, s.blocking], [s.facts.undo, s.facts.oneWay]].filter(([t]) => t)
+    .map(([t, warn]) => '<span class="chip' + (warn ? ' stalled' : '') + '">' + linkLabels(esc(t), at, keys) + '</span>').join('');
+  return '<div class="kh"><span class="chip active">' + esc(KIND_WORDS[s.kind]) + '</span>' + facts + '</div>'
+    + (s.ask ? '<p class="ask">' + linkLabels(esc(s.ask), at) + '</p>' : '');
+}
+
+/* The kind's parts as headed panels, then the board's own lines. */
+function shapeSections(s, at, keys) {
+  const b = s.body;
+  const text = (t) => linkLabels(esc(t), at, keys);
+  const panel = (head, html) => (html ? '<section class="panel"><h2>' + head + '</h2>' + html + '</section>' : '');
+  const list = (tag, items) => (items.length ? '<' + tag + ' class="shape">' + items.map((i) => '<li>' + i + '</li>').join('') + '</' + tag + '>' : '');
+  const lines = (ls) => list('ul', ls.map(text));
+  let out = '';
+  if (s.kind === 'look') {
+    out = panel('Where', b.where ? '<p class="sp">' + text(b.where) + '</p>' : '')
+      + panel('Try these', list('ol', b.try.map((t) => '<b>' + text(t.do) + '</b>' + (t.expect ? ' <span class="dim">' + text(t.expect) + '</span>' : ''))))
+      + panel('I already checked', lines(b.checked)) + panel('Not on screen', lines(b.offscreen));
+  } else if (s.kind === 'go') {
+    out = panel('A go runs, in order', list('ol', b.runs.map((r) => text(r.step) + (r.note ? ' <span class="dim">' + text(r.note) + '</span>' : '')
+      + (r.oneWay ? ' <span class="amber">cannot be taken back</span>' : ''))))
+      + panel('Checked', lines(b.checked)) + panel('Not checked', lines(b.unchecked));
+  } else if (s.kind === 'choice') out = panel('Why my pick', b.because ? '<p class="sp">' + text(b.because) + '</p>' : '');
+  else out = panel('Why', b.why.length ? '<p class="sp">' + b.why.map(text).join(' ') + '</p>' : '') + panel('Steps', list('ol', b.steps.map(text)));
+  return out + (b.board.length ? '<section class="panel">' + md(b.board.join('\n\n'), { at, keys }) + '</section>' : '');
+}
+
+/* The files and links a question's answer rests on: a link opens, a path reads as code. */
+const evidenceHtml = (list) => (Array.isArray(list) && list.length ? '<section class="panel"><h2>Evidence</h2><ul class="shape">'
+  + list.map((e) => { const v = String(e); return '<li>' + (/^https?:\/\/\S+$/.test(v) ? '<a class="link" href="' + esc(v) + '" rel="noreferrer">' + esc(v) + '</a>' : '<code>' + esc(v) + '</code>') + '</li>'; }).join('')
+  + '</ul></section>' : '');
+
 /* a session reads as "a session", never its raw id, as the track page says it */
 const SESSION_FACTS = new Set(['inHand', 'session', 'fromSession', 'resumedBy']);
-const SKIP_FACTS = new Set(['id', 'key', 'name', 'status', 'labelHistory', 'subscribers', 'legacyId', 'focus', 'evidence', 'growth', 'depthAtHandoff']);
+const SKIP_FACTS = new Set(['id', 'key', 'name', 'status', 'labelHistory', 'subscribers', 'legacyId', 'focus', 'evidence', 'growth', 'depthAtHandoff', 'kind', 'shape', 'reworded', 'placement']);
 
 function factValue(k, v, at, keys) {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return '';
@@ -546,7 +582,8 @@ function standsRow(m) {
 }
 
 export function recordPage(kit, m, found) {
-  const facts = m.facts || Object.entries(m.front || {}).filter(([k]) => !SKIP_FACTS.has(k));
+  // a shaped question draws its ask under the title, so the facts leave it out
+  const facts = m.facts || Object.entries(m.front || {}).filter(([k]) => !SKIP_FACTS.has(k) && !(m.shape && k === 'ask'));
   // labels in prose as they stood when written: a note on its day, the body on the record's first
   const at = dayOf(m.created || (m.front && m.front.created));
   const rows = facts.map(([k, v]) => [k, factValue(k, v, dayOf(m.front && m.front.updated) || at, m.refs)]).filter(([, v]) => v);
@@ -572,14 +609,17 @@ export function recordPage(kit, m, found) {
   const waiting = m.waitingOnUser && m.waitingOnUser.length ? '<section class="panel"><h2>Waits on you</h2><div class="rows">' + m.waitingOnUser.map((w) => '<div class="r">' + mark('gated') + '<span>' + linkLabels(esc(w), at) + '</span></div>').join('') + '</div></section>' : '';
   const verify = m.verify && m.verify.length ? '<section class="panel"><h2>Verify first</h2><div class="vf">' + m.verify.map(vfRow).join('') + '</div></section>' : '';
   const growth = m.growth && m.growth.length ? '<section class="panel"><h2>Growth</h2>' + growthHtml(m.growth) + '</section>' : '';
-  const stored = m.kind === 'question' ? questionBody(m.body) : m.body;
+  /* a shaped question's gist slot repeats its shape in prose for older readers: the page draws the shape instead */
+  const stored = m.kind === 'question' ? (m.shape ? withoutSection(questionBody(m.body), 'Why') : questionBody(m.body)) : m.body;
   const body = withoutEmpty(m.options && m.options.length ? withoutSection(stored, 'Options') : stored);
+  const shaped = m.shape ? shapeSections(m.shape, at, m.refs) : '';
   const notes = m.notes && m.notes.length ? '<section class="panel"><h2>Journal</h2><ul class="notes">' + m.notes.map((n) => '<li><div class="nh">' + esc(n.at ? dateOf(n.at) + ' ' + clock(n.at) : '') + (n.actor ? ' &middot; ' + esc(n.actor) : '') + '</div>' + md(n.body, { at: dayOf(n.at) }) + '</li>').join('') + '</ul></section>' : '';
   return '<div class="rec-h"><span class="id" style="font-size:15px">' + esc(m.label) + '</span><span class="chip">' + esc(m.kind) + '</span>' + (chipOf(m) ? '<span class="chip">' + esc(statusWords(chipOf(m))) + '</span>' : '') + '</div>'
-    + '<h1>' + esc(m.title || m.label) + '</h1>' + also
+    + '<h1>' + esc(m.title || m.label) + '</h1>' + (m.shape ? shapeHead(m.shape, at, m.refs) : '') + also
     + '<div class="tgrid"><div class="col">'
-    + (body.trim() ? '<section class="panel">' + md(body, { at }) + '</section>' : '') + optionsHtml(m) + checklist + notes + historyHtml(m.history) + '</div>'
+    + (body.trim() ? '<section class="panel">' + md(body, { at }) + '</section>' : '') + shaped + optionsHtml(m) + checklist + notes + historyHtml(m.history) + '</div>'
     + '<div class="col">' + (extra.length ? '<section class="panel"><div class="rows">' + extra.join('') + '</div></section>' : '') + waiting + growth + verify
+    + (m.kind === 'question' ? evidenceHtml(m.front && m.front.evidence) : '')
     + (rows.length ? '<section class="panel"><h2>Fields</h2><dl class="facts">' + rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>').join('') + '</dl></section>' : '')
     + '</div></div>';
 }

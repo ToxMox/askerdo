@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
-import { ADMIN_HEADER, ADMIN_SECRET_FILE } from './paths.mjs';
+import { ADMIN_HEADER, ADMIN_SECRET_FILE, DEFAULT_CONTAINER, containerName } from './paths.mjs';
 
 /* node:sqlite announces itself as experimental on every start; that line is noise here */
 process.removeAllListeners('warning');
@@ -84,7 +84,8 @@ function backupsFrom(settings, backups) {
 
 async function serve(db, { port, host, dataDir, backups, settings }) {
   const { createApi, newSetupCode, setupCodeText } = await import('./api.mjs');
-  const api = createApi({ db, dataDir, backupsDir: backupsFrom(settings, backups), archiveDir: process.env.ASKERDO_ARCHIVE || undefined });
+  const api = createApi({ db, dataDir, backupsDir: backupsFrom(settings, backups), archiveDir: process.env.ASKERDO_ARCHIVE || undefined,
+    container: process.env.ASKERDO_CONTAINER });
   const at = await api.listen(port, host);
   process.stdout.write('askerdo board listening on ' + at.host + ':' + at.port + '\n');
   /* the console is the one place the first PC's code shows */
@@ -163,7 +164,7 @@ async function main(argv) {
       req.end();
     });
     if (up) {
-      process.stderr.write('a board is running on port ' + port + ', and it holds ' + path + ': stop it first (docker stop askerdo, or stop its service), then run restore again\n');
+      process.stderr.write('a board is running on port ' + port + ', and it holds ' + path + ': stop it first (docker stop ' + (containerName(process.env.ASKERDO_CONTAINER) || DEFAULT_CONTAINER) + ', or stop its service), then run restore again\n');
       return 1;
     }
     const r = maint.restore(path, maint.pickCopy(a._[1], [backups]));

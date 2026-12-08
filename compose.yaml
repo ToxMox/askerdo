@@ -14,6 +14,8 @@ services:
     environment:
       ASKERDO_PORT: "${ASKERDO_PORT:-17480}"
       TZ: ${ASKERDO_TZ:-UTC}
+      # the board reports its container's name, so each PC's docker exec hints name it
+      ASKERDO_CONTAINER: askerdo
     volumes:
       - askerdo-data:/data
       - askerdo-backups:/backups

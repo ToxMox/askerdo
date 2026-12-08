@@ -31,10 +31,19 @@ test('through the local route: two folders at once each see their own, a git-rea
   const dirA = tempDir('askerdo-cli-');
   const dirB = tempDir('askerdo-cli-');
   try {
-    for (const [dir, name] of [[dirA, 'in folder a'], [dirB, 'in folder b']]) {
-      const r = await runCli(['register', '--json'], { env, input: payload({ name, projectDir: dir }) });
+    /* folder b's question comes in a kind's shape */
+    const because = 'one writer at a time keeps it simple';
+    const shaped = { kind: 'choice', ask: 'How should the store be shaped?', because, pick: 'b', gist: undefined,
+      options: [{ type: 'a', option: 'single file', then: 'simple', catch: 'contention' }, { type: 'b', option: 'file per question', then: 'isolation', catch: 'more files' }] };
+    for (const [dir, name, over] of [[dirA, 'in folder a', {}], [dirB, 'in folder b', shaped]]) {
+      const r = await runCli(['register', '--json'], { env, input: payload({ name, projectDir: dir, ...over }) });
       assert.equal(r.code, 0, r.err);
     }
+    /* typing q: each question's block, the why of its pick above its answer table */
+    const blocks = await runCli(['list', '--blocks', '--project', dirB], { env, cwd: dirB });
+    assert.equal(blocks.code, 0, blocks.err);
+    assert.ok(blocks.out.includes('in folder b') && !blocks.out.includes('in folder a'), blocks.out);
+    assert.ok(blocks.out.indexOf(because) > 0 && blocks.out.indexOf(because) < blocks.out.indexOf('\n|'), blocks.out);
     /* each register posts twice: the server asks for stdin, then runs it */
     assert.ok(route.answered.length && route.answered.every((a) => a.status === 200), 'a board write runs in the server: ' + JSON.stringify(route.answered));
 

@@ -1105,7 +1105,7 @@ rules from the track it holds, else its newest open run's task, else its project
   `--description`; keys `main.on`, `main.window`, `main.wrap` (percent),
   `agent.on`, `agent.soft`, `agent.hard`, `agent.remind` (tokens, `350k`
   reads as 350000), `agent.hardDeny`, and the test and dispatch rules
-  (`tests.policy`, `tests.fullRun`, `tests.pinWording`,
+  (`tests.policy`, `tests.pinWording`,
   `dispatch.stateNote`, `dispatch.outputRule`, `dispatch.inject`). The
   rules block's lane size line is `agent.soft`, the guard's own soft
   limit, so moving the guard moves it. The built-in level

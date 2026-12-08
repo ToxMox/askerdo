@@ -12,7 +12,7 @@ import { holderWords } from '../web/feed.mjs';
 import { foundSummary, heldOffers, inboxOffers, isReview, offerOf, offersOfHint, placeRefusal, suggestTrack, withOffers, wordsOf } from './found.mjs';
 import { finishGate, reviewHead, trackReview } from './coverage.mjs';
 import { countsText, holdOn } from '../web/draw.mjs';
-import { BY as UPKEEP, NEXT_SESSION, enteredInbox, isNextSession, nextSessionWake, settleWakeAsk, thirdWake, tracklessWs, unparkWhenOf, unparkWords, wakeOf, wakeState, wakeWords, whenText } from './upkeep.mjs';
+import { BY as UPKEEP, NEXT_SESSION, enteredInbox, isNextSession, nextSessionWake, settleWakeAsk, thirdWake, todayWake, tracklessWs, unparkWhenOf, unparkWords, wakeOf, wakeState, wakeWords, whenText } from './upkeep.mjs';
 import {
   ENDED_TASK, TASK_KEYS, TrackRefusal, addEdge, bumpVersion, checkVersion, headOf, keyOf,
   loadRecord, logLine, needText, pathBetween, readTx, recordOf, trackGraph, writeFront,
@@ -683,6 +683,24 @@ function hintOffers(db, f, c, heldRec, wsKey) {
   return offers.flatMap((o) => (heldRec || o.call !== 'place' || o.track || o.workstream || !o.unparkWhen ? [o] : wsKey ? [{ ...o, workstream: labelOf(db, wsKey) }] : []));
 }
 
+/* the open track this session last let go, by its own newest handoff, else its last lease, while no other
+   session holds it; a trackless tier 2 refusal names it before any word-overlap hint */
+function releasedBy(db, session) {
+  const h = db.stmt('SELECT track FROM handoffs WHERE session = ? ORDER BY id DESC LIMIT 1').get(session);
+  const row = h || db.stmt(`SELECT a.record AS track FROM activity a JOIN records r ON r.key = a.record WHERE r.kind = 'track'
+    AND json_extract(a.diff, '$.session[0]') = ? ORDER BY a.seq DESC LIMIT 1`).get(session);
+  const t = row && loadRecord(db, row.track);
+  if (!t || CLOSED.includes(t.fields.status)) return null;
+  const l = leaseOf(db, t.key);
+  return l && l.session !== session ? null : t;
+}
+function releasedFirst(db, session, offers) {
+  const t = releasedBy(db, session);
+  if (!t) return offers;
+  const hint = { track: t.fields.id, name: t.fields.name, why: 'the track this session handed off' };
+  return [{ call: 'place', tier: 3, track: t.fields.id, hint }, ...offers.filter((o) => o.track !== t.fields.id)];
+}
+
 /* The tier a filing's own answer points at, for the refusal of a session's filing that names none. */
 function answerOffers(db, f, c, heldRec, wsKey) {
   if (isGiven(f.track)) {
@@ -847,7 +865,7 @@ function ladderRung(db, f, c, at = {}) {
   if (!Number.isInteger(tier) || tier < 0 || tier > 5) throw new TrackRefusal('tier is a rung of the ladder: ' + TIER_RUNGS);
   if (TIER_CALL[tier]) throw new TrackRefusal(TIER_CALL[tier][1], { tier, offer: { call: TIER_CALL[tier][0] }, offers: [{ call: TIER_CALL[tier][0] }] });
   const T = isGiven(f.track) ? openTrack(db, String(f.track).trim()) : null;
-  const wake = isGiven(f.wake) ? (typeof f.wake === 'string' ? f.wake.trim() : f.wake) : undefined;
+  const wake = isGiven(f.wake) ? todayWake(f.wake, c.day) : undefined;
   const dated = wake !== undefined && DAY_WAKE.test(String(wake));
   /* an inbox task's wake edit keeps the reason it holds (`at.unplaced`) when the call names none */
   const why = isGiven(f.unplaced) ? oneLineOf(f.unplaced) : wake !== undefined && isGiven(at.unplaced) ? oneLineOf(at.unplaced) : undefined;
@@ -878,7 +896,7 @@ function ladderRung(db, f, c, at = {}) {
     if (later) throw refuse('newTrack and unparkWhen make a parked track, which is tier 3', [{ call: 'place', tier: 3, unparkWhen: eventLine(f.unparkWhen) }]);
     /* an approved placement names the track it was asked for, which the filing session may hold no more */
     if (!heldRec && c.session && !(f[APPROVED] && T)) {
-      const hints = hintOffers(db, f, c, null, wsKey);
+      const hints = releasedFirst(db, c.session, hintOffers(db, f, c, null, wsKey));
       /* a next-session step keeps its wake on the track it goes to */
       const offers = !isNextSession(wake) ? hints : [...hints.filter((o) => o.tier === 3 && o.track).map((o) => ({ ...o, wake: NEXT_SESSION })), ...nextOffers(null)];
       throw refuse('Tier 2 is a step on the track you hold, and this session holds none', offers);

@@ -169,6 +169,32 @@ describe('the procedure watcher', () => {
     expect(pointers(w)[0]).toContain('the edit of public/index.html matches site:public/*.html')
   })
 
+  /* the card as the edit left it on disk, read the way the scan reads it */
+  test('an edit that leaves a procedure card unparseable is flagged on its result, and a card the board cannot read says so on its first pointer of a session', async ($: any, on: any) => {
+    const w = procWorld(on)
+    const why = 'the file does not parse: summary is over 200 characters'
+    w.cards = [...w.cards, { ...RELEASE, id: 'PR-4', slug: 'deploy', commands: ['deploy.mjs'], files: [], stale: [why], badge: 'stale', reasons: [why] }]
+    await start($, w)
+    await w.call($, { tool: 'Bash', command: 'node scripts/deploy.mjs' })
+    await w.call($, { tool: 'Bash', command: 'node scripts/deploy.mjs', agentId: 'ag-1' })
+    const said = [...pointers(w), ...pointers(w, 'ag-1')].filter((t: string) => t.includes('PR-4'))
+    expect(said.length).toBe(2)
+    expect(said[0]).toContain('cannot read this file (summary is over 200 characters)')
+    expect(said[1]).not.toContain('cannot read')
+    const card = (summary: string) => ['---', 'name: deploy', 'title: Deploy the site', 'summary: ' + summary, 'triggers:', '  words: [deploy]', '---',
+      '# Deploy the site', '## Trigger', 'A deploy.', '## Preconditions', '- None.', '## Steps', '### 1. Push', 'Push it.', '## Verify',
+      '```sh', 'git status', '```', '- expect: clean', '## References', '- `src/app.js`: the app', ''].join('\n')
+    const path = 'C:/src/proj/docs/procedures/deploy.md'
+    const checks = () => w.told.filter((m: any) => String(m.content[0].text).startsWith('AskerDo procedure check')).map((m: any) => m.content[0].text)
+    w.files[path] = card('Ship it.')
+    await w.call($, { tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b' })
+    expect(checks().length).toBe(0)
+    w.files[path] = card('x'.repeat(221))
+    const r = await w.call($, { tool: 'Edit', file_path: path, old_string: 'a', new_string: 'b' })
+    expect(r.result).toBe('edited')
+    expect(checks()[0]).toContain('summary is over 200 characters')
+  })
+
   /* a knowledge record's file glob points as a decision's does, and pointers.knowledge off silences it */
   const FACT = {
     id: 'K-20', key: 'kf20abcd', name: 'Schema edits need a migration', type: 'gotcha', files: ['src/db/**'], commands: [],
@@ -304,15 +330,16 @@ describe('the testing check on a dispatch', () => {
   test('with rules in force, a brief that runs tests without the rule is flagged, not blocked', async ($: any, on: any) => {
     const w = world(on)
     w.contract = { section: 'The mod section.', checks: { emdash: true } }
-    w.rules = { record: 'TR-3', inject: true, revision: 'r1', text: 'Rules in force (AskerDo rev r1, for TR-3):\n- Few tests. [built in]', values: { 'tests.policy': 'few' } }
+    w.rules = { record: 'TR-3', inject: true, revision: 'r1', text: 'Rules in force (AskerDo rev r1, for TR-3):\n- Few tests. [built in]', values: { 'tests.policy': 'few' },
+      rows: [{ rule: 'tests.policy', text: 'Few tests. Run the quickest tests that catch a break, and the full suite only when a change reaches past them.' }] }
     on('tool.call', { tool: 'Agent' }, () => ({ result: 'spawned' }))
     await start($, w)
     const r = await w.call($, { tool: 'Agent', description: 'the fixer', model: 'opus',
       prompt: 'Keep docs/state/fix-state.md current. Fix the band and run the tests. Final response under 2000 characters.' })
     expect(r.result).toBe('spawned')
-    expect(w.logs.at(-1)).toContain('the brief runs tests without the testing rule')
+    expect(w.logs.at(-1)).toContain('quickest tests')
     await w.call($, { tool: 'Agent', description: 'the second', model: 'opus',
-      prompt: 'Keep docs/state/b-state.md current. Run only the test files you touch, one full run at the end. Final response under 2000 characters.' })
+      prompt: 'Keep docs/state/b-state.md current. Run the quickest tests that catch a break; the full suite only when a change reaches past them. Final response under 2000 characters.' })
     expect(w.logs.filter((l: string) => l.includes('the second'))).toEqual([])
   })
 

@@ -36,9 +36,10 @@ import { overrideDecide, overrideRequest, overrideUnscrub, overrideView } from '
 import { projectsRename } from './projects.mjs';
 import { commitLink, commitMove, coverage, reviewCovers } from './coverage.mjs';
 import { conversionDrop, conversionMap, conversionPut } from './conversion.mjs';
-import { importPurge } from './purge.mjs';
+import { deleteKnowledge, importPurge } from './purge.mjs';
 import { pcMap } from './pc-maps.mjs';
 import { taskBlock } from './task-block.mjs';
+import { rightNow } from './right-now.mjs';
 
 /* A legacy brain id, { id, project, cwd } in: { key, entry } out, `entry.label` its record's label now. */
 const resolveLegacy = (db, input) => {
@@ -80,10 +81,14 @@ const GROUPS = [
   { conversionMap, conversionPut, conversionDrop },
   /* the records an undone import or a dropped group wrote, deleted on the user's yes */
   { importPurge },
+  /* a knowledge or decision record deleted on the user's word, or its filer's own unused one */
+  { deleteKnowledge },
   /* each PC's project map, so a link opens on a PC whose folders differ */
   { pcMap },
   /* what a task holds now, for a dispatch or any reader */
   { taskBlock },
+  /* Home's Right now view */
+  { rightNow },
   /* the placement bypass: the tray's presses, and a session's end or start */
   { bypassPress, bypassRead, bypassEnded },
 ];

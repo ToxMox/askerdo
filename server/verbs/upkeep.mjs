@@ -7,13 +7,15 @@ import { DAY_RE, KEY_ORDERS, actorOf, addDays, addNote, clockOf, getMeta, isKey,
 import { ENDED_TASK, TrackRefusal, headOf, loadRecord, logLine, readTx, recordOf, writeFront } from './graph.mjs';
 import { UsageError, lineName, namedLabel, resolveRecord } from './labels.mjs';
 import { INBOX_LABEL, drop as dropQuestion, register as askQuestion } from './questions.mjs';
-import { NEWEST_FIRST, holderPlain, inboxMoved, quietHours, quietSince, stallDays, stateOf, trackMoved } from './tracks.mjs';
-import { atWords } from '../web/feed.mjs';
+import { NEWEST_FIRST, holderPlain, inboxMoved, quietHours, quietSince, stallDays, stateOf } from './tracks.mjs';
 import { CLI, WAKE_DAYS, WAKE_FORMS, waitingOf } from '../handoff-text.mjs';
 import { overrideCalls } from './override.mjs';
 import { trackReview } from './coverage.mjs';
 import { endTask, openSteps, runsHolding, stepsRefusal } from './ending.mjs';
 import { heldWords, openRunSql } from './runs.mjs';
+
+/* a line as a plain sentence: a capital first, a stop last */
+const sentence = (v) => { const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return !s ? '' : s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.'); };
 
 export const BY = 'board:upkeep';
 const SETTING = 'upkeep';
@@ -133,7 +135,7 @@ export function wakeOf(db, raw, day, task, via, track, ws) {
       : closing ? ' ' + (via === 'drop' ? 'Drop ' : 'Finish ') + (track || 'the track') + ' again with ' + later + ', or drop its open tasks with it (`'
         + CLI + ' track ' + via + ' ' + (track || 'TR-n') + ' --leftovers drop`).'
         : ' Place ' + (task || 'it') + ' now (`' + CLI + ' task edit ' + (task || '<T-n>') + ' --track TR-n`), or name ' + later + '.';
-  const d = typeof raw === 'object' ? raw.date : String(raw).trim();
+  const d = typeof raw === 'object' ? raw.date : todayWake(raw, day);
   if (typeof d === 'string' && DAY_RE.test(d)) {
     if (addDays(d, 0) !== d) throw new TrackRefusal(flag + d + ' is no calendar day');
     if (d < day || (d === day && !tracklessWs(db, ws))) throw new TrackRefusal(flag + d + ' has fired: that day ' + (d === day ? 'is today' : 'has passed') + ' (' + day + '), so ' + who + ' would be due at once.' + out);
@@ -151,6 +153,9 @@ export function wakeOf(db, raw, day, task, via, track, ws) {
   }
   return unparkWhenOf(db, raw, flag.trim(), ' or a date YYYY-MM-DD');
 }
+
+/* the word today, as the help names it, is today's date */
+export const todayWake = (raw, day) => (typeof raw === 'string' && /^\s*today\s*$/i.test(raw) ? day : typeof raw === 'string' ? raw.trim() : raw);
 
 /* a workstream (key) with no open track, whose inbox no session reads until a track opens there */
 export const tracklessWs = (db, ws) => Boolean(ws) && !db.stmt("SELECT 1 FROM records WHERE kind = 'track' AND workstream = ? AND status = 'open' LIMIT 1").get(ws);
@@ -243,14 +248,16 @@ export function thirdWake(db, task, c, why, bypass = false) {
   const ws = task.fields.workstream ? loadRecord(db, task.fields.workstream) : null;
   const repo = ws ? ([].concat(ws.fields.projectRepos || [])[0] || [].concat(ws.fields.projects || [])[0] || ws.fields.name) : 'askerdo';
   const name = String(task.fields.name || '').replace(/\s+/g, ' ').trim();
-  const q = askQuestion(db, {
-    name: 'A home for ' + id, blocking: false, pick: null, session: c.session || c.by, projectRepo: repo, workstream: ws ? ws.fields.id : undefined, gates: [id], labels: [WAKE_ASK],
-    ask: id + ' has been woken twice in the inbox: put it on a track (a), keep it there with a reason and a new wake (b), or drop it (c)?',
-    gist: '**' + id + ':** ' + name.slice(0, 160) + '\n**Why it waits:** ' + (why || task.fields.unplaced || 'no reason given') + '\n**Two wakes this stay:** a session set a third, which the board did not store',
+  /* a general question; its why is the task and why it waits, and the answers name the ways out */
+  const { warnings: _notes, ...q } = askQuestion(db, {
+    kind: 'general', name: 'A home for ' + id, blocking: false, pick: null, session: c.session || c.by, projectRepo: repo, workstream: ws ? ws.fields.id : undefined, gates: [id], labels: [WAKE_ASK],
+    ask: 'Where should ' + id + ' go, now it has been woken twice in the inbox?',
+    why: [id + ' (' + name.slice(0, 160) + ') was woken twice in one inbox stay, and a session set a third wake, which the board did not store',
+      'Why it waits: ' + (why || task.fields.unplaced || 'no reason was given')].map(sentence).join(' '),
     options: [
-      { type: 'a', option: 'Put it on a track', getsYou: 'a session places it, on a new parked track when the work starts later' },
-      { type: 'b', option: 'Keep it in the inbox', getsYou: 'a session files it again with a reason and a new wake, and the count starts over' },
-      { type: 'c', option: 'Drop it', getsYou: 'it leaves the inbox for good' },
+      { type: 'a', option: 'Put it on a track', then: 'a session places it, on a new parked track when the work starts later' },
+      { type: 'b', option: 'Keep it in the inbox', then: 'a session files it again with a reason and a new wake, and the count starts over' },
+      { type: 'c', option: 'Drop it', then: 'it leaves the inbox for good' },
     ],
   }, { by: c.by, pc: c.pc, ...(c.session ? { session: c.session } : {}) });
   return { asked: q };
@@ -443,19 +450,17 @@ function wsRow(db, w, nowMs) {
   };
 }
 
+/* only a held track gone quiet is a call; a waiting track with no movement
+   draws none, its stall shown on the shelf and in kickoffs */
 function trackRow(db, t, nowMs) {
-  const state = stateOf(db, t);
-  if (state !== 'active' && state !== 'waiting') return null;
-  const quiet = state === 'active' ? quietSince(db, t.key, nowMs) : null;
-  const moved = quiet ? null : trackMoved(db, t);
-  if (!quiet && (moved === null || nowMs - moved <= stallDays(db) * 86400000)) return null;
-  const since = quiet || stampOf(moved);
-  const lease = quiet ? db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(t.key) : null;
-  const named = 'Track ' + t.fields.id + ' ' + t.fields.name;
+  if (stateOf(db, t) !== 'active') return null;
+  const since = quietSince(db, t.key, nowMs);
+  if (!since) return null;
+  const lease = db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(t.key);
   return {
-    kind: 'judgment', record: t.key, id: t.fields.id, name: t.fields.name, since, ...(quiet ? { holder: lease.session } : {}),
-    text: quiet ? named + ' is held by ' + holderPlain(db, t.key, lease, { now: nowMs }) : named + ' has open tasks and no movement since ' + atWords(since, nowMs),
-    why: quiet ? 'The session holding it has been quiet for more than ' + quietHours(db) + ' hours' : 'Nothing on it moved for more than ' + stallDays(db) + ' days',
+    kind: 'judgment', record: t.key, id: t.fields.id, name: t.fields.name, since, holder: lease.session,
+    text: 'Track ' + t.fields.id + ' ' + t.fields.name + ' is held by ' + holderPlain(db, t.key, lease, { now: nowMs }),
+    why: 'The session holding it has been quiet for more than ' + quietHours(db) + ' hours',
     presses: [{ label: 'Park it', verb: 'parkTrack', input: { track: t.key, reason: 'quiet since ' + since.slice(0, 10) }, does: 'parks the track, its lease let go, until a session resumes it' }, keep(t.key, since)],
   };
 }

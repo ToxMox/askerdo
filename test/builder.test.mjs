@@ -85,9 +85,7 @@ test('blank custom rules are dropped rather than numbered', () => {
 
 test('the decision rule teaches the composed answer token', () => {
   const on = buildOutputStyle(base);
-  assert.ok(on.includes('The "type" cell is the literal plain-ASCII token the user answers with,'
-    + " the question's number and the option's letter (106a, 106b), one token that names its"
-    + ' question wherever it is read or typed; free-form answers stay welcome.'), on);
+  assert.match(on, /The "type" cell is the [^.]*token[^.]*question's number[^.]*\(106a, 106b\)/);
   /* the reply-ordinal example is in neither the rule nor the footers */
   assert.ok(!on.includes('(1a, 2b)'));
   assert.ok(!on.includes('my pick is 2a'));
@@ -95,7 +93,7 @@ test('the decision rule teaches the composed answer token', () => {
 
   /* and the rule is absent altogether when the toggle is off */
   const off = buildOutputStyle({ ...base, decision: false });
-  assert.ok(!off.includes('Decision tables.'));
+  assert.ok(!off.includes('Question shapes.'));
   assert.ok(!off.includes('The "type" cell'));
   assert.ok(!off.includes('106a, 106b'));
 });
@@ -169,14 +167,11 @@ test('the queue mode swaps footer machinery whole', () => {
   /* the typed q output carries ONE trailing line for what is asleep and what each
      sleeper waits on, read from the list verb the rule already names, and nothing at
      all when nothing is asleep */
-  assert.ok(hub.includes('Typing "q" prints the open set as typed decision tables plus the '
-    + 'board link, then one trailing line for what is asleep, read from '
-    + '`list --project <projectDir> --snoozed --json`: each snoozed question and what it '
-    + 'waits on (a date, a trigger, or the record a linked wake names), and nothing at all '
-    + 'when none is asleep.'));
+  const typedQ = hub.match(/Typing "q" prints[^\n]*?none is asleep\./)[0];
+  assert.ok(typedQ.includes('--blocks') && typedQ.includes('`list --project <projectDir> --snoozed --json`'));
   /* the session-local FILE queue has no snooze at all, so its own q sentence
-     is untouched and grows no such line */
-  assert.ok(text.includes('typing "q" prints the open set as decision tables'));
+     grows no such line */
+  assert.ok(text.includes('typing "q" prints the open set'));
   assert.ok(!text.includes('what is asleep'));
   assert.ok(hub.includes('told in full exactly once'));
   assert.ok(!hub.includes('complete set of what is outstanding'));
@@ -341,7 +336,11 @@ test('the mod section carries the ask tool in hub mode only, and names its check
   /* every surface writes the whole question; on the desktop the mod hides it under the card */
   const side = (s) => buildSurfaceSection(modCases['queue-hub'], s, true);
   assert.ok(hub.includes('under the reply that asked') && !hub.includes('the decision table'));
-  assert.ok(side('desktop').includes('the mod hides it under the card') && side('desktop').includes('the decision table'));
+  assert.ok(side('desktop').includes('the mod hides it under the card') && side('desktop').includes('the answer table last'));
+  /* the ask tool takes a kind and that kind's fields, never the free gist or crux */
+  const asking = hub.match(/\*\*Asking\.\*\*[^\n]*/)[0];
+  for (const k of ['`look`', '`choice`', '`go`', '`general`', '`then`', '`catch`']) assert.ok(asking.includes(k), k);
+  assert.ok(!/\b(gist|crux|getsYou|whyPick)\b/.test(asking));
   assert.ok(side('terminal').includes('the mod hides nothing'));
   /* a handoff close hands the user the resume command alone in a copy block, and a close without it is flagged */
   assert.ok(hub.includes('`/askerdo resume TR-n` alone in a fenced copy block') && hub.includes("without the resume command's copy block"));
@@ -416,13 +415,15 @@ test('rule 7 covers every internal code, not only board IDs', () => {
   assert.ok(!buildOutputStyle({ ...base, ids: false }).includes('every internal code'));
 });
 
-test('the decision table is type, option, what happens, catch, the pick starred (rule 15)', () => {
-  const on = buildOutputStyle(base);
-  assert.ok(on.includes('(|type|option|what happens|catch|)'));
-  assert.ok(on.includes('a one-line crux (the fact that decides it)'));
-  assert.ok(on.includes('says "one-way" when the choice is hard to undo'));
-  assert.ok(on.includes('The pick is starred on its own row (`106b *`).'));
-  assert.ok(!on.includes('|gets you|costs you|'));
+/* the same shapes in both queue modes, the answer table last */
+test('the question shapes rule names the four kinds and puts the answer table last', () => {
+  for (const cfg of [base, { ...base, queue: 'hub' }]) {
+    const rule = buildOutputStyle(cfg).match(/\d+\. Question shapes\.[^\n]*/)[0];
+    for (const word of ['Look', 'Choice', 'Go-ahead', 'Question']) assert.ok(rule.includes(word), word);
+    const order = ['header line', 'Reversal of Q22', 'the ask in bold', "the kind's body", 'the answer table last'].map((p) => rule.indexOf(p));
+    assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), String(order));
+    assert.ok(rule.includes("`106b *`") && !/\b(crux|gist)\b/.test(rule));
+  }
 });
 
 test('the first hub touch reads the quick reference, not the long docs', () => {

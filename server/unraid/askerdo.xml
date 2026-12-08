@@ -24,4 +24,5 @@
   <Config Name="Board data" Target="/data" Default="@DATA@" Mode="rw" Description="The board's database. Keep it on the pool path, never under /mnt/user (SQLite on the FUSE layer)." Type="Path" Display="always" Required="true" Mask="false">@DATA@</Config>
   <Config Name="Backups" Target="/backups" Default="@BACKUPS@" Mode="rw" Description="Dated backups and the weekly export, written once and never opened live (a share the mover takes to the array keeps them off the pool)." Type="Path" Display="always" Required="true" Mask="false">@BACKUPS@</Config>
   <Config Name="Time zone" Target="TZ" Default="UTC" Mode="{3}" Description="Stamps and day boundaries fall in this zone, an IANA name such as Europe/Berlin." Type="Variable" Display="advanced" Required="true" Mask="false">@TZ@</Config>
+  <Config Name="Container name" Target="ASKERDO_CONTAINER" Default="@NAME@" Mode="{3}" Description="The board reports this name, so the docker exec lines AskerDo prints on each PC name this container. Keep it the same as the app's name." Type="Variable" Display="advanced" Required="true" Mask="false">@NAME@</Config>
 </Container>

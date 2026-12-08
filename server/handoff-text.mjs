@@ -218,10 +218,13 @@ function uncoveredLine(review, track, { before = null, cli = CLI, lay = true } =
 /* One review step after the uncovered tasks and before the track's next checkpoint, run as printed: with no --session
    it files as the shell's own session, in Bash and PowerShell alike. */
 export function reviewStepCommand(uncovered, track, before, cli = CLI) {
+  return "echo '" + JSON.stringify({ steps: [reviewStep(uncovered, before)] }) + "' | " + cli + ' track layout ' + track;
+}
+/* the step itself, which a handoff lays out on its own */
+export function reviewStep(uncovered, before) {
   const all = uncovered.map((t) => t.id);
   const named = all.length > 5 ? all.slice(0, 5).join(', ') + ' and ' + (all.length - 5) + ' more' : all.slice(0, -1).join(', ') + (all.length > 1 ? ' and ' : '') + all.at(-1);
-  const step = { name: 'Review ' + named, reviewScope: 'track', after: all, ...(before ? { before: [before] } : {}), runBy: 'agent:opus' };
-  return "echo '" + JSON.stringify({ steps: [step] }) + "' | " + cli + ' track layout ' + track;
+  return { name: 'Review ' + named, reviewScope: 'track', after: all, ...(before ? { before: [before] } : {}), runBy: 'agent:opus' };
 }
 
 /* the user's own captures wake 14 days out; a task stored with no wake reads so too */

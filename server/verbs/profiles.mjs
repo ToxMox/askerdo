@@ -17,7 +17,7 @@ const saveRecord = (db, row, fields) => putRecord(db, {
 import {
   BUILTIN, KIND_LEVEL, LEVELS, PC_SETTINGS, REPO_KEY, RETIRED, SETTINGS, activeAt, byLabel, chainOver, checkName, checkPairs, checkSetting, clashes, audienceOf,
   contractHeld, contractHome, heldIn, heldOf, isDirKey, isRepoKey, noSub, normProjectDir, parseRecordWith, parseValue, profileOf, projectKeys, projectSub,
-  listCopy, remoteOf, resolveChain, sameDir, settingRows, settingsOf, tabsOf, travelText, travelsOf, wordsOf,
+  BUILTIN_LINES, listCopy, remoteOf, resolveChain, sameDir, settingRows, settingsOf, tabsOf, travelText, travelsOf, wordsOf,
 } from './profile-rules.mjs';
 
 export { UsageError };
@@ -346,16 +346,122 @@ function lineAt(settings, s) {
   return (Array.isArray(settings['rules.drop']) ? settings['rules.drop'] : []).includes(s) ? '(dropped here)' : null;
 }
 
+/* the words a replace must share with the line it replaces; short and common words never count */
+const COMMON = new Set(['that', 'this', 'with', 'from', 'when', 'each', 'only', 'never', 'every', 'into', 'than', 'then', 'they', 'them', 'their',
+  'your', 'what', 'which', 'while', 'before', 'after', 'about', 'have', 'does', 'must', 'will', 'would', 'there', 'here', 'once', 'over', 'also']);
+const contentWords = (t) => new Set((String(t).toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length > 3 && !COMMON.has(w)));
+const sharesWords = (a, b) => { const x = contentWords(a); return [...contentWords(b)].some((w) => x.has(w)); };
+
+/* A history row's why carries the replaced line's ruling and audience, so an undo puts it back whole. */
+function whyOf(db, base, line) {
+  if (!line || (!line.from && !line.for)) return base;
+  const was = line.from ? recordByKey(db, line.from) : null;
+  return base + '; before:' + (line.from ? ' from ' + ((was && was.label) || line.from) : '') + (line.for ? ' for ' + line.for : '');
+}
+function beforeOf(db, why, day) {
+  const m = /; before:(?: from (\S+))?(?: for (\S+))?$/.exec(String(why || ''));
+  if (!m) return {};
+  const e = m[1] ? resolveRecord(db, m[1], { kinds: ['knowledge', 'question'], day }) : null;
+  /* a ruling deleted since comes back as no lock, never one to a ruling no one can read */
+  return { ...(m[2] ? { for: m[2] } : {}), ...(e ? { from: e.key } : {}) };
+}
+
+const addsOf = (settings) => (Array.isArray(settings['rules.add']) ? settings['rules.add'] : []);
+const dropsOf = (settings) => (Array.isArray(settings['rules.drop']) ? settings['rules.drop'] : []);
+
+/* Save a profile's new rule lists with one history row per slug that changed. */
+function writeRules(db, n, before, settings, c, rows, changes) {
+  const out = { ...settings };
+  if (out['rules.add'] && out['rules.add'].length) out['rules.add'] = [...out['rules.add']].sort((a, b) => a.slug.localeCompare(b.slug)); else delete out['rules.add'];
+  if (out['rules.drop'] && out['rules.drop'].length) out['rules.drop'] = [...out['rules.drop']].sort(); else delete out['rules.drop'];
+  /* a clear may leave a profile empty, as settings unset does; one settings set made then goes */
+  const gone = !Object.keys(out).length && before && before.made === 'settings';
+  if (!gone) saveProfile(db, n, { ...(before || {}), description: (before && before.description) || '', settings: out, created: (before && before.created) || c.at, updated: c.at });
+  const ids = rows.filter((r) => r.old !== r.next).map((r) => addHistory(db, c, { key: profileKey(n), field: 'rule ' + r.slug, old: r.old, next: r.next, why: r.why }));
+  logRow(db, c, { verb: before ? 'profile-edit' : 'profile-define', kind: 'profile', front: { id: n, name: n, key: profileKey(n) },
+    changes: { ...changes, ...(ids.length ? { line: 'changed', history: historyRef(ids) } : {}) } });
+  if (gone) dropProfile(db, loadProfiles(db), n, c);
+  return { settings: out, ids, gone };
+}
+
+/* a rule line under a new slug, its words, audience and ruling kept, so no lock applies */
+function ruleRename(db, n, s, to, actor) {
+  const t = String(to ?? '').trim();
+  if (!SLUG_RE.test(t)) throw new UsageError('profile rule-rename takes --to <new slug>: lowercase letters, digits and dashes, at most 40: ' + (to ?? ''));
+  if (t === s) throw new UsageError('rule ' + s + ' already has that slug');
+  return tx(db, () => {
+    const before = loadProfiles(db).profiles[n];
+    if (!before) throw new UsageError('no profile named ' + n);
+    const settings = { ...settingsOf(before) };
+    const line = addsOf(settings).find((l) => l.slug === s);
+    if (!line) {
+      throw new UsageError(dropsOf(settings).includes(s) ? n + ' drops ' + s + ' rather than holding a line: a drop names the wider line it switches off, so clear it and drop the other slug'
+        : n + ' holds no rule line ' + s + ' (profile list --rules shows its lines)');
+    }
+    if (addsOf(settings).some((l) => l.slug === t) || dropsOf(settings).includes(t)) throw new UsageError(n + ' already holds ' + t + ': clear or rename that one first');
+    settings['rules.add'] = addsOf(settings).map((l) => (l.slug === s ? { ...l, slug: t } : l));
+    const c = actorOf(actor);
+    const w = writeRules(db, n, before, settings, c, [
+      { slug: s, old: line.text, next: null, why: whyOf(db, 'renamed to ' + t, line) },
+      { slug: t, old: null, next: line.text, why: 'renamed from ' + s },
+    ], { rule: 'rename', slug: s, to: t });
+    const builtIn = (x) => BUILTIN_LINES.some((l) => l.slug === x);
+    return { profile: n, op: 'rename', slug: s, to: t, settings: w.settings, history: w.ids, builtIn: { from: builtIn(s), to: builtIn(t) } };
+  });
+}
+
+/* the session that made a change to a rule line puts it back, past the ruling lock; another session's change
+   still needs a newer ruling. Only the slug's latest change undoes, so nothing later is lost. */
+function ruleUndo(db, n, ref, actor) {
+  const id = Number(String(ref ?? '').trim().replace(/^#/, ''));
+  if (!Number.isInteger(id) || id < 1) throw new UsageError('profile rule-undo takes the history number of the change, #n: ' + (ref ?? ''));
+  return tx(db, () => {
+    const c = actorOf(actor);
+    if (!c.session) throw new UsageError('profile rule-undo needs --session <own-id>: only the session that made a change undoes it');
+    const h = db.stmt('SELECT id, record, actor, field, old, new, why FROM history WHERE id = ?').get(id);
+    if (!h || h.record !== profileKey(n) || !/^rule /.test(h.field)) throw new UsageError('history #' + id + ' is no rule line change on ' + n);
+    if (h.actor !== 'session:' + c.session) {
+      throw new UsageError('history #' + id + ' was made by another session: only the session that made a change undoes it; a newer ruling (--ruling K-n) changes the line');
+    }
+    const renamed = /^renamed (to|from) ([a-z0-9-]+)/.exec(String(h.why || ''));
+    const slug = h.field.slice('rule '.length);
+    const fields = [h.field, ...(renamed ? ['rule ' + renamed[2]] : [])];
+    const last = renamed && renamed[1] === 'to' ? id + 1 : id;
+    const later = db.stmt('SELECT id FROM history WHERE record = ? AND field IN (' + fields.map(() => '?').join(', ') + ') AND id > ? ORDER BY id LIMIT 1')
+      .get(h.record, ...fields, last);
+    if (later) throw new UsageError('rule ' + slug + ' changed again after #' + id + ' (#' + later.id + '): undo that change first');
+    if (renamed) {
+      const [from, to] = renamed[1] === 'to' ? [renamed[2], slug] : [slug, renamed[2]];
+      const r = ruleRename(db, n, from, to, actor);
+      return { ...r, op: 'undo', undid: id };
+    }
+    const before = loadProfiles(db).profiles[n];
+    if (!before) throw new UsageError('no profile named ' + n);
+    const settings = { ...settingsOf(before) };
+    const now = addsOf(settings).find((l) => l.slug === slug) || null;
+    settings['rules.add'] = addsOf(settings).filter((l) => l.slug !== slug);
+    settings['rules.drop'] = dropsOf(settings).filter((x) => x !== slug);
+    if (h.old === '(dropped here)') settings['rules.drop'].push(slug);
+    else if (h.old !== null) settings['rules.add'].push({ slug, text: h.old, ...beforeOf(db, h.why, c.day) });
+    const w = writeRules(db, n, before, settings, c, [{ slug, old: lineAt(settingsOf(before), slug), next: h.old, why: whyOf(db, 'undo #' + id, now) }],
+      { rule: 'undo', slug });
+    return { profile: n, op: 'undo', slug, undid: id, settings: w.settings, ...(w.gone ? { dropped: true } : {}), ...(w.ids.length ? { history: w.ids[0] } : {}) };
+  });
+}
+
 /* Rule lines on a profile: add (or replace) a line, drop a wider one by slug,
-   clear a slug from both lists. Add or drop makes a missing profile. A line is
-   for the session, its agents, or both (`for` left out, as before), or one role's agents.
-   a line names the ruling it came from, and then changes only with a newer one. */
-export function profileRule(db, { name, op, slug, text, for: aud, from, ruling } = {}, actor) {
+   clear a slug from both lists, rename a line, or undo this session's own change. Add or drop makes a missing profile.
+   A line is for the session, its agents, or both (`for` left out, as before), or one role's agents.
+   a line names the ruling it came from, and then changes only with a newer one.
+   a replace shows the words it replaced, and one sharing none of them needs `replace`. */
+export function profileRule(db, { name, op, slug, text, for: aud, from, ruling, replace, to, history } = {}, actor) {
   const n = checkName(name);
   if (BUILTIN[n]) throw new UsageError(n + ' is built in and cannot be edited');
-  if (!['add', 'drop', 'clear'].includes(op)) throw new UsageError('profile rule takes add, drop or clear');
+  if (!['add', 'drop', 'clear', 'rename', 'undo'].includes(op)) throw new UsageError('profile rule takes add, drop, clear, rename or undo');
+  if (op === 'undo') return ruleUndo(db, n, history ?? slug, actor);
   const s = String(slug ?? '').trim();
   if (!SLUG_RE.test(s)) throw new UsageError('a rule slug is lowercase letters, digits and dashes, at most 40: ' + slug);
+  if (op === 'rename') return ruleRename(db, n, s, to, actor);
   const sentence = String(text ?? '').replace(/\s+/g, ' ').trim();
   if (op === 'add' && (!sentence || sentence.length > 400)) throw new UsageError('profile rule add takes the rule in plain words, at most 400 characters');
   const raw = aud === undefined || aud === null || aud === '' || aud === 'both' ? null : String(aud).trim();
@@ -368,7 +474,12 @@ export function profileRule(db, { name, op, slug, text, for: aud, from, ruling }
     const before = data.profiles[n];
     if (!before && op === 'clear') throw new UsageError('no profile named ' + n);
     const c = actorOf(actor);
-    const { at } = c;
+    const prior = addsOf(settingsOf(before)).find((l) => l && l.slug === s) || null;
+    const replaced = op === 'add' && prior && prior.text !== sentence ? prior.text : null;
+    if (replaced && replace !== true && !sharesWords(replaced, sentence)) {
+      throw new UsageError('rule ' + s + ' on ' + n + ' holds another rule ("' + replaced + '"); the new words share none of it, so the slug looks wrong'
+        + ': give the new line its own slug, or clear that one first (profile list --rules shows each line); --replace replaces it anyway');
+    }
     const newer = ruling !== undefined && ruling !== null && ruling !== '' ? rulingOf(db, ruling, c.day, '--ruling') : null;
     const source = newer || (from !== undefined && from !== null && from !== '' ? rulingOf(db, from, c.day, '--from') : null);
     /* the lines this change replaces, clears or drops that came from a ruling */
@@ -379,26 +490,17 @@ export function profileRule(db, { name, op, slug, text, for: aud, from, ruling }
       const wasAt = was ? timeOf(was.kind === 'question' ? was.front.answered || was.front.created : was.front.created) : null;
       if (!newer || newer.key === l.from || (wasAt !== null && (newer.at === null || newer.at <= wasAt))) {
         throw new UsageError('rule ' + s + ' came from ' + (was ? was.label : l.from) + ': it changes only with a newer ruling (--ruling K-n)'
-          + (newer ? '; ' + newer.label + ' is not newer' : ''));
+          + (newer ? '; ' + newer.label + ' is not newer' : '') + '; the session that made the change undoes it with profile rule-undo');
       }
     }
     const settings = { ...settingsOf(before) };
-    const adds = (Array.isArray(settings['rules.add']) ? settings['rules.add'] : []).filter((l) => l.slug !== s);
-    const drops = (Array.isArray(settings['rules.drop']) ? settings['rules.drop'] : []).filter((x) => x !== s);
-    if (op === 'add') adds.push({ slug: s, text: sentence, ...(who ? { for: who } : {}), ...(source ? { from: source.key } : {}) });
-    if (op === 'drop') drops.push(s);
-    if (adds.length) settings['rules.add'] = adds.sort((a, b) => a.slug.localeCompare(b.slug)); else delete settings['rules.add'];
-    if (drops.length) settings['rules.drop'] = drops.sort(); else delete settings['rules.drop'];
-    /* a clear may leave a profile empty, as settings unset does; one settings set made then goes */
-    const gone = !Object.keys(settings).length && before.made === 'settings';
-    if (!gone) saveProfile(db, n, { ...(before || {}), description: (before && before.description) || '', settings, created: (before && before.created) || at, updated: at });
-    const old = lineAt(settingsOf(before), s);
-    const next = lineAt(settings, s);
-    const h = old !== next ? addHistory(db, c, { key: profileKey(n), field: 'rule ' + s, old, next, why: newer ? 'ruling ' + newer.label : op }) : null;
-    logRow(db, c, { verb: before ? 'profile-edit' : 'profile-define', kind: 'profile', front: { id: n, name: n, key: profileKey(n) },
-      changes: { rule: op, slug: s, ...(h ? { line: 'changed', history: historyRef([h]) } : {}) } });
-    if (gone) dropProfile(db, data, n, c);
-    return { profile: n, op, slug: s, settings, ...(gone ? { dropped: true } : {}), ...(h ? { history: h } : {}) };
+    settings['rules.add'] = addsOf(settings).filter((l) => l.slug !== s);
+    settings['rules.drop'] = dropsOf(settings).filter((x) => x !== s);
+    if (op === 'add') settings['rules.add'].push({ slug: s, text: sentence, ...(who ? { for: who } : {}), ...(source ? { from: source.key } : {}) });
+    if (op === 'drop') settings['rules.drop'].push(s);
+    const w = writeRules(db, n, before, settings, c, [{ slug: s, old: lineAt(settingsOf(before), s), next: lineAt(settings, s), why: whyOf(db, newer ? 'ruling ' + newer.label : op, prior) }],
+      { rule: op, slug: s });
+    return { profile: n, op, slug: s, settings: w.settings, ...(replaced ? { replaced } : {}), ...(w.gone ? { dropped: true } : {}), ...(w.ids.length ? { history: w.ids[0] } : {}) };
   });
 }
 
@@ -480,9 +582,11 @@ export function settingsSet(db, { key, value, at, record, profile, project, repo
 export function settingsUnset(db, { key, at, record, project, repo, repos } = {}, actor) {
   const k = String(key ?? '').trim();
   if (Object.hasOwn(PC_SETTINGS, k)) throw new UsageError(k + " lives in each PC's config.json, never on the board");
-  if (!Object.hasOwn(SETTINGS, k)) throw new UsageError('unknown setting ' + k + ' (one of ' + Object.keys(SETTINGS).join(', ') + ')');
+  /* a retired key an older board stored is ignored but still shown, so unset takes it off */
+  const old = Object.hasOwn(RETIRED, k);
+  if (!old && !Object.hasOwn(SETTINGS, k)) throw new UsageError('unknown setting ' + k + ' (one of ' + Object.keys(SETTINGS).join(', ') + ')');
   pressOnly([k], actor);
-  const spec = SETTINGS[k];
+  const spec = old ? { label: 'The retired setting' } : SETTINGS[k];
   if (spec.list) throw new UsageError(spec.label + ' are set with profile rule-add, rule-drop and rule-clear (' + k + ')');
   if (at !== undefined && at !== null && at !== '' && !LEVELS.includes(at)) throw new UsageError('--at takes ' + LEVELS.join(', ') + ': ' + at);
   if (spec.contract) {
@@ -506,8 +610,8 @@ export function settingsUnset(db, { key, at, record, project, repo, repos } = {}
       if (!name) throw new UsageError('Nothing to remove: no profile held on ' + h.shown + ' sets ' + spec.label.toLowerCase() + ' (' + k + ')');
       where = h.shown;
     } else {
-      const s = resolveChain(data, chainOf()).settings[k];
-      if (!s.profile) throw new UsageError(spec.label + ' is built in here, so there is nothing to remove (' + k + ')');
+      const s = old ? storedAlong(data, chainOf(), k) : resolveChain(data, chainOf()).settings[k];
+      if (!s.profile) throw new UsageError(old ? 'Nothing to remove: no profile in force here holds ' + k : spec.label + ' is built in here, so there is nothing to remove (' + k + ')');
       name = s.profile;
       where = s.record;
     }
@@ -523,20 +627,32 @@ export function settingsUnset(db, { key, at, record, project, repo, repos } = {}
       saveProfile(db, name, { ...before, settings: next, updated: c.at });
       logRow(db, c, { verb: 'profile-edit', kind: 'profile', front: { id: name, name, key: profileKey(name) }, changes: { unset: k } });
     }
+    const done = { key: k, profile: name, removed: true, from: where, ...(gone ? { dropped: true } : {}) };
+    if (old) return { ...done, retired: true };
     const s = resolveChain(loadProfiles(db), chainOf()).settings[k];
-    return { key: k, profile: name, removed: true, from: where, ...(gone ? { dropped: true } : {}), now: { value: s.value, layer: s.level, record: s.record, profile: s.profile } };
+    return { ...done, now: { value: s.value, layer: s.level, record: s.record, profile: s.profile } };
   });
+}
+
+/* The narrowest profile in force along the chain that stores `key`, read raw as resolveChain does. */
+function storedAlong(data, chain, key) {
+  const active = activeAt(data, chain);
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const name = active[i].find((n) => settingsOf(profileOf(data, n))[key] !== undefined);
+    if (name) return { profile: name, record: chain[i].key };
+  }
+  return { profile: null, record: null };
 }
 
 /* a rule line from the settings surfaces. Add and drop go on the home profile and
    hold it on default in the same write, so the line reaches every session; clear takes
    the line off the profile named, the home one when none. */
-export function settingsRule(db, { op, slug, text, for: aud, profile } = {}, actor) {
+export function settingsRule(db, { op, slug, text, for: aud, profile, replace } = {}, actor) {
   if (!['add', 'drop', 'clear'].includes(op)) throw new UsageError('settings rule takes add, drop or clear');
   return tx(db, () => {
     const home = contractHome(loadProfiles(db)).profile || HOME;
     const name = op === 'clear' && profile ? profile : home;
-    const r = profileRule(db, { name, op, slug, text, for: aud }, actor);
+    const r = profileRule(db, { name, op, slug, text, for: aud, replace }, actor);
     const added = op === 'clear' ? false : profileAdd(db, { record: 'default', name }, actor).added;
     return { ...r, added };
   });
