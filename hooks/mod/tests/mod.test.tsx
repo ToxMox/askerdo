@@ -153,6 +153,12 @@ describe('typed tools', () => {
     const shell = await $.tool.call({ tool: 'Bash', command: 'node ~/.claude/askerdo/cli.mjs override request K-3 --kind fix --summary s', agentId: 'ag-1' })
     expect([agent.deny, shell.deny].map((d: any) => /report it to your session/.test(String(d)))).toEqual([true, true])
     expect(w.cliRuns().length).toBe(ran)
+    /* an agent's live board write is refused, one after a seam a failing && skips too; on a scratch board it runs */
+    const track = 'node ~/.claude/askerdo/cli.mjs track new --workstream WS-1 --name x'
+    const denied: boolean[] = []
+    for (const command of [track, 'node seed.mjs && export ASKERDO_ROOT=/s/store\n' + track, 'export ASKERDO_ROOT=/s/store\n' + track, 'ASKERDO_BOARD_URL=file:/s/lane.db ' + track])
+      denied.push(/ASKERDO_BOARD_URL=file:/.test(String((await $.tool.call({ tool: 'Bash', command, agentId: 'ag-1' })).deny)))
+    expect(denied).toEqual([true, true, false, false])
   })
 
   /* no process for a command or script the local server runs; its 409

@@ -52,8 +52,8 @@ import { heldTrack, heldViews, homeGraph, localUrl, mineOf, statusModel, version
 import { NOW_FINISHED_MS, lastSentences, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, testCount } from '../../lib/mod-core.mjs'
 import { answeringOf } from '../../lib/mod-core.mjs'
 import { actLabel, callPressText, parseOverride } from '../../lib/mod-core.mjs'
-import { briefDecisionIds, forgedFiling, hubAnswers, namesQuestion, placedRelay, userMarked, isHubFactWrite, isHubOverride, isHubTaskWrite, overrideArgs, overrideCard, overrideOn, overrideResult, overrideTold } from '../../lib/mod-core.mjs'
-import { FG_SHOW_MS, LIVE_AGENT, agentsModel, heldOver, heldWaitOf, agentsSegment, backgroundModel, bgRebuilt, flightsKept, flightsRebuilt, handoffOthers, handoffWrites, runningNames, runningWork, taskEnds } from '../../lib/mod-core.mjs'
+import { briefDecisionIds, forgedFiling, hubAnswers, namesQuestion, placedRelay, userMarked, isHubBoardWrite, isHubFactWrite, isHubOverride, isHubTaskWrite, seamedEnv, overrideArgs, overrideCard, overrideOn, overrideResult, overrideTold } from '../../lib/mod-core.mjs'
+import { FG_SHOW_MS, LIVE_AGENT, agentsModel, heldOver, heldWaitOf, agentsSegment, backgroundModel, bgRebuilt, flightWindows, flightsKept, flightsRebuilt, handoffOthers, handoffWrites, runningNames, runningWork, taskEnds } from '../../lib/mod-core.mjs'
 import { blockSettled, continueLineOf, dispatchRunBlock, heldRunsRefusal, keptStateNote, liveRunIds, replyAsks, reportsIn, runEndHow, settleWords, stateNoteNamed, stopReadyWords, stopSettleWords } from '../../lib/mod-core.mjs'
 import { closedInbox, commitsIn, dueAway, hubRan, inboxLeft, offTrackSlip } from '../../lib/mod-core.mjs'
 import { leftCalls, leftNote } from '../../lib/mod-core.mjs'
@@ -7151,7 +7151,9 @@ const agents = new Map<string, { last: number; tokens: number; deny?: boolean }>
 type Flight = { id: string; job: string; model: string; calls: number; tool?: string; tokens: number; done?: boolean; start?: number; end?: number
   /* the agent that spawned it; wf, a workflow's, which $.agent.list() never names; g, the guard's stamps;
      call and run, a workflow's: its Workflow call and run, which join its row */
-  parent?: string; wf?: boolean; call?: string; run?: string; g?: { last: number }; tasks?: string[] }
+  parent?: string; wf?: boolean; call?: string; run?: string; g?: { last: number }; tasks?: string[]
+  /* its model's context window, from the engine's list */
+  win?: number }
 /* the session's background shells, monitors and workflows (mod-core bgRebuilt), saved with the flights */
 type Bg = { id: string; kind: string; job: string; command?: string; call?: string; run?: string; start?: number; end?: number; done?: boolean; status?: string; guessed?: boolean
   /* fg, a foreground shell call the mod wraps; reloaded, one kept over a reload, which the next list settles */
@@ -7517,6 +7519,8 @@ async function flightSweep($: any, listed?: any, watch = false): Promise<void> {
   if (!flight.size) return
   const list = listed === undefined ? await $.agent.list() : listed
   if (!Array.isArray(list)) return
+  /* the list names each agent's window, which its percent text reads */
+  if (flightWindows(flightList(), list)) flightRedraw($)
   const live = new Map(list.map((a: any) => [a && a.id, a && a.status]))
   for (const f of flight.values()) {
     const st = live.get(f.id)
@@ -9556,8 +9560,10 @@ function laneTagged(input: any): string[] {
    rule in force refuses the dispatch (deny), so the session rewrites the brief first. */
 async function agentFlag($: any, input: any, top = false): Promise<{ note: string; deny?: string }> {
   const briefs: string[] = []
+  /* a -state.md note is a run's record, read for its tasks, never for lines against the rules */
+  const said: string[] = []
   for (const f of briefPaths(input.prompt, await projectDir($))) {
-    try { const t = await $.fs.read(f); if (typeof t === 'string') briefs.push(t) } catch {}
+    try { const t = await $.fs.read(f); if (typeof t === 'string') { briefs.push(t); if (!/-state\.md$/i.test(f)) said.push(t) } } catch {}
   }
   /* the tasks it serves, for the dispatch checks and the last lane's flag */
   const tasks = tasksOfDispatch(input, briefs, laneTagged(input))
@@ -9566,7 +9572,7 @@ async function agentFlag($: any, input: any, top = false): Promise<{ note: strin
   const r = await readRules($).catch(() => null)
   if (!(r && r.values)) return { note: missed }
   const name = String(input.description || input.subagent_type || 'an agent').slice(0, 60)
-  const slips = agentChecks(input, { briefs, rules: r.values, inject: r.inject !== false, rows: r.rows || [], lanes: await laneSizes($, tasks).catch(() => []) })
+  const slips = agentChecks(input, { briefs: said, rules: r.values, inject: r.inject !== false, rows: r.rows || [], lanes: await laneSizes($, tasks).catch(() => []) })
   if (slips.some((s: any) => s.block)) {
     const deny = dispatchRefusal(name, slips)
     try { $.ui.log(deny) } catch {}
@@ -9936,6 +9942,13 @@ const subagentTaskWrite = 'refused: an agent writes no task. Report each step of
   + 'or not done and why) and anything found; your session ticks the steps and writes the board. Carry on with the work in hand.'
 const subagentFactWrite = 'refused: an agent records no fact or ruling on the board. What you found goes in your report (a message to main, or in your final result), '
   + 'and your session records it the turn the report arrives; carry on with the work in hand.'
+const subagentBoardWrite = 'refused: an agent never writes the live board. Put what the write was for in your report; your session writes the board. Carry on with the work in hand.'
+const scratchHint = ' A rehearsal writes a scratch board: export ASKERDO_ROOT (a sandbox store), ASKERDO_SANDBOX_HOME (a scratch dir) and ASKERDO_BOARD_URL=file:<scratch>/lane.db, '
+  + 'each on a line of its own before the CLI runs, never after a && that can fail.'
+/* the seams the agent's shell inherits: the app's environment and the project settings' seam */
+async function agentSeamed($: any): Promise<boolean> {
+  return seamedEnv({ ...(await hostEnv($)), ...((await seamEnv($)) || {}) })
+}
 /* the user's mark is the plugin's, sent on their own press or command */
 const forgedDeny = (how: string) => how === 'override' ? 'refused: an override press with --user is ' + nameOf() + '\'s own, which the plugin sends from their press on the override card '
   + 'or their /askerdo allow, keep, withdraw, fix, scrub or unscrub; a session never sends it. Ask with the override_request tool and wait for their press. Carry on with the work in hand.'
@@ -10375,8 +10388,14 @@ export const register: Register = (on: any) => {
     if (hub || String(e.tool || '').startsWith('mcp__askerdo__')) runTick.quiet = false
     /* an agent reports an override to its session, which decides whether it qualifies */
     if (hub && e.agentId !== undefined && isHubOverride(toolInput(e).command)) return withNotes({ deny: subagentOverride(nameOf()) }, bound, e.agentId)
-    if (hub && e.agentId !== undefined && isHubTaskWrite(toolInput(e).command)) return withNotes({ deny: subagentTaskWrite }, bound, e.agentId)
-    if (hub && e.agentId !== undefined && isHubFactWrite(toolInput(e).command)) return withNotes({ deny: subagentFactWrite }, bound, e.agentId)
+    /* an agent writes only a scratch board, named in the command or the environment */
+    if (hub && e.agentId !== undefined) {
+      const cmd = toolInput(e).command
+      const seamed = await agentSeamed($).catch(() => false)
+      if (isHubTaskWrite(cmd, seamed)) return withNotes({ deny: subagentTaskWrite + scratchHint }, bound, e.agentId)
+      if (isHubFactWrite(cmd, seamed)) return withNotes({ deny: subagentFactWrite + scratchHint }, bound, e.agentId)
+      if (isHubBoardWrite(cmd, seamed)) return withNotes({ deny: subagentBoardWrite + scratchHint }, bound, e.agentId)
+    }
     /* the user's own acts stay on the mod's paths, so a shell call claiming one is refused */
     if (hub) {
       const forged = forgedFiling(toolInput(e).command, await sessionId($).catch(() => ''))

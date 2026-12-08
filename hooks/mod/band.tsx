@@ -504,8 +504,9 @@ function countRow(els: any, m: any, opts: BandOpts, closed: string, inbox: any, 
     /* on the desktop the mark and the words light and press as one, as the status row's do */
     const over = open && desk ? pressOver(els, 'count-open-press', 3 + cellWidth(head), () => open(), undefined, onBand(opts)) : null
     const card = factHover(els, 'count', countCard(m), 'open', x, opts, 0, countTip(m))
+    /* Home's copy has no fit plan: on a narrow pane the blocking count wraps under the open count, whole */
     parts.push(desk ? (
-      <Box key="count-mark" flexDirection="row" columnGap={2} flexShrink={0}>
+      <Box key="count-mark" flexDirection="row" columnGap={2} {...(onBand(opts) ? { flexShrink: 0 } : { flexShrink: 1, minWidth: 0, flexWrap: 'wrap', rowGap: 0.3 })}>
         {over ? pressFace(els, 'count-open', [mark(els, opts, 'open', null), press], over, { gap: 1 })
           : <Box key="count-open" flexDirection="row" columnGap={1}>{mark(els, opts, 'open', null)}{press}</Box>}
         {blocking ? <Box key="count-blocking" flexDirection="row" columnGap={1}>{mark(els, opts, 'blocking', null)}<Text color="warning" tabular>{blocking}</Text></Box> : null}

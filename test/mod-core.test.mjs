@@ -18,7 +18,7 @@ import {
   guardChip, guardOf, guardText, handoffAlert, handoffGate, isStateNoteCall, mainDepthNote, mainOf, marksCrossed, marksFor, parseGuard,
   projectName, readingFrom, rememberKeys, stateNoteFrom, whereNames,
   agentChecks, dispatchRefusal, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
-  closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
+  closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, isHubBoardWrite, seamedEnv, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
   leftCalls, leftNote, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, hubRan,
   taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast, heldTrack, overrideCard, overrideTold,
   pairRefused, placeRefusal, refusedLeft,
@@ -1087,6 +1087,8 @@ test('agent checks: none with no rules in force, the state note and size rule by
   const policy = (v) => [{ rule: 'tests.policy', text: RULE_TEXT['tests.policy'][v] }];
   const tests = (prompt, v = 'few') => agentChecks({ prompt }, { ...on, rules: { ...on.rules, 'tests.policy': v }, rows: policy(v) });
   assert.deepEqual(tests(ran + ' Run the quickest tests that catch what your change might break, and the full suite only when it reaches past them.'), []);
+  /* or both halves in other words */
+  assert.deepEqual(tests(ran + ' While working, run only the mod test files you touch; the whole suite only if your edit touches shared code.'), []);
   const bare = tests(ran);
   assert.deepEqual(bare.map((s) => s.id), ['tests']);
   assert.ok(/quickest/.test(bare[0].say) && !/run-tests\.md/.test(bare[0].say), bare[0].say);
@@ -1103,8 +1105,8 @@ test('agent checks: none with no rules in force, the state note and size rule by
   const rows = [...policy('few'), { rule: 'short-checks', text: 'Short checks. No proof run twice.' }];
   const ok2 = 'Keep x-state.md. Final response under 2000 characters. ';
   const runs = (brief, rs = rows) => agentChecks({ prompt: ok2 + brief }, { ...on, rows: rs }).filter((s) => s.block).map((s) => s.id);
-  assert.deepEqual(['Prove the fix with several whole runs under load.', 'Timed mode passing twice.', 'It must pass 8 of 8.', 'Run it once, never twice.', 'The card draws twice.'].map((b) => runs(b)),
-    [['rule short-checks'], ['rule short-checks'], ['rule short-checks'], [], []]);
+  assert.deepEqual(['Prove the fix with several whole runs under load.', 'Timed mode passing twice.', 'It must pass 8 of 8.', 'Run the timed proof on the Quest build twice.', 'Run it once, never twice.', 'The card draws twice.'].map((b) => runs(b)),
+    [['rule short-checks'], ['rule short-checks'], ['rule short-checks'], ['rule short-checks'], [], []]);
   assert.deepEqual(runs('Timed mode passing twice.', rows.slice(0, 1)), [], 'the testing line is not a limit on every run');
   assert.match(dispatchRefusal('the fixer', agentChecks({ prompt: 'Timed mode passing twice.' }, { ...on, rows })), /No proof run twice[\s\S]*-state\.md/);
   /* a brief that only names a test session runs no tests */
@@ -1173,6 +1175,12 @@ test('agent checks: none with no rules in force, the state note and size rule by
     'ASKERDO_BOARD_URL=file:$S/b.db ' + cli + 'note T-5 --body x', 'ASKERDO_BOARD_URL=memory: ' + cli + 'show T-5 && ' + cli + 'edge add T-5 T-6', 'task update --help',
     'bash -c "' + cli + 'task update T-5 --status done"', 'export ASKERDO_BOARD_URL=memory: && env -u ASKERDO_BOARD_URL ' + cli + 'check done T-5 2'].map(hub),
     [true, true, true, true, false, false, false, false, false, true, true, false, true, true]);
+  /* an environment naming a scratch board or a sandbox store lets the agent's writes through; a live board URL or the live store does not */
+  assert.deepEqual([{ ASKERDO_ROOT: '/s/store' }, { ASKERDO_BOARD_URL: 'file:/s/b.db' }, { ASKERDO_ROOT: '/s/store', ASKERDO_BOARD_URL: 'https://board' }, { ASKERDO_ROOT: 'C:/Users/u/.claude/askerdo' }, {}]
+    .map((env) => isHubTaskWrite(cli + 'task update T-5 --status done', seamedEnv(env))), [false, false, true, true, true]);
+  /* reading the launcher file is no board write, a redirect after its path included; a live track write is one */
+  assert.deepEqual(['cat ~/.claude/askerdo/cli.mjs 2>/dev/null | head -30', 'grep -n verb ~/.claude/askerdo/cli.mjs lib/x.mjs', cli + 'track new --workstream WS-1 --name x']
+    .map((s) => isHubBoardWrite(s)), [false, false, true]);
   /* and its fact and ruling writes; reading them stays open */
   const fact = (s) => isHubFactWrite(s.includes('cli.mjs') ? s : cli + s);
   assert.deepEqual(['knowledge new --title x', 'knowledge amend K-5', 'knowledge edit K-5 --name x', 'knowledge supersede K-5', 'decide --json', 'decisions --json', 'override decide 3 yes', 'show K-5',
@@ -1276,9 +1284,11 @@ test('agents: a load rebuilds the flights from the kept copy and the engine list
   const kept = [{ id: 'r5', job: 'Rehearsal', model: 'opus', calls: 9, tokens: 1000, start: now - 3600000 },
     { id: 'sp', job: 'Skills parts', model: 'opus', calls: 2, start: now - 1400000, end: now - 500000, done: true, parent: 'r5' },
     { id: 'gone', job: 'Ended while unloaded', model: 'opus', calls: 1, start: now - 900000 }];
-  const listed = [{ id: 'r5', status: 'running', description: 'Rehearsal' }, { id: 'qr', status: 'running', description: 'QR lane' }];
+  const listed = [{ id: 'r5', status: 'running', description: 'Rehearsal', contextWindowSize: 1000000 }, { id: 'qr', status: 'running', description: 'QR lane' }];
   const m = agentsModel(flightsRebuilt(kept, listed), null, now);
   assert.deepEqual([m.running, m.done], [2, 1]);
+  /* the list's window of an agent's model rides on its flight */
+  assert.deepEqual(flightsRebuilt(kept, listed).map((f) => f.win), [1000000, undefined, undefined, undefined]);
   const at = (id) => m.rows.findIndex((r) => r.id === id);
   assert.deepEqual([at('sp') - at('r5'), m.rows[at('sp')].under, m.rows[at('sp')].ended, m.rows[at('gone')].ended], [1, 1, false, true]);
   /* every running agent has a stop, whoever started it and foreground or not; a fresh one's bar is filled before its first tokens, an ended one's is not */
@@ -1578,7 +1588,7 @@ test('the mark names this PC\'s version in both shapes; the board is behind only
   assert.equal(commitWords('2c5a27a0', []).behind, '', 'no record compares nothing');
 });
 
-test('the drift line reads the conversion map: a dead pointer, a cite into a retired folder, a long rule line and a retired folder holding files again', async () => {
+test('the drift line reads the conversion map: a dead pointer (never from a rule on default, which rides every project), a cite into a retired folder, a long rule line and a retired folder holding files again', async () => {
   const { driftOf } = await import('../lib/mod-core.mjs');
   const files = new Set(['docs/guide.md']);
   const map = { last: { source: 'run:r1', kind: 'run', at: '2026-11-01T10:00:00Z' }, rows: [
@@ -1590,7 +1600,8 @@ test('the drift line reads the conversion map: a dead pointer, a cite into a ret
   ] };
   files.add('handoff/KEEP.md');
   const rules = (cited, long) => [
-    { rule: 'read-the-guide', text: 'Read `' + cited + '` before a change.', source: 'mine on default' },
+    { rule: 'read-the-guide', text: 'Read `' + cited + '` before a change.', source: 'mine on D:/proj' },
+    { rule: 'other-repo', text: 'Run `scripts/other-repo-tool.mjs` there.', source: 'mine on default' },
     { rule: 'wordy', text: 'x'.repeat(long), source: 'mine on default' },
     { rule: 'few-tests', text: 'y'.repeat(500), source: 'built in' },
   ];
@@ -1640,13 +1651,15 @@ test('a commit subject naming a step claims it, and the window slides past the c
     [[['lane', 'gate'], ['This session', 'gate']], true, ['T-1']]);
   /* an agent that started twenty of its own shows a chip counting them all, red while one is past its limit; its card lists
      the ones that need you and folds the rest behind one line a press opens; the session's row takes the status line's reading */
-  const crew = [{ id: 'ag-1', job: 'sweep', start: now - 60000, tokens: 1000 }, ...Array.from({ length: 20 }, (_, i) => ({ id: 'k' + i, job: 'k' + i, parent: 'ag-1', start: now,
+  const crew = [{ id: 'ag-1', job: 'sweep', start: now - 60000, tokens: 100000, win: 1000000 }, ...Array.from({ length: 20 }, (_, i) => ({ id: 'k' + i, job: 'k' + i, parent: 'ag-1', start: now,
     tokens: i === 3 ? 900000 : 1000 }))];
   const am = agentsModel(crew, null, now, [], { waits: ['k5'] });
   const at = (o) => rightNowModel({ read, rows: am.rows, sid: 's', now, self: selfRing({ percent: 40 }, null), open: o }).board;
   const [ag, me] = at([]);
   assert.deepEqual([ag.chip, ag.more.first.map((r) => r.id), ag.more.rest.length, !!ag.more.more, !!ag.ring, me.ring.pct, me.chip],
     [{ n: 21, tone: 'red' }, ['k3', 'k5'], 0, true, true, 40, null]);
+  /* an agent's percent text is its share of its own window, its bar still against the guard's limit */
+  assert.deepEqual([ag.ring.pct, Math.round(ag.agents[0].pct)], [10, 22]);
   assert.equal(at(['T-3 ag-1 more'])[0].more.rest.length, 18);
 });
 

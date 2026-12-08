@@ -376,6 +376,12 @@ describe('the Agent-call checks', () => {
       prompt: 'Keep docs/t-state.md current. Show timed mode passing twice. Final response under 2000 characters.' })
     expect(runs.deny).toContain('No proof run twice')
     expect(spawned).toBe(0)
+    /* a design doc on the reading list is no brief, and a sentence on how a product behaves asks no runs */
+    w.fsRead = (path: string) => (path.endsWith('fx-builder.md') ? 'A layer named by two bursts runs twice a tick.' : '')
+    const read = await w.call($, { tool: 'Agent', description: 'the builder', model: 'opus',
+      prompt: 'Keep docs/b-state.md current. Reading: docs/plans/fx-builder.md ("## Solid pieces"). A layer two bursts name would be stepped twice a tick, so each pass checks it. Final response under 2000 characters.' })
+    expect(read.deny).toBeUndefined()
+    expect(spawned).toBe(1)
   })
 
   /* a nested agent's sub-dispatch is its own brief, never the session's */

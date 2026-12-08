@@ -1924,23 +1924,21 @@ export function listTracks(db, input, opts) {
         labels: rec.fields.labels || [], refs: (rec.fields.refs || []).map((r) => labelOf(db, r)),
       });
     }
-    const inbox = db.stmt(`SELECT count(*) AS n FROM records r WHERE ${INBOX}`).get(ws).n;
-    return { workstream: labelOf(db, ws), tracks: out, inbox, inboxStalled: inboxStalled(db, ws, nowMs) };
+    /* the inbox's tasks, oldest first as the board's panel lists them; each with its wake, the due first */
+    const day = dayOf(new Date(nowMs));
+    const inboxList = db.stmt(`SELECT r.key, r.label AS id, r.title AS name, r.status, r.created, json_extract(r.fields, '$.wake') AS wake
+      FROM records r WHERE ${INBOX} ORDER BY r.created, r.label`).all(ws)
+      .map((r) => inboxWake(db, r, day)).sort((a, b) => b.due - a.due);
+    return { workstream: labelOf(db, ws), tracks: out, inbox: inboxList.length, inboxList, inboxStalled: inboxStalled(db, ws, nowMs) };
   });
 }
 
 /* The workstream's tracks, each as trackView, in listTracks order, in one read:
-   what the local server and the web draw the graph from. */
+   what the local server and the web draw the graph from, with the stall setting the inbox's words name. */
 export function workstreamView(db, input, opts) {
   return readTx(db, () => {
     const ls = listTracks(db, input, opts);
     const tracks = ls.tracks.map((t) => trackView(db, { track: t.key }, opts));
-    /* the inbox's tasks, oldest first as the board's panel lists them, and the stall setting its words name;
-       each with its wake, the due first */
-    const day = dayOf(new Date(nowMsOf(opts)));
-    const inboxList = db.stmt(`SELECT r.key, r.label AS id, r.title AS name, r.status, r.created, json_extract(r.fields, '$.wake') AS wake
-      FROM records r WHERE ${INBOX} ORDER BY r.created, r.label`).all(workstreamOf(db, input && input.workstream))
-      .map((r) => inboxWake(db, r, day)).sort((a, b) => b.due - a.due);
-    return { workstream: ls.workstream, inbox: ls.inbox, inboxStalled: ls.inboxStalled, inboxList, stallDays: stallDays(db), tracks };
+    return { workstream: ls.workstream, inbox: ls.inbox, inboxStalled: ls.inboxStalled, inboxList: ls.inboxList, stallDays: stallDays(db), tracks };
   });
 }

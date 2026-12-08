@@ -494,7 +494,7 @@ askerdo shelf
 
 ```text
 askerdo track list
-  a workstream's tracks with their state and its inbox count, or with --open every open track
+  a workstream's tracks with their state and its inbox tasks, each with its wake or due, or with --open every open track
   --workstream <value>: WS-n
   --json: print JSON
   --all: closed tracks too

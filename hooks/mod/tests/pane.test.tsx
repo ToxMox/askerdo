@@ -515,9 +515,11 @@ describe('the AskerDo pane', () => {
     /* each row's time running counts from its run's start in the read */
     expect(await textOf(shut, 'rn-T-43-ag-43-ring')).toMatch(/\d/)
     await shut.unmount()
-    const again = await mount($, 'desktop', 'home')
+    const again = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 110 })
     await w.clock.settle()
     expect(await again.find({ key: 'rn-T-41-self-more' })).toBeDefined()
+    /* on a wide pane the gated row's question takes its room from the step's words, never the task's id */
+    expect((await again.find({ key: 'rn-T-41-self-task' }))!.props.minWidth).toBeGreaterThan(4)
     /* with nothing in work the view names the track's next ready task on its tile */
     const was = w.rightNow
     w.rightNow = { ...was, cards: [], road: [{ id: 'T-60', name: 'write the tests', is: 'ready' }] }

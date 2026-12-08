@@ -992,7 +992,7 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
       ? <Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems="center" width={room(gateCells, 0.55)} flexShrink={1} minWidth={0}>{nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{answer}</Box>
       : nowStretch(els, key + '-live', live, Math.ceil(liveCells), toggle, { width: room(liveCells, 0.3), flexShrink: 1 })
     rows.push(<Box key={key + '-line'} flexDirection="row" columnGap={2} alignItems="center">
-      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={0} flexGrow={1} minWidth={0}>{id}{step}</Box>
+      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={0} flexGrow={1} minWidth={paneCells(r.task) + 1}>{id}{step}</Box>
       {r.meter.segs.length ? <Box key={key + '-mcol'} width={cut.meter} flexShrink={0}>{meter}</Box> : null}
       {cut.ring > 0.5 ? <Box key={key + '-rcol'} width={cut.ring} flexShrink={0}>{ring}</Box> : null}{right}{age}</Box>)
   } else {

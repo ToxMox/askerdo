@@ -85,8 +85,12 @@ test('a second session is refused a held track and told who holds it; a take ove
   const db = board();
   /* an import's track: its label and row ref from birth, and no lease taken */
   const tr = t.newTrack(db, { name: 'Held line', workstream: 'WS-1', labels: ['import:demo'], refs: ['onboard:track:a'] }, 'cli');
-  const listed = t.listTracks(db, { workstream: 'WS-1' }).tracks[0];
+  const loose = t.capture(db, { workstream: 'WS-1', name: 'Unplaced idea', wake: LATER }, 'cli');
+  const ls = t.listTracks(db, { workstream: 'WS-1' });
+  const listed = ls.tracks[0];
   assert.deepEqual([listed.labels, listed.refs, listed.state], [['import:demo'], ['onboard:track:a'], 'new']);
+  /* the list names each inbox task with its wake, not only the count */
+  assert.deepEqual([ls.inbox, ls.inboxList.map((x) => [x.id, x.name, x.wake.date, x.due])], [1, [[loose.id, 'Unplaced idea', LATER, false]]]);
   assert.equal(t.acquireLease(db, { track: tr.id }, { session: 's1', pc: 'pc1', now: '2026-01-01T00:00:00Z' }).acquired, true);
   const second = t.acquireLease(db, { track: tr.id }, { session: 's2' });
   assert.equal(second.acquired, false);
