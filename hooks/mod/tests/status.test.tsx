@@ -105,12 +105,12 @@ describe('the status line', () => {
     /* the shades switch with the app's theme inside the picture */
     expect(statusPicture(ring(35)).source).toMatch(/prefers-color-scheme: dark\)\{.*\.s-amber\{stroke:#/)
     /* the mark wears the tray's face on what waits outside this session, blocking
-       above zero, else waiting, else quiet; its count beside it and its press to Questions while any wait */
+       above zero, else waiting, else quiet; its count beside it; its press opens Home whatever waits */
     const mark = (elsewhere: any) => statusModel({ reading: { percent: 5 }, elsewhere }).mark
     const one = mark({ blocking: 1, waiting: 0, questions: [{ id: 'Q7', name: 'port', blocking: true, track: 'TR-2', pc: 'laptop' }] })
     const none = mark({ blocking: 0, waiting: 0, questions: [] })
     expect([one.pic.face, one.pic.label, one.press, mark({ blocking: 0, waiting: 2 }).pic.face, none.pic.face, none.pic.label, none.press])
-      .toEqual(['blocking', '1', 'questions', 'waiting', 'quiet', undefined, 'home'])
+      .toEqual(['blocking', '1', 'home', 'waiting', 'quiet', undefined, 'home'])
     /* something asleep turns the quiet face to the moon and the waiting face to the sky crescent;
        blocking keeps its plain dot; the card names the first five, then a count */
     const asleep = Array.from({ length: 7 }, (_, i) => ({ id: 'Q' + (20 + i), name: 'nap ' + i, wake: 'until Nov 20' }))

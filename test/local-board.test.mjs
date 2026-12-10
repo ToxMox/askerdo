@@ -15,7 +15,7 @@ const { boardCall, boardRequest, startBoard } = await import('../lib/board-call.
 const { createLocalBoard } = await import('../lib/local-board.mjs');
 const { newToken } = await import('../server/api.mjs');
 const { handleLocal } = await import('../lib/local-route.mjs');
-const { lineFor, tellingsOf } = await import('../lib/local-inbox.mjs');
+const { lineFor, ownerOf, tellingsOf } = await import('../lib/local-inbox.mjs');
 const { dataDir, storeRoot } = await import('../lib/node-helpers.mjs');
 const { runCommand } = await import('../lib/cli-commands.mjs');
 
@@ -111,6 +111,20 @@ test('a question asked and answered through the CLI lands on the board; its answ
     assert.deepEqual(inbox(dir, 's2'), [], 'the session that answered is not told its own answer');
     const closed = lb.alerts.flatMap((t) => t.questions).find((t) => t.kind === 'closed');
     assert.ok(closed && closed.id === q.id && closed.status === 'answered', 'the tray hears the answer');
+    assert.equal(closed.own, true, 'a row from the device of this PC is its own to send');
+    /* the owner rule: the row's device, else its session's PC, else nobody sends */
+    const here = { pc: 'pc1', of: new Map([['s8', 'pc2']]), ours: new Set(['s7']) };
+    assert.deepEqual([ownerOf(here, 'pc1', 's8'), ownerOf(here, 'pc2', 's7'), ownerOf(here, null, 's7'), ownerOf(here, null, 's8'), ownerOf(here, null, 's9')],
+      [true, false, true, false, null]);
+    /* a device that runs no local server (pc3) falls back to the session's PC, so exactly one of two PCs sends */
+    const two = (pc, ours) => ({ pc, of: new Map([['s7', 'pc1'], ['s8', 'pc2'], ['s6', 'pc3']]), ours: new Set(ours), servers: new Set(['pc1', 'pc2']) });
+    assert.deepEqual([ownerOf(two('pc1', ['s7']), 'pc3', 's7'), ownerOf(two('pc2', ['s8']), 'pc3', 's7')], [true, false]);
+    assert.deepEqual([ownerOf(two('pc1', ['s7']), 'pc3', 's6'), ownerOf(two('pc2', ['s8']), 'pc3', 's6')], [null, null], 'nobody to send it: each says so');
+    /* a parked track the board woke is the destinations' track alert; a session's take is not */
+    const woke = (by) => tellingsOf({ kind: 'track', verb: 'edit', id: 'TR-3', head: { label: 'TR-3' }, by, pc: 'pc1', seq: 9,
+      changes: { status: ['parked', 'open'] }, note: 'unparked: T-5 done' }, { holder: () => null, owner: (pc) => pc === 'pc1' });
+    assert.deepEqual((await woke('board:upkeep')).tracks, [{ cause: 'T-5 done', own: true }]);
+    assert.deepEqual((await woke('session:s1')).tracks, []);
     /* a corrected answer raises no second closed alert */
     await cli(['answer', q.id, '--pick', 'a', '--amend', '--session', 's2']);
     await caught(lb, b);
@@ -151,9 +165,17 @@ test('a question asked and answered through the CLI lands on the board; its answ
     const post = on(b);
     const pressed = await ask(post, 'pressed on the band', 's1');
     const web = await ask(post, 'answered on the web', 's1');
-    await lb.call('answer', { input: { id: pressed.id, pick: 'a' }, user: 's4' });
+    const gone = await ask(post, 'dropped with a long reason', 's1');
+    /* a note past the row's cut, whose cut trims a space to 199 characters, reaches the asker whole */
+    const long = 'Build it.\n\n' + 'a'.repeat(186) + ' and tell me what you think first.';
+    await lb.call('answer', { input: { id: pressed.id, pick: 'a', note: long }, user: 's4' });
     await post('answer', { id: web.id, pick: 'a' }, { user: true });
+    await post('drop', { id: gone.id, note: long }, { user: true });
     await caught(lb, b);
+    const told = inbox(dir, 's1').find((l) => l.kind === 'answer' && l.id === pressed.id);
+    assert.ok(told && told.note.endsWith('what you think first.') && told.note.startsWith('Build it.'), JSON.stringify(told));
+    const why = inbox(dir, 's1').find((l) => l.kind === 'drop' && l.id === gone.id);
+    assert.ok(why && why.note.endsWith('what you think first.'), 'a drop\'s reason arrives whole: ' + JSON.stringify(why));
     const popped = lb.alerts.flatMap((t) => t.questions).filter((t) => t.kind === 'closed').map((t) => t.id);
     assert.ok(!popped.includes(pressed.id), 'a press through a session here pops nothing');
     assert.ok(popped.includes(web.id), 'a web answer still pops up');

@@ -36,11 +36,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
     SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu,
     TranslateMessage, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
+    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
 };
 
 use crate::registry::{self, wide};
-use crate::{App, Asleep, Bypass, Card, Dot, EXIT_OK, Face, Recent, alert, console, icon, net};
+use crate::{App, Asleep, Bypass, Card, Dot, EXIT_OK, Face, Recent, alert, away, console, icon, net};
 
 /* The ten faces, compiled in: an install that lost an asset cannot leave this
    tray blank. FIVE PER
@@ -240,6 +240,14 @@ impl Window {
                     bypass_bodies: Vec::new(),
                 });
             });
+            /* the away report's lock: this window exists under --no-icon too */
+            if !away::register(hwnd) {
+                STATE.with(|c| {
+                    if let Some(s) = c.borrow().as_ref() {
+                        s.app.journal.line("session-change registration refused: locked reads 0");
+                    }
+                });
+            }
             add_icon();
             refresh(true);
             Ok(Window { hwnd })
@@ -312,7 +320,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
+        WM_WTSSESSION_CHANGE => {
+            if let Some(locked) = away::session_change(wp as u32) {
+                away::set_locked(locked);
+            }
+            0
+        }
         WM_TRAY_QUIT => {
+            away::unregister(hwnd);
             remove_icon();
             unsafe { PostQuitMessage(0) };
             0

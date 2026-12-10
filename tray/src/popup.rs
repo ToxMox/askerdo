@@ -53,6 +53,7 @@ pub enum Kind {
     Closed,
     Depth,
     Info,
+    NeedsYou,
 }
 
 impl Kind {
@@ -70,6 +71,7 @@ impl Kind {
             "closed" => Kind::Closed,
             "depth" => Kind::Depth,
             "info" => Kind::Info,
+            "needs-you" => Kind::NeedsYou,
             _ => return None,
         })
     }
@@ -87,6 +89,8 @@ impl Kind {
             Kind::Closed => "\u{2691}",
             Kind::Depth => "\u{25D4}",
             Kind::Info => "i",
+            /* the raised hand, the reply's own forecast for a session waiting on the person */
+            Kind::NeedsYou => "\u{270B}",
         }
     }
 
@@ -94,7 +98,8 @@ impl Kind {
        Done and Closed read finished in a clean green, 5 to 1 on the light card */
     pub fn colour(self, light: bool) -> u32 {
         let (dark, lit) = match self {
-            Kind::Question | Kind::Info => (0x39C9FF, 0x008AC7),
+            /* a session waiting wears the waiting marker's sky blue, as a question does */
+            Kind::Question | Kind::Info | Kind::NeedsYou => (0x39C9FF, 0x008AC7),
             Kind::Blocker | Kind::Depth => (0xFFB300, 0xE68A00),
             Kind::Answer | Kind::Track => (0x9B91FF, 0x7856CB),
             Kind::Handoff => (0xFF62C4, 0xCE238E),
@@ -117,6 +122,7 @@ impl Kind {
             Kind::Closed => "Closed",
             Kind::Depth => "Depth mark reached",
             Kind::Info => "Notice",
+            Kind::NeedsYou => "Waiting on you",
         }
     }
 
@@ -124,7 +130,7 @@ impl Kind {
     pub fn verb(self) -> &'static str {
         match self {
             Kind::Question | Kind::Blocker => "Answer",
-            Kind::Track | Kind::Handoff => "Open track",
+            Kind::Track | Kind::Handoff | Kind::NeedsYou => "Open track",
             _ => "Open card",
         }
     }
@@ -863,7 +869,7 @@ mod tests {
     fn every_kind_the_server_sends_parses_and_nothing_else_does() {
         for k in [
             "question", "blocker", "answer", "track", "thread", "handoff", "done", "dropped",
-            "closed", "depth", "info",
+            "closed", "depth", "info", "needs-you",
         ] {
             let kind = Kind::parse(k).unwrap_or_else(|| panic!("{k}"));
             assert!(!kind.glyph().is_empty());
@@ -1107,7 +1113,7 @@ mod tests {
         assert_eq!(label_line(&a, t0 + Duration::from_secs(125)), "Blocking question \u{00B7} 2 min ago");
         let words: Vec<&str> = [
             Kind::Question, Kind::Blocker, Kind::Answer, Kind::Track, Kind::Handoff,
-            Kind::Done, Kind::Dropped, Kind::Closed, Kind::Depth, Kind::Info,
+            Kind::Done, Kind::Dropped, Kind::Closed, Kind::Depth, Kind::Info, Kind::NeedsYou,
         ]
         .iter()
         .map(|k| k.label())

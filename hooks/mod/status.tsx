@@ -20,7 +20,7 @@ type CardFact = { lead: any; lines: CardPart[][] }
    desktop, a word at the line's end on the terminal; wrap, the pane's copy: two groups when it
    fits the columns, else one wrapping group;
    cards false: no hover cards (the dock pane does not lift them, so they would draw empty) */
-export type StatusOpts = { columns?: number; guard?: () => void; surface?: string; shelf?: () => void; home?: () => void; questions?: () => void; agents?: () => void; health?: () => void; wrap?: boolean; cards?: boolean; fit?: (r: CardRow, cols: number) => CardRow }
+export type StatusOpts = { columns?: number; guard?: () => void; surface?: string; shelf?: () => void; home?: () => void; agents?: () => void; health?: () => void; wrap?: boolean; cards?: boolean; fit?: (r: CardRow, cols: number) => CardRow }
 
 const OPENER = 'AskerDo'
 
@@ -54,8 +54,6 @@ function pressOf(s: StatusSegment, opts: StatusOpts): { key: string; act: () => 
   if (s.press === 'guard' && opts.guard) return { key: 'status-guard-toggle', act: opts.guard }
   if (s.press === 'shelf' && opts.shelf) return { key: 'status-shelf-open', act: opts.shelf }
   if (s.press === 'home' && opts.home) return { key: 'askerdo-open', act: opts.home }
-  /* the mark's press while questions wait elsewhere: the Questions tab */
-  if (s.press === 'questions' && (opts.questions || opts.home)) return { key: 'askerdo-open', act: (opts.questions || opts.home) as () => void }
   if (s.press === 'agents' && opts.agents) return { key: 'status-agents-open', act: opts.agents }
   /* the PC's problem runs or copies its fix */
   if (s.press === 'health' && opts.health) return { key: 'status-health-fix', act: opts.health }

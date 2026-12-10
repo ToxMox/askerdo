@@ -148,10 +148,39 @@ Alerts on Windows go through the tray's popup. They pass four gates in order, an
    board running at http://askerdo.localhost:17435/<secret>/
    ```
 
-   Open `http://askerdo.localhost:17435/<secret>/notifications`. The page shows the master switch, quiet hours, the pause, and each kind of alert with its switch and sound. Its test button sends a card that skips every gate, which tells a gate apart from a broken popup.
+   Open `http://askerdo.localhost:17435/<secret>/notifications`. The page shows the master switch, quiet hours, the pause, and each kind of alert with its switch and sound, then the destinations (below). Its test button sends a card that skips every gate, which tells a gate apart from a broken popup.
 3. **No tray icon.** The tray runs only while the local server runs. If you chose **Exit** in its menu, it stays away until the local server next starts (`~/.claude/askerdo/log` says `tray: the tray was exited by the person`): restart the local server (below). A log line `tray: no exe at <path>` means the plugin's `assets/askerdo-tray.exe` is missing, and `askerdo status` says the tray program is missing from this AskerDo copy: update AskerDo (`claude plugin update askerdo@askerdo`) and start a new session. The tray runs from a copy of that exe in `~/.claude/askerdo/board/tray/`, so a plugin remove or reinstall never meets a running exe in the plugin's folder.
 
-The settings live in `~/.claude/askerdo/board/notify.json`; `pausedUntil` is the pause. On macOS and Linux there is no tray and every alert is dropped with one log line (`notify: unavailable on this platform`).
+The settings live in `~/.claude/askerdo/board/notify.json`; `pausedUntil` is the pause. On macOS and Linux there is no tray and every popup alert is dropped with one log line (`notify: unavailable on this platform`); the destinations below still send there.
+
+## Notification destinations
+
+A destination sends the same alerts somewhere off this PC: a phone through Pushover or ntfy, a Slack or Discord channel through its webhook, or any service one HTTP call reaches (a generic webhook, a self-hosted server on your network included). Each PC keeps its own: a destination, its keys and its options live in this PC's `~/.claude/askerdo/board/notify.json` (readable by you alone) and never reach the board, so set each PC up on its own. The local server sends, with or without the tray. It has been measured on Windows only: on macOS and Linux it has no measured run.
+
+Set one up under **Destinations** on the notifications page: **Add** a kind, fill in its form, then press **Test**, which sends one sample message past every gate. Each card picks its events, whether it sends always or only while you are away, and full or discreet words (discreet names the kind of alert and nothing else). A key shows only as set or not set, and leaving a key field empty on an edit keeps the stored one; **Clear** beside an optional one (ntfy's token, a webhook's headers) removes it. A server address that is not a key (ntfy's server) cannot carry a sign-in (`user:password@`), since the page shows it. The same from a terminal, the destination as JSON on stdin so a key never sits in the shell's history:
+
+```sh
+askerdo notify list
+echo '{"kind":"ntfy","topic":"my-topic"}' | askerdo notify add
+askerdo notify test d-4f2a1c
+```
+
+`notify set <id>` takes the fields to change the same way (`null` for an optional key clears it), and `notify remove <id>` removes one. A PC with no local server says there is nothing to send from.
+
+The master switch, a pause and the quiet hours hold every destination too, so a Test that arrives proves the destination works and nothing more. While one of them holds, the top of the Destinations section says that nothing is sent to your destinations right now, which of the three holds (a pause with its end, as in "paused until I resume"), and that Test still sends; `notify list` ends with the same line. With none of them holding there is no line.
+
+Away means away from this PC: no keyboard or mouse input for the minutes the page sets (3 unless changed, 1 to 60), or a locked screen. The tray reports it to the local server every 10 seconds. With no fresh report (no tray, an older tray, not Windows, or a tray that cannot read the idle time while the screen is unlocked) the page says this PC cannot tell, and a destination set to send only while away sends then too, so an alert is never lost to a PC that cannot tell.
+
+A session waiting on you alerts in two cases: its reply ends on the raised hand, or a permission prompt has waited unanswered for a few seconds, an agent's included. The title names the track (else the project) and, for a prompt, the tool it asks to use. Each prompt that waits sends its own alert, and so does each new wait after you last typed in the session; replies inside one wait send once. Where an organization's guard keeps the mod's classic hooks off, a permission prompt raises no alert; a reply that ends waiting on you still does. The same alert is not sent twice to one destination within 10 minutes, unless the first did not get through. Each alert is sent by one PC: an alert a session posts (a handoff, a session waiting on you, a depth mark) by the PC that session runs on, and an alert a board change raises (a question opening, waking or settled, a task or plan ending, a parked track woken by its event) by the PC the change came from. A change made on a PC with no local server (one in text mode) is sent by the PC of the session that asked the question, or for a track by the PC of the session that last held it. A change no PC with a local server can be told to send is not sent, with one line in the log. A woken question, a blocking one too, is the **a snoozed question woke** event. Taking or resuming a parked track yourself sends nothing. When a question is answered, dropped or snoozed, what was sent for it is taken back where the service allows: ntfy clears the notification (a self-hosted ntfy older than 2.16.0 cannot), Discord strikes the message through, and Pushover cancels an emergency's repeats.
+
+|What you see|Why|What to do|
+|-|-|-|
+|Nothing arrives, and the page shows no failure|A gate holds it: notifications off, a pause or quiet hours (the popup's own switch for a kind does not hold a destination); the event is not ticked on the card; or the card sends only while away and this PC says here|Press **Test**: it skips every gate, so a sample that arrives means a gate held the alert|
+|The card reads **Paused by a failure** and `askerdo status` names it|The service refused a send for good (a wrong key, a webhook deleted), so the destination sends nothing more rather than get this PC's address blocked; the popup said so once, and the card shows the service's reason (for a webhook, the start of its answer)|Fix the field and save, or press **Test** once the service takes it: either ends the pause|
+|`destinations: ... dropped a message` in the log|The service did not answer within 10 seconds, or answered busy, twice; nothing is queued across a restart|Nothing, unless it keeps happening: then check the service is up|
+|`destinations: not sent, no PC that runs a local server is its sender`|The board change came from no known PC, or from a PC in text mode, and the session behind it is not on a PC with a local server either|Nothing: a missed message is preferred to two PCs sending the same one|
+
+A message links the record's page on the board only when this PC's board address is one another device can open (not `localhost`, `127.0.0.1`, `0.0.0.0` or `::1`). On Slack and Discord a long message is cut in its body, so the link always arrives, and Slack shows `<`, `>` and `&` in a name as written, never as a mention or a link. No log line carries a URL, a token, a topic or a user key.
 
 ## A phone gets no sign-in code
 
@@ -222,7 +251,7 @@ On macOS and Linux, `board` and the session start launch the local server as a d
 
 |Log|Where|What writes it|Read it with|
 |-|-|-|-|
-|The PC's log|`~/.claude/askerdo/log`|The local server (online, offline, restored, tray and alert lines, and `board host:` lines for a board on this PC), the session-start ensure (`board ensure: ...`), the daily copy (`board backup: ...`), the notifier|Any text viewer; newest at the end|
+|The PC's log|`~/.claude/askerdo/log`|The local server (online, offline, restored, tray and alert lines, `destinations:` lines, and `board host:` lines for a board on this PC), the session-start ensure (`board ensure: ...`), the daily copy (`board backup: ...`), the notifier|Any text viewer; newest at the end|
 |The sync log|`sync.log` in this PC's folder `~/.claude/askerdo/pc/` (on a PC not yet moved there, the plugin's data folder `~/.claude/plugins/data/askerdo-askerdo/`, under `CLAUDE_CONFIG_DIR` when that is set, or its sibling holding `config.json`)|The session-start sync: the output style, the launcher, settings, and the line naming the move of this PC's files into `pc/`. A PC whose `config.json` is gone everywhere lost its board join (a marketplace remove deletes the plugin data folder; never remove the marketplace to update): mint a code on a PC on the board with `join-code --device <this PC's name>` and join again|Any text viewer|
 |Local call timings|`~/.claude/askerdo/board/timings-local.log`|The local server, per call|`node ~/.claude/askerdo/cli.mjs timings`, which also shows the board's timings and its last integrity check|
 |The tray's state|`~/.claude/askerdo/board/tray.json`|The local server, for each tray it starts|For diagnosis only|

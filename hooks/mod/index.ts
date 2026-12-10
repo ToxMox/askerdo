@@ -20,6 +20,7 @@ import {
 } from '../../lib/mod-core.mjs'
 import { clashText, toldClash } from '../../lib/mod-core.mjs'
 import { closedFinished, inboxWaiting, withWaiting } from '../../lib/mod-core.mjs'
+import { forecastWaits, needsYouAlert } from '../../lib/mod-core.mjs'
 import { withColumns } from '../../lib/mod-core.mjs'
 import { cellPx, fontReadLine, paneFontOf, setPaneFont } from '../../lib/mod-core.mjs'
 import { bandDropFacts, cutFact } from '../../lib/mod-core.mjs'
@@ -41,7 +42,7 @@ import { capFirst, keepWhole, nameOf } from '../../lib/mod-core.mjs'
 import { carryBlock, offlineLine, withOffline } from '../../lib/mod-core.mjs'
 import { feedRows, updatedText } from '../../lib/mod-core.mjs'
 import { hubLauncherAt, isHubRegister, isLocalId, localCard, localEvent, localResult, pruneLocal, withLocal } from '../../lib/mod-core.mjs'
-import { NOW_INSET, agentsHeadLive, agentsTree, askerdoPane, backgroundTree, bgRows, fitRow, graphTree, homeTree, paneTitle, standLine, stopWords, unreadLine, whereFacts, whereParts } from './home.tsx'
+import { NOW_INSET, agentsHeadLive, agentsTree, askerdoPane, backgroundTree, bgRows, fitRow, graphTree, homeTree, paneTitle, standLine, stopWords, whereFacts, whereParts } from './home.tsx'
 import { freshField, newSettingsView, settingsTree } from './settings.tsx'
 import type { SettingsPlace } from './settings.tsx'
 import type { Where } from './home.tsx'
@@ -70,7 +71,7 @@ import { AGENTS_COUNT, AGENTS_LINE, AGENT_LINE, CARD_COUNT, CARD_LINE, NOW_AT, N
 import type { StatusRow } from './status.tsx'
 import { type NeedsDrop, bandTree, rowQuestion } from './band.tsx'
 import { checkHealth, health, healthDue, healthStale, sawLocal } from './health.ts'
-import { healthCall, withHealth } from '../../lib/mod-core.mjs'
+import { healthCall, homeBand, withHealth } from '../../lib/mod-core.mjs'
 import { paneLoading, paneTree, rowCuttable } from './pane.tsx'
 import { GUIDE_HOME, guideIndex, guideTree } from './guide.tsx'
 import type { GuidePage } from './guide.tsx'
@@ -695,7 +696,10 @@ async function endRow($: any, sid: string): Promise<void> {
   await saveMarks($, host, { ...was, ended: true }, 'rows')
 }
 
+/* a claimed spare moves before its first turn and no CwdChanged tells it, so every
+   folder-keyed read follows the root first; one in-process call when nothing moved */
 async function projectDir($: any): Promise<string> {
+  if (mem.cwd) await followFolder($).catch(() => {})
   return mem.cwd || (mem.cwd = await $.session.cwd())
 }
 
@@ -784,6 +788,11 @@ async function readDrift($: any): Promise<void> {
   const root = where.now && where.now.root
   /* after the band's first load too, which carries the held track the rules read keys on */
   if (!root || !band.loaded) return
+  /* projectDir follows a claimed spare's move, whose own read runs after */
+  const dir = await projectDir($)
+  /* the rows are read for the project dir: a check under another folder, or a spare, finds every path missing */
+  if (isSpare(root)) return
+  if (!sameDir(root, dir)) { void readWhere($).then(() => readDrift($)).catch(() => {}); return }
   /* a call during a read runs once after it, so a folder's move is never left unread */
   if (drift.checking) { drift.again = true; return }
   drift.checking = true
@@ -1808,7 +1817,7 @@ async function readBand($: any, sid: string, cwd: string, drew?: number, ringLog
 
 const listOf = (v: any): any[] => (Array.isArray(v) ? v : [])
 /* a band model whose questions or calls are not lists reads as none, so no surface throws on it;
-   Home says the questions could not be read, and the fault rides the next band read */
+   the band's count row says the questions could not be read, and the fault rides the next band read */
 function modelLists($: any, model: any): any {
   if (!model || typeof model !== 'object') return model
   const bad = ['questions', 'calls'].filter((k) => k in model && !Array.isArray(model[k]))
@@ -2286,6 +2295,37 @@ function announceWaiting($: any, row: any): void {
   const alert = async () => { await sendAlert($, trackAlert(row, await alertNames($, row.workstream))) }
   toast($, waitingToast(row), 'ambient', 8000, { key: 'waiting|' + row.track, shown: () => { void alert().catch(() => {}) } })
 }
+
+/* A main-loop reply whose forecast is the raised hand tells the tray once; a board question this
+   turn asked raised its own alert, and an onboarding run stays quiet as its toasts do */
+async function waitingOnUser($: any, e: any, asked: boolean): Promise<void> {
+  if (e.isAborted || asked || !forecastWaits(e.answer)) return
+  if (onboarding.has(await sessionId($))) return
+  if (!band.scope) await refresh($).catch(() => {})
+  const mine = band.mine && band.mine.held ? band.mine : null
+  const names = await alertNames($, mine ? mine.workstream : null)
+  /* one key a wait: a new wait after the person typed sends again, a handback's turn inside it folds */
+  const key = 'wait-' + String((await sessionId($)) || '').slice(0, 8) + '-' + LOADED + '-' + typedSeq
+  await sendAlert($, needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, key }))
+}
+const LOADED = Date.now().toString(36)
+/* A permission prompt still unanswered (the engine's Notification, once per prompt) alerts as
+   needs-you, an agent's included; its own key keeps the destinations from folding it into another */
+let permissionSeq = 0
+async function waitingOnPermission($: any, message: string): Promise<void> {
+  const sid = await sessionId($)
+  if (onboarding.has(sid)) return
+  if (!band.scope) await refresh($).catch(() => {})
+  const mine = band.mine && band.mine.held ? band.mine : null
+  const names = await alertNames($, mine ? mine.workstream : null)
+  const key = 'permission-' + String(sid || '').slice(0, 8) + '-' + Date.now().toString(36) + '-' + (++permissionSeq)
+  await sendAlert($, needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, permission: message, key }))
+}
+/* this turn's asks that filed a new board question (not a local one, a reword or an override request) */
+const askedThisTurn = (): boolean => thisTurn().asks.some((u) => {
+  const q = told.get(u)
+  return !!q && !q.override && !q.reworded && !isLocalId(q.id)
+})
 
 /* ---- notes at a fixed place --------------------------- */
 
@@ -4128,14 +4168,13 @@ const hereNow = () => ({ pc: (band.near && band.near.here && band.near.here.pc) 
 
 /* The status row's presses: the guard, the shelf count (Tracks), the AskerDo opener (Home)
    and the agents count (Home with its agents unfolded). */
-function statusPresses($: any): { guard: () => void; shelf: () => void; home: () => void; questions: () => void; agents: () => void; health: () => void } {
+function statusPresses($: any): { guard: () => void; shelf: () => void; home: () => void; agents: () => void; health: () => void } {
   return {
     health: pressed($, () => { void healthFix($).catch(() => {}) }),
     guard: pressed($, guardToggle($)),
     shelf: pressed($, () => { void openPane($, 'tracks', undefined, true).catch(() => {}) }),
+    /* the AskerDo mark and word open Home whatever questions wait or sleep */
     home: pressed($, () => { void openPane($, 'home', undefined, true).catch(() => {}) }),
-    /* the mark pins the first question from elsewhere, as its hover lists them (blockers first, then oldest) */
-    questions: pressed($, () => { void openPane($, 'questions', (awayRows()[0] || {}).id, true).catch(() => {}) }),
     agents: pressed($, () => { agentsOpen($, true); void openPane($, 'home', undefined, true).catch(() => {}) }),
   }
 }
@@ -4316,10 +4355,12 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
       project: read && read.dir ? whereParts(read.dir).name : undefined, bypass: band.near && band.near.bypass } })
   }
   const b = bandParts($)
+  /* Home's copy draws the band's calls, waiting row and offline line, never its questions */
+  const hm = homeBand(b.model)
   /* the copy draws no hover cards; the dock pane does not lift them, so they would draw empty.
-     the arrow unfolds them under the row instead; an answered question folds away */
+     the arrow unfolds them under the row instead; a call gone folds away */
   /* 'ws-inbox' is the picture's inbox fold, kept as the user left it */
-  const open = new Set([...listOf(b.model && b.model.questions).map((q: any) => q && q.id), ...listOf(b.model && b.model.calls).map((c: any) => c && c.key), 'ws-inbox'])
+  const open = new Set([...listOf(hm && hm.calls).map((c: any) => c && c.key), 'ws-inbox'])
   for (const id of view.unfolded) if (!open.has(id)) view.unfolded.delete(id)
   const wide = !!view.filter.trim()
   const read = feedRead($, wide ? 'all' : 'own')
@@ -4348,7 +4389,7 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   if (am) void nowFetch($).catch(() => {})
   /* Right now on the desktop while chosen; on the terminal, which has no views pair, under the lines */
   if (graphOpen && heldId && (surface === 'desktop' ? view.now : true)) gm = { ...gm, now: nowModel($, (am && am.rows) || []) }
-  return Object.assign(m, { b, bandSig: bandKept.sig, sm: statusOf($), wide, read, rows, openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
+  return Object.assign(m, { b, hm, sm: statusOf($), wide, read, rows, openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
     line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion), drift: driftHome(), font: appFont.line })
 }
 
@@ -4381,10 +4422,8 @@ function paneSig(m: any, live: PaneLive): string {
   else if (m.tab === 'guide') body = m.guide
   else if (m.tab === 'settings') body = [m.settings, sview, Math.floor(m.now / 60000)]
   else {
-    const qs = m.b.model && Array.isArray(m.b.model.questions) ? m.b.model.questions : []
-    const ages = qs.map((q: any) => (q && q.born ? ageText(m.now - q.born) : ''))
     const running = [...((m.am && m.am.rows) || []), ...((m.bm && m.bm.rows) || [])].filter((r: any) => !r.done).map((r: any) => stopState(r.id))
-    body = [m.bandSig, ages, [...view.unfolded].sort(), m.sm ? hintSig(m.sm, live.count) : null,
+    body = [m.hm, m.b.fold.open, m.b.still, [...view.unfolded].sort(), m.sm ? hintSig(homeStatus(m.sm), live.count) : null,
       [m.rows, view.filter, view.filterSeed, m.wide, m.read && m.read.error, m.openQ],
       [picSig(m.gm), m.graphOpen, m.line],
       [flightSig(m.am, live.rows, true), flightSig(m.bm, live.rows, false), folds.open.agents, folds.open.background, folds.open.activity, view.done, view.bgDone, view.bgMore, running],
@@ -4457,7 +4496,7 @@ function paneTreeOf($: any, e: any, m: any): any {
       open: (id: string) => !trim.fold && view.unfolded.has(id),
       toggle: (id: string) => {
         if (!view.unfolded.delete(id)) view.unfolded.add(id)
-        /* Home's question and call folds are ring presses too, so their log row counts the toggle */
+        /* Home's call folds are ring presses too, so their log row counts the toggle */
         ringToggled(id, view.unfolded.has(id))
         qpaneRedraw($, PANE_ONLY)
       },
@@ -4465,8 +4504,8 @@ function paneTreeOf($: any, e: any, m: any): any {
     /* the copy's border and padding: a cell each on the terminal; the desktop's round border is
        1 px a side, so the padding's two cells and under one more */
     const inside = Number.isFinite(cols) ? cols - (surface === 'desktop' ? 3 : 4) : undefined
-    const ours = b.model && bandTree(els, b.model, b.answer, { columns: inside, now, surface, open: b.open, submit: b.submit, send: b.send, cards: false, unfold, press: b.press, fold: b.fold, strip: b.strip, still: b.still })
-    const sm = m.sm
+    const ours = m.hm && bandTree(els, m.hm, b.answer, { columns: inside, now, surface, open: b.open, submit: b.submit, send: b.send, cards: false, unfold, press: b.press, fold: b.fold, strip: b.strip, still: b.still })
+    const sm = m.sm && homeStatus(m.sm)
     /* the guard's press under its own name, so `guard` below is still the guard's state */
     const { guard: guardTap, shelf, agents: openAgents, health: fixHealth } = statusPresses($)
     const status = sm ? statusKeptTree('home', liveEls(els, e), sm, null, { columns: inside, surface, guard: guardTap, shelf, agents: openAgents, health: fixHealth, wrap: true, cards: false }) : null
@@ -4508,8 +4547,8 @@ function paneTreeOf($: any, e: any, m: any): any {
     const agents = agentsPart && bgPart ? els.Box({ key: 'in-flight', flexDirection: 'column', rowGap: 1, children: [agentsPart, bgPart] }) : agentsPart || bgPart
     const read = m.read
     const folded = trim.fold ? els.Box({ key: 'copy-folded', children: [els.Text({ dimColor: true, wrap: 'wrap',
-      children: 'The open questions are drawn folded while Home holds this much; the board link above has each one whole.' })] }) : null
-    const copy = [b.model && b.model.unreadQuestions ? unreadLine(els) : null, ours, folded, status]
+      children: 'The board\'s calls are drawn folded while Home holds this much; the board link above has each one whole.' })] }) : null
+    const copy = [ours, folded, status]
     const feed = feedCut(m.rows, trim.feed)
     return homeTree(els, copy, { rows: feed.rows, filter: view.filter, seed: view.filterSeed, wide: m.wide, error: read && read.error, more: feed.more }, (v: string) => {
       view.filter = String(v || '')
@@ -4524,10 +4563,20 @@ function paneTreeOf($: any, e: any, m: any): any {
     qpaneRedraw($, PANE_ONLY)
   }, b, surface), surface, true)
   const last = () => wrap(tooLarge(els, m.tab))
-  /* Home folds its questions only for a question or call open, never for the picture's inbox fold alone */
+  /* Home folds its calls only for a call open, never for the picture's inbox fold alone */
   if (homeBuild) rungs = homeRungs((m.rows || []).length, Math.max(m.am ? m.am.rows.length : 0, m.bm ? m.bm.rows.length : 0), [...view.unfolded].some((id) => id !== 'ws-inbox'))
   const build = tabBuild || homeBuild
   return ladderGuard(surface + '|' + m.tab, build ? (t: any) => wrap((build as any)(t)) : () => wrap(body), rungs, last).tree
+}
+
+/* Home's status row less the mark, whose face and count are the questions waiting elsewhere;
+   one per status model, so the row's cache still compares models */
+const homeStatusKept = new WeakMap<object, any>()
+function homeStatus(sm: any): any {
+  if (!sm || !sm.mark) return sm
+  let h = homeStatusKept.get(sm)
+  if (!h) { h = { ...sm, mark: null }; homeStatusKept.set(sm, h) }
+  return h
 }
 
 /* ---- no drawing past the desktop page's bounds (pageCounts in mod-core) ---- */
@@ -4647,12 +4696,12 @@ function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: (
   return lastly()
 }
 /* Home gives way: Activity's oldest rows, the finished flights, the running past a count, the picture's side
-   parts, the picture; then, with a question or call open, the same with the questions folded (folded alone
+   parts, the picture; then, with a call open, the same with the calls folded (folded alone
    first, step 7). Each part leaves a line on Home saying so */
 function homeRungs(n: number, runs: number, unfolded: boolean): Rung[] {
   const pass = (fold: boolean): Rung[] => {
     const f: HomeTrim = fold ? { fold } : {}
-    const before = fold ? ['the open questions\' text'] : []
+    const before = fold ? ['the open calls\' text'] : []
     const feed = (k: number) => (n ? [k > 0 ? 'the oldest Activity rows' : 'every Activity row'] : [])
     const flights = [...before, ...feed(0), 'the finished agents and background tasks']
     const running = [...flights, 'every running row']
@@ -6483,10 +6532,13 @@ async function withLeft($: any, e: any, r: any, waits?: boolean): Promise<any> {
    board question (or a label filed since) on the board with this session's id, kept out of its telling */
 /* the user's own messages (typed or from the bridge), kept for the placement answer check */
 const userWords: { at: number; text: string }[] = []
+/* the person's typed prompts so far, which name the wait a turn's end leaves them */
+let typedSeq = 0
 function userSaid(e: any): void {
   const kind = e.origin && e.origin.kind
   if (e.isMeta || (e.origin && e.origin.asUser === true) || !(!kind || kind === 'composer' || kind === 'bridge')) return
   userWords.push({ at: Date.now(), text: String(e.text || '').slice(0, 4000) })
+  typedSeq++
   if (userWords.length > 40) userWords.shift()
 }
 const isPlacement = (q: any) => !!q && ((Array.isArray(q.labels) && q.labels.includes('placement')) || !!q.placement)
@@ -10204,6 +10256,8 @@ export const register: Register = (on: any) => {
     if (e.source === 'clear' && mem.clearedFrom) void settle($).catch(() => {})
     if (e.source === 'resume' || e.source === 'fork') carry.resumed = 'prime'
     if (e.source === 'compact') await carrierFresh($).catch(() => {})
+    /* a desktop claim runs this after moving the parked spare, the earliest word of the move */
+    if (mem.cwd) await followFolder($).catch(() => {})
     return next(e)
   }).catch(($: any, e: any, next: any) => next(e))
 
@@ -10273,6 +10327,7 @@ export const register: Register = (on: any) => {
       await placeTelling($, unplaced(), t.last, t.lastKey).catch(() => {})
       /* the reply's checks */
       await replyCheck($, e).catch(() => {})
+      void waitingOnUser($, e, askedThisTurn()).catch(() => {})
       mem.turn = undefined
       inbox.prompted = false
       await halfQuiet($, e).catch(() => {})
@@ -10308,6 +10363,12 @@ export const register: Register = (on: any) => {
     bgReconcile($, e.background_tasks)
     const ask = Array.isArray(e.background_tasks) ? handbackAsk(String(e.agent_id || ''), !!e.stop_hook_active) : ''
     return ask ? { block: ask } : next(e)
+  }).catch(($: any, e: any, next: any) => next(e))
+  /* a mod's own $.ui.notify is heard here too: only the permission prompt's type alerts */
+  on('classic.Notification', async ($: any, e: any, next: any) => {
+    promptRan()
+    if (e.notification_type === 'permission_prompt') void waitingOnPermission($, String(e.message || '')).catch(() => {})
+    return next(e)
   }).catch(($: any, e: any, next: any) => next(e))
   /* a background task's notification row says how it ended and how long it ran */
   on('ui.render', { component: 'UserMessage' }, ($: any, e: any, next: any) => {

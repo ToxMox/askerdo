@@ -1,9 +1,9 @@
 /* The AskerDo pane: one pane
  * with five tabs, Home, Questions, Tracks, Settings and Guide, as text buttons, the board link beside
- * them on every tab; Home holds a copy of the band, then this project's activity as the
+ * them on every tab; Home holds the band's calls and status row, then this project's activity as the
  * tray's console shows it, the filter widening it to every project. Drawn from the model
  * alone; index.ts owns the reads and the writes. */
-import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, cellPx, paneFontOf, crewFold, crewMark, UNREAD_WORDS, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadPicture, stepGridPicture, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
+import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, cellPx, paneFontOf, crewFold, crewMark, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadPicture, stepGridPicture, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
 import { AGENTS_LINE, AGENT_LINE, NOW_AT, NOW_LINE, PRESS_LIT, PRESS_RIM, SKY, agentRow, factPart, linkLine, linkOver, liveClient, pressFace, pressInside, pressOver, wordLink } from './status.tsx'
 import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 import { HOLD_WORDS } from '../../server/web/draw.mjs'
@@ -48,13 +48,7 @@ export function askerdoPane(els: any, tab: PaneTab, counts: TabCounts, board: st
   )
 }
 
-/* in the band's copy when the band read's questions were not a list, so Home is not read as empty */
-export function unreadLine(els: any): any {
-  const { Box, Text } = els
-  return <Box key="home-unread"><Text color="warning" wrap="wrap">{UNREAD_WORDS}</Text></Box>
-}
-
-/* Home's top: the warnings, then the band's copy in its border */
+/* Home's top: the warnings, then the band's copy in its border, its questions left to the Questions tab */
 function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string; href?: string } | null, surface?: string, font?: string): any[] {
   const { Box, Text } = els
   const band = copy.filter(Boolean)
@@ -67,7 +61,7 @@ function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string;
     /* this session's font read failed, the first since one worked */
     font ? <Box key="home-font"><Text dimColor wrap="wrap">{font}</Text></Box> : null,
     <Box key="home-band" flexDirection="column" rowGap={1} borderStyle="round" borderDimColor paddingX={1}>
-      {band.length ? band : <Text dimColor>Nothing open or waiting.</Text>}
+      {band.length ? band : <Text dimColor>Nothing waiting.</Text>}
     </Box>,
   ]
 }

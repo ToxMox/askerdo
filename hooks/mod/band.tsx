@@ -5,11 +5,11 @@
  * as the band's last row on the desktop. The desktop draws the
  * marks as pictures; the shelf, pane and board presses left for the status row and pane.
  * Drawn from the model alone; index.ts owns every read and write. */
-import { SKY, cardCells, TILE_GAP, cardColors, factTip, pressFace, pressOver, tileLook, tilePress, wordLink } from './status.tsx'
-import { OPEN, SHUT, fitWords, foldEnd, foldRing } from './fold.tsx'
+import { SKY, cardCells, cardColors, factTip, pressFace, pressOver, wordLink } from './status.tsx'
+import { OPEN, SHUT, foldEnd, foldRing } from './fold.tsx'
 import { QUEUED_MARK, type QuestionsActions, type QuestionsView, noteField, prose, stripTree } from './questions.tsx'
 import {
-  COUNT_MARK, KIND_WORDS, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellPx, cellWidth, chipCard, chipText, clampWords, countCard, countTip, facePicture, foldCard,
+  COUNT_MARK, KIND_WORDS, STAR, UNREAD_SHORT, ageText, answerLabels, badgePicture, callCard, cardText, cellPx, cellWidth, chipCard, chipText, countCard, countTip, facePicture, foldCard,
   deskCells, inboxCard, markPicture, offlineCard, queuedCard, queuedLabel, rowGap, rowNeed, shapePicture, statusPicture, submitLabel, submitTip, waitingRow,
 } from '../../lib/mod-core.mjs'
 
@@ -31,7 +31,7 @@ export type BandCall = { key: string; kind: string; id?: string | null; text: st
 /* short: the app's box holds the band's foot; rows: the site's budget, maxRows;
    surface: the cards' colors (cardColors) and the desktop's pictures; open: the pane on Questions;
    cards false: no hover cards (Home's copy, as the dock pane draws them empty);
-   unfold: Home's fold ring ending a desktop question's row and what it unfolds */
+   unfold: Home's fold ring ending a desktop call's row and what it unfolds */
 export type BandOpts = {
   columns?: number; rows?: number; now?: number; short?: boolean; surface?: string
   open?: (q?: BandQuestion) => void; submit?: () => void; cards?: boolean
@@ -160,9 +160,8 @@ function leadWords(q: BandQuestion): string[] {
 
 /* a question's desktop card: a reversal's ruling, the tray face beside the id
    and name in bold, the kind's word and what waits, the ask, the kind's lead (an older
-   question's crux in italics, else its gist's lines), and how long it has waited in the secondary gray.
-   headless: Home's unfolded card, whose row names it */
-function questionCard(els: any, q: BandQuestion, now?: number, headless = false): any[] {
+   question's crux in italics, else its gist's lines), and how long it has waited in the secondary gray */
+function questionCard(els: any, q: BandQuestion, now?: number): any[] {
   const { Box, Text, Svg } = els
   const p = facePicture(q.blocking)
   const age = q.born && Number.isFinite(now) ? ', asked ' + ageText((now as number) - q.born) + ' ago' : ''
@@ -173,7 +172,7 @@ function questionCard(els: any, q: BandQuestion, now?: number, headless = false)
   const more = moreRuns(q)
   return [
     q.reverses ? <Box key={'qc-rev-' + q.id}><Text wrap="wrap">{q.reverses}</Text></Box> : null,
-    headless ? null : <Box key={'qc-head-' + q.id} flexDirection="row" columnGap={1}>
+    <Box key={'qc-head-' + q.id} flexDirection="row" columnGap={1}>
       {Svg ? <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} /> : null}<Text bold wrap="wrap">{q.id + ' ' + q.name}</Text>
     </Box>,
     k ? <Box key={'qc-kind-' + q.id} flexDirection="row" columnGap={1}>
@@ -218,58 +217,11 @@ function optionCard(els: any, a: BandAnswer, pick: boolean, press: boolean, conf
   ].filter(Boolean)
 }
 
-/* Home's unfolded question under its row: the card's content, then every option's,
-   each a tile that answers on a press anywhere on it */
-function unfoldTree(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: BandAnswer) => void, opts: BandOpts): any {
-  const { Box } = els
-  /* the tile whose strip is open stays lit and holds it, as a card's option does */
-  const at = stripOf(q, opts), queued = queuedOf(q, opts)
-  const options = q.answers.map((a) => {
-    const lit = a.letter === at
-    const edge = lit ? SKY : queued === a.letter ? 'warning' : q.pick === a.letter
-    return (
-      <Box key={'qu-opt-' + a.token} flexDirection="column" paddingX={1} {...tileLook(edge, !lit, lit)}>
-        {[lit || opts.still ? null : tilePress(els, 'qu-tile-' + a.token, opts.columns || 200, () => onAnswer(q, a)), ...optionCard(els, a, q.pick === a.letter, false),
-          lit ? bandStrip(els, q, a.letter, opts) : null].filter(Boolean)}
-      </Box>
-    )
-  })
-  return (
-    <Box key={'qunfold-' + q.id} flexDirection="column" rowGap={1} paddingLeft={3}>
-      {questionCard(els, q, opts.now, true)}
-      <Box key={'qu-tiles-' + q.id} flexDirection="column" rowGap={TILE_GAP.rowGap}>{options}</Box>
-    </Box>
-  )
-}
-
-/* the pane's words in cells, by the one measure rowNeed uses */
+/* the band's words in cells, by the one measure rowNeed uses */
 const nameCells = (s: string, desk: boolean) => (desk ? deskCells(s) : cellWidth(s))
-/* Home's name on its own lines: broken at the last space that fits `room`, the rest on the second,
-   which ends at a whole word with an ellipsis where it still overflows */
-function nameLines(name: string, room: number, desk: boolean): string[] {
-  const words = name.split(' ')
-  if (nameCells(name, desk) <= room || words.length < 2) return [name]
-  let i = 1
-  while (i < words.length - 1 && nameCells(words.slice(0, i + 1).join(' '), desk) <= room) i++
-  const rest = words.slice(i).join(' ')
-  const second = desk ? fitWords(rest, room) : clampWords(rest, room, 1)
-  return second ? [words.slice(0, i).join(' '), second] : [words.slice(0, i).join(' ') + '…']
-}
-
-/* the name broken at spaces into lines of at most `room` cells, every word kept */
-function wrapLines(name: string, room: number, desk: boolean): string[] {
-  const out: string[] = []
-  for (const w of name.split(' ')) {
-    const last = out.length ? out[out.length - 1] + ' ' + w : ''
-    if (last && nameCells(last, desk) <= room) out[out.length - 1] = last
-    else out.push(w)
-  }
-  return out
-}
 
 /* One open question: the mark, its label in bold then the name (a press opens the pane at it), a chip
-   per answer, the age. In Home's copy a name the row cannot hold goes under the chips, at
-   most two lines. The label stays whole; the name cuts first. cut: the desktop band's narrowest
+   per answer, the age. The label stays whole; the name cuts first. cut: the desktop band's narrowest
    forms: no name, no mark, the first `keep` letters and a +N chip; the card names every option */
 type QCut = { name?: boolean; mark?: boolean; keep?: number }
 function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: BandAnswer) => void, opts: BandOpts, closed: string, noAge = false, cut: QCut = {}): any {
@@ -279,46 +231,25 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const cols = icon && Number.isFinite(opts.columns) ? (opts.columns as number) - shapeCells() : opts.columns
   const onDesk = opts.surface === 'desktop'
   const glyph = q.blocking ? mark(els, opts, 'blocking', <Text color="warning">{DOT}</Text>) : mark(els, opts, 'open', <Text dimColor>{DOT}</Text>)
-  /* Home's fold ring ends the row's first line */
-  const fold = onDesk ? opts.unfold : undefined
   const age = q.born && Number.isFinite(opts.now) ? ageText((opts.now as number) - q.born) : ''
-  const fit = { surface: opts.surface, age, closed, unfold: !!fold }
+  const fit = { surface: opts.surface, age, closed }
   /* the fit counts the label with the name, a cell more for its bold */
   const said = { ...q, name: q.id + '  ' + q.name }
   const labels = answerLabels(said, cols as number, fit)
   /* a narrow row's gaps close before its name cuts */
   const gap = rowGap(said, cols as number, fit)
   const wordy = q.answers.some((a, i) => labels[i] !== (q.pick === a.letter ? STAR + ' ' : '') + a.letter)
-  const own = !onBand(opts) && Number.isFinite(cols) && rowNeed(said, fit, wordy, Infinity, gap) > (cols as number)
-  /* the name on its own lines leaves the first line the mark, chips, age and ring: past the row's
-     width the age goes first, then the chips' words, so the ring stays inside the row */
-  const topNeed = (a: string, named: boolean) => rowNeed(said, { ...fit, age: a }, named, 0, gap)
-  const ageShown = own && age && topNeed(age, wordy) > (cols as number) ? '' : age
-  const shown = own && wordy && topNeed(ageShown, true) > (cols as number) ? q.answers.map((a) => (q.pick === a.letter ? STAR + ' ' : '') + a.letter) : labels
-  /* the line's room past the mark and the bold label, each with its gap (the ring stays on the first line) */
-  const before = onDesk ? markPicture('open', 'rest', true).width / cellPx() + 1 + deskCells(q.id, 600) + 1 : 2 + 1 + cellWidth(q.id) + 2
-  /* unfolded, the row is the card's only naming, so its name runs whole on as many lines as it takes */
-  const whole = !!fold && fold.open(q.id)
-  const lines = own ? (whole ? wrapLines(q.name, (cols as number) - before, onDesk) : nameLines(q.name, (cols as number) - before, onDesk)) : [q.name]
-  /* the dim fact after the name gives way first, before the chips' words, then the age; on its
-     own lines the name keeps it only where both fit on one */
+  /* the dim fact after the name gives way first, before the chips' words, then the age */
   const fact = cut.name ? '' : q.fact || ''
   const factCells = fact ? nameCells(fact, onDesk) + 1 : 0
   const bare = q.answers.map((a) => (q.pick === a.letter ? STAR + ' ' : '') + a.letter)
-  const factShown = !!fact && (!Number.isFinite(cols) || (own
-    ? lines.length === 1 && nameCells(lines[0], onDesk) + factCells <= (cols as number) - before
-    : wordy && (onBand(opts) ? answerLabels(said, (cols as number) - factCells, fit).some((l, i) => l !== bare[i])
-      : rowNeed(said, fit, true, Infinity, gap) + factCells <= (cols as number))))
+  const factShown = !!fact && (!Number.isFinite(cols) || (wordy && answerLabels(said, (cols as number) - factCells, fit).some((l, i) => l !== bare[i])))
   const factBox = factShown ? <Box key={'qfact-' + q.id} flexShrink={0}><Text dimColor>{fact}</Text></Box> : null
-  /* on the desktop the name takes the band's one weight, as its labels do;
-     Home's press to the Questions tab wears the link blue the pane's other tab presses do */
-  const link = onDesk && !onBand(opts) && opts.open ? { color: 'suggestion' } : {}
-  const faceOf = (s: string) => (onDesk ? <Text {...link} wrap="truncate-end">{s}</Text> : <Text weight="semibold" wrap="truncate-end">{s}</Text>)
-  const words = lines.length < 2 ? faceOf(lines[0])
-    : <Box key={'qlines-' + q.id} flexDirection="column" flexShrink={1} minWidth={0}>{lines.map((s, i) => <Box key={'qline-' + i} minWidth={0}>{faceOf(s)}</Box>)}</Box>
+  /* on the desktop the name takes the band's one weight, as its labels do */
+  const words = onDesk ? <Text wrap="truncate-end">{q.name}</Text> : <Text weight="semibold" wrap="truncate-end">{q.name}</Text>
   const labeled = (rest: any) => (
     <Box key={'qlabeled-' + q.id} flexDirection="row" columnGap={1} flexShrink={1} minWidth={0} alignItems="flex-start">
-      <Box key={'qlabel-' + q.id} flexShrink={0}><Text bold {...link}>{q.id}</Text></Box>
+      <Box key={'qlabel-' + q.id} flexShrink={0}><Text bold>{q.id}</Text></Box>
       {cut.name ? null : <Box key={'qwords-' + q.id} flexShrink={1} minWidth={0}>{rest}</Box>}
       {factBox}
     </Box>
@@ -327,9 +258,8 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   /* the desktop's name lights as every press does, its press laid over the label and words;
      the terminal's press is the words' Button */
   const name = !open ? labeled(words) : onDesk
-    ? pressFace(els, 'qnameface-' + q.id, labeled(words), pressOver(els, 'name-' + q.id, cellWidth(said.name), () => open(q), undefined, onBand(opts)), { shrink: true })
-    : labeled(lines.length < 2 ? <Button key={'name-' + q.id} plain onPress={() => open(q)}>{words}</Button>
-      : <Box key={'qlines-' + q.id} flexDirection="column">{lines.map((s, i) => <Button key={(i ? 'name' + i + '-' : 'name-') + q.id} plain onPress={() => open(q)}>{faceOf(s)}</Button>)}</Box>)
+    ? pressFace(els, 'qnameface-' + q.id, labeled(words), pressOver(els, 'name-' + q.id, cellWidth(said.name), () => open(q), undefined, true), { shrink: true })
+    : labeled(<Button key={'name-' + q.id} plain onPress={() => open(q)}>{words}</Button>)
   /* a reversal's card leads with the ruling it reopens */
   const tip = [q.reverses, kindSaid(q), q.ask, ...leadWords(q)].filter(Boolean) as string[]
   const desk = onDesk && opts.cards !== false
@@ -341,13 +271,10 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   if (every.length) qcard.push(<Box key={'qc-opts-' + q.id} flexDirection="column">{every.map((l, i) => <Text key={'qc-opt-' + i} wrap="wrap">{l}</Text>)}</Box>)
   const at = 2 + (icon ? shapeCells() : 0)
   const card = desk ? hoverCard(els, [q.id + ' ' + q.name, ...tip, ...every], at, opts, 0, qcard) : tip.length ? hoverCard(els, tip, at, opts) : null
-  const ring = fold
-    ? foldRing(els, fold.open(q.id), { key: 'qarrow-' + q.id, pressKey: 'unfold-' + q.id, press: () => fold.toggle(q.id), band: onBand(opts) })
-    : null
   const dot = <Box key={'qdot-' + q.id} flexShrink={0}>{glyph}</Box>
   const head = (
     <Box key={'qhead-' + q.id} flexDirection="row" columnGap={1} flexShrink={1} minWidth={0}>
-      {own || cut.mark ? null : dot}
+      {cut.mark ? null : dot}
       {icon ? <Box key={'qkind-' + q.id} flexShrink={0}>{icon}</Box> : null}
       <Box key={'qname-' + q.id} flexShrink={1} minWidth={0}>{name}{card}</Box>
     </Box>
@@ -357,10 +284,10 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   const lit = stripOf(q, opts), queued = queuedOf(q, opts)
   const chips = q.answers.slice(0, kept).map((a, i) => {
     const pick = q.pick === a.letter
-    const named = shown[i] !== (pick ? STAR + ' ' : '') + a.letter
+    const named = labels[i] !== (pick ? STAR + ' ' : '') + a.letter
     const at = x
     /* the terminal's letter takes a cell of sky each side */
-    x += chipWidth(shown[i]) + 3
+    x += chipWidth(labels[i]) + 3
     const card = hoverCard(els, chipText(a, pick), at, opts, 0, desk ? optionCard(els, a, pick, !opts.still, !!opts.strip) : undefined)
     const look = { lit: a.letter === lit, queued: a.letter === queued }
     return <Box key={'chip-' + a.token} flexShrink={0}>{chipFace(els, a, pick, named, () => onAnswer(q, a), opts, look)}{card}</Box>
@@ -378,25 +305,14 @@ function questionRow(els: any, q: BandQuestion, onAnswer: (q: BandQuestion, a: B
   }
   const chipRow = <Box key={'qchips-' + q.id} flexDirection="row" columnGap={1} flexShrink={0}>{chips}</Box>
   const parts: any[] = [chipRow]
-  if (ageShown && !noAge) parts.push(<Box key={'qage-' + q.id} flexShrink={0}><Text dimColor tabular>{ageShown}</Text></Box>)
+  if (age && !noAge) parts.push(<Box key={'qage-' + q.id} flexShrink={0}><Text dimColor tabular>{age}</Text></Box>)
   /* the desktop band's one line cuts the receipt, the question's card naming the band frozen */
   if (closed) parts.push(deskBand(els, opts) ? <Box key="closed" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate-end">{closed}</Text>{hoverCard(els, closed, 0, opts)}</Box>
     : <Box key="closed" flexShrink={0}><Text dimColor>{closed}</Text></Box>)
-  if (ring) parts.push(foldEnd(els, ring, gap))
   const lead = <Box key={'qlead-' + q.id} flexDirection="row" columnGap={1} flexShrink={1} minWidth={0}>{head}{chipRow}</Box>
   /* the band's row takes its lead's room, else the name's whole width holds it and the letters run past */
   const fits = deskBand(els, opts) ? { flexShrink: 1, minWidth: 0 } : {}
-  if (!own) return <Box key={'q-' + q.id} flexDirection="row" columnGap={gap} {...fits} {...rowLook(opts)}>{[lead, ...parts.slice(1)]}</Box>
-  /* the name half a line under the chips, as Home's status row wraps */
-  return (
-    <Box key={'q-' + q.id} flexDirection="row" columnGap={1} alignItems="flex-start" {...rowLook(opts)}>
-      {dot}
-      <Box key={'qbody-' + q.id} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} {...(onDesk ? { rowGap: 1 } : {})}>
-        <Box key={'qtop-' + q.id} flexDirection="row" columnGap={gap}>{parts}</Box>
-        {head}
-      </Box>
-    </Box>
-  )
+  return <Box key={'q-' + q.id} flexDirection="row" columnGap={gap} {...fits} {...rowLook(opts)}>{[lead, ...parts.slice(1)]}</Box>
 }
 
 const MORE_TIP = "Past the band's width; press to open the question in the Questions pane, where every option answers."
@@ -1000,9 +916,8 @@ export function bandTree(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAn
     if (!one.answers.some((a) => a.state === 'pending' || a.state === 'done')) {
       rows.push(questionRow(els, one, onAnswer, opts, closed))
       const at = stripOf(one, opts)
-      if (opts.surface === 'desktop' && opts.unfold && opts.unfold.open(one.id)) rows.push(unfoldTree(els, one, onAnswer, opts))
       /* the strip on a row of its own under the question's, under the label; closed, the band is as before */
-      else if (at) rows.push(<Box key={'qbandstrip-' + one.id} flexDirection="column" paddingLeft={opts.surface === 'desktop' ? 3 : 0}>{bandStrip(els, one, at, opts)}</Box>)
+      if (at) rows.push(<Box key={'qbandstrip-' + one.id} flexDirection="column" paddingLeft={opts.surface === 'desktop' ? 3 : 0}>{bandStrip(els, one, at, opts)}</Box>)
     }
     if (inbox || queued) foot = [inbox ? waitingGroup(els, inbox, opts, 0, 1, false) : null, queued ? queuedGroup(els, queued, opts) : null].filter(Boolean)
   } else if (m.total || inbox || queued) {
@@ -1013,7 +928,7 @@ export function bandTree(els: any, m: any, onAnswer: (q: BandQuestion, a: BandAn
   /* a frozen band's receipt stays where the pressed row went, so the press shows it landed */
   if (!rows.length && closed && (m.saved || cs.length)) rows.push(countRow(els, { total: 0 }, opts, closed, null))
   const budget = Number.isFinite(opts.rows) ? Math.max(1, opts.rows as number) : Infinity
-  /* Home's calls under the questions, within the rows the foot and the offline lines leave */
+  /* Home's calls, within the rows the foot and the offline lines leave */
   const off = m.offline ? offlineLines(m.offline, opts, opts.surface === 'desktop' && !!els.Svg) : 0
   if (cs.length) rows.push(...callTrees(els, cs, opts).slice(0, Math.max(0, budget - rows.length - (foot ? 1 : 0) - off)))
   /* the waiting item and the queued Send each keep a line when one line holds both short of whole */

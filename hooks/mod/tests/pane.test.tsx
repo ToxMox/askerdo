@@ -91,16 +91,12 @@ describe('the AskerDo pane', () => {
     expect(await again.find({ key: 'qcard-Q106' })).toBeDefined()
     expect(w.debugLogs.some((l: string) => l.includes('a draw threw, pane terminal'))).toBe(true)
     await again.unmount()
-    /* a band model whose questions are not a list draws Home, which says it could not read them */
+    /* a band model whose questions are not a list draws the band's count row, which says it could not read them */
     delete w.env.ASKERDO_DRAW_FAULT
     w.near = (s: string, p: string, l = '') => { const b = w.bandOf(s, p, l); return { ...b, model: { ...b.model, questions: 5 } } }
     w.change()
     await w.clock.advance(2000)
     await w.clock.settle()
-    const home = await mount($, 'terminal', 'home')
-    expect(plain((await home.find({ key: 'home-unread' }))?.text)).toMatch(/questions/i)
-    await home.unmount()
-    /* the band's count row says so too, in a few words */
     const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 11 }, view: {} } })
     expect(!!(await band.find({ key: 'count-unread' }))).toBe(true)
     await band.unmount()
@@ -248,12 +244,16 @@ describe('the AskerDo pane', () => {
       { ts: at(1), kind: 'plan', verb: 'create', id: 'P-9', name: 'elsewhere', project: 'C:/src/other' },
       { ts: at(30), kind: 'question', verb: 'answer', id: 'Q48', name: 'one pane', project: 'C:/src/proj', ws: 'WS-11', href: lan + 'Q48' },
     ]
-    w.near = (s: string, p: string, l: string) => ({ ...w.bandOf(s, p, l), graph: null })
+    /* a snoozed question too, which Home leaves to the Questions tab with the open one */
+    w.near = (s: string, p: string, l: string) => ({ ...w.bandOf(s, p, l), graph: null, asleep: [{ id: 'Q110', name: 'nap one', wake: 'until Nov 20' }] })
     await start($, w)
     const kept: Record<string, number> = {}
     for (const surface of SURFACES) {
       const ui = await mount($, surface, 'home')
-      expect(await ui.find({ key: 'name-Q106' })).toBeDefined()
+      /* Home draws no question: no row, count, mark or snoozed one; the board's call and the status row stay */
+      const copyText = JSON.stringify(await ui.find({ key: 'home-band' }))
+      expect([await ui.find({ key: 'name-Q106' }), await ui.find({ key: 'status-mark' }), ['Q106', 'store shape', 'Q110', 'nap one'].filter((s) => copyText.includes(s)),
+        copyText.includes('landed')]).toEqual([undefined, undefined, [], true])
       expect(await ui.find({ key: 'status-shelf-open' })).toBeDefined()
       expect(await ui.find({ key: 'askerdo-open' })).toBeUndefined()
       expect(plain((await ui.find({ key: 'feed' }))!.text)).toMatch(/Today[\s\S]*T-54[\s\S]*now in progress/)
@@ -292,8 +292,8 @@ describe('the AskerDo pane', () => {
       w.change()
       await w.clock.settle()
       await ui.press({ key: 'tab-home' })
-      /* the copy draws no hover cards, question row, chips, count and status row
-         alike (the dock pane draws them in place, the ask printed over the copy) */
+      /* the copy draws no hover cards, call row and status row alike (the dock pane
+         draws them in place) */
       /* the fold ring's lit drawing is hidden in place, never a placed card */
       const tree = await ui.find({ key: 'home-band' })
       const cards = (n: any): number => (!n || typeof n !== 'object' ? 0 : (n.props && n.props.position === 'absolute' && n.props.display === 'none' ? 1 : 0)
@@ -310,40 +310,7 @@ describe('the AskerDo pane', () => {
       }
       walk(tree, null)
       expect([hung.length > 0, hung.every(([up, lit]) => up.props.width === 0 && !up.props.marginLeft && !lit.props.marginLeft)]).toEqual([surface === 'desktop', true])
-      /* the row's name opens Questions pinned at that card, folded and unfolded;
-         unfolded, the card names the question no second time, the row's name in the link blue */
-      for (const unfoldedRow of [false, ...(surface === 'desktop' ? [true] : [])]) {
-        if (unfoldedRow) {
-          await pressAgain(ui, 'unfold-Q106')
-          const unfoldedTree = JSON.stringify(await ui.find({ key: 'qunfold-Q106' }))
-          expect([unfoldedTree.includes('store shape'), !!(await ui.find({ key: 'qc-head-Q106' })), (await ui.find({ key: 'qlabel-Q106' }))!.children[0].props.color]).toEqual([false, false, 'suggestion'])
-        }
-        await ui.press({ key: 'name-Q106' })
-        await w.clock.settle()
-        expect((await ui.findAll({ type: 'Box' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith('qcard-'))).toEqual(['qcard-Q106'])
-        await ui.press({ key: 'tab-home' })
-        if (await ui.find({ key: 'qunfold-Q106' })) await pressAgain(ui, 'unfold-Q106')
-      }
-      /* the desktop's arrow after the name unfolds the question and every option under the row, a second press folds */
-      const arrow = await ui.find({ key: 'unfold-Q106' })
-      expect(!!arrow).toBe(surface === 'desktop')
-      if (arrow) {
-        await pressAgain(ui, 'unfold-Q106')
-        const open = (await ui.find({ key: 'qunfold-Q106' }))!.text
-        expect([open.includes(ask), open.includes('one file'), open.includes('many files')]).toEqual([true, true, true])
-        /* a gist with no crux draws as the Questions card's: one item a line, its bold lead kept for Markdown */
-        const gist = await ui.find({ key: 'qc-gistmd-Q106' })
-        expect([gist?.type, String(gist?.props.text).split(/\n/).map((l) => /^- \*\*\w+\*\* \w/.test(l)), await ui.find({ key: 'qc-crux-Q106' })]).toEqual(['Markdown', [true, true], undefined])
-        await pressAgain(ui, 'unfold-Q106')
-        expect(await ui.find({ key: 'qunfold-Q106' })).toBeUndefined()
-        /* a press anywhere on an unfolded option's tile answers it through the band's path;
-           on confirm it opens the strip in that tile first, and Answer now records */
-        await pressAgain(ui, 'unfold-Q106')
-        await ui.press({ key: 'qu-tile-106a' })
-        expect(JSON.stringify(await ui.find({ key: 'qu-opt-106a' })).includes('"qnow-Q106"')).toBe(true)
-        await ui.press({ key: 'qnow-Q106' })
-        expect(w.last('answer').args.slice(0, 4)).toEqual(['answer', 'Q106', '--pick', 'a'])
-        if (await ui.find({ key: 'qunfold-Q106' })) await pressAgain(ui, 'unfold-Q106')
+      if (surface === 'desktop') {
         /* a call's arrow unfolds its fact card under its row, kept across the redraw */
         await pressAgain(ui, 'cunfold-look:k5@')
         expect(!!(await ui.find({ key: 'cunfolded-look:k5@' }))).toBe(true)
@@ -366,17 +333,16 @@ describe('the AskerDo pane', () => {
         if (tab === 'questions' || tab === 'tracks') pages.push((await ui.findAll({ type: 'Link' })).map((l: any) => l.props.href).join(' '))
       }
       const signed = 'http://localhost:7777/' + 'a'.repeat(32) + '/'
-      /* the card's and the held track's pages (the key is trk3abcd); the desktop copy draws its
-         Questions tab with no card by this point, so only the track's is read there */
-      expect(pages.map((t, i) => t.includes(signed + 'r/' + ['kq106ab', 'trk3abcd'][i]) && !t.includes('192.0.2.7'))).toEqual([surface !== 'desktop', true])
+      /* the card's and the held track's pages (the key is trk3abcd) */
+      expect(pages.map((t, i) => t.includes(signed + 'r/' + ['kq106ab', 'trk3abcd'][i]) && !t.includes('192.0.2.7'))).toEqual([true, true])
       expect(links).toEqual([signed, signed + 'needs-you?repo=' + encodeURIComponent('github.com/owner/proj'), signed, signed])
       await ui.unmount()
     }
     /* the desktop's proportional words fill more of the same columns than one cell a character */
     expect(kept.desktop > kept.terminal).toBe(true)
     expect(w.last('activity --limit 50').args).toContain('--project')
-    /* one too wide for the pane keeps a single wrapping group (with no 5 ring the row fits 30) */
-    const narrow = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 24 })
+    /* one too wide for the pane keeps a single wrapping group (with no 5 ring the row fits 30, Home's has no mark) */
+    const narrow = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 18 })
     expect([await narrow.find({ key: 'askerdo-status-left' }), (await narrow.find({ key: 'status-line' }))!.props.flexWrap]).toEqual([undefined, 'wrap'])
     await narrow.unmount()
     const ui = await mount($, 'desktop', 'home')
@@ -442,6 +408,79 @@ describe('the AskerDo pane', () => {
     await w.clock.settle()
     expect(reads()).toBe(before + 1)
     expect(await ui.find({ key: 'home-drift' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  /* a claimed spare starts in the spare's folder with the held track's rows; no line is read there,
+     and the project's own line shows once the session is moved */
+  test("Home draws no drift line from a spare's folder; once moved, the project's line shows", async ($: any, on: any) => {
+    const w = world(on)
+    const spare = 'C:/Users/test-home/.claude/spares/spare-x'
+    w.cwd = spare
+    w.root = spare
+    on('session.root', () => ({ value: w.root }))
+    let gone = false
+    w.drift = (root: string) => root.toLowerCase() === spare.toLowerCase() || gone ? { text: 'Drift: rule r cites docs/a.md (missing)', watch: ['docs/a.md'], doctor: true } : null
+    await start($, w, 'desktop')
+    const ui = await mount($, 'desktop', 'home')
+    await w.clock.settle()
+    expect(await ui.find({ key: 'home-drift' })).toBeUndefined()
+    /* the claim moves the root before the first prompt; a band load follows it */
+    w.root = 'C:/src/zzz'
+    w.change()
+    await w.clock.advance(15000)
+    await w.clock.settle()
+    expect(await ui.find({ key: 'home-drift' })).toBeUndefined()
+    await $.turn.start({ text: 'go', turnId: 't1' })
+    await w.clock.settle()
+    expect(await ui.find({ key: 'home-drift' })).toBeUndefined()
+    expect(w.runs.filter((r: any) => r.script.endsWith('drift.mjs')).every((r: any) => !r.args.includes(spare))).toBe(true)
+    gone = true
+    w.profilesAt = 1
+    w.change()
+    await w.clock.advance(15000)
+    await w.clock.settle()
+    expect(!!(await ui.find({ key: 'home-drift' }))).toBe(true)
+    await ui.unmount()
+  })
+
+  /* after the claim moves the root, a command and a band load before any turn read and write nothing by the spare's folder */
+  test("a claimed spare's command and band load before its first turn key nothing by the spare's folder", async ($: any, on: any) => {
+    const w = world(on)
+    const spare = 'C:/Users/test-home/.claude/spares/spare-y'
+    w.cwd = spare
+    w.root = spare
+    on('session.root', () => ({ value: w.root }))
+    const projects: string[] = []
+    const near = w.near
+    w.near = (s: string, p: string, l: string) => { projects.push(p); return near(s, p, l) }
+    await start($, w, 'desktop')
+    const ui = await mount($, 'desktop', 'home')
+    await w.clock.settle()
+    const runs = w.runs.length, routed = w.routed.length, reads = projects.length
+    w.root = 'C:/src/zzz'
+    await $.classic.SessionStart({ source: 'startup' })
+    await $.command.run({ command: 'askerdo', args: '' })
+    w.change()
+    await w.clock.advance(15000)
+    await w.clock.settle()
+    const inSpare = (v: any) => JSON.stringify(v ?? '').toLowerCase().includes('/spares/')
+    expect(projects.slice(reads).length).toBeGreaterThan(0)
+    expect(projects.slice(reads).filter(inSpare)).toEqual([])
+    expect(w.runs.slice(runs).filter((r: any) => inSpare(r.args))).toEqual([])
+    expect(w.routed.slice(routed).filter((c: any) => inSpare([c.cwd, c.argv]))).toEqual([])
+    /* where the built-in guard keeps classic hooks off, the reads' own follow moves them alone */
+    const runs2 = w.runs.length, routed2 = w.routed.length, reads2 = projects.length
+    w.root = 'C:/src/yyy'
+    await $.command.run({ command: 'askerdo', args: '' })
+    w.change()
+    await w.clock.advance(15000)
+    await w.clock.settle()
+    const inOld = (v: any) => JSON.stringify(v ?? '').toLowerCase().includes('/zzz')
+    expect(projects.slice(reads2).length).toBeGreaterThan(0)
+    expect(projects.slice(reads2).filter(inOld)).toEqual([])
+    expect(w.runs.slice(runs2).filter((r: any) => inOld(r.args))).toEqual([])
+    expect(w.routed.slice(routed2).filter((c: any) => inOld([c.cwd, c.argv]))).toEqual([])
     await ui.unmount()
   })
 

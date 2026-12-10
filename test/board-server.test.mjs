@@ -3320,8 +3320,8 @@ test('the settings route answers what a page may see, and never the key that nam
        open event, `closed:false` the closed row, and `sound:false` all eight. */
     const got = await (await fetch(sb.base + '/api/notify')).json();
     assert.deepEqual(Object.keys(got).sort(),
-      ['categories', 'editor', 'enabled', 'pauseLabel', 'pausedUntil', 'quietFrom', 'quietTo',
-        'tray']);
+      ['away', 'categories', 'destinationEvents', 'destinationKinds', 'destinations', 'editor', 'enabled', 'held', 'pauseLabel',
+        'pausedUntil', 'quietFrom', 'quietTo', 'tray']);
     assert.equal(got.enabled, false);
     assert.equal(got.tray, false);
     assert.equal(got.quietFrom, '');
@@ -3376,8 +3376,8 @@ test('a page write patches notify.json alone, and the answer is what was written
   /* the settings AS THEY NOW STAND, which is what the page repaints from, and
      still without the three the page may never see */
   assert.deepEqual(Object.keys(body.settings).sort(),
-    ['categories', 'editor', 'enabled', 'pauseLabel', 'pausedUntil', 'quietFrom', 'quietTo',
-      'tray']);
+    ['away', 'categories', 'destinationEvents', 'destinationKinds', 'destinations', 'editor', 'enabled', 'held', 'pauseLabel',
+      'pausedUntil', 'quietFrom', 'quietTo', 'tray']);
   assert.equal(body.settings.categories.blocking.sound, 'Mail');
   assert.equal(body.settings.categories.blocking.show, true, 'the rest of the row stands');
   assert.equal(body.settings.categories.open.sound, 'Default', 'and so do the rows beside it');
@@ -3531,7 +3531,7 @@ test('the test route draws each row card through its production builder, and wri
       assert.equal(frame.blocking, key === 'blocking', key + ': only the blocking card stands');
       assert.equal(frame.sound, 'Mail', key);
     }
-    assert.equal(seen, 8, 'eight rows went up');
+    assert.equal(seen, CATEGORY_KEYS.length, 'every row went up');
     /* a question row opens its card; the collapse summary names no record */
     assert.ok(es.of('alert')[0].card.endsWith('r/Q0'), es.of('alert')[0].card);
     assert.equal(es.of('alert')[CATEGORY_KEYS.indexOf('collapse')].card, '');
@@ -3993,4 +3993,101 @@ test('the relay and the board hand a popup tray the alert, and one it cannot res
     assert.equal(named.place, ['my-app', 'work system build', 'holds up counter rebuild'].join(' \u00B7 '));
     assert.equal(named.pick, 'single file', 'the option name, never its letter');
     assert.equal(es.of('toast').length, 0, 'no toast event is ever written');
+  });
+
+/* ---- the notification destinations: this PC's routes, away and gates ---- */
+
+test('a destination is kept off the page, the ping says away, and a row this PC owns reaches it past the gates',
+  async (t) => {
+    /* a local service standing in for a webhook: no request leaves this PC */
+    const got = [];
+    const svc = createServer((req, res) => {
+      let body = '';
+      req.on('data', (d) => { body += d; });
+      req.on('end', () => { got.push({ auth: req.headers.authorization, body }); res.writeHead(200); res.end('{}'); });
+    });
+    await new Promise((r) => svc.listen(0, '127.0.0.1', r));
+    t.after(() => svc.close());
+    const hook = 'http://127.0.0.1:' + svc.address().port + '/hook/s3cret-path';
+    const board = await onBoard(t);
+    const sb = await mint();
+    writeFileSync(join(sb.root, 'board', 'notify.json'), JSON.stringify({ enabled: true, tray: false }) + '\n');
+    /* no popup channel at all: the destinations run without the tray */
+    await startOn(t, sb, board, { ASKERDO_BEAT_MS: '4000' }, channelOff());
+    const view = async () => (await fetch(sb.base + '/api/notify')).json();
+    const away = (idle, locked) => fetch(sb.base + '/ping', { method: 'POST', headers: { 'x-askerdo-idle': String(idle), 'x-askerdo-locked': String(locked) } });
+
+    assert.equal((await view()).away.state, 'unknown', 'no report yet');
+    const add = await post(sb.base + '/api/notify/destinations', { op: 'add', destination: {
+      kind: 'webhook', name: 'hook', url: hook, headers: { Authorization: 'Bearer tok-xyz' }, when: 'away',
+    } });
+    assert.equal(add.status, 200);
+    const added = await add.json();
+    const id = added.id;
+    for (const said of [JSON.stringify(added), JSON.stringify(await view()), await (await fetch(sb.base + '/notifications')).text()]) {
+      assert.ok(!said.includes('s3cret-path') && !said.includes('tok-xyz'), 'no secret reaches a page');
+    }
+    assert.equal((await post(sb.base + '/api/notify/destinations', { op: 'add', destination: { kind: 'nope' } })).status, 400);
+
+    /* the Test button: the real request, no gate */
+    const tried = await post(sb.base + '/api/notify/destinations/test', { id });
+    assert.deepEqual(await tried.json(), { ok: true });
+    assert.equal(got.length, 1);
+    assert.equal(got[0].auth, 'Bearer tok-xyz');
+
+    /* sent only while away: with no fresh report this PC cannot tell, so it sends */
+    const ask = (name) => board.verb('register', asked({ name }), { session: 'sess-a' });
+    const seen = (name) => pollUntil(() => got.some((g) => g.body.includes(name)));
+    /* a row is past the gates once this PC's cursor is past it */
+    const passed = () => {
+      const top = board.b.db.prepare('SELECT coalesce(max(seq), 0) AS s FROM activity').get().s;
+      return pollUntil(async () => (await (await fetch(sb.base + '/local/state')).json()).result.cursor >= top);
+    };
+    await ask('sent while unknown');
+    assert.ok(await seen('sent while unknown'), 'unknown sends');
+    await away(5, 0);
+    assert.equal((await view()).away.state, 'here');
+    await ask('held while here');
+    assert.ok(await passed());
+    await away(5, 1);
+    assert.equal((await view()).away.state, 'away', 'a locked screen is away');
+    await ask('sent while locked');
+    assert.ok(await seen('sent while locked'));
+    /* the master gate: off sends nothing anywhere, and the view says so */
+    assert.equal((await view()).held, '', 'no gate holds');
+    const off = await post(sb.base + '/api/notify', { enabled: false });
+    assert.equal((await off.json()).settings.held, 'off', 'the answer the page repaints from');
+    await ask('held while off');
+    assert.ok(await passed());
+    /* a pause holds every real send while Test still goes, and the view names it */
+    assert.equal((await post(sb.base + '/api/notify', { enabled: true, pause: 'until-resume' })).status, 200);
+    const pausedView = await view();
+    assert.equal(pausedView.held, 'paused');
+    assert.ok(pausedView.pauseLabel, 'the pause carries its label');
+    await ask('held while paused');
+    assert.ok(await passed());
+    const before = got.length;
+    assert.deepEqual(await (await post(sb.base + '/api/notify/destinations/test', { id })).json(), { ok: true });
+    assert.equal(got.length, before + 1, 'Test sends past the pause');
+    assert.equal((await post(sb.base + '/api/notify', { pause: '', away: { afterMin: 1 } })).status, 200);
+    assert.equal((await view()).held, '');
+    await away(61, 0);
+    assert.equal((await view()).away.state, 'away', 'idle past the minutes is away');
+    await ask('sent while idle');
+    assert.ok(await seen('sent while idle'));
+    /* one at a time and in order, so a send the gates should have held would be here by now */
+    assert.ok(!got.some((g) => /held while/.test(g.body)), got.map((g) => g.body).join('\n'));
+
+    /* each waiting permission prompt rides its own key, so the ten-minute rule on the
+       track folds neither the next prompt nor the turn's own needs-you alert */
+    for (const [title, key] of [['first prompt', 'permission-a-1'], ['second prompt', 'permission-a-2'], ['turn waits', undefined]]) {
+      const said = await post(sb.base + '/api/alert', { kind: 'needs-you', title, card: 'TR-9', ...(key ? { key } : {}) });
+      assert.equal(said.status, 200, 'no tray, but a destination took it');
+      assert.ok(await seen(title), title);
+    }
+    /* the key is the ten-minute mark only: the message's id stays the card's */
+    assert.ok(got.filter((g) => /prompt/.test(g.body)).every((g) => JSON.parse(g.body).id === 'TR-9'), got.map((g) => g.body).join('\n'));
+
+    assert.equal((await post(sb.base + '/api/notify/destinations', { op: 'remove', id })).status, 200);
+    assert.deepEqual((await view()).destinations, []);
   });

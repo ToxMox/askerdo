@@ -278,6 +278,7 @@ fn kind_name(k: Kind) -> &'static str {
         Kind::Closed => "closed",
         Kind::Depth => "depth",
         Kind::Info => "info",
+        Kind::NeedsYou => "needs-you",
     }
 }
 

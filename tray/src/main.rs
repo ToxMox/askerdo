@@ -22,6 +22,7 @@
 #![windows_subsystem = "windows"]
 
 mod alert;
+mod away;
 mod console;
 mod console_view;
 mod http;

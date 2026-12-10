@@ -66,6 +66,7 @@ const EIGHT = () => ({
   'task-completed': { show: true, sound: 'Default' },
   'task-dropped': { show: true, sound: 'Default' },
   'plan-closed': { show: true, sound: 'Default' },
+  'needs-you': { show: true, sound: 'Default' },
   collapse: { show: true, sound: 'Default' },
 });
 
@@ -104,7 +105,7 @@ test('settings default, merge over the defaults, and are created exactly once', 
 /* Every row shows, with the default sound, on all eight. */
 test('the eight category defaults are the ruled ones, and the map is never shared', () => {
   assert.deepEqual(CATEGORY_KEYS.slice(), ['blocking', 'open', 'closed', 'woken',
-    'task-completed', 'task-dropped', 'plan-closed', 'collapse']);
+    'task-completed', 'task-dropped', 'plan-closed', 'needs-you', 'collapse']);
   assert.deepEqual(defaultCategories(), EIGHT());
   assert.deepEqual(DEFAULTS.categories, EIGHT());
   for (const key of CATEGORY_KEYS) {

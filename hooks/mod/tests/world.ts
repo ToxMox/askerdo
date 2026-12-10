@@ -501,7 +501,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       const r = typeof w.rules === 'function' ? w.rules(args) : w.rules
       return r ? { exitCode: 0, stdout: JSON.stringify(r) + '\n', stderr: '' } : { exitCode: 1, stdout: '', stderr: 'rules: none' }
     }
-    if (String(script).endsWith('/drift.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.drift) + '\n', stderr: '' }
+    /* a function answers from the folder the read checks under */
+    if (String(script).endsWith('/drift.mjs')) return { exitCode: 0, stdout: JSON.stringify(typeof w.drift === 'function' ? w.drift(args[args.indexOf('--root') + 1]) : w.drift) + '\n', stderr: '' }
     if (String(script).endsWith('app-font.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.font) + '\n', stderr: '' }
     if (String(script).endsWith('mod-alias.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.alias) + '\n', stderr: '' }
     if (String(script).endsWith('mod-queue.mjs')) {

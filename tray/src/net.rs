@@ -5,7 +5,9 @@
  *
  *   - attach to <events> with the tray header. 409 means a DIFFERENT server
  *     holds the port, and the exe stands down with exit 4.
- *   - while the stream is up, nothing else runs. A stream with no bytes at all
+ *   - while the stream is up, the only other request is the away report, a
+ *     POST to <ping> every 10 s carrying x-askerdo-idle and x-askerdo-locked
+ *     (the fallback ping carries the same two). A stream with no bytes at all
  *     for 3 x beatMs is treated as down (the server's own keepalive is what
  *     makes that a safe reading: an idle board still beats).
  *   - while the stream is down, POST <ping> every 10 s: a different instance
@@ -23,7 +25,7 @@
  * it.
  */
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -33,7 +35,7 @@ use crate::sse;
 use crate::url;
 use crate::{
     App, Asleep, Bypass, BypassOn, BypassSession, BypassTime, Card, Dot, EXIT_GONE, EXIT_INSTANCE,
-    Recent, alert, opener, tray,
+    Recent, alert, away, opener, tray,
 };
 
 /* THE MENU'S CAP, applied AGAIN on arrival: the server counts to five and a
@@ -204,9 +206,16 @@ fn pump(app: &Arc<App>, hwnd: isize, mut resp: http::Response, mut beat_ms: u64)
     let mut parser = sse::Parser::default();
     let mut buf = Vec::new();
     let mut last = Instant::now();
+    /* the ping above runs only while the stream is down, so the away report
+       rides a POST of its own to the ping route at the same period */
+    let mut next_report = Instant::now();
     loop {
         if app.stop.load(Ordering::SeqCst) {
             return beat_ms;
+        }
+        if Instant::now() >= next_report {
+            next_report = Instant::now() + PING_EVERY;
+            report(app);
         }
         buf.clear();
         let arrived = match resp.read_body(&mut buf) {
@@ -543,7 +552,8 @@ fn ping(app: &Arc<App>) -> Ping {
     let Some(target) = url::parse(&app.args.ping) else {
         return Ping::Failed("the ping URL will not parse".into());
     };
-    let headers = [("User-Agent", agent(app))];
+    let mut headers = vec![("User-Agent", agent(app))];
+    headers.extend(away::now());
     let req = http::Request {
         method: "POST",
         url: &target,
@@ -560,6 +570,52 @@ fn ping(app: &Arc<App>) -> Ping {
         return Ping::Failed(format!("the ping answered {}", resp.status));
     }
     ping_answer(app, |name| resp.header(name))
+}
+
+/* THE AWAY REPORT WHILE THE STREAM IS UP: the ping's POST with the two away
+   headers, off the pump's thread so a slow answer never stalls the stream. The
+   answer is not read: the stream is the word on the dot and the instance. */
+static REPORTING: AtomicBool = AtomicBool::new(false);
+static REPORT_FAILING: AtomicBool = AtomicBool::new(false);
+
+fn report(app: &Arc<App>) {
+    if REPORTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let failed = match url::parse(&app.args.ping) {
+            None => Some("the ping URL will not parse".to_string()),
+            Some(target) => {
+                let mut headers = vec![("User-Agent", agent(&app))];
+                headers.extend(away::now());
+                let req = http::Request {
+                    method: "POST",
+                    url: &target,
+                    headers: &headers,
+                    body: Some(&[]),
+                    connect_timeout: CONNECT_TIMEOUT,
+                    io_timeout: PING_TIMEOUT,
+                };
+                match http::send(req) {
+                    Ok(mut resp) => {
+                        let _ = resp.drain(512);
+                        (!(200..300).contains(&resp.status))
+                            .then(|| format!("answered {}", resp.status))
+                    }
+                    Err(e) => Some(e.to_string()),
+                }
+            }
+        };
+        /* one line when it starts failing and one when it recovers, not one a tick */
+        let was = REPORT_FAILING.swap(failed.is_some(), Ordering::SeqCst);
+        match (&failed, was) {
+            (Some(why), false) => app.journal.line(&format!("away report failed: {why}")),
+            (None, true) => app.journal.line("away report recovered"),
+            _ => {}
+        }
+        REPORTING.store(false, Ordering::SeqCst);
+    });
 }
 
 /* the x-askerdo-* headers the local server sends on ping */

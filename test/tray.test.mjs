@@ -999,3 +999,22 @@ test('the pause submenu entry names the hour the server resolves tomorrow to', (
   assert.ok(!rust.includes('menu_label("Until tomorrow")'),
     'and the older wording that named no hour is gone');
 });
+
+/* THE AWAY REPORT AND THE KINDS: the server reads the two away headers off the
+   ping route whether or not the stream is up, and the exe parses every kind: it
+   refuses a frame whose kind it cannot draw, so that frame shows no card. */
+test('the exe reports away on both ping paths and parses every alert kind', async () => {
+  const src = (f) => readFileSync(join(pluginRoot, 'tray', 'src', f), 'utf8');
+  const away = src('away.rs');
+  assert.ok(away.includes('"x-askerdo-idle"') && away.includes('"x-askerdo-locked"'));
+  const net = src('net.rs');
+  const sends = net.match(/away::now\(\)/g) || [];
+  assert.equal(sends.length, 2, 'the fallback ping and the attached report both carry it');
+  assert.ok(/fn pump[\s\S]*?report\(app\)/.test(net), 'the attached stream sends its own report');
+
+  const { ALERT_KINDS } = await import('../lib/notify.mjs');
+  const popup = src('popup.rs');
+  for (const kind of new Set([...ALERT_KINDS, 'needs-you'])) {
+    assert.ok(new RegExp('"' + kind + '"\\s*(=>|\\|)').test(popup), kind);
+  }
+});

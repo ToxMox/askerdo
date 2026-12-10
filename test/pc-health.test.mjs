@@ -41,6 +41,7 @@ test('the diagnosis names each problem with its fix, and none on a healthy PC', 
     { name: 'tray switched off', over: { ping: async () => ({ listening: true, mine: true, version: '0.8.13', tray: 'off' }) }, keys: [] },
     { name: 'older session saved in the old folder', over: { place: () => ({ says: 'saved', fix: 'start a new session' }) }, keys: ['settings'], fix: /new session/ },
     { name: 'checkout behind its upstream', over: { checkout: async () => ({ behind: 2, upstream: 'origin/main', remote: 'origin', branch: 'main', dir: '/repo' }) }, keys: ['checkout'], fix: /pull --ff-only/, copy: /pull --ff-only/ },
+    { name: 'destination paused by its failure', over: { paused: () => [{ id: 'd-0a1b2c', name: 'Phone', kind: 'pushover', reason: 'HTTP 400' }] }, keys: ['destinations'], command: 'notify test d-0a1b2c' },
     { name: 'replaced copy', over: { replaced: true, ping: async () => ({ listening: true, mine: true, version: '0.8.14' }) }, keys: ['copy'], fix: /new session/ },
   ];
   for (const row of rows) {

@@ -9,7 +9,7 @@ import { pluginRoot } from '../lib/node-helpers.mjs';
 import { childEnv, tempDir } from './helpers/sandbox.mjs';
 import {
   ALIAS_MAX, bandSection, COMMAND, SUBCOMMANDS_LINE, USAGE, alertUrl, checkAlias, parseAskerdo, clampWords, decisionQuestions, decisionRow, tracksView,
-  splitGetsCosts, askResult, localResult, bandModel, bandSurfaces, countTip, drawnText, STAR,
+  splitGetsCosts, askResult, localResult, bandModel, bandSurfaces, countTip, drawnText, homeBand, STAR,
   answerArgs, depthFrom, newlyWaiting, offTrackSlip, openSetText, parseAnswer, parseResume, parseTrack, heldText, NEEDS_TRACK, resumeLine,
   filedWords, projectSlug, shelfText, taskEditArgs, trackAlert, trackText, validateAsk,
   validateHandoff, waitingKeys, waitingToast, SLOTS, answerLabels, askPrompt, cardHref, recordHref,
@@ -482,6 +482,9 @@ test('band: the model carries answer tokens, the pick, the overflow and the coun
   /* the drawn read says when the questions were not read */
   const read = (band) => drawnText({ drawn: { band: { at: 0, parts: ['the needs line'], ...band } }, part: 'band', now: 0 });
   assert.match(read({ model: { questions: [], total: 2, unreadQuestions: true } }), /questions: 2, not read/);
+  /* Home's drawn read lists none of the band's questions, since Home draws none */
+  const pane = drawnText({ drawn: { pane: { at: 0, m: { tab: 'home', b: { model: m }, hm: homeBand(m) } } }, part: 'pane', now: 0 });
+  assert.ok(!/Q100|questions: \d/.test(pane), pane);
   /* a told look carries its kind's two verdicts and what it has to try; a go counts its one-way steps */
   const [look, go] = bandModel({ questions: [{ ...KIND_ASKS.look, id: 'Q1' }, { ...KIND_ASKS.go, id: 'Q2' }] }).questions;
   assert.deepEqual([look.kind, look.answers.map((a) => a.token), look.pick, go.kind], ['look', ['1a', '1b'], null, 'go']);

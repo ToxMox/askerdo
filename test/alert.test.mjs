@@ -37,7 +37,7 @@ test('the request shape: kind and title are required, the rest has defaults', ()
   assert.equal(files.length, ALERT_FILES_MAX);
   assert.equal(validateAlert({ kind: 'info', title: 'x', files: true }).value.files, true);
   assert.deepEqual(validateAlert({ kind: 'info', title: 'x', files: false }).value.files, []);
-  assert.equal(ALERT_KINDS.length, 10);
+  assert.equal(ALERT_KINDS.length, 11);
 });
 
 test('the card is a record id, a path under the board, or a URL on this board, and nothing else', () => {

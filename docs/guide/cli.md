@@ -45,7 +45,7 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 - Settings and profiles: [settings](#settings), [settings set](#settings-set), [settings unset](#settings-unset), [settings rule](#settings-rule), [profile add](#profile-add), [profile remove](#profile-remove), [profile show-effective](#profile-show-effective), [profile rule-add](#profile-rule-add), [profile rule-drop](#profile-rule-drop), [profile rule-clear](#profile-rule-clear), [profile define](#profile-define), [profile delete](#profile-delete), [profile list](#profile-list), [profile guard](#profile-guard)
 - Procedures: [proc scan](#proc-scan), [proc ran](#proc-ran), [proc read](#proc-read), [proc drafts](#proc-drafts), [proc find](#proc-find), [proc triggers](#proc-triggers)
 - Overrides: [override request](#override-request), [override decide](#override-decide), [override unscrub](#override-unscrub)
-- This PC and the board: [board](#board), [board here](#board-here), [timings](#timings), [projects](#projects), [projects scan](#projects-scan), [projects forget](#projects-forget), [projects rename](#projects-rename), [login](#login), [join-code](#join-code), [join](#join), [upkeep](#upkeep), [upkeep on](#upkeep-on), [upkeep off](#upkeep-off), [status](#status), [board move](#board-move), [backup](#backup), [restore](#restore), [legacy](#legacy), [help](#help)
+- This PC and the board: [board](#board), [board here](#board-here), [timings](#timings), [projects](#projects), [projects scan](#projects-scan), [projects forget](#projects-forget), [projects rename](#projects-rename), [login](#login), [join-code](#join-code), [join](#join), [upkeep](#upkeep), [upkeep on](#upkeep-on), [upkeep off](#upkeep-off), [status](#status), [notify list](#notify-list), [notify add](#notify-add), [notify set](#notify-set), [notify remove](#notify-remove), [notify test](#notify-test), [board move](#board-move), [backup](#backup), [restore](#restore), [legacy](#legacy), [help](#help)
 - Other verbs: [check strike](#check-strike), [task block](#task-block), [profile rule-rename](#profile-rule-rename), [profile rule-undo](#profile-rule-undo)
 
 ## Questions
@@ -1328,6 +1328,58 @@ askerdo upkeep off
 askerdo status
   check AskerDo on this PC: the store, the settings and board join, the board, this PC's local server and tray, a copy an update replaced, and a git checkout install behind its upstream branch (after a fetch of a few seconds at most); one line each, every problem with the one command or step that fixes it
   --json: { ok, checks: [{ key, ok, says }], problems: [{ key, says, fix, command?, copy? }] }, command being the askerdo verb that fixes it here, copy a command to run in a shell or on another PC
+```
+
+### notify list
+
+Works with no board.
+
+```text
+askerdo notify list
+  this PC's notification destinations, whether this PC is away, and whether the switch, a pause or the quiet hours hold every send back; a secret shows as set or not set, never its value
+  --json: print JSON
+```
+
+### notify add
+
+Works with no board.
+
+```text
+askerdo notify add
+  add a notification destination on this PC; the JSON comes on stdin, so a key never sits in the shell's history
+  stdin: the destination as JSON: kind (pushover, ntfy, slack, discord or webhook), its fields, and optionally name, enabled, events, when (always or away) and detail (full or discreet)
+  --json: print JSON
+```
+
+### notify set
+
+Works with no board.
+
+```text
+askerdo notify set <destination id>
+  change a notification destination on this PC; a change ends its failure pause
+  stdin: the fields to change as JSON; a secret left out or empty keeps the stored one, and an optional secret given as null is cleared
+  --json: print JSON
+```
+
+### notify remove
+
+Works with no board.
+
+```text
+askerdo notify remove <destination id>
+  remove a notification destination from this PC
+  --json: print JSON
+```
+
+### notify test
+
+Works with no board.
+
+```text
+askerdo notify test <destination id>
+  send one sample message to a destination with no gate; a pass ends its failure pause
+  --json: print JSON
 ```
 
 ### board move

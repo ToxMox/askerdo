@@ -72,10 +72,19 @@ fn canned(now: Instant) -> Vec<Alert> {
             "r/TR-6",
             vec![],
         ),
+        a(
+            Kind::NeedsYou,
+            0,
+            "Station sync, permission to use Bash",
+            "Tidewatch \u{00B7} the gauges \u{00B7} track station sync",
+            "",
+            "r/TR-6",
+            vec![],
+        ),
     ]
 }
 
-/* the canned four plus the other six, in the order Kind declares them */
+/* the canned five plus the other six, in the order Kind declares them */
 fn every_kind(now: Instant) -> Vec<Alert> {
     let a = |kind, mins, title: &str, place: &str, pick: &str, card: &str, files| alert(now, kind, mins, title, place, pick, card, files);
     let board = "Tidewatch \u{00B7} the gauges";

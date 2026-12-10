@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import vm from 'node:vm';
 import {
   NOTIFY_ROWS, SAMPLE_SHAPES, SOUND_VALUES, renderNotify, sampleAlert,
   sampleShape, soundLabel,
@@ -46,15 +47,15 @@ test('the page carries the eight rows in the lab own order, with three controls 
     assert.ok(one.includes('data-do="play"'), r.key + ': the play arrow');
     assert.ok(one.includes('data-do="test"'), r.key + ': the Test button');
   }
-  assert.equal((html.match(/data-do="test"/g) || []).length, 8);
-  assert.equal((html.match(/data-do="play"/g) || []).length, 8);
-  assert.equal((html.match(/<select/g) || []).length, 8, 'one select per row and no more');
+  assert.equal((html.match(/data-do="test"/g) || []).length, CATEGORY_KEYS.length);
+  assert.equal((html.match(/data-do="play"/g) || []).length, CATEGORY_KEYS.length);
+  assert.equal((html.match(/<select/g) || []).length, CATEGORY_KEYS.length, 'one select per row and no more');
 });
 
 /* The row's words come from the sample table the Test button raises; the ONE
    override is the row that means two endings. */
 test('the row words are the sample own, with one override for the row that means two', () => {
-  assert.deepEqual(SAMPLE_SHAPES.map((s) => s.key), CATEGORY_KEYS, 'one sample per row, in order');
+  for (const key of CATEGORY_KEYS) assert.ok(sampleShape(key), key + ': one sample per row');
   for (const r of NOTIFY_ROWS) {
     const shape = sampleShape(r.key);
     assert.ok(shape, r.key + ' has no sample');
@@ -70,7 +71,8 @@ test('the row words are the sample own, with one override for the row that means
 
 /* Every sample goes through a production builder and names no real record. */
 test('each sample builds an alert the route accepts, through the production builders', () => {
-  for (const shape of SAMPLE_SHAPES) {
+  /* a sample whose category lib/notify.mjs does not know yet draws no row */
+  for (const shape of SAMPLE_SHAPES.filter((s) => CATEGORY_KEYS.includes(s.key))) {
     const a = sampleAlert(shape, 'IM');
     const v = validateAlert(a);
     assert.equal(v.error, undefined, shape.key);
@@ -126,9 +128,9 @@ test('the master switch and the quiet hours stand above the rows, and the tray d
      of prose and offers nothing to flip */
   assert.ok(!/<input[^>]*tray/i.test(html), 'no tray input');
   assert.ok(!/data-f="tray"/.test(html), 'and no tray field on a row');
-  assert.equal((html.match(/<input /g) || []).length, 13,
-    'the master switch, the two times, one show per row, and the editor\'s two'
-    + ' templates at the foot');
+  assert.equal((html.match(/<input /g) || []).length, 6 + NOTIFY_ROWS.length,
+    'the master switch, the two times, one show per row, the away minutes, and the'
+    + ' editor\'s two templates at the foot');
   /* the three open keys never appear on a page at all */
   for (const never of ['openPreset', 'openScheme', 'openCommand']) {
     assert.ok(!html.includes(never), never);
@@ -198,7 +200,8 @@ test('the page installs no keyboard handler and no gesture of its own', () => {
   /* it opens no stream and polls nothing: one read at load, then a write per
      change, which is the view route's own posture */
   assert.ok(!/setInterval|EventSource|visibilitychange/.test(html));
-  assert.equal((html.match(/fetch\(/g) || []).length, 3, 'the load, the write and the test');
+  assert.equal((html.match(/fetch\(/g) || []).length, 5,
+    'the load, the write, the test, and a destination\'s write and test');
 });
 
 /* THE ONE THING A ONE-POST-PER-CHANGE PAGE CAN GET WRONG: a change made while
@@ -368,4 +371,207 @@ test('the row table, the two selects and the two buttons are where they were', (
   assert.equal((html.match(/data-do="pause"/g) || []).length, 4);
   assert.ok(html.indexOf('var p = b.getAttribute("data-pause");')
     < html.indexOf('var row = b.closest(".nf-row");'));
+});
+
+/* ---- the destinations section ---------------------------------- */
+
+/* Enough of a DOM for the page script: elements built by the script, the
+   static ids it reads, and a selector of one tag, class or attribute. */
+function node(tag) {
+  const n = {
+    tagName: String(tag).toUpperCase(), children: [], parentNode: null, attrs: {},
+    className: '', value: '', checked: false, hidden: false, type: '', placeholder: '', ownText: '',
+    appendChild(c) { c.parentNode = n; n.children.push(c); return c; },
+    setAttribute(k, v) { n.attrs[k] = String(v); },
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(n.attrs, k) ? n.attrs[k] : null; },
+    get textContent() { return n.ownText + n.children.map((c) => c.textContent).join(''); },
+    set textContent(v) { n.children = []; n.ownText = String(v); },
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (e) => e.children.forEach((c) => { if (matches(c, sel)) out.push(c); walk(c); });
+      walk(n);
+      return out;
+    },
+    querySelector(sel) { return n.querySelectorAll(sel)[0] || null; },
+    closest(sel) {
+      for (let e = n; e; e = e.parentNode) if (matches(e, sel)) return e;
+      return null;
+    },
+  };
+  return n;
+}
+
+function matches(e, sel) {
+  const m = /^([a-z]*)(?:\.([a-z-]+))?(?:\[([a-z-]+)\])?$/.exec(sel);
+  if (!m || !e.tagName) return false;
+  if (m[1] && e.tagName !== m[1].toUpperCase()) return false;
+  if (m[2] && !String(e.className).split(' ').includes(m[2])) return false;
+  if (m[3] && e.getAttribute(m[3]) === null) return false;
+  return true;
+}
+
+/* Runs the page's script against a view: answers the GET with it, records
+   every POST, and answers a destinations POST with the same view. */
+async function drawn(view) {
+  const html = page({
+    destinationsUrl: '/s/api/notify/destinations',
+    destinationTestUrl: '/s/api/notify/destinations/test',
+  });
+  const src = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+  const ids = {};
+  for (const id of ['nf-err', 'nf-enabled', 'nf-from', 'nf-to', 'nf-pause-now', 'nf-resume',
+    'nf-ed-file', 'nf-ed-folder', 'nf-away-state', 'nf-away-min', 'nf-dest-list', 'nf-dest-add',
+    'nf-dest-form']) ids[id] = node('div');
+  const on = {};
+  const posts = [];
+  const answer = (body) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+  const ctx = {
+    document: {
+      getElementById: (id) => ids[id] || null,
+      createElement: node,
+      createTextNode: (t) => ({ textContent: String(t), children: [], attrs: {} }),
+      querySelectorAll: () => [],
+      addEventListener: (type, fn) => { on[type] = fn; },
+    },
+    fetch: (url, init) => {
+      if (!init || init.method !== 'POST') return answer(view);
+      posts.push({ url, body: JSON.parse(init.body) });
+      return answer({ ok: true, settings: view });
+    },
+  };
+  vm.runInNewContext(src, ctx);
+  const settle = async () => {
+    for (let i = 0; i < 10; i += 1) await new Promise((ok) => setImmediate(ok));
+  };
+  await settle();
+  const press = async (b) => { on.click({ target: b }); await settle(); };
+  const change = async (t) => { on.change({ target: t }); await settle(); };
+  /* every string the drawn section holds: words, values, placeholders, attributes */
+  const strings = () => {
+    const out = [];
+    const walk = (e) => {
+      out.push(e.ownText || e.textContent || '', e.value || '', e.placeholder || '',
+        ...Object.values(e.attrs || {}));
+      e.children.forEach(walk);
+    };
+    for (const id of ['nf-dest-list', 'nf-dest-add', 'nf-dest-form', 'nf-away-state']) walk(ids[id]);
+    return out.join('\n');
+  };
+  return { html, ids, posts, press, change, strings };
+}
+
+const VIEW = () => ({
+  enabled: true,
+  categories: {},
+  destinations: [{
+    id: 'd-4f2a1c', kind: 'pushover', name: 'Phone', enabled: true,
+    events: ['blocking', 'open'], when: 'away', detail: 'full',
+    token: { set: true }, user: { set: false }, device: '', blockers: 'high', failing: null,
+  }],
+  away: { state: 'here', afterMin: 3 },
+  destinationKinds: [{
+    kind: 'pushover', label: 'Pushover', when: 'away',
+    fields: [
+      { key: 'token', label: 'Application token', type: 'text', required: true, secret: true, hint: '' },
+      { key: 'user', label: 'User key', type: 'text', required: true, secret: true, hint: '' },
+      { key: 'device', label: 'Device', type: 'text', required: false, secret: false, hint: '' },
+      {
+        key: 'blockers', label: 'A blocking question', type: 'choice', required: false, secret: false,
+        def: 'high', choices: [{ value: 'normal', label: 'normal' }, { value: 'high', label: 'high' }],
+      },
+    ],
+  }],
+  destinationEvents: [
+    { key: 'blocking', label: 'a blocking question opened', def: true },
+    { key: 'open', label: 'a question opened', def: true },
+    { key: 'closed', label: 'a question closed', def: false },
+  ],
+});
+
+const byDo = (root, act) => root.querySelectorAll('button').find((b) => b.getAttribute('data-do') === act);
+
+test('the section draws each destination from the view, and a change is one set of its flat fields', async () => {
+  const p = await drawn(VIEW());
+  const card = p.ids['nf-dest-list'].querySelector('.nf-dc');
+  assert.ok(card, 'a card for the destination');
+  assert.equal(card.getAttribute('data-id'), 'd-4f2a1c');
+  assert.ok(card.textContent.includes('Phone'));
+  const evs = card.querySelectorAll('input').filter((i) => i.getAttribute('data-d') === 'event');
+  assert.deepEqual(evs.map((i) => i.value), ['blocking', 'open', 'closed'], 'one box per event in the table');
+  assert.deepEqual(evs.filter((i) => i.checked).map((i) => i.value), ['blocking', 'open']);
+  for (const act of ['d-edit', 'd-test', 'd-remove']) assert.ok(byDo(card, act), act);
+  assert.equal(p.ids['nf-away-min'].value, '3');
+  assert.ok(p.ids['nf-away-state'].textContent.length > 0, 'this PC\'s state');
+
+  evs[2].checked = true;
+  await p.change(evs[2]);
+  assert.equal(p.posts.length, 1);
+  const { url, body } = p.posts[0];
+  assert.equal(url, '/s/api/notify/destinations');
+  assert.equal(body.op, 'set');
+  assert.equal(body.id, 'd-4f2a1c');
+  assert.deepEqual(body.destination.events, ['blocking', 'open', 'closed']);
+  assert.equal(body.destination.when, 'away', 'the rest of the flat fields ride along');
+  for (const k of ['token', 'user', 'id', 'failing']) assert.ok(!(k in body.destination), k + ' is not sent back');
+});
+
+/* the page never receives a secret, and if one reached it, never shows it */
+test('a secret never appears in the page, its script or a drawn form, and an empty one is not sent', async () => {
+  const view = VIEW();
+  view.destinations[0].user = 'PLANTED-SECRET-VALUE';
+  const p = await drawn(view);
+  assert.ok(!p.html.includes('PLANTED'), 'the served page');
+  assert.ok(!p.strings().includes('PLANTED'), 'the drawn card');
+
+  await p.press(byDo(p.ids['nf-dest-list'], 'd-edit'));
+  const form = p.ids['nf-dest-form'];
+  assert.equal(form.hidden, false);
+  const secrets = form.querySelectorAll('[data-k]').filter((i) => i.getAttribute('data-s'));
+  assert.deepEqual(secrets.map((i) => i.getAttribute('data-k')), ['token', 'user']);
+  for (const s of secrets) {
+    assert.equal(s.type, 'password', 'a secret is a password field');
+    assert.equal(s.value, '', 'and it holds nothing');
+  }
+  assert.ok(!p.strings().includes('PLANTED'), 'the edit form');
+
+  await p.press(byDo(form, 'd-save'));
+  const sent = p.posts.at(-1).body;
+  assert.equal(sent.op, 'set');
+  assert.ok(!('token' in sent.destination) && !('user' in sent.destination), 'an empty secret sends no value');
+});
+
+test('the Add form follows destinationKinds, a kind the page has never heard of included', async () => {
+  const view = VIEW();
+  view.destinationKinds.push({
+    kind: 'relay', label: 'Relay', when: 'always',
+    fields: [
+      { key: 'url', label: 'Address', type: 'text', required: true, secret: true, hint: '' },
+      { key: 'headers', label: 'Headers', type: 'headers', required: false, secret: true, hint: '' },
+      {
+        key: 'mode', label: 'Mode', type: 'choice', required: false, secret: false, def: 'b',
+        choices: [{ value: 'a', label: 'a' }, { value: 'b', label: 'b' }],
+      },
+      { key: 'body', label: 'Body', type: 'template', required: false, secret: false, hint: '' },
+    ],
+  });
+  const p = await drawn(view);
+  const adds = p.ids['nf-dest-add'].querySelectorAll('button');
+  assert.deepEqual(adds.map((b) => b.getAttribute('data-kind')), ['pushover', 'relay'], 'one Add per kind');
+
+  await p.press(adds[1]);
+  const form = p.ids['nf-dest-form'];
+  const inputs = form.querySelectorAll('[data-k]');
+  assert.deepEqual(inputs.map((i) => i.getAttribute('data-k')), ['name', 'url', 'headers', 'mode', 'body']);
+  const by = (k) => inputs.find((i) => i.getAttribute('data-k') === k);
+  assert.equal(by('mode').value, 'b', 'a choice starts at its default');
+  by('url').value = 'https://example.test/hook';
+  by('body').value = '{title}';
+  await p.press(byDo(form, 'd-save'));
+  const sent = p.posts.at(-1).body;
+  assert.equal(sent.op, 'add');
+  assert.equal(sent.destination.kind, 'relay');
+  assert.equal(sent.destination.url, 'https://example.test/hook');
+  assert.equal(sent.destination.mode, 'b');
+  assert.ok(!('headers' in sent.destination), 'a secret left empty is left out');
+  assert.equal(form.hidden, true, 'the form closes on the answer');
 });

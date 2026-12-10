@@ -4,11 +4,11 @@
 
 <table>
 <tr>
-<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: the band's copy, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first"></td>
+<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: the status line at the top, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first"></td>
 <td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options side by side, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
 </tr>
 <tr>
-<td valign="top"><b>The AskerDo pane:</b> where your track stands, its tasks drawn as lines of what waits on what, with the agents running.</td>
+<td valign="top"><b>The AskerDo pane:</b> where your track stands and the task this session has in hand, with the agents running.</td>
 <td valign="top"><b>Replies and question cards:</b> every reply opens with its bottom line and ends with what waits on you; a question comes as a card you answer with one press. <b>The band</b> above the prompt keeps open questions and the session's status in reach.</td>
 </tr>
 </table>
@@ -64,9 +64,9 @@ The track on the status row opens its card: progress, what is ready next, the lo
 
 **The AskerDo pane.** A pane beside the conversation has Home, Questions, Tracks, Settings and Guide tabs; the Guide tab lists these docs, each opening on GitHub at the version you run. `/askerdo` drives it all.
 
-![The AskerDo pane on Home: the band's copy, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first](docs/guide/img/pane-home.png)
+![The AskerDo pane on Home: the status line at the top, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first](docs/guide/img/pane-home.png)
 
-Home holds a copy of the band, the agents this session has running, where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks), and the project's activity, newest first.
+Home holds the calls only you can close over the status line, the agents this session has running, where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks), and the project's activity, newest first.
 
 ## In motion
 
@@ -125,7 +125,7 @@ Requires Node.js on the plain `PATH` (any recent LTS: the hooks, skills and CLI 
 |[Doctor a project](docs/guide/doctor.md)|Check a project already on the board and fix what drifted|
 |[Settings and rules](docs/guide/settings-and-rules.md)|Reply settings, profiles and rule lines|
 |[CLI reference](docs/guide/cli.md)|Every `askerdo` verb|
-|[Troubleshooting](docs/guide/troubleshooting.md)|`askerdo status`, the board offline, notifications, a stuck track, the logs|
+|[Troubleshooting](docs/guide/troubleshooting.md)|`askerdo status`, the board offline, notifications and their destinations, a stuck track, the logs|
 |[Architecture](docs/guide/architecture.md)|The parts and how a question travels|
 
 The [docs index](docs/README.md) also lists the reference Claude reads and the build history.
@@ -167,6 +167,7 @@ Under each road a move lands at the place named, another session's running task 
 |`.claude/questions/<session-id>/` (in each project)|the session's question queue in text queue mode: one markdown file per registered question plus its index. Untracked working state the model never stages; add `.claude/questions/` to your repo's ignore rules if the git-status noise bothers you|
 |`AGENTS.override.md` (in a project that keeps an `AGENTS.md`)|on a board PC, for Codex, which reads it in place of `AGENTS.md` while Claude Code never reads it: `AGENTS.md`'s text, then the rules in force on the board for the project's agents each procedure card that binds the project (what sets it off and the file holding its steps), and each decision governing the project's files or commands ("When editing `src/gen/**`: ..."), within the project instruction budget Codex reads (`project_doc_max_bytes`, 32 KiB unless the project's or the user's Codex config sets it). What does not fit goes to `AGENTS.override.rest.md` beside it, which the override names with a count of what it holds. Each Claude session start in a repo with an `AGENTS.md` at its top rewrites it when that changed, so an `AGENTS.md` edit reaches Codex at the next Claude session there, and its lines in the repo's `.git/info/exclude` keep both files out of git; outside git it is not written. AskerDo never creates an `AGENTS.md`, and an `AGENTS.override.md` it did not write is left alone|
 |`~/.claude/askerdo/`|a board PC's folder, outside every repo: the CLI launcher, the local server's state, the answer inboxes and the log ([what each holds](docs/guide/architecture.md#files-on-disk))|
+|`~/.claude/askerdo/board/notify.json`|this PC's notification settings and its notification destinations, keys included, readable by you alone and never sent to the board; `destinations-state.json` and `destinations-sent.json` beside it hold each destination's last failure and the sends a settled question takes back ([notification destinations](docs/guide/troubleshooting.md#notification-destinations))|
 |`~/.claude/askerdo/board-host/`|on a PC that hosts its board: the board's database, its daily copies (unless the `boardBackups` setting names another folder), `host.json` and `board.log` ([a board on this PC](docs/guide/board-setup.md#a-board-on-this-pc))|
 |`<data>/handoffs/`, `<data>/kept/`|the loose-file, worktree and branch lists of each handoff written on this PC and the dispositions kept per repo; they stay on this PC, and the board holds only each repo's pass-or-fail summary|
 |`<data>/queued-answers.json`|answers you queued on a question card until **Send**, by session; they stay on this PC|

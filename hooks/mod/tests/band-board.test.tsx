@@ -4,6 +4,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, start, world } from './world.ts'
 import { bandModel } from '../../../lib/mod-core.mjs'
 import { runsInCaller } from '../../../lib/caller-runs.mjs'
+import { ASK, GREEN, HAND, OK, choice } from './contract-kit.ts'
 import { PLUGIN, FLAG, DONE, SAVING, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, oneQuestion, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
@@ -104,9 +105,13 @@ describe('the band', () => {
     await ui.unmount()
   })
 
-  test('the shelf leaves the band: the status row\'s count opens the pane on Tracks, its AskerDo press on Home; the first read announces nothing', async ($: any, on: any) => {
+  test('the shelf leaves the band: the status row\'s count opens the pane on Tracks, its AskerDo press on Home while questions wait and sleep; the first read announces nothing', async ($: any, on: any) => {
     const w = world(on)
     w.shelf.push({ track: 'TR-6', handoff: 'TR-6.1', name: 'next line', state: 'waiting', age: '1h', focus: 'go on' })
+    /* a blocking question from elsewhere and a snoozed one, which once sent the mark's press to Questions */
+    w.questions.push({ id: 'Q120', name: 'away one', blocking: true, session: 'sess-9', subscribers: ['sess-9'], workstream: 'WS-99', options: [] })
+    const bandOf = w.near
+    w.near = (...a: any[]) => ({ ...bandOf(...a), asleep: [{ id: 'Q121', name: 'nap one', wake: 'until Nov 20' }] })
     await start($, w)
     for (const surface of SURFACES) {
       const ui = await mount($, surface)
@@ -120,7 +125,7 @@ describe('the band', () => {
     expect(await pane.find({ key: 'tracks-bottom' })).toBeDefined()
     await ui.press({ key: 'askerdo-open' })
     await w.clock.settle()
-    expect(await pane.find({ key: 'home' })).toBeDefined()
+    expect([!!(await pane.find({ key: 'home' })), !!(await pane.find({ key: 'qcard-Q120' }))]).toEqual([true, false])
     /* a press hands the keys to the pane, so the desktop puts no focus back on the button */
     expect(w.panes.map((p: any) => [p.id, p.focus])).toEqual([[PANE_ID, true], [PANE_ID, true]])
     await pane.unmount()
@@ -512,6 +517,48 @@ describe('toasts and the alert', () => {
     expect(w.toasts).toEqual(['Handoff TR-3.5 written (waiting) on TR-3.'])
     expect(w.fetches.map((f: any) => f.body)).toEqual([{ kind: 'handoff', title: 'mod core handed off at 60 percent: write the tests',
       where: 'mod core', card: 'TR-3.5', whereNames: { project: 'proj', workstream: 'the board', track: 'mod core' } }])
+  })
+
+  /* spec, a session waiting on you: once a turn, never for an agent's turn, an onboarding run or a turn whose question alerted */
+  test('a reply ending on the raised hand sends the needs-you alert, skipped where something else speaks', async ($: any, on: any) => {
+    const w = world(on)
+    w.boardUrl = BOARD
+    on('tool.call', { tool: 'Skill' }, () => ({ result: 'loaded' }))
+    on('classic.Notification', () => ({}))
+    await start($, w)
+    const waits = OK + ' ' + HAND + ' **Asked** which file to keep.'
+    const turn = async (id: string, answer: string, first?: any, agentId?: string) => {
+      if (!agentId) await $.turn.start({ text: 'work', turnId: id })
+      if (first) await w.call($, first)
+      await $.turn.complete({ answer, durationMs: 5, isAborted: false, turnId: id, reason: 'answer', ...(agentId ? { agentId } : {}) })
+      await w.clock.settle()
+    }
+    const sent = () => w.fetches.filter((f: any) => f.body && f.body.kind === 'needs-you')
+    await turn('t1', waits)
+    expect(sent().map((f: any) => [f.body.card, f.body.whereNames.track, f.body.title.includes('mod core')])).toEqual([['TR-3', 'mod core', true]])
+    /* a handback's turn inside the same wait folds under its key; a wait after the person typed is new */
+    await $.prompt.submit({ text: '<agent-message from="a1">\nLeg 1 done.', origin: { kind: 'peer' }, isMeta: true })
+    await turn('t1b', waits)
+    await $.prompt.submit({ text: 'keep the second one' })
+    await turn('t1c', waits)
+    const keys = sent().map((f: any) => f.body.key)
+    expect([keys.length, keys[1] === keys[0], keys[2] !== keys[0]]).toEqual([3, true, true])
+    await turn('t2', OK + ' ' + GREEN + ' **Shipped** the band.')
+    await turn('t3', waits, undefined, 'ag-1')
+    await turn('t4', waits, { tool: ASK, tool_use_id: 'tu-1', ...choice() })
+    /* each permission prompt left waiting alerts under a key of its own; a mod's own notification does not */
+    const prompt = (type: string) => $.classic.Notification({ message: 'Claude needs your permission to use Bash', notification_type: type })
+    await prompt('permission_prompt')
+    await prompt('permission_prompt')
+    await prompt('plugin_notification')
+    await w.clock.settle()
+    const asks = sent().slice(3).map((f: any) => f.body)
+    expect(asks.map((b: any) => [b.card, b.title.includes('Bash')])).toEqual([['TR-3', true], ['TR-3', true]])
+    expect(new Set([...asks.map((b: any) => b.key), sent()[0].body.key]).size).toBe(3)
+    await turn('t5', waits, { tool: 'Skill', skill: 'askerdo:onboard' })
+    await prompt('permission_prompt')
+    await w.clock.settle()
+    expect(sent().length).toBe(5)
   })
 
   test('the alert fails open: no board address sends nothing, a refusal throws nothing', async ($: any, on: any) => {

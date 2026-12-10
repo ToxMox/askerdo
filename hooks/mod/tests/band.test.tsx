@@ -2,8 +2,8 @@
  * surfaces the band is raised on, and its presses. */
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, pressRow, start, twiceAtMost, world } from './world.ts'
-import { deskCells, PAGE_BOUNDS, pageCounts, rowNeed } from '../../../lib/mod-core.mjs'
-import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, drawnCells, PX, oneQuestion, threeQuestions } from './band-kit.ts'
+import { deskCells, PAGE_BOUNDS, pageCounts } from '../../../lib/mod-core.mjs'
+import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, BOARD, cooled, mount, rowKeys, labels, drawnCells, oneQuestion, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
   /* on the desktop the status row always draws */
@@ -132,42 +132,6 @@ describe('the band', () => {
       }
       await ui.unmount()
     }
-    /* Home's copy keeps the words it has room for; narrower, the pick keeps its star
-       and the row's gaps close, so the name takes their room before it cuts.
-       narrower still, the mark, the chips and the age stay the row and the name draws
-       whole under them, across at most two lines; a name that fits keeps one row */
-    const gaps: number[] = []
-    for (const [cols, words, own, name] of [[62, true, false, 'store shape'], [43, false, false, 'store shape'], [28, false, true, 'store shape for every board']] as const) {
-      w.questions[0].name = name
-      w.marker = 'name#' + cols
-      await w.clock.advance(15000)
-      await w.clock.settle()
-      const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: PANE_ID, props: { ...PANE, bodyColumns: cols } })
-      await pane.press({ key: 'tab-home' })
-      const chips = await labels(pane)
-      expect([chips[0].includes('one file'), chips[1].startsWith(STAR)]).toEqual([words, true])
-      const top = await pane.find({ key: 'qtop-Q106' })
-      expect(top ? top.children.slice(0, 2).map((c: any) => c.props.key) : null).toEqual(own ? ['qchips-Q106', 'qage-Q106'] : null)
-      /* the fold ring ends the first line, the name under it keeping the whole row */
-      expect(JSON.stringify((top || (await pane.find({ key: 'q-Q106' })))!.children.at(-1)).includes('"unfold-Q106"')).toBe(true)
-      gaps.push((top || (await pane.find({ key: 'q-Q106' })))!.props.columnGap)
-      /* the row's counted width is what it draws, words or the letters with the pick's bare star, never short of it;
-         the kind's icon and its gap beside the mark */
-      if (!own) {
-        const row = (await pane.find({ key: 'q-Q106' }))!
-        const age = (await pane.find({ key: 'qage-Q106' }))!.text
-        const said = { name: 'Q106  ' + name, pick: 'b', answers: [{ letter: 'a', option: 'one file' }, { letter: 'b', option: 'many files' }] }
-        const over = rowNeed(said, { surface: 'desktop', age, unfold: true }, words, Infinity, row.props.columnGap) + 16 / PX + 1 - drawnCells(row)
-        expect([cols, over >= 0 && over < 0.5]).toEqual([cols, true])
-      }
-      if (own) {
-        const said = (n: any): string => (typeof n === 'string' ? n : (n.children || []).map(said).join(''))
-        const lines = (await pane.find({ key: 'qlines-Q106' }))!.children.map((l: any) => said(l).trim())
-        expect([lines.length, lines.join(' ')]).toEqual([2, name])
-      }
-      await pane.unmount()
-    }
-    expect(gaps[1]).toBeLessThan(gaps[0])
     /* a name far past any real one is cut where the band's model is built, so its card never makes the app refuse the band */
     const kept = w.questions[0].name
     w.questions[0].name = 'word '.repeat(15000)

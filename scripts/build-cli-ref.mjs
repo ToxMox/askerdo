@@ -16,7 +16,7 @@ const GROUPS = [
   ['Settings and profiles', ['settings', 'settings set', 'settings unset', 'settings rule', 'profile add', 'profile remove', 'profile show-effective', 'profile rule-add', 'profile rule-drop', 'profile rule-clear', 'profile define', 'profile delete', 'profile list', 'profile guard']],
   ['Procedures', ['proc scan', 'proc ran', 'proc read', 'proc drafts', 'proc find', 'proc triggers']],
   ['Overrides', ['override request', 'override decide', 'override unscrub']],
-  ['This PC and the board', ['board', 'board here', 'timings', 'projects', 'projects scan', 'projects forget', 'projects rename', 'login', 'join-code', 'join', 'upkeep', 'upkeep on', 'upkeep off', 'status', 'board move', 'backup', 'restore', 'legacy', 'help']],
+  ['This PC and the board', ['board', 'board here', 'timings', 'projects', 'projects scan', 'projects forget', 'projects rename', 'login', 'join-code', 'join', 'upkeep', 'upkeep on', 'upkeep off', 'status', 'notify list', 'notify add', 'notify set', 'notify remove', 'notify test', 'board move', 'backup', 'restore', 'legacy', 'help']],
 ];
 
 /* GitHub's heading anchor for a verb heading such as "ws create" */

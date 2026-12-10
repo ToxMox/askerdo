@@ -10,12 +10,13 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { dataDir, envSeam, loadConfig, pluginRoot, pluginVersion, seamRootProblem, storeRoot } from '../lib/node-helpers.mjs';
 import { renderRefView } from '../lib/viewer-page.mjs';
 import {
-  ALERT_FILES_MAX, alertCard, alertFrame, alertGate, validateAlert,
-  CATEGORY_KEYS, createNotifier, createWorkNotifier,
+  ALERT_FILES_MAX, alertCard, alertFrame, alertGate, alertPlace, masterGate, validateAlert,
+  CATEGORY_KEYS, categoryOf, createNotifier, createWorkNotifier, questionAlert, workAlert,
   EDITOR_KEYS, EDITOR_MAX, loadSettings, PAUSE_TOKENS,
   pauseLabel, pauseUntil, saveSettings, SOUNDS,
 } from '../lib/notify.mjs';
 import { renderNotify, sampleAlert, sampleShape } from '../lib/notify-page.mjs';
+import { changeDestinations, checkAway, createDestinations, destinationsView, readAway, readDestinations } from '../lib/destinations.mjs';
 import { renderAddPc } from '../lib/add-pc-page.mjs';
 import { atWords } from '../server/web/feed.mjs';
 import { OPEN_KINDS, checkTemplate, openFrame } from '../lib/open-in.mjs';
@@ -630,13 +631,111 @@ function streamLine(ev) {
 }
 const STREAM_LINES_MAX = 200;
 
-/* Alerts from the board's rows, through the same gates as the store's watcher. */
-async function localAlerts({ questions, work }) {
+/* Alerts from the board's rows, through the same gates as the store's watcher; the
+   destinations after the popup, on every platform. */
+async function localAlerts(batch) {
+  const { questions, work } = batch;
+  try {
+    if (!notifier || !notifier.available) return;
+    const settings = notifier.loadSettings();
+    if (!settings.enabled) return;
+    if (questions.length) await notifier.raise(questions, settings);
+    for (const ev of work) createWorkNotifier({ root, port, secret }).raise(ev);
+  } finally {
+    offerDest(rowItems(batch));
+  }
+}
+
+/* ---- the destinations: this PC's own, never the board's ----------- */
+
+let dest = null;
+const destinations = () => (dest ||= createDestinations({ root, onPause: pausedCard }));
+
+/* the alerts a session's mod posts that a destination takes; the rest stay the popup's */
+const DEST_ALERTS = Object.freeze({ handoff: 'handoff', 'needs-you': 'needs-you', depth: 'depth' });
+
+/* The popup's card as a destination's frame: the names joined, never the loopback link. */
+function destFrame(a) {
+  return { kind: a.kind, title: a.title, blocking: a.blocking === true, place: alertPlace(a.whereNames || {}), pick: a.pick || '' };
+}
+
+/* the record's page on the board, which buildMessage keeps only when another device can reach it */
+function boardLink(id) {
+  const url = savedUrl();
+  return id && /^https?:/i.test(url) ? url.replace(/\/+$/, '') + WEB.record(String(id)) : '';
+}
+
+/* The rows' alerts this PC owns (the owner rule, ownerOf in lib/local-inbox.mjs); a row no PC
+   that runs a local server can be told to own is not sent, since a missed message beats a doubled one. */
+function rowItems({ questions = [], work = [], tracks = [] }) {
+  const out = [];
+  const unknown = [];
+  const take = (ev, event, frame, project) => {
+    if (ev.own === true) out.push({ frame, event, id: String(ev.id || ''), link: boardLink(ev.id), project: project || '' });
+    else if (ev.own !== false) unknown.push(event + ' ' + ev.id);
+  };
+  /* a woken question is the woken event for the destinations, a blocker's at high priority */
+  for (const ev of questions) take(ev, ev.kind === 'open' && ev.woken === true ? 'woken' : categoryOf(ev), destFrame(questionAlert(ev, '')), ev.projectName);
+  for (const ev of work) take(ev, categoryOf(ev), destFrame(workAlert(ev, '')), ev.projectName);
+  for (const ev of tracks) {
+    take(ev, 'track', { kind: 'track', title: ev.name || ev.id, blocking: false, place: alertPlace({ woken: ev.cause, workstream: ev.workstreamName }) }, '');
+  }
+  if (unknown.length && readDestinations(root).length) {
+    appendLog(root, 'destinations: not sent, no PC that runs a local server is its sender: ' + unknown.join(', '));
+  }
+  return out;
+}
+
+/* One offer per short window, so a burst of rows meets the cap of five as one tick. The
+   master gates are the popup's (on, pause, quiet hours); its category switches are not. */
+const DEST_TICK_MS = 250;
+let destWindow = null;
+/* true when a destination on this PC takes one of the items past the gates it knows now */
+function offerDest(items) {
+  if (!items.length || masterGate(loadSettings(root), notifyNow())) return false;
+  const events = new Set(items.map((it) => it.event));
+  const any = readDestinations(root).some((d) => d.enabled && d.events.some((e) => events.has(e)));
+  if (!any) return false;
+  /* away as each alert arrives: a change of state closes the window it would share */
+  const away = awayState();
+  if (destWindow && destWindow.away !== away) flushDest();
+  if (!destWindow) {
+    destWindow = { away, items: [], timer: setTimeout(flushDest, DEST_TICK_MS) };
+    if (destWindow.timer.unref) destWindow.timer.unref();
+  }
+  destWindow.items.push(...items);
+  return true;
+}
+
+function flushDest() {
+  const w = destWindow;
+  destWindow = null;
+  if (!w) return;
+  clearTimeout(w.timer);
+  destinations().offerTick(w.items, { away: w.away }).catch(() => {});
+}
+
+/* A destination paused by its failure says so once in the popup. */
+function pausedCard(d, reason) {
   if (!notifier || !notifier.available) return;
-  const settings = notifier.loadSettings();
-  if (!settings.enabled) return;
-  if (questions.length) await notifier.raise(questions, settings);
-  for (const ev of work) createWorkNotifier({ root, port, secret }).raise(ev);
+  notifier.show({ kind: 'info', title: 'Notifications to ' + d.name + ' are paused', where: reason, blocking: false }).catch(() => {});
+}
+
+/* THE AWAY REPORT: the tray's two headers on its POST to the ping route, kept as last heard. */
+const AWAY_FRESH_MS = 30000;
+let awayReport = null;
+function noteAway(req) {
+  const idle = String(req.headers['x-askerdo-idle'] || '');
+  const locked = String(req.headers['x-askerdo-locked'] || '');
+  if (!/^\d{1,10}$/.test(idle) || (locked !== '0' && locked !== '1')) return;
+  awayReport = { at: Date.now(), idle: Number(idle), locked: locked === '1' };
+}
+
+/* away, here, or unknown when no report is fresh (no tray, an older exe, not Windows) */
+function awayState() {
+  if (!awayReport || Date.now() - awayReport.at >= AWAY_FRESH_MS) return 'unknown';
+  if (awayReport.locked) return 'away';
+  return awayReport.idle >= readAway(root).afterMin * 60 ? 'away' : 'here';
 }
 
 /* The tray's dot, counts and cards off the board's cache once it is loaded; before
@@ -909,6 +1008,7 @@ function retractTray(id) {
   recentRetracts.add(id);
   if (recentRetracts.size > RETRACT_CAP) recentRetracts.delete(recentRetracts.values().next().value);
   writeRetracts(trayStream, [id]);
+  destinations().retract(id).catch(() => {});
 }
 const RETRACT_CAP = 64;
 const recentRetracts = new Set();
@@ -1271,6 +1371,8 @@ function handle(req, res) {
   if (req.method === 'GET' && rest === 'api/notify') return notifyGet(res);
   if (req.method === 'POST' && rest === 'api/notify') return notifyApi(req, res);
   if (req.method === 'POST' && rest === 'api/notify/test') return notifyTest(req, res);
+  if (req.method === 'POST' && rest === 'api/notify/destinations') return destinationsApi(req, res);
+  if (req.method === 'POST' && rest === 'api/notify/destinations/test') return destinationTestApi(req, res);
   /* the tray's placement bypass press: the exe finds it by swapping api/notify for api/bypass */
   if (req.method === 'POST' && rest === 'api/bypass') return bypassApi(req, res);
   /* the tray's Add a PC page and the route its script mints a join code through */
@@ -1284,7 +1386,10 @@ function handle(req, res) {
   if (rest.startsWith('local/') && req.method !== 'GET' && stopping) return sendJson(res, 503, { ok: false, error: 'this local server is stopping; nothing was run' });
   if (rest.startsWith('local/') && req.method !== 'GET') return counted(() => handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming));
   if (rest.startsWith('local/')) return handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming);
-  if (req.method === 'POST' && rest === 'ping') return ping(res);
+  if (req.method === 'POST' && rest === 'ping') {
+    noteAway(req);
+    return ping(res);
+  }
   /* the ensure's call at a session start, which brings back a tray the person closed */
   if (req.method === 'POST' && rest === 'api/tray') return trayApi(res);
   if (req.method === 'POST' && rest === 'stop') {
@@ -2075,13 +2180,20 @@ function alertApi(req, res) {
     const askFiles = v.value.files === true || v.value.files.length > 0;
     if (askFiles && !card.id) return sendJson(res, 400, { error: 'files need a card that names a record' });
     const settings = loadSettings(root);
+    /* the PC this mod runs on sends what it posts, whatever the popup does; a wait's own key
+       (a permission prompt, a turn's end) is the ten-minute record and ntfy's sequence, the card the message's */
+    const event = DEST_ALERTS[v.value.kind];
+    const key = typeof parsed.key === 'string' && /^[\w.-]{1,64}$/.test(parsed.key) ? parsed.key : '';
+    const took = !!event && offerDest([{ frame: destFrame(v.value), event, id: card.id, key, link: boardLink(card.id), project: v.value.whereNames.project || '' }]);
     const held = alertGate(settings, notifyNow(), v.value.kind);
     if (held) return sendJson(res, 200, { ok: true, via: 'held', reason: held });
     return alertFiles(card.id, v.value.files)
       .then((files) => {
         const frame = alertFrame(v.value, { base, settings, card, files });
         return relayTray(frame).then((via) => {
-          if (typeof via !== 'string') return sendJson(res, 503, { error: via.reason || 'no tray attached' });
+          if (typeof via !== 'string') {
+            return took ? sendJson(res, 200, { ok: true, via: 'destinations' }) : sendJson(res, 503, { error: via.reason || 'no tray attached' });
+          }
           return sendJson(res, 200, { ok: true, via, files: files.length });
         });
       })
@@ -2101,6 +2213,8 @@ function notifyPage(res) {
     getUrl: '/' + secret + '/api/notify',
     postUrl: '/' + secret + '/api/notify',
     testUrl: '/' + secret + '/api/notify/test',
+    destinationsUrl: '/' + secret + '/api/notify/destinations',
+    destinationTestUrl: '/' + secret + '/api/notify/destinations/test',
     version: version(),
   }));
 }
@@ -2145,11 +2259,18 @@ function notifyView(s) {
        page, so the page and the menu can never be two vocabularies for one state. */
     pausedUntil: s.pausedUntil,
     pauseLabel: pauseLabel(notifyNow(), s.pausedUntil),
+    /* the gate offerDest applies, so the page says when every send is held */
+    held: masterGate(s, notifyNow()),
   };
 }
 
+/* the settings and the destinations' view, which holds no secret (lib/destinations.mjs) */
+function notifyBody(s) {
+  return { ...notifyView(s), ...destinationsView(root, awayState()) };
+}
+
 function notifyGet(res) {
-  return sendJson(res, 200, notifyView(loadSettings(root)));
+  return sendJson(res, 200, notifyBody(loadSettings(root)));
 }
 
 /* THE KEY A PAGE IS REFUSED BY NAME, rather than ignored: a stale page learns
@@ -2221,6 +2342,10 @@ function validateNotify(raw) {
         cats[cat] = out;
       }
       patch.categories = cats;
+    } else if (key === 'away') {
+      const why = checkAway(raw.away);
+      if (why) return { error: why };
+      patch.away = { afterMin: raw.away.afterMin };
     } else if (key === 'editor') {
       /* two templates and no third key, each a string this file will
          hold. The exe runs it, so the length is the only other thing to say. */
@@ -2266,11 +2391,38 @@ function notifyApi(req, res) {
          rather than at the watcher's next period, which is what puts a pause on the
          tray menu and on every open page in the same breath as the click. */
       kickTick();
-      return sendJson(res, 200, { ok: true, settings: notifyView(settings) });
+      return sendJson(res, 200, { ok: true, settings: notifyBody(settings) });
     } catch (e) {
       appendLog(root, 'board notify failed: ' + ((e && e.message) || e));
       return sendJson(res, 500, { error: 'the notification setting could not be written' });
     }
+  });
+}
+
+/* A destination added, changed or removed, validated whole; the answer is the page's whole
+   body. Each log line names the change and the id, never a field. */
+function destinationsApi(req, res) {
+  readBody(req, res, (parsed) => {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return sendJson(res, 400, { error: 'body must be a JSON object' });
+    let r;
+    try { r = changeDestinations(root, parsed); } catch (e) {
+      appendLog(root, 'destinations: the write failed: ' + ((e && e.code) || 'error'));
+      return sendJson(res, 500, { error: 'the destination could not be written' });
+    }
+    if (r.error) return sendJson(res, 400, { error: r.error });
+    appendLog(root, 'destinations: ' + parsed.op + ' ' + (r.destination || parsed.id));
+    return sendJson(res, 200, { ok: true, ...(r.destination ? { id: r.destination } : {}), settings: notifyBody(loadSettings(root)) });
+  });
+}
+
+/* One sample through the real service with no gate; a pass clears a failure pause. */
+function destinationTestApi(req, res) {
+  readBody(req, res, (parsed) => {
+    const id = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed.id : undefined;
+    if (typeof id !== 'string' || !id) return sendJson(res, 400, { error: 'id is required' });
+    if (!readDestinations(root).some((d) => d.id === id)) return sendJson(res, 404, { error: 'no destination ' + id.slice(0, 20) });
+    return destinations().test(id).then((r) => (r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: r.error })),
+      (e) => apiFail(res, e));
   });
 }
 

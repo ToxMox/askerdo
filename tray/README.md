@@ -41,6 +41,24 @@ server serving another instance answers `409`. The ping answers with
 `x-askerdo-board` (the server's version), `x-askerdo-instance` and
 `x-askerdo-dot`, which the exe reads.
 
+THE AWAY REPORT rides the ping route as two request headers:
+`x-askerdo-idle: <n>`, whole seconds since the last keyboard or mouse input
+(`GetLastInputInfo` against `GetTickCount`, wraparound included), and
+`x-askerdo-locked: 1` while the session is locked, else `0`. When the idle
+time cannot be read the exe sends neither header, so the server's last report
+ages out and the state reads unknown; a locked session still sends
+`x-askerdo-locked: 1` with idle `0`, since locked is away whatever the idle.
+The ping itself
+runs only while the stream is down, so while the stream is attached the exe
+POSTs the same report to the ping route every 10 s on a short-lived thread and
+does not read the answer (the stream is the word on the dot and the instance);
+a failing report is one journal line when it starts failing and one when it
+recovers. The lock comes from `WTSRegisterSessionNotification` on the tray's
+hidden window, which exists under `--no-icon` as well, and its
+`WM_WTSSESSION_CHANGE` lock and unlock codes; the value at start is read from
+the session's own flags (`WTSQuerySessionInformationW`, `WTSSessionInfoEx`), so
+a tray started on a locked session says so.
+
 Exit codes: `0` normal, `2` bad arguments, `3` `--register` or `--unregister` failed,
 `4` a different server instance is serving the port, `5` the tray could not be
 shown (the window or the shell's icon slot refused),
@@ -330,7 +348,7 @@ drawing; `src/alert.rs` the frame, the routing and the window). Each card,
 top to bottom: a glyph per kind in the icon package's colours (Done and
 Closed in a clean green) beside a
 label line, the kind in words (Question, Blocking question, Handoff written,
-Thread waiting and so on) and its age since it reached the tray, kept current
+Track waiting, Waiting on you and so on) and its age since it reached the tray, kept current
 while it shows; what happened in bold, wrapped to two lines with an ellipsis
 only past two; the context line in names (the sender's names, else its
 `where`); for a question, "My pick: ..."; then one link for the obvious action
@@ -344,7 +362,9 @@ that opens the board. A blocker never leaves on its own; anything else leaves
 card about a question, a blocker included, leaves outright once that question
 is answered, dropped or snoozed anywhere. A right click on a card
 dismisses it. A repeat of the same kind for the same
-card replaces the older card. The stack sits at the primary work area's
+card replaces the older card. A session waiting on the person (`needs-you`)
+wears a raised hand in the waiting marker's sky blue, labelled Waiting on you,
+and its link reads Open track. The stack sits at the primary work area's
 corner; while the Claude desktop app's window is in front and covers that
 corner, it stands above the app's own toast zone.
 
@@ -355,7 +375,7 @@ and `board/secret`, with a JSON body:
 ```
 {
   "kind": "blocker",          required: question, blocker, answer, track, handoff,
-                              done, dropped, closed, depth, info
+                              done, dropped, closed, depth, info, needs-you
   "title": "Q512 needs you",  required: one line, cut at 120 characters
   "where": "WS-11, T-307",    optional: one line, cut at 80
   "blocking": true,           optional: default true for blocker, false otherwise
@@ -385,7 +405,8 @@ off`); `400 {"error":...}` a shape the popup cannot draw or a card off this
 board; `503 {"error":...}` no tray attached, or an attached exe that does not
 draw the popup. The route writes nothing, like `api/relay`. The kind's notify.json row is blocker `blocking`, question
 `open`, answer `closed`, done `task-completed`, dropped `task-dropped`, closed
-`plan-closed`; the other kinds have no row and are never switched off.
+`plan-closed`, needs-you its own `needs-you`; the other kinds have no row and
+are never switched off.
 
 THE WIRE. An exe that draws the popup sends `x-askerdo-popup: 1` on its
 stream attach, and only such a stream is sent the `alert` event:
@@ -662,7 +683,8 @@ exe that ships is always the script's.
 
 `cargo test` inside `tray/` runs the crate's own unit tests (the argv parser,
 the URL splitter, the SSE frame reader, the icon parser, the taskbar theme
-pick and the frame the tray wears). They touch no network and no registry.
+pick, the frame the tray wears, and the away report's idle seconds and header
+values). They touch no network and no registry.
 
 ## What is in the box
 
@@ -689,7 +711,10 @@ pick and the frame the tray wears). They touch no network and no registry.
   the ping fallback, the self-reap, the `open` event's dispatch as a value, the
   recent list checked on arrival, and the TWO writes this exe makes anywhere:
   the pause verb the menu POSTs to the board server's notify route, and the
-  Recent files line's own POST to the open route.
+  Recent files line's own POST to the open route. The away report's
+  POST to the ping route while the stream is attached writes nothing.
+- `src/away.rs` the away report: idle seconds from the last input, the session
+  lock from the window's session-change notifications, and the two headers.
 - `src/opener.rs` the open frame's three shapes, the refusals, and the creation
   flags, which is the whole of what the exe does with an open (the section
   above says what it runs and what it will never parse).
