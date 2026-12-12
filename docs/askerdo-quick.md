@@ -51,10 +51,13 @@ local (`L1`) until it engages.
   takes `cites`.
 - **Answered in chat:** each token (`106b`) its own answer: `answer Q106
   --pick 106b --note "..." --session <own-id>`; a decline `drop Q106
-  --note "..."`; a deferral `snooze Q106 --trigger "next session"`.
+  --note "..."`; a deferral `snooze Q106 --trigger "next session"`,
+  words nothing wakes by itself (`wake Q106` when it comes). A trigger
+  worded `task-completes T-n`, `track-ends TR-n` or `question-answered
+  Q-n` is a linked wake: any ending of that record wakes it.
 - **Fix one, never re-register:** `question edit Q106` (`--workstream`,
   `--track`, `--pick`, `--add-gate`, or the whole reworded payload on
-  stdin); `surface Q106 --session <own-id>` before telling one you did
+  stdin, which wakes a snoozed question and says what it waited on); `surface Q106 --session <own-id>` before telling one you did
   not register.
 - **A ruling the user makes in chat** is recorded that turn: `decide
   --session <own-id> --json < decision.json` (`title`, only what the user
@@ -76,16 +79,16 @@ local (`L1`) until it engages.
   (`--check-done 2`), struck with a word why (`--check-strike "2:
   why"`), or filed as its own task (a leftover naming the step), in the
   close's own call. A close with a step open is refused.
-- **Found work gets its home the turn it is found.** Only a real place
-  on the track you hold is free; anywhere else is the user's call:
+- **Found work gets its home the turn it is found.** The track you hold
+  is free unless you ask for last; last or anywhere else is the user's call:
 
 |Where it goes|The call|
 |-|-|
 |an open task that already covers it|`note T-13 --body "..."`|
 |a plain defect in the work in hand, one right fix, this turn|fix it, file nothing|
 |a step on the task whose worker will do it, in hand or not|`task update T-13 --check-add "..."`; a step of yours someone else does moves with `--move-steps`|
-|a real place on the track you hold|`task create --tier 2 --before T-n` (and `--after`): filed at once. A step whose `--after` reaches the work at the track's end (nothing there follows it but the closing review) needs no `--before`. With nothing else open on the track it files at once and is taken next|
-|last on your track, ready now before only its closing review, or anywhere off it (another track, a new or parked track, another workstream or project, an inbox, a later session)|the same call with the place you want (`--last "<why>"`; `--tier 3 --track TR-5` or `--unpark-when "task-completes T-20"`; `--tier 4 --workstream WS-2` with `--track` there or `--wake`; `--wake next-session`), its reason (`--why-elsewhere "<why>"` off the track) and `--here-before T-n` (and `--here-after`), the real place on your track it would otherwise take, left out when nothing there waits on it; for ready now, `--before` naming only the closing review (and `--after` for work it waits on), with no reason, which the board words: nothing is created; the user's question shows both places and presses do it on this track (only with `--here-before`), put it where asked, ready now, before the review (only on a `--last`), let's talk where it fits, or drop it|
+|the track you hold|`task create --tier 2 --before T-n` (and `--after`): filed at once, ahead of those tasks. With no `--before` it is ready now: filed at once, first among the track's ready work, so it is taken before any other ready task (its `--after` kept, the closing review still after it)|
+|last on your track, or anywhere off it (another track, a new or parked track, another workstream or project, an inbox, a later session)|the same call with the place you want (`--last "<why>"`; `--tier 3 --track TR-5` or `--unpark-when "task-completes T-20"`; `--tier 4 --workstream WS-2` with `--track` there or `--wake`; `--wake next-session`), its reason (`--why-elsewhere "<why>"` off the track) and `--here-before T-n` (and `--here-after`), the real place on your track it would otherwise take, left out when nothing there waits on it: nothing is created; the user's question shows both places and presses do it on this track (only with `--here-before`), put it where asked, ready now and first among the ready work (only on a `--last`), let's talk where it fits, or drop it|
 |anything only the user can decide or do|a question (`gates` names the task)|
 
 - The press creates the task with no model turn. After "let's talk",

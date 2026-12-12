@@ -66,7 +66,7 @@ test('a rule line citing a file the repo lacks and a task on no track become che
     const p = buildPlan({ ...proposal, items: [asleep[0]], calls: [asleepCall] }, { readVersion: () => '' });
     return p.steps.filter((s) => s.fix).map((s) => undoArgs(s, s.target, 'import:ops'));
   });
-  assert.deepEqual(undid, [['Q1', 'Q2'].map((id) => ['snooze', id, '--trigger', 'later']), ['Q1', 'Q2'].map((id) => ['reopen', id, '--trigger', 'later'])]);
+  assert.deepEqual(undid, [['Q1', 'Q2'].map((id) => ['snooze', id, '--trigger', 'later', '--as-words']), ['Q1', 'Q2'].map((id) => ['reopen', id, '--trigger', 'later', '--as-words'])]);
 
   /* one row per kind of old-shape task, each with its fix (an unconfirmed run is told, never fixed);
      a recent unconfirmed run is no row, and none reads as a shape row */

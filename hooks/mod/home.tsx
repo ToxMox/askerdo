@@ -3,12 +3,13 @@
  * them on every tab; Home holds the band's calls and status row, then this project's activity as the
  * tray's console shows it, the filter widening it to every project. Drawn from the model
  * alone; index.ts owns the reads and the writes. */
-import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, cellPx, paneFontOf, crewFold, crewMark, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadPicture, stepGridPicture, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
-import { AGENTS_LINE, AGENT_LINE, NOW_AT, NOW_LINE, PRESS_LIT, PRESS_RIM, SKY, agentRow, factPart, linkLine, linkOver, liveClient, pressFace, pressInside, pressOver, wordLink } from './status.tsx'
+import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, ageText, TAB_FACE, cellPx, tabLabels, crumbWords, paneFontOf, crewFold, crewMark, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadMarkPicture, roadPicture, stepGridPicture, keyMeterPicture, NOW_KEY_ROW, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
+import { AGENTS_LINE, AGENT_LINE, NOW_AT, NOW_LINE, NOW_TICK, PRESS_LIT, PRESS_RIM, SKY, agentRow, factPart, linkLine, linkOver, liveClient, pressFace, pressInside, pressOver, wordLink } from './status.tsx'
 import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 import { HOLD_WORDS } from '../../server/web/draw.mjs'
+import { beadPicture } from '../../lib/pane-header.mjs'
 
-export type PaneTab = 'home' | 'questions' | 'tracks' | 'settings' | 'guide'
+export type PaneTab = 'home' | 'activity' | 'questions' | 'tracks' | 'settings' | 'guide'
 export type TabCounts = { questions?: number; tracks?: number; settings?: number }
 
 /* rows: feedRows' (day headings and lines), null before the first read; wide: every project's;
@@ -18,32 +19,69 @@ export type FeedView = { rows: any[] | null; filter: string; seed?: string; wide
 export type FlightCut = { done?: boolean; run?: number }
 
 const OUT = '↗'
+/* a tab face's grey, one alpha reading on both themes as the band's chips do */
+const TAB_REST = 'rgba(128, 128, 128, 0.22)', TAB_LIT = 'rgba(128, 128, 128, 0.34)'
 
-/* The tab row over the tab's body: the tab shown a default Button, the others plain and
-   dim with their counts; a press redraws this same pane. A desktop's link lights grey */
-export function askerdoPane(els: any, tab: PaneTab, counts: TabCounts, board: string | undefined, onTab: (t: PaneTab) => void, body: any, surface?: string): any {
+/* The tab row over the tab's body: every tab a button with its count, the shown one
+   filled primary; a press redraws this same pane. Top, the project's line (projectLine), above the tab row.
+   the desktop draws its drawn header (head, paneHeader) in place of both; the terminal keeps its text tabs */
+export function askerdoPane(els: any, tab: PaneTab, counts: TabCounts, board: string | undefined, onTab: (t: PaneTab) => void, body: any, top?: any, columns?: number, head?: any): any {
   const { Box, Button } = els
-  /* a tab never shrinks, so a narrow pane wraps the row rather than cutting a word */
-  const tabs = PANE_TABS.map(([id, name]: any) => {
-    const n = (counts as any)[id]
-    const label = name + (Number.isFinite(n) ? ' ' + n : '')
-    return (
-      <Box key={'tabbox-' + id} flexShrink={0}>
-        {id === tab
-          ? <Button key={'tab-' + id} label={label} onPress={() => onTab(id)} />
-          : <Button key={'tab-' + id} plain dimColor label={label} onPress={() => onTab(id)} />}
-      </Box>
-    )
+  if (head) return <Box key="askerdo-pane" flexDirection="column" rowGap={1}>{head}{body}</Box>
+  /* the words drop to icons where the row would take a second line; the board link shares the row,
+     its words and the row's two-cell gap off the tabs' room */
+  const cols = Number(columns) > 0 ? Number(columns) : 0
+  const roomBy = (words: string) => (cols ? cols - (board ? words.length + 2 : 0) : Infinity)
+  /* where no form of the tabs fits beside the link's words, the link is its arrow alone */
+  let linkWords = 'board ' + OUT
+  let fit = tabLabels(tab, counts, roomBy(linkWords), false, 1)
+  if (board && fit.width > roomBy(linkWords)) {
+    const arrow = tabLabels(tab, counts, roomBy(OUT), false, 1)
+    if (arrow.width <= roomBy(OUT)) { fit = arrow; linkWords = OUT }
+  }
+  /* a tab never shrinks, so a pane narrower than every form wraps the row rather than cutting a word;
+     a tab not shown keeps its plain dim words, a bracket each would drop them to icons sooner */
+  const tabs = fit.tabs.map(({ id, label }: any) => {
+    const on = id === tab
+    return <Box key={'tabbox-' + id} flexShrink={0}><Button key={'tab-' + id} label={label} onPress={() => onTab(id)} {...(on ? { variant: 'primary' } : { plain: true, dimColor: true })} /></Box>
   })
   const row: any[] = [<Box key="pane-tab-buttons" flexDirection="row" columnGap={1} rowGap={0.5} flexWrap="wrap" alignItems="center" flexShrink={1} minWidth={0}>{tabs}</Box>]
-  /* the press rim's light reaches past the link's face; at the row's right end it needs that room inside the pane */
-  if (board) row.push(surface === 'desktop'
-    ? <Box key="pane-board-room" flexShrink={0} marginRight={-PRESS_RIM.marginX}>{wordLink(els, 'pane-board', board, 'board ' + OUT, true)}</Box>
-    : wordLink(els, 'pane-board', board, 'board ' + OUT, false))
+  if (board) row.push(wordLink(els, 'pane-board', board, linkWords, false))
   return (
     <Box key="askerdo-pane" flexDirection="column" rowGap={1}>
+      {top || null}
       <Box key="pane-tabs" flexDirection="row" justifyContent="space-between" alignItems="center" columnGap={2} rowGap={0.5} flexWrap="wrap">{row}</Box>
       {body}
+    </Box>
+  )
+}
+
+/* the desktop pane's drawn header (lib/pane-header.mjs), sized from bodyColumns on every draw, with a press
+   laid over each of its zones as the track map's are: press(k) answers a zone's act in the pane, else its link.
+   an empty frame of the picture's size holds the Box's height while a fresh source loads, the picture laid over it.
+   card: the band part's card a press opened, under the picture */
+/* a picture's Box keeps its height in 20 px rows: the app's draw takes the loaded picture out of the old tree
+   before it swaps, and a Box gone short above a focused field pulls the window up by that much. The header's picture
+   scales with the body by up to a cell, so its Box keeps the tallest that can be, a few px over at most */
+const heldRows = (px: number) => px / 20
+export function paneHeader(els: any, pic: any, press: (k: string) => { key: string; go?: () => void; href?: string } | null, card?: any): any {
+  const { Box, Svg } = els
+  const svgW = Math.min(SVG_MAX, pic.width * 2)
+  const frame = '<svg xmlns="http://www.w3.org/2000/svg" width="' + pic.width + '" height="' + pic.height + '" viewBox="0 0 ' + pic.width + ' ' + pic.height + '"/>'
+  /* the picture fills the body's whole width, scaled by the floor's fraction of a cell, its zones shared out in its proportions;
+     laid lowest first, so the empty picture over a zone's top lies under the zones above it */
+  const zones = [...pic.zones].sort((a: any, b: any) => b.y - a.y).map((z: any) => {
+    const p = press(z.k)
+    return p ? zoneOver(els, z, p.go || null, p.href, pic.height, p.key, pic.width) : null
+  })
+  return (
+    <Box key="pane-head" flexDirection="column" rowGap={1} flexShrink={0}>
+      <Box key="pane-head-pic" flexShrink={0} width="100%" minHeight={heldRows(pic.height * (1 + cellPx() / pic.width))}>
+        <Box key="pane-head-frame" width="100%" flexShrink={0}><Svg source={frame} alt="" width={svgW} /></Box>
+        <Box key="pane-head-drawn" position="absolute" top={0} left={0} width="100%" height="100%"><Svg source={pic.source} alt={pic.alt} width={svgW} /></Box>
+        {zones}
+      </Box>
+      {card || null}
     </Box>
   )
 }
@@ -60,43 +98,38 @@ function homeTop(els: any, copy: any[], behind?: string, drift?: { text: string;
       {drift.href ? wordLink(els, 'home-drift-open', drift.href, "the doctor's runs " + OUT, surface === 'desktop') : null}</Box> : null,
     /* this session's font read failed, the first since one worked */
     font ? <Box key="home-font"><Text dimColor wrap="wrap">{font}</Text></Box> : null,
-    <Box key="home-band" flexDirection="column" rowGap={1} borderStyle="round" borderDimColor paddingX={1}>
+    /* on the desktop the header carries the status row, so a copy with no call draws nothing */
+    band.length || surface !== 'desktop' ? <Box key="home-band" flexDirection="column" rowGap={1} borderStyle="round" borderDimColor paddingX={1}>
       {band.length ? band : <Text dimColor>Nothing waiting.</Text>}
-    </Box>,
+    </Box> : null,
   ]
 }
 
 /* Home: the band's copy in a rounded dim border (the pane has no band background), then
-   the agents, where we stand, then the activity, newest first, a dim heading per day. */
-/* open: a row's press into the pane's own view of its record, or null where the pane has none */
-export function homeTree(els: any, copy: any[], feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number, graph?: any, agents?: any,
-  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, drift?: { text: string; href?: string } | null,
-  fold?: { open: boolean; toggle: () => void }, font?: string): any {
+   the agents, then where we stand; Activity has a tab of its own */
+export function homeTree(els: any, copy: any[], graph?: any, agents?: any, versions?: { pc: string; board: string; behind: string }, guide?: () => void,
+  drift?: { text: string; href?: string } | null, surface?: string, font?: string): any {
   const { Box } = els
   const parts: any[] = [
     ...homeTop(els, copy, versions && versions.behind, drift, surface, font),
     /* the agents draw above where we stand */
     agents || null,
     graph || null,
-    ...feedParts(els, feed, onFilter, surface, columns, open, versions, guide, feed.more || 0, fold),
+    ...feedTail(els, versions, guide),
   ]
   return <Box key="home" flexDirection="column" rowGap={1}>{parts}</Box>
 }
 
-/* Activity: its heading, the filter, the rows, the guide line and the versions */
-function feedParts(els: any, feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number,
-  open?: (e: any) => (() => void) | null, versions?: { pc: string; board: string; behind: string }, guide?: () => void, more = 0,
-  fold?: { open: boolean; toggle: () => void }): any[] {
-  const { Box, Text, Input, Button } = els
-  const desk = surface === 'desktop'
+/* the Activity tab: its heading, the filter, the rows newest first under a dim heading per day,
+   and a line for the older rows its drawing leaves out. open: a row's press into the pane's own view of its record */
+export function activityTree(els: any, feed: FeedView, onFilter: (v: string) => void, surface?: string, columns?: number,
+  open?: (e: any) => (() => void) | null): any {
+  const { Box, Text, Input } = els
+  const more = feed.more || 0
   /* the heading stays whole; its note takes the narrow row's squeeze */
   const title = <Text weight="semibold" size="heading">Activity</Text>
   const note = <Box key="feed-note" flexShrink={1} minWidth={0}><Text dimColor wrap="truncate-end">{feed.wide ? 'every project, newest first' : 'this project, newest first'}</Text></Box>
-  const parts: any[] = [fold
-    ? foldHead(els, { key: 'feed-head', press: 'feed-toggle', open: fold.open, toggle: fold.toggle, desk, cols: Number(columns) > 0 ? Number(columns) : 200, line: HEAD_LINE, gap: 2, title, rest: [note] })
-    : <Box key="feed-head" flexDirection="row" columnGap={2}><Box key="feed-title" flexShrink={0}>{title}</Box>{note}</Box>]
-  /* shut, the filter and the rows fold away; the Guide line and the versions stay */
-  if (fold && !fold.open) return [...parts, ...feedTail(els, versions, guide)]
+  const parts: any[] = [<Box key="feed-head" flexDirection="row" columnGap={2} alignItems="center"><Box key="feed-title" flexShrink={0}>{title}</Box>{note}</Box>]
   /* a phone draws no field */
   if (Input) parts.push(<Input key="feed-filter" placeholder="filter by words, kind or id" value={feed.seed ?? feed.filter} onInput={onFilter} onSubmit={onFilter} />)
   const lines: any[] = []
@@ -108,10 +141,10 @@ function feedParts(els: any, feed: FeedView, onFilter: (v: string) => void, surf
   for (const r of feed.rows || []) lines.push(r.heading ? dayRow(els, r.heading) : feedRow(els, r, surface, columns, open))
   if (more > 0) lines.push(<Box key="feed-more"><Text dimColor wrap="wrap">{more + ' older rows are not drawn here; the filter finds them.'}</Text></Box>)
   parts.push(<Box key="feed" flexDirection="column" rowGap={1}>{lines}</Box>)
-  return [...parts, ...feedTail(els, versions, guide)]
+  return <Box key="activity" flexDirection="column" rowGap={1}>{parts}</Box>
 }
 
-/* the one pointer at the Guide tab, beside the version it describes */
+/* the one pointer at the Guide tab, beside the version it describes; at Home's foot, the tab the pane opens on */
 function feedTail(els: any, versions?: { pc: string; board: string; behind: string }, guide?: () => void): any[] {
   const { Box, Text, Button } = els
   return [
@@ -125,8 +158,18 @@ function feedTail(els: any, versions?: { pc: string; board: string; behind: stri
    row per running agent, then the finished ones dimmed in their own fold, shut by default.
    the heading is the fold; index.ts keeps which. */
 export type CrewMore = { has: (id: string) => boolean; toggle: (id: string) => void }
+/* why the rows draw as plain text after the app tore their live pieces down; drawn in the tree, never in a live piece.
+   the longest form whose measured width fits the line, each saying why and that the rows go live again; the last
+   fits a 238 px pane in every font */
+export const PAUSED_FORMS = ['This PC is busy, so the app dropped the rows that update in place: plain text until it calms, then live again.',
+  'This PC is busy: plain text until it calms, then live again.', 'PC busy: live once calm']
+export function pausedLine(els: any, cols = 0): any {
+  const { Box, Text } = els
+  const words = PAUSED_FORMS.find((t) => !(cols > 0) || paneCells(t) <= cols) || PAUSED_FORMS[PAUSED_FORMS.length - 1]
+  return <Box key="agents-paused" minWidth={0}><Text dimColor wrap="truncate-end">{words}</Text></Box>
+}
 export function agentsTree(els: any, am: any, open: boolean, onToggle: () => void, surface?: string, columns?: number, done?: { open: boolean; toggle: () => void }, stop?: StopView, cut?: FlightCut,
-  more?: CrewMore): any {
+  more?: CrewMore, paused?: boolean): any {
   const { Box, Text, Svg } = els
   const desk = surface === 'desktop' && !!Svg
   const cols = Number(columns) > 0 ? Number(columns) : 0
@@ -154,7 +197,7 @@ export function agentsTree(els: any, am: any, open: boolean, onToggle: () => voi
   const ended = am.rows.filter((r: any) => r.ended)
   if (open && ended.length) rows.push(cut && cut.done ? cutDone(els, 'agents', ended.filter((r: any) => !r.under).length, 'finished agents', 'each one\'s report is in the conversation')
     : doneFold(els, 'agents', ended, row, !!(done && done.open), () => { if (done) done.toggle() }, desk, Number(columns) > 0 ? Number(columns) : 200))
-  return <Box key="agents" flexDirection="column" rowGap={1}>{[head, ...rows]}</Box>
+  return <Box key="agents" flexDirection="column" rowGap={1}>{[head, ...(paused ? [pausedLine(els, cols)] : []), ...rows]}</Box>
 }
 
 /* an agent's one line wherever it draws (the Agents section, a Right now row's card, under the agent that
@@ -493,24 +536,31 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
   /* the mock's row of its own under the heading: the held track's lines, the whole workstream; with
      no picture too, and a view the pane cannot draw is its board page's link */
   if (desk && (gm.views || []).length) {
-    /* both are buttons, the one shown primary: from the Overview neither is, and dim words read as text. Two cells beside a link, whose press rim reaches past its words */
-    parts.push(<Box key="graph-views" flexDirection="row" columnGap={gm.views.some((v: any) => v.act.kind === 'open') ? 2 : 1} rowGap={0.5} flexWrap="wrap" alignItems="center">
+    /* both are buttons, the one shown primary: from the Overview neither is, and dim words read as text. Two cells beside a link, whose press rim reaches past its words.
+       the others the tab row's bordered face, since a plain Button's fill is near clear on the light theme */
+    const look = TAB_FACE.words
+    parts.push(<Box key="graph-views" flexDirection="row" columnGap={gm.views.some((v: any) => v.act.kind === 'open') ? 2 : look.gap} rowGap={0.5} flexWrap="wrap" alignItems="center">
       {gm.views.map((v: any) => {
         const go = press(v.act)
         if (!go) return v.act.href ? wordLink(els, 'graph-' + v.key, v.act.href, v.label + ' ' + OUT, true) : null
-        return <Button key={'graph-' + v.key} label={v.label} onPress={go} {...(v.on ? { variant: 'primary' } : {})} />
+        if (v.on) return <Button key={'graph-' + v.key} label={v.label} onPress={go} variant="primary" />
+        return <Box key={'graph-' + v.key + '-face'} borderStyle="single" borderColor="promptBorder" backgroundColor={TAB_REST} hover={{ backgroundColor: TAB_LIT }}
+          paddingX={look.padX} paddingY={look.padY} flexShrink={0}><Text>{v.label}</Text>{pressOver(els, 'graph-' + v.key, cellWidth(v.label), go)}</Box>
       })}
     </Box>)
   }
-  /* Right now draws in the picture's place, its crumbs, strip and legend with it */
-  if (desk && gm.now && fold && fold.now) return <Box key="graph" flexDirection="column" rowGap={1}>{[...parts, ...rightNowTree(els, gm.now, fold.now, true, cols)]}</Box>
+  /* one crumb line under the views on every view, the terminal's in words */
+  const crumbs = (gm.crumbs || []).length ? (desk ? crumbRow(els, gm.crumbs, press, cols, gm.hold)
+    : <Box key="graph-crumbs"><Text dimColor wrap="wrap">{crumbWords(gm.crumbs) + (gm.hold ? ', ' + gm.hold : '')}</Text></Box>) : null
+  /* Right now draws in the picture's place, its strip and legend with it */
+  if (desk && gm.now && fold && fold.now) return <Box key="graph" flexDirection="column" rowGap={1}>{[...parts, crumbs, ...rightNowTree(els, gm.now, fold.now, true, cols)].filter(Boolean)}</Box>
+  if (crumbs) parts.push(crumbs)
   /* the workstreams the line names open their pages */
   const why = gm.why && Array.isArray(gm.whyParts) ? linkLine(els, gm.whyParts.map((p: any) => ({ ...p, tone: 'dim' })), 'graph-why', desk, false) : null
   if (gm.why) parts.push(why || <Box key="graph-why"><Text dimColor wrap="wrap">{gm.why}</Text></Box>)
   /* a drawing past the mod's ceiling draws the picture alone, its side parts named on the Tracks tab */
   const lean = !!(fold && fold.lean)
-  if (lean) gm = { ...gm, crumbs: [], inbox: null, strip: null, legend: [] }
-  if (pic && ((gm.crumbs || []).length || gm.hold)) parts.push(crumbRow(els, gm.crumbs, press, cols, gm.hold))
+  if (lean) gm = { ...gm, inbox: null, strip: null, legend: [] }
   if (gm.since) parts.push(<Box key="graph-since"><Text dimColor wrap="wrap">{'Since your last look, ' + gm.since.when + ': ' + gm.since.words}</Text></Box>)
   if (pic) {
     const p = gm.picture
@@ -520,7 +570,7 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
     /* the Box is the picture's cells at the app's font; an Svg, past it and given no height, fills it at its own aspect.
        the frame's empty Svgs give the Box its height from sources the page has loaded, so a redraw never leaves
        it short while a fresh source loads, which clamps the pane's scroll */
-    const frame = <Box key="graph-pic-frame" flexDirection="column" width={cells} flexShrink={0}>
+    const frame = <Box key="graph-pic-frame" flexDirection="column" width={cells} flexShrink={0} minHeight={heldRows(tall)}>
       {units.flatMap((u: any) => u.count
         ? Array.from({ length: u.count }, () => <Svg source={u.source} alt="" width={svgW} />)
         : [<Box key={'graph-pic-held-' + u.height} height={0} overflow="hidden"><Svg source={u.source} alt="" width={svgW} /></Box>])}
@@ -554,7 +604,7 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
     /* the terminal has no views pair: the work in hand follows the lines as text */
     if (gm.now && fold && fold.now) parts.push(...rightNowTree(els, gm.now, fold.now, false, cols))
   }
-  if (lean) parts.push(<Box key="graph-lean"><Text dimColor wrap="wrap">The picture's trail, loose tasks, selection and legend are not drawn here while Home holds this much; the Tracks tab shows the workstream whole.</Text></Box>)
+  if (lean) parts.push(<Box key="graph-lean"><Text dimColor wrap="wrap">The picture's loose tasks, selection and legend are not drawn here while Home holds this much; the Tracks tab shows the workstream whole.</Text></Box>)
   return <Box key="graph" flexDirection="column" rowGap={1}>{parts}</Box>
 }
 
@@ -584,20 +634,54 @@ function inboxTree(els: any, ib: any, fold: { open: boolean; toggle: () => void 
 }
 
 /* the crumbs as presses in the link's blue, the current one and the marks between them secondary.
-   a crumb wider than the pane wraps at a word onto a second line, ending in an ellipsis
-   only where two lines do not hold it; the row breaks between crumbs, so a crumb's room is the line's */
+   one line, its names cut at a word before any id, which is never cut; a spanning workstream's
+   projects in brackets, this session's bright, as many as fit; the row breaks between crumbs only past its ids */
 function crumbRow(els: any, crumbs: any[], press: (a: any) => (() => void) | null, cols: number, hold?: string): any {
   const { Box, Text } = els
   const row: any[] = []
-  const room = cols - 1
+  const ids = (c: any) => String(c.id || c.words)
+  /* each crumb's id, a mark between two and a cell's gap between every two parts */
+  let left = cols - 1 - crumbs.reduce((n: number, c: any, i: number) => n + paneCells(ids(c)) + (i ? paneCells('›') + 2 : 0), 0)
+  /* the names fit from the last crumb back, so the held track's name has the room before its workstream's */
+  const named: string[] = crumbs.map(() => '')
+  for (let i = crumbs.length - 1; i >= 0; i--) {
+    named[i] = crumbs[i].name ? fitWords(crumbs[i].name, left - 1) : ''
+    if (named[i]) left -= 1 + paneCells(named[i])
+  }
+  const shown = (c: any) => {
+    const all = c.projects || []
+    for (let k = all.length; k > 0; k--) {
+      const list = all.slice(0, k)
+      const words = '(' + list.map((p: any) => p.name).join(', ') + (k < all.length ? ', …' : '') + ')'
+      if (1 + paneCells(words) <= left) { left -= 1 + paneCells(words); return { list, more: k < all.length } }
+    }
+    /* a first name too long for the room is cut rather than dropping the brackets: at a word, else (a repo's
+       one hyphenated word) at a letter, keeping three at least */
+    const tail = all.length > 1 ? ', …)' : ')'
+    const room = left - 1 - paneCells('(' + tail)
+    const whole = all.length ? String(all[0].name) : ''
+    let name = whole ? fitWords(whole, room) : ''
+    for (let n = whole.length - 1; !name && n >= 3; n--) if (paneCells(whole.slice(0, n) + '…') <= room) name = whole.slice(0, n) + '…'
+    if (!name) return null
+    left -= 1 + paneCells('(' + name + tail)
+    return { list: [{ ...all[0], name }], more: all.length > 1 }
+  }
   crumbs.forEach((c: any, i: number) => {
     if (i) row.push(<Box key={'crumb-sep-' + i} flexShrink={0}><Text dimColor>›</Text></Box>)
     const go = c.act ? press(c.act) : null
-    const one = paneCells(c.words) <= room
-    const words = one ? c.words : cutLines(c.words, room, 2)
-    const wrap = one ? {} : { wrap: 'wrap' }
-    row.push(go ? pressFace(els, 'crumb-' + i, <Text color="suggestion" {...wrap}>{words}</Text>, pressOver(els, 'crumbp-' + i, cellWidth(c.words), go), { shrink: !one })
-      : <Box key={'crumb-' + i} {...(one ? { flexShrink: 0 } : { flexShrink: 1, minWidth: 0 })}><Text dimColor {...wrap}>{words}</Text></Box>)
+    const words = ids(c) + (named[i] ? ' ' + named[i] : '')
+    row.push(go ? pressFace(els, 'crumb-' + i, <Text color="suggestion">{words}</Text>, pressOver(els, 'crumbp-' + i, paneCells(words), go))
+      : <Box key={'crumb-' + i} flexShrink={0}><Text dimColor>{words}</Text></Box>)
+    const b = (c.projects || []).length > 1 ? shown(c) : null
+    if (b) {
+      const inner: any[] = [<Text key="p-open" dimColor>(</Text>]
+      b.list.forEach((p: any, j: number) => {
+        if (j) inner.push(<Text key={'p-sep-' + j} dimColor>, </Text>)
+        inner.push(p.here ? <Text key={'p-' + j}>{p.name}</Text> : <Text key={'p-' + j} dimColor>{p.name}</Text>)
+      })
+      inner.push(<Text key="p-close" dimColor>{(b.more ? ', …' : '') + ')'}</Text>)
+      row.push(<Box key={'crumb-projects-' + i} flexShrink={0}><Text>{inner}</Text></Box>)
+    }
   })
   /* the track's hold beside its crumb, whole: past the line's room it wraps under it */
   if (hold) row.push(<Box key="crumb-hold" flexShrink={0}><Text color="warning">{hold}</Text></Box>)
@@ -676,20 +760,42 @@ function legendTree(els: any, cols: number, legend: any[]): any {
    it, so down the picture a zone is a share of its height. The engine takes only whole percents, so a
    zero-width column as tall as the picture shares its height out by flexGrow: above, the zone, below */
 const PX_LINE = 20, PX_ROW = PX_LINE / 2, SVG_MAX = 4096
-function zoneOver(els: any, z: any, go: (() => void) | null, href: string | undefined, height: number): any {
-  const { Box } = els
+function zoneOver(els: any, z: any, go: (() => void) | null, href: string | undefined, height: number, key?: string, across?: number): any {
+  const { Box, Svg } = els
   if (!go && !href) return null
   const cells = z.w / cellPx()
   const id = z.k + '-' + z.x + '-' + z.y
+  /* the header's zones apart from the track map's */
+  const g = key ? 'h' : 'g'
   const below = Math.max(0, height - z.y - z.h)
-  /* the zone cuts its press itself, so the press needs no cut of its own */
-  const face = pressInside(els, (go ? 'gzp-' : 'gzl-') + id, cells, go, href, 'zone')
+  /* the zone cuts its press itself, so the press needs no cut of its own; key: a press's own (the pane header's), a link's on its zone */
+  const face = pressInside(els, key || (go ? 'gzp-' : 'gzl-') + id, cells, go, href, 'zone')
   const lit = z.k === 'ground' ? {} : { hover: PRESS_LIT.hover }
+  const zkey = key && !go ? key : g + 'z-' + id
+  if (!across) {
+    return (
+      <Box key={g + 'zc-' + id} position="absolute" top={0} left={0} width={0} height="100%" flexDirection="column">
+        {z.y > 0 ? <Box key={g + 'za-' + id} height={0} flexGrow={z.y} /> : null}
+        <Box key={zkey} marginLeft={z.x / cellPx()} width={cells} height={0} flexGrow={z.h} overflow="hidden" justifyContent="center" {...lit}>{face}</Box>
+        {below > 0 ? <Box key={g + 'zb-' + id} height={0} flexGrow={below} /> : null}
+      </Box>
+    )
+  }
+  /* Across: the width of a picture scaled to its Box. The zone's share of it by flexGrow in a row of no height, its top and
+     height from empty pictures of its own width at the picture's aspect; the row and its ends hold no area, so no press is covered */
+  const lead = Math.max(0, z.x), trail = Math.max(0, across - z.x - z.w), sw = Math.min(SVG_MAX, Math.ceil(z.w * 2))
+  const blank = (h: number) => '<svg xmlns="http://www.w3.org/2000/svg" width="' + z.w + '" height="' + h + '" viewBox="0 0 ' + z.w + ' ' + h + '"/>'
   return (
-    <Box key={'gzc-' + id} position="absolute" top={0} left={0} width={0} height="100%" flexDirection="column">
-      {z.y > 0 ? <Box key={'gza-' + id} height={0} flexGrow={z.y} /> : null}
-      <Box key={'gz-' + id} marginLeft={z.x / cellPx()} width={cells} height={0} flexGrow={z.h} overflow="hidden" justifyContent="center" {...lit}>{face}</Box>
-      {below > 0 ? <Box key={'gzb-' + id} height={0} flexGrow={below} /> : null}
+    <Box key={g + 'zr-' + id} position="absolute" top={0} left={0} width="100%" height={0} flexDirection="row" alignItems="flex-start">
+      {lead > 0 ? <Box key={g + 'zl-' + id} width={0} height={0} flexGrow={lead} /> : null}
+      <Box key={g + 'zc-' + id} width={0} flexGrow={z.w} flexDirection="column">
+        {z.y > 0 ? <Svg source={blank(z.y)} alt="" width={sw} /> : null}
+        <Box key={zkey} width="100%" overflow="hidden" {...lit}>
+          <Svg source={blank(z.h)} alt="" width={sw} />
+          <Box key={g + 'zf-' + id} position="absolute" top={0} left={0} width="100%" height="100%" justifyContent="center">{face}</Box>
+        </Box>
+      </Box>
+      {trail > 0 ? <Box key={g + 'zt-' + id} width={0} height={0} flexGrow={trail} /> : null}
     </Box>
   )
 }
@@ -757,22 +863,31 @@ function feedRow(els: any, e: any, surface?: string, columns?: number, open?: (e
 
 /* the session's folder (its root), whether it is a linked worktree, and its branch
    (a detached head's short hash; null outside git) */
-export type Where = { root: string; worktree?: boolean; branch?: string | null }
+export type Where = { root: string; worktree?: boolean; branch?: string | null; main?: string }
 
 const WORKTREE = ' worktree'
-const SEP = ' · '
 
 /* the pane's title fits in mod-core, which the rig's head check calls too */
 export { paneTitle, whereParts }
 
-/* the same two facts as one group of the AskerDo button's tooltip, whole (the card wraps) */
+/* the branch as a group of the AskerDo button's tooltip, whole (the card wraps); the folder
+   leads the card as its project (projectHead), so it is no fact here */
 export function whereFacts(w: Where | null | undefined): any[] | null {
-  if (!w || !w.root) return null
-  const { name, parent } = whereParts(w.root)
-  const dir = [{ text: name }, ...(w.worktree ? [{ text: WORKTREE, tone: 'dim' }] : []), ...(parent ? [{ text: SEP + parent, tone: 'dim' }] : [])]
-  const facts: any[] = [{ lead: { kind: 'icon', icon: 'ldDir', tone: 'dim', lead: true }, lines: [dir] }]
-  if (w.branch) facts.push({ lead: { kind: 'icon', icon: 'ldBranch', tone: 'dim', lead: true }, lines: [[{ text: w.branch }]] })
-  return facts
+  if (!w || !w.root || !w.branch) return null
+  return [{ lead: { kind: 'icon', icon: 'ldBranch', tone: 'dim', lead: true }, lines: [[{ text: w.branch }]] }]
+}
+
+/* the project's line atop the pane, above the tab row on every tab: the folder icon and the name, one line
+   cut at the pane's width, never wrapped */
+export function projectLine(els: any, p: { name: string; worktree?: boolean } | null): any {
+  if (!p || !p.name) return null
+  const { Box, Text } = els
+  return (
+    <Box key="pane-project" flexDirection="row" alignItems="center" flexShrink={0}>
+      <Box key="pane-project-name" flexShrink={1} minWidth={0}><Text weight="semibold" wrap="truncate-end">{p.name}</Text></Box>
+      {p.worktree ? <Box key="pane-project-tree" flexShrink={0}><Text dimColor>{WORKTREE}</Text></Box> : null}
+    </Box>
+  )
 }
 
 /* Where we stand's third view, Right now, as the lanes board: the held track's road and its facts
@@ -805,36 +920,125 @@ export function rightNowTree(els: any, rm: any, act: NowAct, desk: boolean, cols
   const inner = Math.max(10, cols - 3)
   const px = inner * cellPx()
   if (rm.road.length) {
-    const r = roadPicture(rm.road, Math.min(px - 80, 600))
-    const t = rm.track
+    /* the road's row is the body's whole width, as bodyColumns gives it (the floor's fraction never reaches the mod) */
+    const room = Math.max(10, cols) * cellPx()
+    /* the key line drawn under the grid in its picture, its press a zone over it as the header's tabs */
+    const facts = rm.facts || []
+    const r = roadPicture(rm.road, room, facts.length ? { facts, open: rm.key ? !!rm.key.open : null } : null)
+    /* a grid that wraps, or carries its key line, fills the row to the body's edge, scaled by what the floor and its last pitch
+       leave; one row alone keeps its size. Its Svg has no height then, so its Box keeps the tallest the scaled picture can be */
+    const wraps = r.height > 5
+    const zones = (r.zones || []).map((z: any) => zoneOver(els, z, act.toggle(NOW_KEY_ROW), undefined, r.height, 'rn-key-p', r.width))
+    /* the crumb line above names the track */
     parts.push(<Box key="rn-road" flexDirection="row" columnGap={1} rowGap={0.3} alignItems="center" flexWrap="wrap">
-      {t ? (t.href ? wordLink(els, 'rn-road-id', t.href, t.id, true) : <Box key="rn-road-id" flexShrink={0}><Text dimColor>{t.id}</Text></Box>) : null}
-      {r.fold ? <Box key="rn-road-fold" flexShrink={0}><Text dimColor>{r.fold + ' done'}</Text></Box> : null}
-      <Box key="rn-road-pic" flexShrink={0}><Svg source={r.pic.source} alt={r.pic.alt} width={r.pic.width} height={r.pic.height} /></Box>
-      {(rm.facts || []).length ? <Box key="rn-facts" flexDirection="row" columnGap={2} flexWrap="wrap">
-        {rm.facts.map((f: any, i: number) => <Box key={'rn-fact-' + i} flexShrink={0}><Text {...NOW_INK[f.tone || '']}>{f.text}</Text></Box>)}</Box> : null}
+      <Box key="rn-road-pic" flexShrink={0} {...(wraps ? { width: '100%', minHeight: heldRows(r.height * (room + cellPx()) / r.width) } : {})}>
+        <Svg source={r.source} alt={r.alt} {...(wraps ? { width: Math.min(SVG_MAX, r.width * 2) } : { width: r.width, height: r.height })} />{zones}</Box>
     </Box>)
+    if (rm.key && rm.key.open) parts.push(nowKey(els, rm.key))
   }
   if (rm.error) parts.push(<Box key="rn-error"><Text dimColor wrap="wrap">{'The local board did not answer the Right now read: ' + rm.error}</Text></Box>)
   else if (rm.loading) parts.push(<Box key="rn-loading"><Text dimColor>Reading the work in hand...</Text></Box>)
   else if (!rm.board.length) parts.push(...nowIdle(els, rm))
   if (rm.board.length) {
+    /* where Clients draw, the rows' ticking figures turn over in live pieces and the board is laid out from their
+       widest forms, so a tick never changes the drawing */
+    const board = els.Client ? rm.board.map(nowSized) : rm.board
     /* the names and the meters line up down the board, each the widest row's; the other cells take their content */
-    const metered = rm.board.filter((r: any) => r.meter.segs.length)
+    const metered = board.filter((r: any) => r.meter.segs.length)
     /* the name keeps the room and the chip gets its own beside it, the two at most a quarter of the row so the step keeps words */
-    const cut = { name: Math.min(Math.round(inner / 4), Math.min(28, Math.max(...rm.board.map((r: any) => paneCells(r.name, 600)))) + Math.max(0, ...rm.board.map((r: any) => (r.chip ? chipCells(r.chip) + 1 : 0))) + 1),
-      meter: 0, room: 0, ring: Math.max(0, ...rm.board.map((r: any) => ringCells(r, true, true))) }
+    const cut = { name: Math.min(Math.round(inner / 4), Math.min(28, Math.max(...board.map((r: any) => paneCells(r.name, 600)))) + Math.max(0, ...board.map((r: any) => (r.chip ? chipCells(r.chip) + 1 : 0))) + 1),
+      meter: 0, room: 0, ring: Math.max(0, ...board.map((r: any) => ringCells(r, true, true))), front: Math.max(...board.map(headFront)) }
     /* no row with a ring or a time running: no ring column */
     if (cut.ring) cut.ring += 1.5
     /* the meter column takes the room the tightest row leaves; the board is one line a row only where every row
        keeps its least with the grid, else each row takes two lines */
     cut.room = Math.min(inner, ...metered.map((r: any) => inner - 2 - wideRest(r, cut)))
     cut.meter = Math.max(0, ...metered.map((r: any) => meterCells(r, wideForm(r, cut.room)))) + 0.5
-    const wide = px >= NOW_WIDE_PX && rm.board.every((r: any) => wideRest(r, cut) + (r.meter.segs.length ? cut.meter : 0) <= inner - 2)
-    parts.push(<Box key="rn-board" flexDirection="column" rowGap={0.4}>{rm.board.map((r: any) => nowRow(els, r, act, inner, px, cut, wide, rm.links || {}))}</Box>)
+    /* one set of columns down a wide board, every row holding each column's room whether it fills it or not; the
+       age's room is its widest kind on any row, and the step's and the call's words share what is left at a fixed split */
+    const fills = [cut.name + cut.front + 1, metered.length ? cut.meter : 0, cut.ring > 0.5 ? cut.ring : 0]
+    const ageCol = Math.max(...board.map((r: any) => ageWidest({ ...r, state: 'run', age: ageWide() }))) + 0.5
+    const shared = inner - 2 - fills.reduce((a, c) => a + c, 0) - ageCol - 2 * (fills.filter((c) => c > 0).length + 2)
+    const task = shared * NOW_STEP_SHARE, call = shared - task
+    Object.assign(cut, { task, call, age: ageCol })
+    const wide = px >= NOW_WIDE_PX && board.every((r: any) => stepLeast(r) <= task && (r.gate ? gateLeast(r) <= call + 2 + ageCol : call >= 8))
+    parts.push(<Box key="rn-board" flexDirection="column" rowGap={0.4}>{board.map((r: any) => nowRow(els, r, act, inner, px, cut, wide, rm.links || {}))}</Box>)
   }
   if ((rm.finished || []).length) parts.push(nowDone(els, rm.finished, px))
   return parts
+}
+
+/* the key: each group's marks a row each, its plain words beside them wrapping; the grid's cells share one lead column and
+   the header's beads and meters another, so the small cells leave their words the room the wide pictures take */
+function nowKey(els: any, key: any): any {
+  const { Box, Text } = els
+  const pics = (r: any) => (r.pic ? [r.pic.kind === 'bead' ? beadPicture(r.pic.bead, r.pic.n) : keyMeterPicture(r.pic.meter)] : r.marks.map(roadMarkPicture))
+  const span = (ps: any[]) => ps.reduce((a: number, p: any) => a + p.width, 0) + Math.max(0, ps.length - 1) * 0.25 * cellPx()
+  const wide = (g: any) => g.rows.some((r: any) => r.pic)
+  const col = (gs: any[]) => Math.round((Math.max(0, ...gs.flatMap((g: any) => g.rows.map((r: any) => span(pics(r))))) / cellPx() + 0.25) * 4) / 4
+  const cols = [col(key.groups.filter((g: any) => !wide(g))), col(key.groups.filter(wide))]
+  const lead = (g: any) => cols[wide(g) ? 1 : 0]
+  return <Box key="rn-key" flexDirection="column" rowGap={0.6} borderStyle="round" borderColor={NOW_CLEAR} backgroundColor={NOW_TILE} paddingX={1} paddingY={0.4}>
+    {key.groups.map((g: any, gi: number) => <Box key={'rn-key-' + gi} flexDirection="column" rowGap={0.15}>
+      <Text dimColor weight="semibold">{g.title}</Text>
+      {g.rows.map((r: any, ri: number) => {
+        const k = 'rn-key-' + gi + '-' + ri
+        return <Box key={k} flexDirection="row" columnGap={1} alignItems="flex-start">
+          <Box key={k + '-lead'} width={lead(g)} minHeight={1} flexShrink={0} flexDirection="row" columnGap={0.25} alignItems="center">{pics(r).map((p: any, i: number) => nowPic(els, k + '-' + i, p))}</Box>
+          <Box key={k + '-w'} flexShrink={1} minWidth={0}><Text wrap="wrap">{r.text}</Text></Box></Box>
+      })}</Box>)}
+  </Box>
+}
+
+/* a ticking figure at the widest of its kind (a time running, a percent, an age), so a row laid out from it
+   holds while the figure turns over in its live piece; the kind changes rarely, and a change draws the pane again */
+const ranWide = (s: string) => !s ? '' : /^\d+s$/.test(s) ? '59s' : /^\d+m$/.test(s) ? '59m' : /^\d\d+h/.test(s) ? '99h 59m' : '9h 59m'
+const AGE_KINDS = ['59s', '59m', '47h', '99d']
+const ageWide = () => AGE_KINDS.reduce((a, c) => (paneCells(c) > paneCells(a) ? c : a))
+/* a board row as the layout and the redraw check read it where its ticks are live: real keeps the row as read; the age
+   takes its room at the worker's first call, one drawing a worker */
+export function nowSized(r: any): any {
+  return { ...r, ran: ranWide(r.ran), ring: r.ring ? { ...r.ring, pct: '9'.repeat(String(r.ring.pct).length), meter: { width: r.ring.meter && r.ring.meter.width } } : null,
+    age: r.age ? ageWide() : '', live: null, real: r }
+}
+/* a Right now row's ticking part as its live piece shows it, from the row as read now: the context ring (ring, with its
+   percent; ringx, without), the age (agew; agen on a narrow pane), the call words (callw on a wide row; callm in the unfold) */
+const toneOf = (t: string): any => (t === 'dim' ? { dim: true } : NOW_INK[t] && NOW_INK[t].color ? { color: NOW_INK[t].color } : {})
+export function nowTickLive(kind: string, r: any): any {
+  if (kind === 'ring' || kind === 'ringx') {
+    const pct = kind === 'ring' && r.ring
+    return { parts: pct ? [{ text: r.ring.pct + '%' }] : [], after: r.ran ? [{ text: r.ran }] : [], lead: r.ring ? r.ring.meter : null, leadGap: pct ? 0.5 : 1, afterGap: 1, wrap: 'truncate-end' }
+  }
+  if (kind === 'agew' || kind === 'agen' || kind === 'agenf') {
+    const narrow = kind !== 'agew'
+    const just = !narrow && !!r.just && r.state !== 'gate'
+    const look = just ? { color: NOW_INK.green.color, weight: 'semibold' } : r.state === 'gate' || r.state === 'quiet' ? { color: NOW_INK.amber.color } : { dim: true }
+    /* end: the age sits at the line's end as it did before its room was reserved at the widest kind */
+    /* agenf: a quiet worker's whole words on a narrow pane's ring line */
+    const words = kind === 'agenf' ? (r.state === 'quiet' ? 'quiet ' + r.age : '') : nowAgeWords(r, narrow)
+    return { parts: [{ text: words, ...look }], lead: just ? nowPicture('check', 'greenEdge') : null, leadGap: 0.5, wrap: 'truncate-end', end: true }
+  }
+  if (kind === 'callw') {
+    const [call, ...count] = r.live.said
+    return { parts: [{ text: call.text, ...toneOf(call.tone || '') }], after: count.map((p: any) => ({ text: p.text, ...toneOf(p.tone || '') })), wrap: 'truncate-end' }
+  }
+  /* the unfold's line wraps on two lines held, so a longer call never moves the checklist under it */
+  return { parts: r.live.parts.map((p: any) => ({ text: p.text, ...toneOf(p.tone || '') })), wrap: 'wrap', rows: 2 }
+}
+/* a finished task's commit and how long ago it finished, which turns over each minute in its live piece */
+export const nowFinLive = (f: any, now: number): any => ({ parts: [{ text: [f.sha, ageText(now - Number(f.since)) + ' ago'].filter(Boolean).join(', '), dim: true }], wrap: 'truncate-end' })
+/* the piece's Client inside a Box of the room the layout gave it */
+function nowTick(els: any, key: string, kind: string, r: any, width: number, o: any = {}): any {
+  const { Box } = els
+  return <Box key={key} width={width} flexShrink={0} minWidth={0} {...o}>{liveClient(els, NOW_TICK + kind + ':' + r.key, nowTickLive(kind, r.real), '100%')}</Box>
+}
+/* what a row's drawing reads where its ticks are live, for the redraw check: the row as laid out, less its live parts and
+   the agents' ticking figures (their lines are live pieces too) */
+export function nowSigRow(r: any): any {
+  const z = nowSized(r)
+  const crew = (r.agents || []).map((a: any) => (a.done ? a : { id: a.id, under: a.under, ended: a.ended, stop: a.stop, job: a.job, done: a.done }))
+  return { ...z, real: undefined, just: !r.age && !!r.just, took: undefined, ring: z.ring ? { pct: z.ring.pct, w: z.ring.meter.width } : null, agents: crew,
+    more: r.more && !r.open ? { ...r.more, highest: '' } : r.more, commit: r.open ? r.commit : r.commit ? 1 : 0 }
 }
 
 /* a press laid over a face, its cells the face's width */
@@ -856,6 +1060,8 @@ const wideForm = (r: any, room: number): MeterForm => ([{ shape: 'full', count: 
 /* what a wide row keeps beside its meter: the step's lead and a few words after the task's id, a question's id and
    some of its words beside Answer (the session's picks of the counts) */
 const STEP_WORDS = 8, GATE_WORDS = 12
+/* the step's words' share of the room they split with the call's words on a wide row */
+const NOW_STEP_SHARE = 0.6
 /* a row with every step done keeps its whole lead, which has no words after it */
 const stepLeast = (r: any) => paneCells(r.task) + 1 + (r.step ? paneCells('Step ' + r.step.n, 600) + 1 + STEP_WORDS
   : r.allDone ? paneCells('Every step done') : STEP_WORDS)
@@ -865,7 +1071,7 @@ const ageWidest = (r: any) => r.state === 'gate' ? paneCells(nowAgeWords(r, fals
   : Math.max(paneCells('step ' + Math.max(1, r.meter.total || 0) + ' done') + 2.5, paneCells((r.state === 'quiet' ? 'quiet ' : 'last call ') + (r.age || '0s')))
 function wideRest(r: any, cut: any): number {
   const said = nowAgeWords(r, false)
-  const parts = [cut.name + 4, stepLeast(r), ...(r.meter.segs.length ? [0] : []), ...(cut.ring > 0.5 ? [cut.ring] : []),
+  const parts = [cut.name + cut.front + 1, stepLeast(r), ...(r.meter.segs.length ? [0] : []), ...(cut.ring > 0.5 ? [cut.ring] : []),
     r.gate ? gateLeast(r) : 8, ...(said ? [ageWidest(r)] : [])]
   return parts.reduce((a, c) => a + c, 0) + 2 * (parts.length - 1)
 }
@@ -891,6 +1097,8 @@ function nowChip(els: any, key: string, c: any): any {
   return <Box key={key} flexDirection="row" columnGap={0.5} alignItems="center" flexShrink={0} borderStyle="round" borderColor={NOW_CLEAR} backgroundColor={CHIP_FILL[c.tone] || CHIP_FILL.sky} padding={0} paddingX={0.5} height={1}>
     {nowPic(els, key + '-pic', crewMark(c.tone))}<Text weight="semibold" {...NOW_INK[c.tone]}>{String(c.n)}</Text></Box>
 }
+/* the head's cells before the name: the state glyph and the worker mark, each with its gap */
+const headFront = (r: any) => nowPicture(r.state, STATE_TONE[r.state]).width / cellPx() + 1 + workerMark(r.kind).width / cellPx() + 1
 /* the least room a row's name keeps on its head line beside the meters */
 const NAME_LEAST = 10
 /* the worker's context meter, its percent and its time running; pct and ran say which words stay */
@@ -920,27 +1128,40 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
      to NAME_LEAST; the percent and the time running stay; past that the meters take a line of their own under the name */
   const forms: MeterForm[] = !steps ? [{ shape: 'none', count: false }] : wide ? [wideForm(r, cut.room)]
     : narrow ? [{ shape: 'thin', count: false }, { shape: 'grid', count: true }] : [{ shape: 'full', count: true }, { shape: 'thin', count: true }, { shape: 'grid', count: true }]
-  const front = 16 / cellPx() + 1 + mark.width / cellPx() + 1 + (chip ? 1 + chipCells(r.chip) : 0)
-  const tail = (f: MeterForm, pct: boolean) => { const parts = [meterCells(r, f), ringCells(r, pct, true)].filter((c) => c > 0); return parts.reduce((a, c) => a + c, 0) + (parts.length ? parts.length + 1 : 0) }
+  const front = headFront(r) + (chip ? 1 + chipCells(r.chip) : 0)
+  /* on a narrow pane a quiet worker's age goes on the ring's line, "quiet 6m" where the line keeps its shape, else
+     the time alone, so the step's words keep the task line */
+  const quietAt = narrow && !wide && r.state === 'quiet' && !!r.age
+  const ageCells = (full: boolean) => !quietAt ? 0 : paneCells((full ? 'quiet ' : '') + r.age) + 0.5
   /* with the font read the widths are exact, so the head line counts the card's whole inside (its paddings and 1 px
      border off the body), a quarter cell kept for kerning; unread, the cell held back as before */
   const room = paneFontOf() ? inner + 3 - 2 - 2 / cellPx() - 0.25 : inner
-  const nameRoom = (f: MeterForm) => room - front - tail(f, true)
   const named = paneCells(r.name, 600)
-  const least = forms.reduce((a, f) => (tail(f, true) < tail(a, true) ? f : a), forms[0])
-  const fit = forms.find((f) => named <= nameRoom(f)) || (nameRoom(least) >= Math.min(named, NAME_LEAST) ? least : null)
-  const under = !wide && !fit && (steps || !!r.ring || !!r.ran)
-  /* on its own line the meters take the first form that fits whole; the percent gives way only where none does */
-  const lineFit = (f: MeterForm, pct: boolean) => tail(f, pct) - 2 <= room
-  const form = fit || forms.find((f) => lineFit(f, true)) || least
-  const keepPct = wide || !!fit || lineFit(form, true)
+  const plan = (extra: number) => {
+    const tail = (f: MeterForm, pct: boolean) => { const parts = [meterCells(r, f), ringCells(r, pct, true), extra].filter((c) => c > 0); return parts.reduce((a, c) => a + c, 0) + (parts.length ? parts.length + 1 : 0) }
+    const nameRoom = (f: MeterForm) => room - front - tail(f, true)
+    const least = forms.reduce((a, f) => (tail(f, true) < tail(a, true) ? f : a), forms[0])
+    const fit = forms.find((f) => named <= nameRoom(f)) || (nameRoom(least) >= Math.min(named, NAME_LEAST) ? least : null)
+    const under = !wide && !fit && (steps || !!r.ring || !!r.ran || extra > 0)
+    /* on its own line the meters take the first form that fits whole; the percent gives way only where none does */
+    const lineFit = (f: MeterForm, pct: boolean) => tail(f, pct) - 2 <= room
+    const form = fit || forms.find((f) => lineFit(f, true)) || least
+    return { fit, under, form, keepPct: wide || !!fit || lineFit(form, true) }
+  }
+  const bare = plan(0), whole = plan(ageCells(true))
+  const fullAge = quietAt && whole.under === bare.under && whole.keepPct
+  const { fit, under, form, keepPct } = quietAt ? (fullAge ? whole : plan(ageCells(false))) : bare
   const m = steps ? nowMeter(r, form.shape) : null
   const meter = m ? <Box key={key + '-meter'} flexDirection="row" columnGap={1} alignItems="center" flexShrink={0}>
     {nowPic(els, key + '-meterpic', m)}{form.count ? <Text dimColor>{r.meter.done + '/' + r.meter.total}</Text> : null}</Box> : null
-  const ring = nowRing(els, key + '-ring', r, keepPct, true)
+  const ring = r.real ? (r.ring || r.ran ? nowTick(els, key + '-ring', keepPct ? 'ring' : 'ringx', r, ringCells(r, keepPct, true) + 0.5) : null)
+    : nowRing(els, key + '-ring', r, keepPct, true)
   const said = nowAgeWords(r, narrow)
   const justWords = !narrow && !!r.just && r.state !== 'gate'
-  const age = said ? <Box key={key + '-age'} flexDirection="row" columnGap={0.5} alignItems="center" flexShrink={0}>
+  const age = quietAt ? (r.real ? nowTick(els, key + '-age', fullAge ? 'agenf' : 'agen', r, ageCells(fullAge))
+    : <Box key={key + '-age'} flexShrink={0}><Text {...NOW_INK.amber}>{(fullAge ? 'quiet ' : '') + r.age}</Text></Box>)
+    : said && r.real ? nowTick(els, key + '-age', narrow ? 'agen' : 'agew', r, narrow ? paneCells(said) + 0.5 : ageWidest(r) + 0.5)
+    : said ? <Box key={key + '-age'} flexDirection="row" columnGap={0.5} alignItems="center" flexShrink={0}>
     {justWords ? nowPic(els, key + '-tick', nowPicture('check', 'greenEdge')) : null}
     <Text {...(justWords ? { ...NOW_INK.green, weight: 'semibold' } : r.state === 'gate' || r.state === 'quiet' ? NOW_INK.amber : NOW_INK.dim)}>{said}</Text></Box> : null
   /* the task's id opens its page; its current step, cut to the room, presses the unfold */
@@ -963,33 +1184,34 @@ function nowRow(els: any, r: any, act: NowAct, inner: number, px: number, cut: a
   const gateWords = !r.gate ? null : <Box key={key + '-gatet'} flexDirection="row" columnGap={1} alignItems="flex-start" minWidth={0}>{gateId}
     <Box key={key + '-gaten'} flexShrink={1} minWidth={0}><Text wrap={wide ? 'truncate-end' : 'wrap'}>{r.gate.name}</Text></Box></Box>
   /* the call's words cut alone and its test count whole after them: a cut Text holding Texts breaks its line */
-  const [call, ...count] = r.live.said
-  const live = <Box key={key + '-livet'} flexDirection="row" minWidth={0} flexShrink={1}><Box key={key + '-livec'} flexShrink={1} minWidth={0}><Text wrap="truncate-end" {...NOW_INK[call.tone || '']}>{call.text}</Text></Box>
+  const [call, ...count] = r.real ? [{ text: '' }] : r.live.said
+  const live = r.real ? liveClient(els, NOW_TICK + 'callw:' + r.key, nowTickLive('callw', r.real), '100%') : <Box key={key + '-livet'} flexDirection="row" minWidth={0} flexShrink={1}><Box key={key + '-livec'} flexShrink={1} minWidth={0}><Text wrap="truncate-end" {...NOW_INK[call.tone || '']}>{call.text}</Text></Box>
     {count.length ? <Box key={key + '-liven'} flexShrink={0}><Text>{count.map((p: any, i: number) => <Text key={key + '-lp-' + i} {...NOW_INK[p.tone || '']}>{p.text}</Text>)}</Text></Box> : null}</Box>
   const rows: any[] = []
   if (wide) {
-    const head = nowStretch(els, key + '-head', <Box key={key + '-headf'} flexDirection="row" columnGap={1} alignItems="center" width={cut.name + 3}>{state}{who}</Box>, cut.name + 4, toggle, { flexShrink: 0 })
-    /* the live line and a question take their words' width, up to a share of the row; the task's words take what is left,
-       so on a waiting row they give way before the question */
-    const room = (want: number, share: number) => Math.max(8, Math.min(want, Math.round(cells * share)))
-    const liveCells = paneCells(r.live.said.map((p: any) => p.text).join('')) + 3
-    const gateCells = r.gate ? 2 + paneCells(r.gate.id, 600) + paneCells(r.gate.name) + paneCells('Answer', 600) + 8 : 0
+    const head = nowStretch(els, key + '-head', <Box key={key + '-headf'} flexDirection="row" columnGap={1} alignItems="center" width={cut.name + cut.front}>{state}{who}</Box>, cut.name + cut.front + 1, toggle, { flexShrink: 0 })
+    /* every row holds the board's columns (cut); a question and its Answer take the call's and the age's room,
+       its wait at their end where it fits */
+    /* the call's press rim draws into its gaps (negative margins), so the span takes the room the call's column holds in the line */
+    const span = cut.call + 2 * Number(PRESS_RIM.marginX || 0) + 2 + cut.age
+    const waits = r.gate && age && gateLeast(r) + 2 + ageWidest(r) + 0.5 <= span ? age : null
     const right = r.gate
-      ? <Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems="center" width={Math.max(gateLeast(r), room(gateCells, 0.55))} flexShrink={1} minWidth={gateLeast(r)}>{nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{answer}</Box>
-      : nowStretch(els, key + '-live', live, Math.ceil(liveCells), toggle, { width: room(liveCells, 0.3), flexShrink: 1 })
+      ? <Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems="center" width={span} flexShrink={0}>{nowPic(els, key + '-bubble', nowPicture('gate', 'amber'))}<Box key={key + '-gatew'} flexShrink={1} flexGrow={1} minWidth={0}>{gateWords}</Box>{answer}{waits}</Box>
+      : nowStretch(els, key + '-live', live, Math.ceil(cut.call), toggle, { width: cut.call, flexShrink: 0 })
     rows.push(<Box key={key + '-line'} flexDirection="row" columnGap={2} alignItems="center">
-      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={0} flexGrow={1} minWidth={stepLeast(r)}>{id}{step}</Box>
-      {r.meter.segs.length ? <Box key={key + '-mcol'} width={cut.meter} flexShrink={0}>{meter}</Box> : null}
-      {cut.ring > 0.5 ? <Box key={key + '-rcol'} width={cut.ring} flexShrink={0}>{ring}</Box> : null}{right}{age}</Box>)
+      {head}<Box key={key + '-task'} flexDirection="row" columnGap={1} alignItems="center" width={cut.task} flexShrink={0} flexGrow={1} minWidth={0}>{id}{step}</Box>
+      {cut.meter > 0.5 ? <Box key={key + '-mcol'} width={cut.meter} flexShrink={0}>{meter}</Box> : null}
+      {cut.ring > 0.5 ? <Box key={key + '-rcol'} width={cut.ring} flexShrink={0}>{ring}</Box> : null}{right}
+      {r.gate ? null : <Box key={key + '-acol'} width={cut.age} flexShrink={0} flexDirection="row" justifyContent="flex-end">{age}</Box>}</Box>)
   } else {
     const headFace = under
       ? <Box key={key + '-headf'} flexDirection="column" rowGap={0.2} flexGrow={1} minWidth={0}>
         <Box key={key + '-headn'} flexDirection="row" columnGap={1} alignItems="center" minWidth={0}>{state}{who}</Box>
-        <Box key={key + '-headm'} flexDirection="row" columnGap={1} alignItems="center" justifyContent="flex-end">{meter}{ring}</Box></Box>
-      : <Box key={key + '-headf'} flexDirection="row" columnGap={1} alignItems="center" flexGrow={1} minWidth={0}>{state}{who}<Box key={key + '-fill'} flexGrow={1} />{meter}{ring}</Box>
+        <Box key={key + '-headm'} flexDirection="row" columnGap={1} alignItems="center" justifyContent="flex-end">{meter}{ring}{quietAt ? age : null}</Box></Box>
+      : <Box key={key + '-headf'} flexDirection="row" columnGap={1} alignItems="center" flexGrow={1} minWidth={0}>{state}{who}<Box key={key + '-fill'} flexGrow={1} />{meter}{ring}{quietAt ? age : null}</Box>
     rows.push(nowStretch(els, key + '-head', headFace, cells, toggle, { flexGrow: 1 }))
     /* the age (the last call, the wait, a quiet worker's silence, a step just done) ends the task's line */
-    rows.push(<Box key={key + '-taskline'} flexDirection="row" columnGap={1} alignItems="flex-start">{id}{step}{age}</Box>)
+    rows.push(<Box key={key + '-taskline'} flexDirection="row" columnGap={1} alignItems="flex-start">{id}{step}{quietAt ? null : age}</Box>)
     /* the question's icon stays on the line with its id; on a narrow pane Answer takes the line under it */
     if (r.gate) {
       rows.push(<Box key={key + '-gate'} flexDirection="row" columnGap={1} alignItems={narrow ? 'flex-start' : 'center'}>
@@ -1009,7 +1231,8 @@ function nowMore(els: any, r: any, key: string, wide: boolean, links: any, act: 
   const out: any[] = [<Box key={key + '-title'}><Text weight="semibold" wrap="wrap">{r.title}</Text></Box>]
   const lead = (k: string, pic: any, line: any) => <Box key={k} flexDirection="row" columnGap={1} alignItems="flex-start">{pic}<Box key={k + '-w'} flexShrink={1} minWidth={0}>{line}</Box></Box>
   if (!wide) out.push(lead(key + '-mlive', nowPic(els, key + '-pulse', nowPicture('pulse', 'dim')),
-    <Text wrap="wrap">{r.live.parts.map((p: any, i: number) => <Text key={key + '-mp-' + i} {...NOW_INK[p.tone || '']}>{p.text}</Text>)}</Text>))
+    r.real ? <Box key={key + '-mlivec'} width="100%">{liveClient(els, NOW_TICK + 'callm:' + r.key, nowTickLive('callm', r.real), '100%')}</Box>
+      : <Text wrap="wrap">{r.live.parts.map((p: any, i: number) => <Text key={key + '-mp-' + i} {...NOW_INK[p.tone || '']}>{p.text}</Text>)}</Text>))
   if (r.agent) out.push(<Box key={key + '-words'}>{nowLinked(els, key + '-wordsl', r.words || '', links, true, { look: { tone: 'dim' } })
     || <Text dimColor wrap="wrap">{r.words || 'Reading what it said last...'}</Text>}</Box>)
   const word: Record<string, string> = { claimed: ' (claimed)', struck: ' (struck)' }
@@ -1044,7 +1267,7 @@ function nowMore(els: any, r: any, key: string, wide: boolean, links: any, act: 
 function nowIdle(els: any, rm: any): any[] {
   const { Box, Text } = els
   const out: any[] = [<Box key="rn-none" flexDirection="row" columnGap={1} alignItems="flex-start">{nowPic(els, 'rn-none-pic', nowPicture('quiet', 'dim'))}
-    <Box key="rn-none-w" flexShrink={1} minWidth={0}><Text wrap="wrap"><Text weight="semibold">Nothing in work. </Text><Text dimColor>This session and its agents hold no open task.</Text></Text></Box></Box>]
+    <Box key="rn-none-w" flexShrink={1} minWidth={0}><Text wrap="wrap"><Text weight="semibold">Nothing in hand. </Text><Text dimColor>This session and its agents hold no open task.</Text></Text></Box></Box>]
   if (rm.next) {
     const n = rm.next
     out.push(<Box key="rn-next" flexDirection="row" columnGap={1} alignItems="flex-start" borderStyle="round" borderColor={SKY} backgroundColor={NOW_TILE} paddingX={1} paddingY={0.2}>
@@ -1067,7 +1290,9 @@ function nowDone(els: any, list: any[], px: number): any {
     {list.map((f: any) => <Box key={'rn-fin-' + f.id} flexDirection="row" columnGap={1} alignItems="flex-start" flexWrap={narrow ? 'wrap' : 'nowrap'} paddingLeft={16 / cellPx() + 1}>
       {f.href ? wordLink(els, 'rn-fin-' + f.id + '-id', f.href, f.id, true) : <Text dimColor>{f.id}</Text>}
       <Box key={'rn-fin-' + f.id + '-n'} flexShrink={1} flexGrow={1} minWidth={0}><Text wrap={narrow ? 'wrap' : 'truncate-end'}>{f.name}</Text></Box>
-      <Box key={'rn-fin-' + f.id + '-a'} flexShrink={0}><Text dimColor>{[f.sha, f.age + ' ago'].filter(Boolean).join(', ')}</Text></Box>
+      {els.Client ? <Box key={'rn-fin-' + f.id + '-a'} flexShrink={0} width={paneCells([f.sha, AGE_KINDS.slice(1).reduce((a, c) => (paneCells(c) > paneCells(a) ? c : a)) + ' ago'].filter(Boolean).join(', ')) + 0.5}>
+        {liveClient(els, NOW_TICK + 'fin:' + f.id, nowFinLive(f, Date.now()), '100%')}</Box>
+        : <Box key={'rn-fin-' + f.id + '-a'} flexShrink={0}><Text dimColor>{[f.sha, f.age + ' ago'].filter(Boolean).join(', ')}</Text></Box>}
     </Box>)}
   </Box>
 }

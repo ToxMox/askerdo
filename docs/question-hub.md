@@ -449,7 +449,7 @@ typed or pasted.
 | `register` | issue a label and write the question; the registering session is its first subscriber | payload on stdin |
 | `answer <id>` | fill the Answer section, whose head carries the composed token, flip status, tell every subscriber but the caller | `--pick <token>` takes the composed token `106b`, the bare letter `b`, or, for a question registered before the cut, its stored type, and records the stored letter; a composed token whose number names another question is refused. `--note "why"`, `--session <own-id>`. `--user <session-id>` records the user's own chip press in that session: the actor is `user:<id>`, so no subscriber is skipped and that session hears it too. The plugin sends it on the user's press or `/askerdo` token; a session never does, and the mod refuses a session's shell call that carries it. `--amend` CORRECTS an answered question instead of refusing it (Answering, below) |
 | `drop <id>` | record the decline, flip status, the same telling | `--note`, `--session`, `--user` |
-| `snooze <id>` | defer visibility with a wake condition | AT LEAST ONE of `--until YYYY-MM-DD`, `--trigger "text"` and `--wake-on <ref>[:<status>]` (Snoozing, below); any two or three combine and whichever fires first wakes it. `--user` |
+| `snooze <id>` | defer visibility with a wake condition | AT LEAST ONE of `--until YYYY-MM-DD`, `--trigger "text"` (a wake form, `task-completes T-n`, `track-ends TR-n` or `question-answered Q-n`, is stored as the linked wake it spells; other words wake nothing by themselves) and `--wake-on <ref>[:<status>]` (Snoozing, below); any two or three combine and whichever fires first wakes it. `--user` |
 | `wake <id>` | snoozed back to open | |
 | `question edit <id>` | move a question to another workstream or track, set or fix its recommended pick while it is open or snoozed, and name the tasks it gates. Its status, its name and its prose are NOT here: they have their own verbs | `--workstream WS-n`, `--clear-workstream`, `--track TR-n` (an old `P-n` or `TH-n` names the track it became), `--clear-track`, `--pick <letter>`, `--clear-pick`, `--add-gate T-n`, `--remove-gate T-n` (both repeatable), `--session <own-id>` |
 | `surface <id>` | bump `asked`, print the payload, subscribe the calling session | `--session <own-id>` |
@@ -668,7 +668,9 @@ at the end. A session never builds these tables from JSON. Then
 ONE trailing line for what is asleep, read from `list --project
 <projectDir> --snoozed --json`: each snoozed question and what it waits
 on (a date, a trigger, or the record a linked wake names), and nothing at
-all when none is asleep. No widgets, no panels: reply text only.
+all when none is asleep. A snooze whose trigger names, in a wake form, a
+record that has already ended carries `ended` (`T-75 is already done`):
+nothing will wake it, so the line says so and the reader wakes it. No widgets, no panels: reply text only.
 Declining stays typed ("drop Q104"); there are no dismiss controls in
 reply text.
 
@@ -684,20 +686,18 @@ track.
 
 ## Placement questions
 
-A session that holds a track files found work at once only at a real
-place in that track's order (`work-system.md`, Creating). Last on the
-track, before only its closing review, or anywhere off it, is asked: the filing call itself registers a
+A session that holds a track files found work on that track at once,
+ahead of its `before` or, with none, first among the track's ready work
+(`work-system.md`, Creating). Last on the track, or anywhere off it, is asked: the filing call itself registers a
 question labelled `placement`, written by the board from the filing, on
 the filing session and its held track, not blocking, and creates
 nothing. It is a general question asking "Where should T-12 go?", since
 its answers name the places, and its why says in two sentences what was
 found and why the session asks to move it; each answer's what happens
-says where the task would sit. For a `before` naming only the closing review the board words the
-reason itself, and the place asked reads ready now, before the closing
-review, or with an `after`, after that work, before the closing review.
+says where the task would sit.
 The options, in order, are do it on this track; put it where asked (the
 pick, since that is what the session asks for); on a last on the held
-track, ready now, before the review; let's talk where it fits; drop it.
+track, ready now and first among the ready work; let's talk where it fits; drop it.
 Letters run a, b, c over the rows the question has, so a last with a
 `here` reads a to e. When nothing on the held track waits on the
 work (the filing names no `here`), the first row is left out: a, put it
@@ -712,7 +712,7 @@ The answer creates the task wherever it is given (the band, a card,
 `/askerdo 345b`, the `answer` tool, the CLI), with no model turn: do it
 on this track at the held track's place, put it where asked at the
 place asked for, ready now on the held track waiting on no other task,
-before the closing review the question named. Talk, drop, a quiet
+first among its ready work, before the closing review the question named. Talk, drop, a quiet
 drop, a note with no press or a snooze creates nothing; after a talk
 the session files the settled place with `question` and the user's
 settling words, which the board lets through once. A place whose tasks
@@ -806,11 +806,22 @@ three conditions below and any of them combine, whichever fires first.
 It comes back four ways: a date snooze (`--until YYYY-MM-DD`, a bare day
 and never a clock) wakes on the first `list`, question `show` or
 `surface` once the day has passed; a trigger snooze (`--trigger "after
-the beta ships"`) is passively re-shown (the `q` view's asleep line
-names its trigger) and wakes via `wake Q101`, or plain words in
-any session; a linked snooze (`--wake-on T-75`) wakes by itself in the
-transaction that ends the record it names; and answering a snoozed
-question directly is always allowed and closes it like any other.
+the beta ships"`) is words nothing reads to wake it: it is passively
+re-shown (the `q` view's asleep line names its trigger) and wakes via
+`wake Q101`, or plain words in any session; a linked snooze
+(`--wake-on T-75`) wakes by itself in the transaction that ends the
+record it names; and answering a snoozed question directly is always
+allowed and closes it like any other. A trigger worded in one of the
+three wake forms the park and the inbox take (`task-completes T-n`,
+`track-ends TR-n`, `question-answered Q-n`) is stored as the linked
+wake it spells, with no words kept: any ending of that record wakes it,
+a dropped task as well as a done one, as a parked track's unpark does,
+and the snooze is refused by the same rules as `--wake-on` (a record
+no board holds, or one already ended). A reworded payload (`question
+edit` on stdin, the `ask` tool's `edits`) wakes a snoozed question
+first, by the wake verb's own row, and its answer names what the
+snooze waited on so it can be put back; a field edit alone leaves it
+asleep.
 Ignoring, snoozing, and answering stay three different things: ignoring
 changes nothing, snoozing defers visibility, only answering resolves. A
 deferral ruled aloud in chat ("next session handles Q101") is recorded

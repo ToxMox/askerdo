@@ -48,8 +48,8 @@ test("the pure half imports only pure modules (the handoff check, the board's dr
   const froms = (f) => (f.match(/^\s*import\s.*$/gm) || []).map((l) => l.replace(/^.*from\s*/, ''));
   const src = read('lib', 'mod-core.mjs');
   const check = read('lib', 'handoff-payload.mjs');
-  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs'], ['server', 'ask-shape.mjs']].map((p) => read(...p));
-  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'../server/ask-shape.mjs';", "'./left-undone.mjs';", "'./proc-match.mjs';", "'./sender-words.mjs';"]);
+  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs'], ['server', 'ask-shape.mjs'], ['server', 'session-name.mjs']].map((p) => read(...p));
+  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'../server/ask-shape.mjs';", "'./left-undone.mjs';", "'./proc-match.mjs';", "'../server/session-name.mjs';", "'./sender-words.mjs';"]);
   /* the handoff check shares the board's text checks; the picture's two modules the board's drawing */
   assert.deepEqual(froms(check), ["'../server/handoff-text.mjs';"]);
   const picture = [read('server', 'web', 'graph.mjs'), read('server', 'web', 'picture-model.mjs'), read('server', 'web', 'picture-draw.mjs')];
@@ -305,7 +305,7 @@ test('/askerdo routes on its first word: nothing, a token, a subcommand, else th
     assert.equal(r.verb, 'usage', bad);
     assert.ok(r.error.includes(USAGE), bad);
   }
-  for (const verb of ['questions', 'board', 'track', 'park', 'handoff', 'resume', 'pane']) {
+  for (const verb of ['activity', 'questions', 'board', 'track', 'park', 'handoff', 'resume', 'pane']) {
     assert.ok(SUBCOMMANDS_LINE.includes(verb), verb);
     assert.ok(USAGE.includes('/askerdo ' + verb), verb);
   }
@@ -1624,10 +1624,80 @@ test("a track's bar draws a cell a task and stays inside the page's limit on an 
   /* the longest bar drawn a cell a task leaves the drawing most of its character budget */
   assert.ok(bar(1400, 100).length < DRAW_CEILING.chars / 5, 'a 1500-task bar is a small share of a drawing');
   const long = bar(4000, 1000);
-  assert.ok(long.length < 131072 && long.includes('f-rest') && long.includes('f-track'), 'both runs drawn, in few shapes');
+  assert.ok(long.length < 131072 && long.includes('f-green') && long.includes('f-track'), 'both runs drawn, in few shapes');
+  /* row three's station rail: its four counts add up to the track and each is drawn; a long
+     track's stations fold with room between them; no station is drawn under a bead; at 238 px the rail takes its own row
+     over the rings. Row three keeps a warning inside the picture at 238 px; a worktree's tag goes before its name cuts */
+  const track = (done, review, now, ready, waits) => ({ id: 'TR-9', name: 'Units', done: done + review, total: done + review + now + ready + waits,
+    now: Array.from({ length: now }, (_, i) => ({ id: 'T-' + i })), readySet: Array.from({ length: ready }, (_, i) => ({ id: 'T-' + (50 + i) })), critical: [],
+    review: { uncovered: Array.from({ length: review }, (_, i) => ({ id: 'T-' + (90 + i) })) } });
+  const head = (width, m, worktree = false) => headerPicture({ width, segments: m.segments, mark: m.mark, project: { name: 'garden-site', worktree }, branch: 'dev', board: true });
+  const ringed = (thread) => statusModel({ reading: { percent: 40 }, rates: [{ kind: 'five_hour', percentUsed: 30 }, { kind: 'seven_day', percentUsed: 50 }], guard: { on: true }, thread,
+    hand: [{ id: 'T-62', name: 'agents in flight' }] });
+  const num = (s, k) => [...s.matchAll(new RegExp('<' + k + ' ([^>]*)>', 'g'))].map((x) => Object.fromEntries([...x[1].matchAll(/([\w-]+)="([\d.]+)"/g)].map((a) => [a[1], Number(a[2])])));
+  for (const [n, thread] of [[12, track(2, 1, 1, 3, 5)], [420, track(403, 2, 1, 3, 11)]]) for (const w of [238, 438, 900, 1400]) {
+    const p = head(w, ringed(thread)), at = n + ' tasks at ' + w + ' px';
+    const counts = (/(\d+) reviewed, (\d+) to review, (\d+) in hand, (\d+) to go/.exec(p.alt) || []).slice(1).map(Number);
+    assert.deepEqual([counts.reduce((s, x) => s + x, 0), counts.every((c) => p.source.includes('>' + c + '<'))], [n, true], at + ': ' + p.alt);
+    /* where the rail has its words, the green plate reads reviewed, so it and the to-review bead make the done count */
+    if (w >= 900) assert.deepEqual([p.source.includes('>reviewed<'), p.source.includes('>done<'), counts[0] + counts[1]], [true, false, thread.done], at + ': the plate\'s word');
+    const beads = num(p.source, 'rect').filter((r) => r.height === 15), stations = num(p.source, 'circle').filter((c) => c.r === 3.1 || c.r === 2.6);
+    assert.ok(beads.length === 4 && stations.length >= 4, at + ': four beads and the stations');
+    assert.deepEqual(stations.filter((c) => beads.some((r) => c.cx > r.x && c.cx < r.x + r.width)), [], at + ': no station under a bead');
+    const xs = stations.map((c) => c.cx).sort((a, b) => a - b), gap = Math.min(...xs.slice(1).map((x, i) => x - xs[i]));
+    assert.ok(gap >= 7 && (n < 100 || stations.length < 60), at + ': ' + stations.length + ' stations, ' + gap + ' px apart at the least');
+    /* the rail's own row at 238 px, the rings under it; wider, one row */
+    const ring = p.zones.find((z) => z.k === 'part-context'), railY = beads[0].y + 7.5 + 10;
+    assert.equal(w === 238 ? railY < ring.y : Math.abs(railY - (ring.y + 12)) < 1, true, at + ': the rail beside or over the rings');
+  }
+  /* the band's track card draws done work no review covers dim green, a done review task pink, the reviewed done
+     green, its to-review words dim */
+  const barLine = ringed({ ...track(2, 1, 1, 3, 5), reviewsDone: 1 }).segments.find((s) => s.key === 'thread').card.groups.flat().flatMap((r) => r.lines).find((l) => l.some((x) => x.pic));
+  const barPic = barLine.find((x) => x.pic).pic, barSvg = statusPicture(barPic).source;
+  assert.deepEqual([barLine.find((x) => /to review/.test(x.text)).tone, barPic.cells.slice(0, 3), ['f-green', 'f-greenDim', 'f-pink'].map((c) => barSvg.includes(c))],
+    ['dim', ['done', 'revDone', 'review'], [true, true, true]]);
+  /* a short track with too little room for a station a task folds as a long one does, so it keeps its rail */
+  for (const w of [238, 300]) assert.ok(num(head(w, ringed(track(20, 1, 1, 2, 2))).source, 'circle').some((c) => c.r === 3.1), '26 tasks at ' + w + ' px draw a rail');
+  /* a held finish never takes a running task's cell, so the in-work count and its sky bead stay */
+  const held = head(438, ringed({ ...track(6, 2, 1, 0, 0), review: { uncovered: [{ id: 'T-90' }, { id: 'T-91' }], locked: true } }));
+  assert.match(held.alt, /1 in hand/);
+  assert.ok(held.source.includes('hf-skyBead'), 'the in-work bead draws');
+  /* with work to go a held finish's padlock is the rail's last station at every width, its form whatever the fit picks;
+     with none to go (all done, or the rest running) it ends the rail, past every station and bead, and the Tracks bar's
+     after its last cell, the counts still adding up to the track */
+  for (const [n, thread] of [[12, track(2, 1, 1, 3, 5)], [420, track(403, 2, 1, 3, 11)], [12, track(10, 2, 0, 0, 0)], [12, track(8, 1, 3, 0, 0)], [420, track(415, 2, 3, 0, 0)]]) for (const w of [238, 438, 900, 1400]) {
+    const m = ringed({ ...thread, review: { ...thread.review, locked: true } }), p = head(w, m), at = n + ' held at ' + w + ' px, ' + thread.done + ' done';
+    const locks = [...p.source.matchAll(/translate\(([\d.]+) [\d.]+\) scale\(0\.85\)/g)].map((x) => Number(x[1]));
+    const xs = [...num(p.source, 'circle').filter((c) => c.r === 3.1 || c.r === 2.6).map((c) => c.cx), ...num(p.source, 'rect').filter((r) => r.height === 15).map((r) => r.x + r.width)];
+    const counts = (/(\d+) reviewed, (\d+) to review, (\d+) in hand, (\d+) to go/.exec(p.alt) || []).slice(1).map(Number);
+    assert.deepEqual([locks.length, locks[0] > Math.max(...xs), /the finish held/.test(p.alt), counts.reduce((s, x) => s + x, 0)], [1, true, true, n], at + ': ' + p.alt);
+    if (w > 238 || thread.readySet.length || thread.total > thread.done + thread.now.length) continue;
+    const bar = m.segments.find((s) => s.key === 'thread').card.groups.flat().flatMap((r) => r.lines).flat().find((x) => x.pic && x.pic.kind === 'bar').pic;
+    const svg = statusPicture(bar).source, lock = Number((/<path d="M([\d.]+) 9V7\.2/.exec(svg) || [])[1]);
+    const cells = num(svg, 'rect').filter((r) => r.width !== 7.2).map((r) => r.x || 0);
+    assert.ok(cells.length && lock > Math.max(...cells), at + ': the bar\'s padlock after its last cell');
+  }
+  const warned = statusModel({ reading: { percent: 40 }, rates: [{ kind: 'five_hour', percentUsed: 30 }, { kind: 'seven_day', percentUsed: 50 }], guard: { on: true },
+    health: { key: 'server', says: 'the local server is down' }, bypass: { label: 'x', ends: new Date(Date.now() + 299 * 60000).toISOString() }, thread: track(4, 0, 1, 4, 3),
+    hand: [{ id: 'T-62', name: 'agents in flight' }] });
+  for (const w of [238, 300]) {
+    const p = head(w, warned, true);
+    assert.ok(p.zones.every((z) => z.x >= 0 && z.x + z.w <= w), w + ' px: ' + p.zones.map((z) => z.k + '@' + z.x).join(' '));
+  }
+  assert.ok(head(238, warned, true).source.includes('>garden-site<'), 'the name whole, its worktree tag gone');
+  /* the mark sits beside row one at about the name's height; row two starts at the card's edge and a long track
+     name, alone or beside a long task, runs to the room left */
+  const longT = { ...track(2, 1, 1, 3, 5), name: 'Field fixes round three: the band, the pane header and the placement questions' };
+  for (const hand of [[], [{ id: 'T-2632', name: 'Shrink the header mark and fit the track and task names to the room left' }]]) for (const w of [238, 438]) {
+    const p = head(w, statusModel({ thread: longT, hand })), z = (k) => p.zones.find((x) => x.k === k), at = w + ' px with ' + hand.length + ' in hand';
+    const lastRight = Math.max(...p.zones.filter((x) => x.k === 'part-thread' || x.k === 'part-task').map((x) => x.x + x.w));
+    assert.deepEqual([z('part-mark').h <= 30, z('part-mark').y + z('part-mark').h <= z('part-thread').y + 4, z('part-thread').x < 12, lastRight > w - 40, lastRight <= w - 4],
+      [true, true, true, true, true], at + ': ' + p.zones.map((x) => x.k + '@' + x.x + '+' + x.w).join(' '));
+  }
 });
 
-import { liveLine, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, stepGridCells, stepWindow, testCount } from '../lib/mod-core.mjs';
+import { headerPicture, beadPicture } from '../lib/pane-header.mjs';
+import { NOW_KEY_ROW, liveLine, liveWords, namedSteps, rightNowModel, roadMarkPicture, roadPicture, selfRing, stepClaims, stepGridCells, stepWindow, testCount } from '../lib/mod-core.mjs';
 test('past 25 steps the grid stays 5 by 5, each cell covering neighbouring steps in its most telling state', () => {
   const state = (n) => (n <= 5 || n === 17 ? 'done' : n === 6 ? 'current' : n === 11 ? 'claimed' : 'open');
   const g = stepGridCells(Array.from({ length: 30 }, (_, i) => ({ n: i + 1, state: state(i + 1) })));
@@ -1648,6 +1718,56 @@ test('a commit subject naming a step claims it, and the window slides past the c
   /* the default view is never blank; with nothing in work it names the track's next ready task */
   const idle = rightNowModel({ read: { cards: [], road: [{ id: 'T-1', name: 'a', is: 'done' }, { id: 'T-2', name: 'Tidy', is: 'ready' }] } });
   assert.ok(idle.idle.includes('T-2 Tidy') && idle.lines.length === 1, idle.idle);
+  /* a track longer than a row with work near its start wraps into rows, one mark per task, nothing folded */
+  const long = Array.from({ length: 186 }, (_, i) => ({ id: 'T-' + i, is: i === 3 ? 'ready' : i > 180 ? 'waiting' : 'done', ...(i === 3 ? { look: true } : i === 185 ? { review: true } : {}) }));
+  const g = roadPicture(long, 438);
+  const marks = (g.source.match(/<rect /g) || []).length + (g.source.match(/<circle [^>]*fill="none"/g) || []).length;
+  assert.deepEqual([marks, g.height, 'fold' in g, /186 tasks/.test(g.alt)], [186, Math.ceil(186 / 62) * 7 - 2, false, true]);
+  /* as the track bar, done work a review covers green, done work none covers yet dim green, a review task pink done or
+     not, one waiting a pink ring as the header rail's station */
+  const inks = roadPicture([{ id: 'T-1', is: 'done' }, { id: 'T-2', is: 'done', unreviewed: true }, { id: 'T-3', is: 'done', review: true }, { id: 'T-4', is: 'waiting', review: true }], 438).source;
+  assert.deepEqual([...inks.matchAll(/<rect [^>]*class="([^"]+)"/g)].map((m) => m[1]), ['f-green', 'f-greenDim', 'f-pink', 's-pink']);
+  /* the count line leads each count with the cells it counts, only the kinds present, a held finish its padlock;
+     its key holds a row for every mark and the header's beads and meters, open by its own row key */
+  const keyed = rightNowModel({ read: { cards: [], locked: true, road: [{ id: 'T-1', is: 'done' }, { id: 'T-2', is: 'done', unreviewed: true }, { id: 'T-3', is: 'ready' },
+    { id: 'T-4', is: 'waiting' }, { id: 'T-5', is: 'running', review: true }, { id: 'T-6', is: 'running' }, { id: 'T-7', is: 'running', look: true }] }, open: [NOW_KEY_ROW] });
+  /* the bold done count leads (all done work, reviewed or not), then only the work left, a kind with none absent;
+     a running review and a running look count in hand, as the rail's blue bead and the key's bead */
+  assert.deepEqual(keyed.facts.map((f) => [f.key, f.marks, f.n]), [['done', undefined, undefined], ['toReview', ['toReview'], 1], ['work', ['work', 'revRun', 'lookSky'], 3],
+    ['togo', ['ready'], 2], ['lock', ['lock'], undefined]]);
+  /* the grid draws the held finish's padlock on its last task to go (past the running ones), counted still as to go,
+     its waiting ring gone from the line with its cell; the alt says the finish is held */
+  const heldGrid = roadPicture(keyed.road, 438);
+  assert.deepEqual([keyed.road.findIndex((t) => t.lock), (heldGrid.source.match(/class="s-pink"/g) || []).length, /finish held/.test(heldGrid.alt)], [3, 1, true], heldGrid.alt);
+  /* with none to go (all done, or the rest running) the padlock sits in the slot after the last task, and the line keeps its swatch */
+  for (const rest of ['done', 'running']) {
+    const m = rightNowModel({ read: { cards: [], locked: true, road: [{ id: 'T-1', is: 'done' }, { id: 'T-2', is: 'done', unreviewed: true }, { id: 'T-3', is: rest }] } });
+    const g = roadPicture(m.road, 438), locks = [...g.source.matchAll(/translate\(([\d.]+) [\d.]+\) scale\(0\.68\)/g)].map((x) => Number(x[1]));
+    assert.deepEqual([locks, g.width, m.facts.at(-1).marks, /padlock after its last task/.test(g.alt)], [[23.5], 26, ['lock'], true], rest + ': ' + g.alt);
+  }
+  assert.deepEqual([keyed.facts[0].bold, /2 of 7/.test(keyed.facts[0].text), /in hand/.test(keyed.facts[2].text), keyed.key.groups.at(-1).rows[2].pic.n], [true, true, true, 3], keyed.facts.map((f) => f.text).join(', '));
+  const keyRows = keyed.key.groups.flatMap((g) => g.rows);
+  const allMarks = ['reviewed', 'toReview', 'work', 'left', 'ready', 'waiting', 'lookSky', 'lookAmber', 'lookDim', 'revDone', 'revRun', 'revToGo', 'lock'];
+  assert.deepEqual([keyed.key.open, allMarks.filter((k) => !keyRows.some((r) => r.marks && r.marks.includes(k))), keyRows.filter((r) => r.pic).map((r) => r.pic.kind)],
+    [true, [], ['bead', 'bead', 'bead', 'meter', 'meter', 'meter']]);
+  /* the key's plate and dim green bead add up to the line's bold done count */
+  const [plateRow, reviewRow] = keyed.key.groups.at(-1).rows;
+  assert.deepEqual([plateRow.pic.bead, plateRow.pic.n + reviewRow.pic.n, beadPicture('reviewed', plateRow.pic.n).source.includes('>reviewed<')], ['reviewed', 2, true]);
+  /* the key's cell is the grid's own */
+  assert.ok(roadPicture([{ id: 'T-5', is: 'running', review: true }], 438).source.includes(roadMarkPicture('revRun').source.replace(/^.*<\/style>|<\/svg>$/g, '')));
+  /* the key line is drawn in the grid's picture, a busy track's on one row at 436 px beside its ring and wrapped at 234, the pink
+     entries short with the cell saying review, the alt text keeping every count in words; its press zone covers the line */
+  const busy = [...Array.from({ length: 199 }, () => ({ is: 'done' })), ...Array.from({ length: 12 }, () => ({ is: 'done', unreviewed: true })),
+    ...Array.from({ length: 10 }, (_, i) => ({ is: i < 5 ? 'ready' : 'waiting' })), { is: 'ready', look: true }, ...Array.from({ length: 28 }, () => ({ is: 'done', review: true })),
+    { is: 'waiting', review: true }, { is: 'ready', review: true }].map((t, i) => ({ id: 'T-' + i, ...t }));
+  const bf = rightNowModel({ read: { cards: [], road: busy } }).facts;
+  const cap = (room) => roadPicture(busy, room, { facts: bf, open: false });
+  const pink = bf.filter((x) => x.key === 'revOpen');
+  assert.deepEqual([pink.map((x) => /review/.test(x.text)), pink.map((x) => /review/.test(x.said)), cap(436).lines, cap(234).lines.length > 1, bf.map((x) => x.key)],
+    [[false], [true], [bf.length], true, ['done', 'toReview', 'togo', 'looks', 'revOpen']]);
+  /* the headline counts the reviewed and the done reviews the line no longer names, bold; the swatches 7 px against the grid's 5 */
+  assert.ok(bf.every((x) => cap(436).alt.includes(x.said)) && /font-weight="600"[^>]*>239 of 252 done</.test(cap(436).source) && cap(436).source.includes('scale(1.4)'), cap(436).alt);
+  assert.deepEqual(cap(436).zones.map((z) => [z.k, z.w, z.y + z.h]), [['key', 436, cap(436).height]]);
   /* a row a worker, a gated task's rows waiting on you and counted on the facts line; a task that left done keeps its line a while */
   const now = 5e6;
   const read = { road: [{ id: 'T-1', is: 'done' }, { id: 'T-3', is: 'running' }], cards: [{ id: 'T-3', name: 'c', steps: [], gate: { id: 'Q9', name: 'q' },

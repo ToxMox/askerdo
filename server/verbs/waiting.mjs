@@ -1,7 +1,7 @@
 /* What waits on the user: one reading every view counts from, the web pages and the
    picture's Overview alike, so it lives with the verbs and server/web imports it. */
 import { labelOf } from '../records.mjs';
-import { resolveRecord } from './labels.mjs';
+import { resolveRecord, wordsEnded } from './labels.mjs';
 import { bandCalls } from './upkeep.mjs';
 
 function openQuestions(db) {
@@ -22,6 +22,8 @@ export function asleepQuestions(db) {
     try { s = JSON.parse(q.snooze || '{}') || {}; } catch { s = {}; }
     const on = typeof s.wakeOn === 'string' ? s.wakeOn : '';
     const label = on ? labelOf(db, on) : '';
+    const ended = on ? '' : wordsEnded(db, s);
+    if (ended) s = { ...s, ended };
     return {
       kind: 'question', id: q.label, key: q.key, text: q.title, project: q.project || '', projectRepo: q.projectRepo || '', projectDir: q.projectDir || '',
       snooze: on ? { ...s, wakeOn: label } : s, wakeKey: on && label !== on ? on : '',

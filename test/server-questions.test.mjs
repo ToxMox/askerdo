@@ -14,6 +14,9 @@ const { putRecord } = await import('../server/records.mjs');
 const tracks = await import('../server/verbs/tracks.mjs');
 const verbs = await import('../server/verbs/index.mjs');
 const seam = await import('../server/verbs/placement-seam.mjs');
+const { asleepQuestions } = await import('../server/verbs/waiting.mjs');
+const { asleepWake } = await import('../server/web/draw.mjs');
+const { wokeWords } = await import('../lib/mod-core.mjs');
 
 /* a clock at a local time, `more` for register's strict path */
 const at = (stamp, more = {}) => ({ now: () => new Date(stamp), ...more });
@@ -121,8 +124,12 @@ test('an answer to a question that moved amends it with the first answer beneath
   const v2 = q.show(db, 'Q2', null, at('2026-10-25T13:00:00')).version;
   /* an open question's ask and options change in place, keeping its id and key */
   const count = questionCount(db);
+  /* a reword of a sleeping question wakes it by the wake verb's row and says what it waited on */
+  q.snooze(db, { id: 'Q2', trigger: 'next session' }, null, at('2026-10-25T13:01:00'));
   const edit = q.editQuestion(db, { id: 'Q2', payload: reworded() }, null, at('2026-10-25T13:05:00'));
   assert.ok(edit.reworded.includes('options') && edit.reworded.includes('ask'), JSON.stringify(edit));
+  assert.equal(edit.woke.trigger, 'next session');
+  assert.ok(lines(db).some((l) => l.verb === 'wake' && l.id === 'Q2'), 'the wake row the fan-out reads');
   const now = q.show(db, 'Q2', null, at('2026-10-25T13:05:00'));
   assert.deepEqual([now.key, edit.key, edit.ask, now.status, now.options.length, now.pick, questionCount(db)], [second.key, second.key, now.ask, 'open', 3, 'c', count]);
   assert.ok(now.version > v2 && now.reworded.version === now.version, 'the rewording moves the version and stamps it');
@@ -222,10 +229,38 @@ test('a due snooze date wakes on a read, a trigger stays until woken by hand, an
   const tr = tracks.newTrack(db, { name: 'Board line', workstream: 'WS-1' }, 'cli');
   const later = q.register(db, payload({ name: 'after the line' }), null, on('2026-11-30')).id;
   q.snooze(db, { id: later, wakeOn: tr.id }, null, on('2026-11-30'));
+  /* words in a wake form are the linked wake they spell */
+  const worded = q.register(db, payload({ name: 'worded like a wake' }), null, on('2026-11-30')).id;
+  assert.equal(q.snooze(db, { id: worded, trigger: 'track-ends ' + tr.id }, null, on('2026-11-30')).snooze.wakeOn, tr.id);
+  /* words after the record stay as the note; a wake spelled on the question itself is refused by the flag given */
+  const noted = q.register(db, payload({ name: 'worded with a note' }), null, on('2026-11-30')).id;
+  const kept = q.snooze(db, { id: noted, trigger: 'track-ends ' + tr.id + ' then ask again' }, null, on('2026-11-30')).snooze;
+  assert.deepEqual([kept.wakeOn, /then ask again/.test(kept.trigger)], [tr.id, true]);
+  assert.throws(() => q.snooze(db, { id: noted, trigger: 'question-answered ' + noted }, null, on('2026-11-30')), /--trigger/);
+  /* a reword's put-back names every condition the snooze had, and the board takes them back together */
+  q.snooze(db, { id: noted, trigger: kept.trigger, wakeOn: tr.id, until: '2027-03-01' }, null, on('2026-11-30'));
+  const slept = q.editQuestion(db, { id: noted, payload: payload({ name: 'worded with a note', ask: 'One file (a) or many (b, my pick)?' }) }, null, on('2026-11-30')).woke;
+  const putBack = wokeWords(noted, slept);
+  assert.ok(['--wake-on ' + tr.id, '--until 2027-03-01', '--trigger'].every((x) => putBack.includes(x)), putBack);
+  assert.deepEqual(q.snooze(db, { id: noted, trigger: slept.trigger, wakeOn: slept.wakeOn, until: slept.until }, null, on('2026-11-30')).snooze,
+    { until: '2027-03-01', trigger: kept.trigger, wakeOn: tr.id });
+  /* a sleeper kept as words (one from before or the doctor's put-back) whose record ends is flagged on every readout */
+  const awaited = q.register(db, payload({ name: 'awaited by words' }), null, on('2026-11-30')).id;
+  const asWords = q.register(db, payload({ name: 'asleep on words' }), null, on('2026-11-30')).id;
+  q.snooze(db, { id: asWords, trigger: 'question-answered ' + awaited, asWords: true }, null, on('2026-11-30'));
+  q.answer(db, { id: awaited, pick: 'a' }, null, on('2026-11-30'));
+  const flagged = q.show(db, asWords, null, on('2026-11-30')).snooze;
+  const paged = asleepQuestions(db).find((x) => x.id === asWords).snooze;
+  assert.deepEqual([q.show(db, asWords, null, on('2026-11-30')).status, Boolean(flagged.ended), paged.ended], ['snoozed', true, flagged.ended]);
+  assert.ok(asleepWake(flagged).text.includes(flagged.ended), 'the pane and the board draw the flag');
+  /* and the doctor's put-back of it is taken as words, though the record has ended */
+  q.wake(db, { id: asWords }, null, on('2026-11-30'));
+  assert.equal(q.snooze(db, { id: asWords, trigger: 'question-answered ' + awaited, asWords: true }, null, on('2026-11-30')).status, 'snoozed');
   tracks.finishTrack(db, { track: tr.id }, 'cli');
   const woken = q.show(db, later, null, on('2026-11-30'));
   assert.equal(woken.status, 'open');
   assert.match(woken.wokeBy, new RegExp(tr.id));
+  assert.equal(q.show(db, worded, null, on('2026-11-30')).status, 'open', 'the worded wake fired with the ending');
 });
 
 /* list --names-line takes --session and --blocking, and a session's line names only

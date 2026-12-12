@@ -282,7 +282,7 @@ test('the kickoff lists the ready set and the critical path from the tables, nev
   const homeDue = await boardCall('capture', { workstream: home.id, name: 'Owed at home', wake: wakeIn(1, then) }, { now: then });
   const own = (await resume(held.id, 'd3')).kickoff;
   const homeCall = own.split('\n').find((l) => l.startsWith('- ' + homeDue.id + ' ')) || '';
-  assert.ok(/task edit \S+ --tier 2 --before /.test(homeCall.split(', or ')[0]), homeCall);
+  assert.ok(/task edit \S+ --tier 2 --session /.test(homeCall.split(', or ')[0]), homeCall);
   assert.ok(has(own, filed.id) && !has(own, away.id), own);
   const rows = own.split('\n');
   const dueAt = rows.findIndex((l) => l.startsWith('Due for a home') && has(l, stale.id) && has(l, sibling.id) && !has(l, filed.id));
@@ -344,11 +344,11 @@ test('a handoff lays its leftovers out on the track with their edges, each namin
   assert.deepEqual([placed.outcome, docs.name, docs.state], ['asked', 'Docs port', 'parked']);
   assert.ok(JSON.stringify(docs).includes(release.id), JSON.stringify(docs));
 
-  /* this PC marks a tier 2 leftover, so on the held track a blank is refused and nothing written; last lands with its line */
+  /* this PC marks a tier 2 leftover, so on the held track a last with the template's line is refused and nothing written; last lands with its line */
   await resume(tr.id, 'g4');
   const tiered = (p) => ({ focus: 'Go on.', state: 'Shipping.', session: 'g4', verifyFirst: [{ path: 'C:/repo' }], leftovers: [{ name: 'Tag the release', description: 'Done when Tag the release is done.', runBy: 'orchestrator', tier: 2, ...p }] });
   const before = (await boardCall('trackHandoffs', { track: tr.id })).handoffs.length;
-  await assert.rejects(pc.writeTrackHandoff(tr.id, tiered({}), { pc: 'pc1' }), (e) => e.data.offers.some((o) => o.before) && e.data.offers.some((o) => o.last));
+  await assert.rejects(pc.writeTrackHandoff(tr.id, tiered({ last: '<why nothing on ' + tr.id + ' needs it sooner>' }), { pc: 'pc1' }), (e) => e.data.offers.some((o) => o.before) && e.data.offers.some((o) => o.last));
   assert.equal((await boardCall('trackHandoffs', { track: tr.id })).handoffs.length, before, 'nothing written');
   /* last, with other work open, is asked of the user with the real place it would otherwise take; nothing is laid out */
   const tagged = await pc.writeTrackHandoff(tr.id, tiered({ last: 'the release tag is the last thing the line does', after: [fixes.id], here: { before: [fixes.id] } }), { pc: 'pc1' });
@@ -398,7 +398,9 @@ test('a handoff written through the launcher keeps its loose-file lists on the P
   const asked = async () => (await boardCall('list', {})).length + (await boardCall('list', { snoozed: true })).length;
   let before;
   /* an agent run on a branch with no remote is named by the write, and the PC says it is not pushed */
-  const lane = (await boardCall('openRun', { tasks: [ids[1]], worker: 'agent', agentId: 'ag-e', job: 'lane-e', repo, branch: 'main' }, { session: 'e1' })).run;
+  const lane = (await boardCall('openRun', { tasks: [ids[1]], worker: 'agent', agentId: 'ag-e', job: 'lane-e', repo, branch: 'main' }, { session: 'e1', now: new Date(Date.now() - 5 * 60e3) })).run;
+  /* an agent the run tick still renews is live: a handoff written with the engine's list unread leaves its run open */
+  await boardCall('openRun', { tasks: [ids[0]], worker: 'agent', agentId: 'ag-live', job: 'lane-live' }, { session: 'e1' });
   let h;
   try {
     /* a filing asked of the user names this sandbox's launcher in its show command, never the live one */
@@ -468,6 +470,11 @@ test('a handoff written through the launcher keeps its loose-file lists on the P
   assert.ok(!/No handoff yet/.test(r.kickoff), 'a kickoff that carries a handoff never says there is none');
   const theirs = r.kickoff.split('\n').filter((l) => l.includes('theirs'));
   assert.ok(theirs.length === 1 && /owned/i.test(theirs[0]) && !/undecided/i.test(theirs[0]), 'the kickoff names owned work apart: ' + theirs);
+  /* the handoff ended the agent run whose end never reached the board, so the next leg dispatches with no take-over */
+  const again = await boardCall('openRun', { tasks: [ids[1]], worker: 'agent', agentId: 'ag-e2', job: 'lane-e2' }, { session: 'e2' });
+  assert.ok(again.opened && !again.ended.length, JSON.stringify(again));
+  await assert.rejects(boardCall('openRun', { tasks: [ids[0]], worker: 'agent', agentId: 'ag-e3', job: 'lane-e3' }, { session: 'e2' }),
+    (e) => /take-over/.test(e.message), 'the live agent keeps its task');
 
   await assert.rejects(boardCall('writeHandoff', { track: tr.id, focus: 'x', state: 'y', verify: [{ path: repo, files: [] }] }),
     (e) => e.message.includes('files'), 'the board refuses the lists');
@@ -657,7 +664,13 @@ test('a due review line carries its review step, and the step as printed lays a 
     await handoff(on.id, s);
     await resume(on.id, s);
     await boardCall('taskUpdate', { id: done.id, status: 'done' }, { session: s });
-    const cmd = /Run: `(.*)`/.exec((await boardCall('trackKickoff', { track: on.id }, { session: s })).kickoff)[1];
+    const kick = (await boardCall('trackKickoff', { track: on.id }, { session: s })).kickoff;
+    /* a lone review, ready and not started, reads the work itself, so no step is asked for */
+    if (next === 'the closing review alone') {
+      assert.ok(kick.includes('Review due') && kick.includes(ids[0]) && !kick.includes('track layout'), kick);
+      continue;
+    }
+    const cmd = /Run: `(.*)`/.exec(kick)[1];
     /* the step is the holder's to lay out; another session reads the count alone */
     const reads = [await resume(on.id, 'reader', { move: 'read only' }), await boardCall('trackKickoff', { track: on.id }, { session: 'reader' }), await boardCall('trackKickoff', { track: on.id }, { session: s })];
     assert.deepEqual(reads.map((r) => [r.kickoff.includes('Review due'), r.kickoff.includes('track layout')]), [[true, false], [true, false], [true, true]], next);
@@ -681,6 +694,40 @@ test('a due review line carries its review step, and the step as printed lays a 
     (e) => e.data.offers[0].track === hl.id && e.data.offers[0].tier === 3);
   await resume(hl.id, 'p handoff');
   assert.equal((await handoff(hl.id, 'p handoff')).reviewLaid, undefined);
+  /* more work done while that review sits unstarted widens it, and no second is laid */
+  await resume(hl.id, 'p handoff');
+  const more = await boardCall('capture', { track: hl.id, name: 'built more' });
+  await boardCall('commitLink', { repo: 'r', sha: 'f'.repeat(40), task: more.id, via: 'message', at: new Date().toISOString(), added: 9, removed: 0 }, { actor: 'cli' });
+  await boardCall('taskUpdate', { id: more.id, status: 'done' }, { session: 'p handoff' });
+  const wider = await handoff(hl.id, 'p handoff');
+  const reviews = (await boardCall('trackView', { track: hl.id })).tasks.filter((t) => t.name.startsWith('Review') && t.status !== 'done');
+  assert.ok(wider.reviewLaid && wider.reviewLaid.id === wrote.reviewLaid.id && wider.review.planned === wrote.reviewLaid.id, JSON.stringify(wider.review));
+  assert.deepEqual(reviews.map((t) => t.id), [wrote.reviewLaid.id]);
+  assert.ok([built.id, more.id].every((id) => reviews[0].name.includes(id)), JSON.stringify(reviews[0]));
+  assert.equal((await boardCall('addEdge', { task: reviews[0].id, on: more.id, reason: 'r' })).added, false, 'it waits on the new work already');
+  /* a review named by hand that already waits on the new work is left as it is */
+  await resume(hl.id, 'p handoff');
+  await boardCall('taskUpdate', { id: reviews[0].id, name: 'Review the round by hand' }, { session: 'p handoff' });
+  const last = await boardCall('capture', { track: hl.id, name: 'built last' });
+  await boardCall('addEdge', { task: reviews[0].id, on: last.id, reason: 'r' });
+  await boardCall('commitLink', { repo: 'r', sha: 'a'.repeat(40), task: last.id, via: 'message', at: new Date().toISOString(), added: 9, removed: 0 }, { actor: 'cli' });
+  await boardCall('taskUpdate', { id: last.id, status: 'done' }, { session: 'p handoff' });
+  const kept = await handoff(hl.id, 'p handoff');
+  const after = (await boardCall('trackView', { track: hl.id })).tasks.filter((t) => t.review && t.status !== 'done');
+  assert.ok(!kept.reviewLaid && kept.review.planned === reviews[0].id, JSON.stringify(kept.review));
+  assert.deepEqual(after.map((t) => t.name), ['Review the round by hand']);
+  /* once it has started, it reads what it read at its start; the station for later work holds that work alone, after it */
+  await resume(hl.id, 'p handoff');
+  await boardCall('taskUpdate', { id: reviews[0].id, inHand: true }, { session: 'p handoff' });
+  const late = await boardCall('capture', { track: hl.id, name: 'built late' });
+  await boardCall('commitLink', { repo: 'r', sha: 'b'.repeat(40), task: late.id, via: 'message', at: new Date().toISOString(), added: 9, removed: 0 }, { actor: 'cli' });
+  await boardCall('taskUpdate', { id: late.id, status: 'done' }, { session: 'p handoff', now: new Date(Date.now() + 2000) });
+  const second = await handoff(hl.id, 'p handoff');
+  const edges = (await boardCall('trackView', { track: hl.id })).edges;
+  assert.ok(second.reviewLaid && second.reviewLaid.id !== reviews[0].id && second.review.planned === second.reviewLaid.id, JSON.stringify(second.review));
+  assert.deepEqual(second.review.reading.map((r) => r.id), [reviews[0].id]);
+  assert.deepEqual(edges.filter((e) => e.task === second.reviewLaid.id).map((e) => e.on), [late.id]);
+  assert.ok(!edges.some((e) => e.task === reviews[0].id && e.on === second.reviewLaid.id), 'the started review never waits on the new one');
 });
 
 test('a question still open is listed once, though the handoff carried it too', () => {

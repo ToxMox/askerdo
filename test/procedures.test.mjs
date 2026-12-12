@@ -264,6 +264,21 @@ test('staleness: a referenced file changed, a symbol gone, a flag gone, a script
   git(dir, 'commit', '-q', '-m', 'drop lib/gone.mjs');
   const named = ['out/app.exe', 'out/later.zip', 'lib/gone.mjs', 'lib/never.mjs', 'docs/<name>.md', 'https://x/y.md'].map((token) => ({ section: 'Steps', token }));
   assert.deepEqual(pr.lint(dir, { ...proc, backticks: proc.backticks.concat(named) }).map((w) => w.split(' ')[0]), ['lib/b.mjs', 'lib/gone.mjs']);
+  /* a compiled file with no text for a short flag is judged from the source References name */
+  const bin = demoRepo();
+  mkdirSync(join(bin, 'src'));
+  mkdirSync(join(bin, 'out'));
+  writeFileSync(join(bin, 'out', 'app.exe'), Buffer.from('MZ\0\0--seconds\0'));
+  commitFile(bin, 'src/main.cpp', 'if (arg == "--tone") tone();\n');
+  const built = git(bin, 'rev-parse', 'HEAD');
+  const exe = { ...proc, commands: [{ section: 'Steps', line: 'out/app.exe --seconds 9 --tone 220' }] };
+  const withSrc = { ...exe, refs: proc.refs.concat({ kind: 'path', target: 'src/main.cpp', repo: 'self', path: 'src/main.cpp' }) };
+  assert.deepEqual(pr.judge(bin, withSrc, { self: built }), [], 'the cited source still parses it');
+  assert.deepEqual(pr.judge(bin, exe, { self: built }).map((x) => x.startsWith('not judged: --tone')), [true], 'no cited source: not told, a warning');
+  const split = pr.boardSplit(pr.judge(bin, exe, { self: built }));
+  assert.deepEqual([split.stale.length, split.warnings.length], [0, 1], 'and on the board a warning, never staleness');
+  commitFile(bin, 'src/main.cpp', 'tone();\n');
+  assert.ok(pr.judge(bin, withSrc, { self: built }).some((x) => x.startsWith('flag gone: --tone in out/app.exe')), 'dropped from the source: an error');
   const head = git(dir, 'rev-parse', 'HEAD');
   commitFile(dir, 'lib/a.mjs', 'export const SYMBOL = 2;\n');
   assert.deepEqual(pr.judge(dir, proc, { self: head }), ['changed since ' + head.slice(0, 7) + ': lib/a.mjs (1 commit)']);

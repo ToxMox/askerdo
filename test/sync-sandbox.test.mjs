@@ -99,7 +99,7 @@ test('THE SANDBOX SEAM: with ASKERDO_ROOT set the home gets no writes and the sa
   const style = readFileSync(join(sbxHome, STYLE), 'utf8');
   assert.ok(style.includes('--names-line'), 'the style was built from the saved config (queue hub), read only');
   assert.equal(JSON.parse(readFileSync(join(sbxHome, '.claude', 'settings.json'), 'utf8')).outputStyle,
-    'askerdo', '--install selects the style in the sandbox settings');
+    'AskerDo', '--install selects the style in the sandbox settings');
   const launcher = readFileSync(join(rig, 'cli.mjs'), 'utf8');
   assert.ok(launcher.includes(pathToFileURL(join(pluginRoot, 'bin', 'askerdo.mjs')).href), launcher);
   /* the contract names that launcher, so the model's CLI calls run this copy's code */

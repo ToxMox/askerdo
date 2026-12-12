@@ -231,7 +231,7 @@ node ~/.claude/askerdo/cli.mjs board
 |`port <n> is held by another process`|Another program listens on this PC's AskerDo port (in `~/.claude/askerdo/board/port`).|Stop that program. Or delete `~/.claude/askerdo/board/` so a new port and secret are picked; links minted before then stop working.|
 |`a live update holds the board until it finishes`|A plugin update is swapping files.|Wait; the hold lapses on its own.|
 |`the scheduled task "AskerDo board" could not be registered` or `could not be run`|`schtasks` refused; its own words follow.|Check the task: `schtasks /query /tn "AskerDo board"`. Run it by hand: `schtasks /run /tn "AskerDo board"`.|
-|`the server did not answer within 3000ms`|The task ran, but no server came up.|The task runs the `node.exe` saved when it was registered, or the one on the `PATH` a logon sees when that file is gone: `schtasks /query /tn "AskerDo board" /xml` shows the saved one after `--node`. While the local server is down, `board` saves the `node.exe` that runs it when that differs, so run `board` again; with none saved and none on that `PATH`, install Node with its installer, which puts it there.|
+|`the server did not answer within 10000ms`|The task ran, but no server came up.|The task runs the `node.exe` saved when it was registered, or the one on the `PATH` a logon sees when that file is gone: `schtasks /query /tn "AskerDo board" /xml` shows the saved one after `--node`. While the local server is down, `board` saves the `node.exe` that runs it when that differs, so run `board` again; with none saved and none on that `PATH`, install Node with its installer, which puts it there.|
 
 **It answers but misbehaves** (the band stays stale, answers stop arriving): restart it.
 

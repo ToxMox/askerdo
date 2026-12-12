@@ -110,6 +110,7 @@ observation.
 | Nerd Font powerline glyphs (U+E0B0 to U+E0BF) | UNVERIFIED | font-supplied, and some emulators draw a built-in fallback for this range (see 2b) | DOCUMENTED (emulator side only) | emulator docs |
 | single-codepoint emoji | GOOD | two cells wide wherever the emulator has a sane width table | DOCUMENTED | emulator docs |
 | emoji with a variation selector, ZWJ sequence, or skin tone modifier | WEAK | a VS16 emoji held its cell inside a table without drifting the border; ZWJ and skin-tone sequences stay risky wherever grapheme clustering is absent | MEASURED (VS16), INFERRED (ZWJ) | screenshot 2026-07-25 |
+| a Box `backgroundColor` across the band's rows (2026-12-10; engine 2.1.341) | UNVERIFIED | the mod asked for it on the band's own Box (`band-ground`) until 2026-12-10, when the tint came off the band; the plugin tests mount the terminal and show the ask, not the paint, and the CLI renderer's fill of a Box row was not read in its bundle nor seen in a terminal | READ (the mod's ask only), not seen | the band colour build |
 
 ## 2b. Emulator-dependent, varies by setup
 

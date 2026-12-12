@@ -5,6 +5,7 @@ import { readTx, tx } from '../db.mjs';
 import { ENDED_TASK, TrackRefusal, headOf, keyOf, loadRecord, logLine } from './graph.mjs';
 import { actorOf } from '../records.mjs';
 import { holderWords } from '../web/feed.mjs';
+import { HEARD_MS } from '../paths.mjs';
 
 export const RUN_ENDS = Object.freeze(['finished', 'handed_on', 'failed', 'taken_over', 'closed_idle']);
 /* closed_idle stays a stored end that readers word; no new run ends that way */
@@ -141,14 +142,16 @@ export function openRun(db, input = {}, actor) {
 export const openRunsOn = (db, key) => openOnTask(db, key);
 
 /* Ends the open runs of `session` (else the actor's) on `tasks` (else all of them) of one
-   worker, as `how`; the line carries `note`. Gives back the keys of the tasks served. */
-export function endSessionRuns(db, { session, tasks, worker = 'session', how = 'handed_on', handoff, note } = {}, actor) {
+   worker, as `how`; the line carries `note`. With `unheardFor` (ms), only runs not heard within
+   it. Gives back the keys of the tasks served. */
+export function endSessionRuns(db, { session, tasks, worker = 'session', how = 'handed_on', handoff, note, unheardFor } = {}, actor) {
   const c = actorOf(actor);
   const s = text(session) || c.session;
   if (!s) return [];
   const want = tasks ? new Set(list(tasks)) : null;
   const rows = db.stmt(`SELECT ${COLS} FROM runs WHERE session = ? AND worker = ? AND ended IS NULL ORDER BY started DESC, id DESC`).all(s, worker)
-    .filter((r) => !want || servedKeys(db, r.id).some((k) => want.has(k)));
+    .filter((r) => !want || servedKeys(db, r.id).some((k) => want.has(k)))
+    .filter((r) => !unheardFor || c.date.getTime() - msOf(r.heard || r.started) > unheardFor);
   const keys = [];
   for (const r of rows) {
     for (const k of servedKeys(db, r.id)) if (!keys.includes(k)) keys.push(k);
@@ -247,12 +250,24 @@ export function renewRuns(db, input = {}, actor) {
   const runs = list(input.runs).map(Number).filter(Number.isSafeInteger);
   const agents = list(input.agentIds).map(text).filter(Boolean);
   const own = input.sessionRuns === true;
+  const all = !runs.length && !agents.length && !own;
+  const which = `ended IS NULL AND session = ? AND (? OR (? AND worker = 'session') OR id IN (SELECT value FROM json_each(?))
+      OR agent_id IN (SELECT value FROM json_each(?)))`;
+  const args = [c.session, all ? 1 : 0, own ? 1 : 0, JSON.stringify(runs), JSON.stringify(agents)];
   return tx(db, () => {
-    const all = !runs.length && !agents.length && !own;
-    db.stmt(`UPDATE runs SET heard = ? WHERE ended IS NULL AND session = ? AND (? OR (? AND worker = 'session') OR id IN (SELECT value FROM json_each(?))
-      OR agent_id IN (SELECT value FROM json_each(?)))`).run(c.at, c.session, all ? 1 : 0, own ? 1 : 0, JSON.stringify(runs), JSON.stringify(agents));
+    /* the runs a read could have called unconfirmed, which other PCs' copies are told of */
+    const past = (r) => c.date.getTime() - msOf(r.heard || r.started) > HEARD_MS;
+    const woke = db.stmt(`SELECT id, heard, started FROM runs WHERE ${which}`).all(...args).filter(past).map((r) => r.id);
+    /* a copy's unconfirmed word names its task's lead run, which may be another unheard run on that task */
+    if (woke.length) {
+      for (const r of db.stmt(`SELECT DISTINCT r.id, r.heard, r.started FROM runs r JOIN run_tasks rt ON rt.run = r.id WHERE r.ended IS NULL
+        AND rt.task IN (SELECT task FROM run_tasks WHERE run IN (SELECT value FROM json_each(?)))`).all(JSON.stringify(woke))) {
+        if (past(r) && !woke.includes(r.id)) woke.push(r.id);
+      }
+    }
+    db.stmt(`UPDATE runs SET heard = ? WHERE ${which}`).run(c.at, ...args);
     /* `at` is the stamp written, so a reader can tell the runs this renewal heard from the ones it left */
-    return { runs: openOfSession(db, c.session), at: c.at };
+    return { runs: openOfSession(db, c.session), at: c.at, woke };
   });
 }
 

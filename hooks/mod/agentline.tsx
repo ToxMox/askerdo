@@ -97,10 +97,16 @@ function tick(surface: any): void {
   const a = [ripe(list, edge, s.k), ripe(s.own, edge, s.k)].filter(Boolean).sort((x, y) => y.at - x.at)[0]
   if (a && a !== s.taken && s.k && a.rows[s.k] && !(s.propsAt > a.at)) {
     s.taken = a
+    /* an answer that shows what the piece shows sets nothing, so a piece renders only when its words turn over */
+    const sig = JSON.stringify(a.rows[s.k])
+    const same = s.liveFor === s.props && s.liveSig === sig
     s.live = a.rows[s.k]
     s.liveFor = s.props
-    noted(surface, 'tick')
-    surface.setState({ n: ((surface.state && surface.state.n) || 0) + 1 })
+    s.liveSig = sig
+    if (!same) {
+      noted(surface, 'tick')
+      surface.setState({ n: ((surface.state && surface.state.n) || 0) + 1 })
+    }
   }
   /* a piece another asks for keeps its tick on that asker's wall second */
   const c = list && list[list.length - 1]
@@ -171,8 +177,22 @@ const LiveLine = (props: any, surface: any): any => {
   const wrap = p.wrap === 'truncate-end' ? 'truncate-end' : p.wrap === 'wrap' ? 'wrap' : undefined
   /* words in parts, each its own color: the agents' count beside its icon, the card's count line */
   if (Array.isArray(p.parts)) {
-    const parts = p.parts.map((x: any) => (x && typeof x === 'object' ? (x.color ? <Text color={String(x.color)}>{String(x.text || '')}</Text> : String(x.text || '')) : String(x)))
-    return <Text {...(p.tabular ? { tabular: true } : {})} {...ink(p)} {...(wrap ? { wrap } : {})}>{parts}</Text>
+    const said = (list: any[]) => list.map((x: any) => (x && typeof x === 'object' ? (x.color || x.dim || x.weight
+      ? <Text {...ink({ color: x.color, dimColor: !!x.dim })} {...(x.weight ? { weight: String(x.weight) } : {})}>{String(x.text || '')}</Text> : String(x.text || '')) : String(x)))
+    const words = <Text {...(p.tabular ? { tabular: true } : {})} {...ink(p)} {...(wrap ? { wrap } : {})}>{said(p.parts)}</Text>
+    const after = Array.isArray(p.after) && p.after.length ? p.after : null
+    if (!after && !p.lead && !(Number(p.rows) > 0) && !p.end) return words
+    /* a Right now row's piece: a picture leading (lead), the words cut first and the after kept whole, its
+       height pinned (rows), so a change of words never moves what is below it, its words on the first of them; end: flush with the room's end */
+    const l = p.lead && p.lead.source ? <Box flexShrink={0}><Svg source={String(p.lead.source)} alt={String(p.lead.alt || '')} width={p.lead.width} height={p.lead.height} /></Box> : null
+    const row = (
+      <Box flexDirection="row" alignItems={Number(p.rows) > 0 ? 'flex-start' : 'center'} minWidth={0} {...(p.end ? { justifyContent: 'flex-end', width: '100%' } : {})}>
+        {l}
+        {p.parts.length ? <Box flexShrink={1} minWidth={0} marginLeft={l ? Number(p.leadGap) || 0 : 0}>{words}</Box> : null}
+        {after ? <Box flexShrink={0} marginLeft={l || p.parts.length ? Number(p.afterGap) || 0 : 0}><Text>{said(after)}</Text></Box> : null}
+      </Box>
+    )
+    return Number(p.rows) > 0 ? <Box height={Number(p.rows)} overflow="hidden">{row}</Box> : row
   }
   /* an agent's detail with its words that need you in their own color */
   const line = Array.isArray(p.tones) ? <Text wrap={wrap || 'wrap'}>{p.tones.map((t: any) => (t && t.color ? <Text color={String(t.color)}>{String(t.text || '')}</Text> : <Text dimColor>{String((t && t.text) || '')}</Text>))}</Text>

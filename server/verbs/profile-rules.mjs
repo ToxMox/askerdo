@@ -6,6 +6,7 @@ import { UsageError } from './labels.mjs';
 import { isKey } from '../records.mjs';
 import { ROLE_RE, agentsBlockFor, blockOf } from '../rules-block.mjs';
 import { endWords } from './bypass-rows.mjs';
+import { NAME_DEFAULT, NAME_MAX, NAME_TOKENS, tokenList, unknownTokens } from '../session-name.mjs';
 
 /* The working-rule line each value writes into the rules in force; the settings'
    examples read these same lines. */
@@ -167,6 +168,21 @@ export const SETTINGS = Object.freeze({
       ask: 'A session wants to put found work on another track: you get a question with the two places, and nothing is created until you answer.',
       model: 'A session puts found work on another track: it lands there with no question.',
     } },
+  },
+  /* a tint of the app's own palette; the ground of the desktop pane's drawn header */
+  'band.colour': {
+    kind: 'choice', values: ['none', 'red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'violet', 'magenta'], def: 'none', label: 'Band colour', takes: 'band',
+    line: "The colour the AskerDo pane's header is drawn on.",
+    changes: "Grounds the desktop pane's header in a tint of the app's own palette for a project, a workstream, a track or one session; with none the header is drawn on the AskerDo mark's gradient. The narrowest layer set wins, and None set on a narrow layer clears a wider one there. A single session's colour is picked in its own Settings tab and kept on that PC.",
+    choices: { none: 'none', red: 'red', orange: 'orange', yellow: 'yellow', green: 'green', aqua: 'aqua', blue: 'blue', violet: 'violet', magenta: 'magenta' },
+    example: { kind: 'text', text: 'Blue on a project, green on one of its tracks: the pane header is blue in the project\'s sessions and green in the sessions holding that track.' },
+  },
+  /* the name a session takes in the app's list when its first act resumes or starts a track */
+  'session.name': {
+    kind: 'text', def: NAME_DEFAULT, max: NAME_MAX, legend: NAME_TOKENS, label: 'Session name', takes: 'naming',
+    line: "The name a session takes in the app's session list when its first act resumes or starts a track.",
+    changes: "A pattern of words and tokens in braces, filled from the session's project and track; the legend under the field lists the tokens. Empty means the built-in pattern. A session is named once, at its first prompt, so a later resume or a name you gave it by hand is left alone.",
+    example: { kind: 'text', text: '{track} {track-name} ({project}) names the session TR-12 Release prep (shop-site).' },
   },
   'placement.times': {
     kind: 'texts', def: ['15', '60', '240', '480'], minutes: true, defaultOnly: true, label: 'Bypass times', takes: 'placement',
@@ -364,6 +380,8 @@ export const TAKES_EFFECT = Object.freeze({
   drift: 'Within seconds in every open session: Home reads the line again when a profile changes.',
   pointers: "From your next prompt in every open session, its agents' edits included: the session reads the rules in force again when a profile changes.",
   placement: 'At once, on any PC: the board reads it on each filing.',
+  band: 'Within seconds in every open session it reaches: each one reads it again when a profile changes and redraws its pane header.',
+  naming: 'The next session whose first act resumes or starts a track; a session already named keeps its name.',
 });
 /* settings that are gone; a stored value is ignored, a new set refused in these words */
 export const RETIRED = Object.freeze({
@@ -391,6 +409,8 @@ function wordsValue(key, spec, raw) {
     if (/[\r\n]/.test(t) || t.length > spec.max || (spec.pattern && !spec.pattern.test(t))) {
       throw refuse(key, spec, 'is one line of at most ' + spec.max + ' characters' + (spec.pattern ? ', lowercase letters, digits and hyphens' : ''), raw);
     }
+    const bad = spec.legend ? unknownTokens(t) : [];
+    if (bad.length) throw refuse(key, spec, 'knows only the tokens ' + tokenList() + ', not ' + bad.join(', '), raw);
     return t;
   }
   if (spec.kind === 'texts') {
@@ -822,8 +842,11 @@ export function rulesBlock(eff, now = Date.now()) {
   const values = {};
   for (const k of RULE_KEYS) values[k] = eff.settings[k].value;
   /* the mod skips the drift line and the knowledge pointers on these */
-  for (const k of ['doctor.drift', 'pointers.knowledge']) if (eff.settings[k]) values[k] = eff.settings[k].value;
-  return { record: eff.record, inject: eff.settings['dispatch.inject'].value !== false, revision: agents.revision, text: agents.text, rows, values, session, agents };
+  for (const k of ['doctor.drift', 'pointers.knowledge', 'band.colour', 'session.name']) if (eff.settings[k]) values[k] = eff.settings[k].value;
+  /* the layer and record the band's tint comes from, for the Settings tab's word on it */
+  const tint = eff.settings['band.colour'];
+  return { record: eff.record, inject: eff.settings['dispatch.inject'].value !== false, revision: agents.revision, text: agents.text, rows, values, session, agents,
+    ...(tint ? { tint: { value: tint.value, level: tint.level, record: tint.record } } : {}) };
 }
 
 /* Both blocks as the CLI prints them: one when no line names an audience; then each role's. */
@@ -885,11 +908,11 @@ export function contractHeld(data) {
 
 /* ---- the settings list: one row per setting for every renderer --- */
 
-export const FAMILIES = Object.freeze(['contract', 'handoffs and context', 'task placement', 'agents', 'tests', 'reviews', 'dispatch', 'rule lines', 'doctor', 'pointers', 'this PC']);
-const FAMILY_BY = { contract: 'contract', main: 'handoffs and context', placement: 'task placement', agent: 'agents', tests: 'tests', review: 'reviews', dispatch: 'dispatch', rules: 'rule lines', doctor: 'doctor', pointers: 'pointers' };
+export const FAMILIES = Object.freeze(['contract', 'handoffs and context', 'task placement', 'the band', 'session names', 'agents', 'tests', 'reviews', 'dispatch', 'rule lines', 'doctor', 'pointers', 'this PC']);
+const FAMILY_BY = { contract: 'contract', main: 'handoffs and context', placement: 'task placement', band: 'the band', session: 'session names', agent: 'agents', tests: 'tests', review: 'reviews', dispatch: 'dispatch', rules: 'rule lines', doctor: 'doctor', pointers: 'pointers' };
 /* the pane's sub-tabs and the board page's groups, in order */
 export const TABS = Object.freeze([['replies', 'Replies'], ['sessions', 'Sessions'], ['agents', 'Agents'], ['tests', 'Tests'], ['rules', 'Rules'], ['pc', 'This PC']]);
-const TAB_BY = { contract: 'replies', main: 'sessions', placement: 'sessions', agent: 'agents', dispatch: 'agents', tests: 'tests', review: 'tests', rules: 'rules', doctor: 'sessions', pointers: 'sessions' };
+const TAB_BY = { contract: 'replies', main: 'sessions', placement: 'sessions', band: 'sessions', session: 'sessions', agent: 'agents', dispatch: 'agents', tests: 'tests', review: 'tests', rules: 'rules', doctor: 'sessions', pointers: 'sessions' };
 /* the scope chip's words for a layer, and whom a value set there reaches */
 const SCOPE = { 'built-in': 'built-in', default: 'everywhere', project: 'this project', workstream: 'this workstream', track: 'this track only', task: 'this task only', pc: 'this PC' };
 const REACH = {
@@ -914,6 +937,7 @@ function shapeOf(key, spec, board) {
   if (spec.kind === 'tokens') Object.assign(row, { min: 1000, max: 2000000 });
   if (spec.kind === 'count') Object.assign(row, { min: 1, max: 1000 });
   if (spec.kind === 'text') row.max = spec.max;
+  if (spec.legend) row.legend = spec.legend.map(([token, words]) => ({ token: '{' + token + '}', words }));
   if (spec.kind === 'texts') row.max = 64 * 1024;
   return row;
 }

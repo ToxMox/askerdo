@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { tempDir } from './helpers/sandbox.mjs';
 
 process.removeAllListeners('warning');
-const { boardCall, boardLoginLink, startBoard } = await import('../lib/board-call.mjs');
+const { boardCall, boardLoginLink, boardRequest, startBoard } = await import('../lib/board-call.mjs');
 const w = await import('../server/verbs/work.mjs');
 const t = await import('../server/verbs/tracks.mjs');
 const gr = await import('../server/verbs/graph.mjs');
@@ -195,6 +195,27 @@ test('a write on the board answers a page held on its long poll', async () => {
     assert.ok((await held).seq > seq, 'the write answered the held poll');
     const ahead = await fetch(b.url + '/web/wait?after=' + (seq + 1000), { headers: { cookie }, signal: AbortSignal.timeout(2000) });
     assert.ok((await ahead.json()).seq > seq, 'a page ahead of a restored board is answered at once');
+
+    /* a renewal writes no row, yet the poll of a page calling its run unconfirmed is answered,
+       and a page holding a running word says when it turns, as the pane's copies do */
+    const tr = await boardCall('newTrack', { name: 'Knots', workstream: ws.id });
+    const knot = await boardCall('capture', { track: tr.id, name: 'Tie the bowline', description: 'd' });
+    const as = (name, input, ms) => boardRequest('POST', '/api/v1/verbs/' + name, { input, session: 's1', opts: { now: new Date(Date.now() - ms).toISOString() } }, { url: b.url, token: b.token });
+    await as('taskUpdate', { id: knot.id, inHand: true }, 10 * 60000);
+    const body = async () => {
+      const tag = /<body([^>]*)>/.exec(await (await fetch(b.url + '/ws/' + ws.id, { headers: { cookie } })).text())[1];
+      return Object.fromEntries([...tag.matchAll(/data-(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+    };
+    const before = await body();
+    assert.ok(before.unheard, 'the page names the run it calls unconfirmed');
+    const poll = (since) => fetch(b.url + '/web/wait?after=' + before.seq + '&since=' + since, { headers: { cookie }, signal: AbortSignal.timeout(3000) }).then((r) => r.json());
+    const renewal = poll(before.at);
+    assert.equal(await Promise.race([renewal, new Promise((ok) => setTimeout(() => ok('held'), 150))]), 'held');
+    await as('renewRuns', {}, 0);
+    assert.deepEqual((await renewal).runs, before.unheard.split(',').map(Number), 'the renewal answered the held poll with its run');
+    assert.ok((await poll(before.at)).runs, 'a poll asked after the renewal, from before it, hears it at once');
+    const after = await body();
+    assert.ok(!after.unheard && Number(after.turn) > 0 && Number(after.turn) <= 3 * 60000, 'running now, with its turn: ' + JSON.stringify(after));
   } finally { await b.close(); }
 });
 

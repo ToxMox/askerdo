@@ -3,6 +3,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, start, world } from './world.ts'
 import { CELL_NARROW, paneCells } from '../fold.tsx'
 import { qrPicture } from '../settings.tsx'
+import { step, wallSteps } from './depth-kit.ts'
+import { cellPx } from '../../../lib/mod-core.mjs'
 
 const PLUGIN = 'askerdo'
 const PANE_ID = 'askerdo'
@@ -14,7 +16,7 @@ const PANE = {
 /* the AskerDo pane, on its Tracks tab unless another is asked for */
 async function mount($: any, surface: string, tab = 'tracks', id = PANE_ID, props = PANE) {
   const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: id, props })
-  if (tab) await ui.press({ key: 'tab-' + tab })
+  if (tab) await pressAgain(ui, 'tab-' + tab)
   return ui
 }
 
@@ -41,6 +43,8 @@ function shelfWorld(on: any) {
 /* the held card and the tiles, in the order drawn */
 const trackKeys = async (ui: any) => (await ui.findAll({ type: 'Box' })).map((b: any) => String(b.key)).filter((k: string) => /^trk-(held|tile)-/.test(k))
 const textOf = async (ui: any, key: string) => plain((await ui.find({ key }))?.text)
+/* a Right now row's context ring, which its live piece draws (with its percent, or without) */
+const ringOf = async (ui: any, row: string) => { for (const k of ['ring', 'ringx']) { try { const t = (await ui.find({ in: 'now-tick-' + k + ':' + row }))?.text; if (t) return plain(t) } catch {} } return '' }
 
 describe('the AskerDo pane', () => {
   /* a hooks worker respawn starts a fresh copy with its memory gone; a copy before it ran
@@ -59,12 +63,12 @@ describe('the AskerDo pane', () => {
     const ui = await mount($, 'terminal', '')
     /* the band's loading lines; Home's activity is its own read, which lands at the gate */
     expect(await ui.find({ text: /Reading the (tracks|questions)/ })).toBeUndefined()
-    await ui.press({ key: 'tab-questions' })
+    await pressAgain(ui, 'tab-questions')
     expect(await ui.find({ key: 'qcard-Q106' })).toBeDefined()
     await w.clock.settle()
     expect(snaps).toBeGreaterThan(0)
     /* a press's ring row names the surface its own redraw drew first and the writes the mod asked there */
-    await ui.press({ key: 'tab-home' })
+    await pressAgain(ui, 'tab-home')
     const sentFrom = w.reads.length
     w.marker += '+'
     await w.clock.settle()
@@ -77,7 +81,7 @@ describe('the AskerDo pane', () => {
     /* the pane's drawn size in characters and the tab it drew */
     expect([tab && tab.d.pane[6] > 1000, tab && tab.v]).toEqual([true, 'questions'])
     /* the case below finds Questions as the tab left open */
-    await ui.press({ key: 'tab-questions' })
+    await pressAgain(ui, 'tab-questions')
     await w.clock.settle()
     await ui.unmount()
     /* a pane draw that throws (the fault knob names the site) keeps the last good drawing
@@ -190,7 +194,7 @@ describe('the AskerDo pane', () => {
     expect([held(named), named && /redraw check/.test(named.r)]).toEqual([true, true])
     /* busy in a timer's host call: the Questions tab's age timer, whose pane read holds; the kit runs a
        host call's hook after the body's synchronous part, so the row may name it as the last body before the hold */
-    await ui.press({ key: 'tab-questions' })
+    await pressAgain(ui, 'tab-questions')
     await w.clock.settle()
     w.panesSpin = 1300
     for (let k = 0; k < 260 && w.panesSpin; k++) await w.clock.advance(250)
@@ -212,9 +216,9 @@ describe('the AskerDo pane', () => {
     expect([held(toasted), toasted && /toasts timer/.test(toasted.r)]).toEqual([true, true])
   })
 
-  /* the band's copy over this project's activity, newest first by day;
+  /* the band's copy on Home; this project's activity on a tab of its own, newest first by day;
      words in the filter widen it to every project's lines */
-  test('Home holds the band\'s copy and this project\'s activity; the filter widens it; the tabs redraw in place', COLD_START, async ($: any, on: any) => {
+  test('Home holds the band\'s copy and the Activity tab this project\'s activity; the filter widens it; the tabs redraw in place', COLD_START, async ($: any, on: any) => {
     const w = shelfWorld(on)
     let paneAsks = 0
     on('state.set', ($: any, e: any, next: any) => { if (e.key === 'drawn' && e.id === 'pane') paneAsks++; return next(e) })
@@ -254,19 +258,17 @@ describe('the AskerDo pane', () => {
       const copyText = JSON.stringify(await ui.find({ key: 'home-band' }))
       expect([await ui.find({ key: 'name-Q106' }), await ui.find({ key: 'status-mark' }), ['Q106', 'store shape', 'Q110', 'nap one'].filter((s) => copyText.includes(s)),
         copyText.includes('landed')]).toEqual([undefined, undefined, [], true])
-      expect(await ui.find({ key: 'status-shelf-open' })).toBeDefined()
+      /* the desktop's drawn header carries the status row, the shelf on its Tracks tab */
+      expect([!!(await ui.find({ key: 'status-shelf-open' })), !!(await ui.find({ key: 'pane-head' }))]).toEqual([surface === 'terminal', surface === 'desktop'])
       expect(await ui.find({ key: 'askerdo-open' })).toBeUndefined()
+      /* Home draws no Activity; its foot keeps the Guide line */
+      expect([await ui.find({ key: 'feed' }), await ui.find({ key: 'feed-filter' }), (await ui.find({ key: 'home-guide' })) !== undefined]).toEqual([undefined, undefined, true])
+      await pressAgain(ui, 'tab-activity')
+      await w.clock.settle()
       expect(plain((await ui.find({ key: 'feed' }))!.text)).toMatch(/Today[\s\S]*T-54[\s\S]*now in progress/)
       expect((await ui.find({ key: 'feed' }))!.text).not.toContain('P-9')
       expect(plain((await ui.find({ key: 'feed' }))!.text)).toMatch(/the pane (longword )*longword…/)
       kept[surface] = (plain((await ui.find({ key: 'feed' }))!.text).match(/longword/g) || []).length
-      /* the Activity chevron folds the filter and the rows away, the Guide line staying, and opens them again */
-      await ui.press({ key: 'feed-toggle' })
-      await w.clock.settle()
-      expect([await ui.find({ key: 'feed' }), await ui.find({ key: 'feed-filter' }), (await ui.find({ key: 'home-guide' })) !== undefined]).toEqual([undefined, undefined, true])
-      await ui.press({ key: 'feed-toggle' })
-      await w.clock.settle()
-      expect(await ui.find({ key: 'feed' })).toBeDefined()
       /* every row's id and name open its record: a page through the local server's sign-in route,
          an open question the Questions tab at its card */
       const feedTree = JSON.stringify(await ui.find({ key: 'feed' }))
@@ -282,7 +284,7 @@ describe('the AskerDo pane', () => {
       await w.clock.settle()
       /* the row's id and its name each open the card, through the press the row draws */
       for (const key of qpress) {
-        await ui.press({ key: 'tab-home' })
+        await pressAgain(ui, 'tab-activity')
         await w.clock.settle()
         await ui.press({ key })
         await w.clock.settle()
@@ -291,7 +293,7 @@ describe('the AskerDo pane', () => {
       w.questions = one
       w.change()
       await w.clock.settle()
-      await ui.press({ key: 'tab-home' })
+      await pressAgain(ui, 'tab-home')
       /* the copy draws no hover cards, call row and status row alike (the dock pane
          draws them in place) */
       /* the fold ring's lit drawing is hidden in place, never a placed card */
@@ -317,7 +319,7 @@ describe('the AskerDo pane', () => {
         await pressAgain(ui, 'cunfold-look:k5@')
       }
       /* a status row that fits the pane splits as the band's does */
-      expect(await ui.find({ key: 'askerdo-status-left' })).toBeDefined()
+      expect(!!(await ui.find({ key: 'askerdo-status-left' }))).toBe(surface === 'terminal')
       /* the local board has no picture, so where we stand draws nothing and one line says why;
          the desktop keeps the held track's two ways back, each its board page's link with nothing to draw */
       /* the desktop opens on Right now, which draws in place of the why */
@@ -328,7 +330,7 @@ describe('the AskerDo pane', () => {
       /* a card's and a track's page on a plain-http LAN board go through the same route */
       const pages: string[] = []
       for (const tab of ['home', 'questions', 'tracks', 'settings']) {
-        await ui.press({ key: 'tab-' + tab })
+        await pressAgain(ui, 'tab-' + tab)
         links.push(JSON.stringify(await ui.find({ key: 'pane-board' })).match(/"href":"([^"]+)"/)![1])
         if (tab === 'questions' || tab === 'tracks') pages.push((await ui.findAll({ type: 'Link' })).map((l: any) => l.props.href).join(' '))
       }
@@ -340,13 +342,58 @@ describe('the AskerDo pane', () => {
     }
     /* the desktop's proportional words fill more of the same columns than one cell a character */
     expect(kept.desktop > kept.terminal).toBe(true)
-    expect(w.last('activity --limit 50').args).toContain('--project')
-    /* one too wide for the pane keeps a single wrapping group (with no 5 ring the row fits 30, Home's has no mark) */
-    const narrow = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 18 })
-    expect([await narrow.find({ key: 'askerdo-status-left' }), (await narrow.find({ key: 'status-line' }))!.props.flexWrap]).toEqual([undefined, 'wrap'])
-    await narrow.unmount()
-    const ui = await mount($, 'desktop', 'home')
-    /* a board change whose Home reads land past the gather draws Home once, with what they read */
+    expect(w.last('activity --limit 300 --places --project').args).toContain('--project')
+    /* the header is drawn for each width it is given, 238 to 1400 px, a press over each tab, the board and
+       each band part, inside the picture; a part's press opens its card under it and a second shuts it, its key handed over */
+    for (const px of [238, 438, 900, 1400]) {
+      const cols = Math.floor(px / cellPx())
+      const hd = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: cols })
+      const drawn = (await hd.find({ key: 'pane-head-drawn' }))!.children[0].props
+      const presses = (await hd.findAll({ type: 'Button' })).map((b: any) => String(b.key)).filter((k: string) => /^(tab|head)-/.test(k))
+      const parts = presses.filter((k: string) => k.startsWith('head-'))
+      /* laid at the body's full width, past the floor of its cells, so its edge meets the rows' under it */
+      expect([Math.abs(Number(/width="(\d+)"/.exec(drawn.source)![1]) - cols * cellPx()) < 1, (await hd.find({ key: 'pane-head-pic' }))!.props.width,
+        presses.filter((k: string) => k.startsWith('tab-')).length, parts.length > 1, !!(await hd.find({ key: 'pane-board' }))]).toEqual([true, '100%', 6, true, true])
+      /* the picture's Box holds the picture's height itself (20 px rows), scaled up to a cell wider, its loaded picture taken out or not */
+      const tall = Number(/height="(\d+)"/.exec(drawn.source)![1]), kept = Number((await hd.find({ key: 'pane-head-pic' }))!.props.minHeight) * 20
+      expect(kept >= tall && kept <= tall * (1 + 1.01 / cols) + 1).toBe(true)
+      const part = parts.find((k: string) => k !== 'head-mark')!
+      await pressAgain(hd, part)
+      expect([!!(await hd.find({ key: part + '~' })), !!(await hd.find({ key: 'head-card-' + part.slice(5) }))]).toEqual([true, true])
+      await pressAgain(hd, part)
+      expect(await hd.find({ key: 'head-card-' + part.slice(5) })).toBeUndefined()
+      await hd.unmount()
+    }
+    /* the track's press opens its card where its progress squares draw beside it; once the track goes its card
+       shuts, and taken again it stays shut until pressed */
+    const was = w.tracks[0].session
+    const away = async () => { delete w.tracks[0].session; w.change(); await w.clock.advance(1000); await w.clock.settle() }
+    const retake = async () => {
+      w.tracks[0].state = 'waiting'
+      await $.command.run({ command: 'askerdo', args: 'resume TR-3' })
+      w.change()
+      await w.clock.advance(1000)
+      await w.clock.settle()
+    }
+    Object.assign(w.tracks[0], { done: 3, total: 7 })
+    w.change()
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    const hd = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: Math.floor(438 / cellPx()) })
+    const heads = (await hd.findAll({ type: 'Button' })).map((b: any) => String(b.key))
+    expect([heads.filter((k: string) => k === 'head-thread').length, /<circle [^>]*hf-green/.test((await hd.find({ key: 'pane-head-drawn' }))!.children[0].props.source)]).toEqual([1, true])
+    await pressAgain(hd, 'head-thread')
+    expect(!!(await hd.find({ key: 'head-card-thread' }))).toBe(true)
+    await away()
+    const gone = !(await hd.find({ key: 'head-card-thread' }))
+    await retake()
+    expect(w.tracks[0].session).toBe(was)
+    /* its key stays handed over */
+    const back = (await hd.findAll({ type: 'Button' })).some((b: any) => /^head-thread~?$/.test(String(b.key)))
+    expect([gone, back, await hd.find({ key: 'head-card-thread' })]).toEqual([true, true, undefined])
+    await hd.unmount()
+    const ui = await mount($, 'desktop', 'activity')
+    /* a board change whose Activity read lands past the gather draws the tab once, with what it read */
     const routed = w.serverBy['/local/cli']
     w.serverBy['/local/cli'] = async (e: any) => { if (JSON.parse(e.init.body).argv[0] === 'activity') await w.clock.sleep(400); return routed(e) }
     await w.clock.advance(2000)
@@ -358,7 +405,9 @@ describe('the AskerDo pane', () => {
     for (let i = 0; i < 6; i++) { await w.clock.advance(500); await w.clock.settle() }
     expect([paneAsks, (await ui.find({ key: 'feed' }))!.text.includes('late line')]).toEqual([1, true])
     w.serverBy['/local/cli'] = routed
-    /* agents starting, calling and ending while a slow check runs fold into the next gate, one check a gate */
+    /* on Home, agents starting, calling and ending while a slow check runs fold into the next gate, one check a gate */
+    await pressAgain(ui, 'tab-home')
+    await w.clock.settle()
     const burst = async () => {
       await $.agent.spawn({ description: 'Lane ' + (ag + 1), prompt: 'Go.', tool_use_id: 'tu-' + (ag + 1), background: true })
       await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'ag-' + ag })
@@ -375,14 +424,13 @@ describe('the AskerDo pane', () => {
     expect([during, w.panesAsked - asked]).toEqual([1, 1])
     w.panesWait = 0
     for (let i = 0; i < 4; i++) { await w.clock.advance(500); await w.clock.settle() }
-    await ui.input({ key: 'feed-filter', text: 'plan', kind: 'change' })
+    await pressAgain(ui, 'tab-activity')
     await w.clock.settle()
-    /* the wider read is passive, so it lands at the gate */
-    await w.clock.advance(1000)
+    await ui.input({ key: 'feed-filter', text: 'plan', kind: 'change' })
     await w.clock.settle()
     expect((await ui.find({ key: 'feed' }))!.text).toContain('P-9')
     expect(w.last('activity --limit 300').args).not.toContain('--project')
-    await ui.press({ key: 'tab-tracks' })
+    await pressAgain(ui, 'tab-tracks')
     expect(await ui.find({ key: 'tracks-counts' })).toBeDefined()
     await ui.unmount()
   })
@@ -496,11 +544,17 @@ describe('the AskerDo pane', () => {
     await ui.unmount()
   })
 
-  test("Home draws the held track's lines and switches to the whole workstream; a press selects, the next opens; its heading folds it, kept on this PC", async ($: any, on: any) => {
+  test("Home draws the held track's lines and switches to the whole workstream; a press selects, the next opens; its heading folds it, kept on this PC", HEAVY, async ($: any, on: any) => {
     /* Where we stand shut before a restart, as the store keeps it, which answers a moment late
        after the restart (registered before the world's, so it stands above that answer) */
     on('store.get', { key: 'folds' }, async ($: any, e: any, next: any) => { await w.clock.sleep(50); return next(e) })
     const w = world(on, { store: { folds: { graph: false } } })
+    /* three agents for Right now's rows, each call 700 ms long; the pane's draws the mod asks */
+    let spawned = 0, paneAsks = -1
+    on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-' + [43, 44, 45][spawned++ % 3] }))
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }))
+    on('tool.call', { tool: 'Read' }, async () => { await w.clock.sleep(700); return { result: 'read' } })
+    on('state.set', ($: any, e: any, next: any) => { if (paneAsks >= 0 && e.key === 'drawn' && e.id === 'pane') paneAsks++; return next(e) })
     w.questions = []
     w.boardUrl = 'http://askerdo.localhost:53265/0123456789abcdef0123456789abcdef/#p=proj'
     const tv = (id: string, name: string, state: string, tasks: any[], edges: any[] = []) => ({ id, key: 'trk' + id, name, state, stalled: false,
@@ -512,7 +566,9 @@ describe('the AskerDo pane', () => {
     /* two loose tasks, one waiting on TR-6, one whose day came */
     const inboxList = [{ key: 'kT-70', id: 'T-70', name: 'stray idea', wake: { kind: 'track-ends', key: 'trkTR-6', id: 'TR-6', named: 'TR-6 next line', status: 'open' }, due: false },
       { key: 'kT-71', id: 'T-71', name: 'old idea', wake: { date: '2026-11-01' }, due: true }]
-    const view = { workstream: 'WS-11', inbox: 2, inboxList, tracks: [
+    /* WS-11 spans two projects, this session's first */
+    const projects = [{ repo: 'github.com/owner/proj', name: 'proj' }, { repo: 'github.com/owner/site', name: 'site' }]
+    const view = { workstream: 'WS-11', inbox: 2, inboxList, projects, tracks: [
       { ...tv('TR-3', 'mod core and the sweep fixes the session found past the pane edge', 'active', [task('T-41', 'band row', 'running'), { ...task('T-42', 'home picture', 'open', ['after T-41', 'after T-50 on TR-5']), review: true }],
         [{ task: 'T-42', on: 'T-41', done: false }, { task: 'T-42', on: 'T-50', done: false }, { task: 'T-41', on: 'T-40', done: true }]),
       /* the user's hold, which the open view at the track's level says too */
@@ -527,7 +583,7 @@ describe('the AskerDo pane', () => {
     const lookAt = (e: any) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify({ ok: true, result: { ws: JSON.parse(e.init.body).ws || 'overview', look: new Date(Date.now() - 3600000).toISOString() } }) })
     w.fetchBy['/local/look'] = lookAt
     const gives = (result: any) => ({ status: 200, ok: true, headers: {}, text: JSON.stringify({ ok: true, result }) })
-    const far = { workstream: 'WS-12', inbox: 0, tracks: [tv('TR-90', 'far line', 'active', [task('T-90', 'far task', 'running')])] }
+    const far = { workstream: 'WS-12', inbox: 0, projects: [{ repo: 'github.com/owner/far', name: 'far' }], tracks:[tv('TR-90', 'far line', 'active', [task('T-90', 'far task', 'running')])] }
     w.fetchBy['/local/overview'] = () => gives({ ws: [{ id: 'WS-11', name: 'the board', open: 3, running: 1, unconfirmed: 0, ready: 2, tracks: [] },
       { id: 'WS-12', name: 'far board', open: 1, running: 1, unconfirmed: 0, ready: 0, tracks: far.tracks }] })
     w.fetchBy['/local/graph/WS-12'] = async () => { await w.clock.sleep(200); return gives({ view: far }) }
@@ -556,7 +612,9 @@ describe('the AskerDo pane', () => {
     await shut.press({ key: 'fold-graph' })
     await w.clock.advance(1000)
     /* each id Right now draws opens its board page: the held track's, the row's task and its question; the gated row's Answer press */
-    expect(await pages(shut, ['TR-3', 'kT-41'])).toEqual([])
+    expect(await pages(shut, ['kT-41'])).toEqual([])
+    /* Right now carries the held track's crumb line in the road row's lone id's place */
+    expect([await textOf(shut, 'graph-crumbs'), await shut.find({ key: 'rn-road-id' })]).toEqual([expect.stringMatching(/Overview.*WS-11.*TR-3/), undefined])
     expect(JSON.stringify(await shut.find({ key: 'rn-T-41-self-gateid' }) || '')).toContain('/r/Q48"')
     expect(await shut.find({ key: 'rn-T-41-self-answer' })).toBeDefined()
     /* a row's press unfolds its checklist, where the step naming T-50 links it and stays one sentence; it stays open through a redraw */
@@ -564,36 +622,86 @@ describe('the AskerDo pane', () => {
     await w.clock.settle()
     expect(await pages(shut, ['T-50'])).toEqual([])
     expect((await shut.findAll({ type: 'Text' })).filter((t: any) => /beside T-50/.test(plain(t.text))).map((t: any) => plain(t.text))).toContain('1. Draw it beside T-50')
+    /* the count line is drawn in the grid's picture, led by the grid's own cell; its press, a zone over the picture,
+       unfolds the key, kept through a redraw, and a second press folds it */
+    const roadPic = (await shut.find({ key: 'rn-road-pic' }))!.children[0].props
+    expect([roadPic.alt, roadPic.source, await shut.find({ key: 'rn-key' })]).toEqual([expect.stringMatching(/1 in hand/), expect.stringMatching(/class="f-sky"[^]*>1 in hand</), undefined])
+    await pressAgain(shut, 'rn-key-p')
+    w.change()
+    await w.clock.advance(2000)
+    expect([!!(await shut.find({ key: 'rn-key' })), await textOf(shut, 'rn-key')]).toEqual([true, expect.stringMatching(/review.*agent guard/i)])
+    await pressAgain(shut, 'rn-key-p')
+    await w.clock.settle()
+    expect(await shut.find({ key: 'rn-key' })).toBeUndefined()
     /* a row for each agent the board runs, its name not naming its task again */
     const row = async (id: string) => [!!(await shut.find({ key: 'rn-' + id + '-ag-' + id.slice(2) })), await textOf(shut, 'rn-' + id + '-ag-' + id.slice(2) + '-name')]
     expect(await Promise.all(['T-43', 'T-44', 'T-45'].map(row))).toEqual(['lane 43', 'lane 44', 'lane 45'].map((n) => [true, n]))
     /* each row's time running counts from its run's start in the read */
-    expect(await textOf(shut, 'rn-T-43-ag-43-ring')).toMatch(/\d/)
+    expect(await ringOf(shut, 'T-43 ag-43')).toMatch(/\d/)
     await shut.unmount()
     /* where room runs short the step meter folds into the grid and the time running stays */
     const tight = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 47 })
     await w.clock.settle()
-    expect([await textOf(tight, 'rn-T-46-ag-46-ring'), (await tight.find({ key: 'rn-T-46-ag-46-meterpic' }))!.children[0].props.alt])
+    expect([await ringOf(tight, 'T-46 ag-46'), (await tight.find({ key: 'rn-T-46-ag-46-meterpic' }))!.children[0].props.alt])
       .toEqual([expect.stringMatching(/\d/), expect.stringMatching(/^Step grid/)])
     await tight.unmount()
-    const again = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 110 })
+    /* wide enough for the gated row's head, its glyph and mark counted, with its question beside it */
+    const again = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 114 })
     await w.clock.settle()
     expect(await again.find({ key: 'rn-T-41-self-more' })).toBeDefined()
     /* on a wide pane the gated row's question takes its room from the step's words, never the task's id */
-    expect((await again.find({ key: 'rn-T-41-self-task' }))!.props.minWidth).toBeGreaterThan(4)
+    expect((await again.find({ key: 'rn-T-41-self-task' }))!.props.width).toBeGreaterThan(4)
     /* the question keeps its id and some of its words beside Answer */
-    expect((await again.find({ key: 'rn-T-41-self-gate' }))!.props.minWidth).toBeGreaterThan(12)
+    expect((await again.find({ key: 'rn-T-41-self-gate' }))!.props.width).toBeGreaterThan(12)
+    /* three agents' tool calls, their running times and contexts turn over in Right now's live pieces, so with
+       no input the pane is never drawn again (a fresh drawing drops the hover under a resting pointer); a worker's first
+       call gives its row the age's room and its first context reading its depth, the drawings it makes */
+    for (const n of [43, 44, 45]) await $.agent.spawn({ description: 'T-' + n + ' lane ' + n, prompt: 'Go.', tool_use_id: 'tu-' + n })
+    for (const n of [43, 44, 45]) { await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'ag-' + n }); await step($, w, 'ag-' + n, 100000 + n * 1000) }
+    w.change()
+    await w.clock.advance(2000)
+    w.open = ['askerdo']
+    paneAsks = 0
+    const drawn = (n: any) => JSON.stringify(n, (k, v) => (k === 'handle' ? 0 : v && v.type === 'Client' ? { key: v.key, props: v.props } : v))
+    const calls: Promise<any>[] = []
+    let fresh = 0, lastDrawn = drawn(await again.find({ key: 'home' }))
+    const ringWas = await ringOf(again, 'T-43 ag-43')
+    for (let t = 0; t < 30000; t += 250) {
+      if (t % 1500 === 0) calls.push($.tool.call({ tool: 'Read', file_path: 'docs/notes-' + t + '.md', agentId: 'ag-' + [43, 44, 45][(t / 1500) % 3] }))
+      if (t && t % 5000 === 0) for (const n of [43, 44, 45]) await step($, w, 'ag-' + n, 100000 + t * 3 + n * 1000)
+      await w.clock.advance(250)
+      const now = drawn(await again.find({ key: 'home' }))
+      if (now !== lastDrawn) fresh++
+      lastDrawn = now
+    }
+    await Promise.all(calls)
+    const [turned] = await wallSteps([again], async () => [await ringOf(again, 'T-43 ag-43')], (got) => got[0] !== ringWas)
+    expect([fresh, paneAsks, !!ringWas && turned !== ringWas]).toEqual([0, 0, true])
     /* with nothing in work the view names the track's next ready task on its tile */
     const was = w.rightNow
-    w.rightNow = { ...was, cards: [], road: [{ id: 'T-60', name: 'write the tests', is: 'ready' }] }
+    w.rightNow = { ...was, cards: [], road: [...Array.from({ length: 219 }, (_, i) => ({ id: 'T-' + (1000 + i), name: 'done ' + i, is: 'done' })), { id: 'T-60', name: 'write the tests', is: 'ready' }] }
     w.change()
     await w.clock.advance(2000)
     expect(await textOf(again, 'rn-next')).toContain('write the tests')
+    /* a long track's grid wraps within one 7 px pitch of the body's right edge, laid at its full width */
+    const roadBox = (await again.find({ key: 'rn-road-pic' }))!
+    const road = Number(/width="(\d+)"/.exec(roadBox.children[0].props.source)![1])
+    expect([roadBox.props.width, 114 * cellPx() - road >= 0, 114 * cellPx() - road < 7]).toEqual(['100%', true, true])
+    /* its Svg scales with no height, so the Box keeps the scaled grid's room while the app moves the picture */
+    const roadTall = Number(/height="(\d+)"/.exec(roadBox.children[0].props.source)![1]) * 114 * cellPx() / road
+    expect(Number(roadBox.props.minHeight) * 20 >= roadTall).toBe(true)
+    /* the wide head holds the state glyph and the worker mark beside the session's name, so the name draws whole
+       where it is the board's longest */
+    w.rightNow = { ...was, cards: was.cards.slice(0, 1) }
+    w.change()
+    await w.clock.advance(2000)
+    const head = (await again.find({ key: 'rn-T-41-self-headf' }))!.props.width
+    expect(head - (16 + 15) / cellPx() - 2).toBeGreaterThanOrEqual(paneCells(await textOf(again, 'rn-T-41-self-name'), 600))
     w.rightNow = was
     w.change()
     await w.clock.advance(2000)
     /* Right now is the default view; a press on the lines keeps them for the session */
-    await again.press({ key: 'graph-mine' })
+    await pressAgain(again, 'graph-mine')
     expect([!!(await again.find({ key: 'graph-pic' })), w.stored.folds.graph]).toEqual([true, true])
     await again.unmount()
     for (const surface of SURFACES) {
@@ -604,8 +712,9 @@ describe('the AskerDo pane', () => {
         const p = await pic(ui)
         /* the finished review leaves the picture */
         expect(['stn:T-41', 'stn:T-42', 'stn:T-60', 'stn:T-40'].map((k) => p.source.includes('data-k="' + k + '"'))).toEqual([true, true, false, false])
-        /* the pair on its own row, the held track's lines the one on */
-        expect([(await ui.find({ key: 'graph-mine' }))!.props, (await ui.find({ key: 'graph-all' }))!.props].map((p: any) => [!!p.plain, p.variant])).toEqual([[false, 'primary'], [false, undefined]])
+        /* the pair on its own row, the held track's lines the one on; the other on the tab row's bordered face */
+        expect([(await ui.find({ key: 'graph-mine' }) || await ui.find({ key: 'graph-mine~' }))!.props, (await ui.find({ key: 'graph-all' }))!.props].map((p: any) => [!!p.plain, p.variant])).toEqual([[false, 'primary'], [true, undefined]])
+        expect((await ui.find({ key: 'graph-all-face' }))!.props.borderStyle).toBe('single')
         expect(await textOf(ui, 'graph-crumbs')).toMatch(/WS-11.*TR-3 mod core/)
         expect(await ui.find({ key: 'crumb-hold' })).toBeDefined()
         /* every legend entry leads with its mark as a picture the picture's own code drew, its words in lines beside it */
@@ -616,7 +725,7 @@ describe('the AskerDo pane', () => {
         expect([marks > 0, marks]).toEqual([true, kinds.filter((k) => k === 'words').length])
         /* a station's first press selects it and fills the strip; the strip's ↗ and its own row's open the task's page */
         const zone = async (k: string) => String((await ui.findAll({ type: 'Box' })).map((z: any) => String(z.key)).find((x: string) => x.startsWith('gz-' + k + '-')))
-        await ui.press({ key: (await zone('stn:T-42')).replace(/^gz-/, 'gzp-') })
+        await pressAgain(ui, (await zone('stn:T-42')).replace(/^gz-/, 'gzp-'))
         expect(await textOf(ui, 'graph-strip-stn:T-42')).toContain('home picture')
         expect((await ui.findAll({ type: 'Link' })).filter((l: any) => String(l.props.href).endsWith('/r/kT-42')).length).toBe(2)
         expect(await ui.find({ key: 'strip-board' })).toBeDefined()
@@ -627,8 +736,22 @@ describe('the AskerDo pane', () => {
         expect([await ui.find({ key: 'graph-legend' }), await ui.find({ key: 'graph-mine' })]).toEqual([undefined, undefined])
       }
       if (surface === 'desktop') {
-        await ui.press({ key: 'graph-all' })
+        /* a spanning workstream's projects only on the whole workstream, this session's bright */
+        const brackets = async () => {
+          const texts: any[] = []
+          const walk = (n: any) => { if (n && typeof n === 'object') { if (n.type === 'Text') texts.push(n); (n.children || []).flat().forEach(walk) } }
+          walk(await ui.find({ key: 'crumb-projects-1' }))
+          const own = (t: any) => (t.children || []).flat().filter((c: any) => typeof c === 'string').join('')
+          return texts.length ? texts.filter((t: any) => /^(proj|site)$/.test(own(t))).map((t: any) => [own(t), !!(t.props && t.props.dimColor)]) : null
+        }
+        expect(await brackets()).toBe(null)
+        await pressAgain(ui, 'graph-all')
+        /* a pane press is drawn again under its other key, so the app puts no focus back on it and the wheel is not pulled back to it */
+        expect([!!(await ui.find({ key: 'graph-all' })), !!(await ui.find({ key: 'graph-all~' }))]).toEqual([false, true])
         expect((await pic(ui)).source).toContain('data-k="pill:TR-6"')
+        expect([/TR-3/.test(String(await textOf(ui, 'graph-crumbs'))), await brackets()]).toEqual([false, [['proj', false], ['site', true]]])
+        /* the workstream's crumb carries its name where the row has room, not its id alone */
+        expect(String(await textOf(ui, 'graph-crumbs'))).toMatch(/WS-11 [^(\s]/)
         /* each press lies where its thing is drawn, down the whole picture, as a share of
            its height that holds at any font: the rows above it in the column grow by its top */
         const boxes = await ui.findAll({ type: 'Box' })
@@ -638,27 +761,30 @@ describe('the AskerDo pane', () => {
         })
         expect([tops.some(([y]) => y > 40), tops.filter(([y, top]) => Math.abs(y - top) > 0.5)]).toEqual([true, []])
         /* the workstream's inbox opened, a row's wake names the track it waits on, and the due row's reads due in amber */
-        await ui.press({ key: 'fold-inbox' })
+        await pressAgain(ui, 'fold-inbox')
         expect(await textOf(ui, 'graph-inbox-wake-T-70')).toContain('TR-6 next line')
         const due = (await ui.find({ key: 'graph-inbox-wake-T-71' }))!
         expect([/\bdue\b/.test(due.text), due.children[0].props.color]).toEqual([true, 'warning'])
         expect((await pic(ui)).source.includes('data-k="stn:T-40"')).toBe(false)
-        await ui.press({ key: 'graph-mine' })
+        await pressAgain(ui, 'graph-mine')
       }
       await ui.unmount()
     }
     /* one look a session for each workstream, however many draws */
     expect(w.posts.filter((x: any) => x.url.endsWith('/local/look')).map((x: any) => x.body.ws)).toEqual(['WS-11'])
     /* a narrow pane draws for its own width, never shrunk from a wider picture */
-    /* at the narrowest pane (238 px) the long name, wider than the line, wraps whole at a word, or ends in an ellipsis */
+    /* at the narrowest pane (238 px) the line keeps every id whole and cuts the long name first */
     const narrow = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 28 })
     expect((await narrow.find({ key: 'graph-pic' }))!.props.width).toBeLessThanOrEqual(28)
     const crumbLine = String(await textOf(narrow, 'graph-crumbs')).replace(String(await textOf(narrow, 'crumb-hold')), '')
-    const crumbWords = crumbLine.slice(crumbLine.indexOf('TR-3')).trim(), wholeCrumb = 'TR-3 ' + view.tracks[0].name, cutAt = crumbWords.replace(/…$/, '')
-    /* longer than a line, wrapping, and whole or cut at a word with its ellipsis */
-    expect([JSON.stringify(await narrow.find({ key: 'graph-crumbs' })).includes('"wrap":"wrap"'), crumbWords.length > 28,
-      crumbWords === wholeCrumb || (crumbWords.endsWith('…') && wholeCrumb.startsWith(cutAt + ' '))]).toEqual([true, true, true])
+    const crumbWords = crumbLine.slice(crumbLine.indexOf('TR-3')).trim(), wholeCrumb = 'TR-3 ' + view.tracks[0].name
+    expect([/Overview.*WS-11.*TR-3/.test(crumbLine), crumbWords.length < wholeCrumb.length, wholeCrumb.startsWith(crumbWords.replace(/…$/, ''))]).toEqual([true, true, true])
     await narrow.unmount()
+    /* in a mid pane the held track's name has the room before its workstream's, which takes only what is left */
+    const mid = await mount($, 'desktop', 'home', PANE_ID, { ...PANE, bodyColumns: 50 })
+    const midLine = String(await textOf(mid, 'graph-crumbs')).replace(String(await textOf(mid, 'crumb-hold')), '')
+    expect([/TR-3 mod core and the sweep/.test(midLine), /WS-11 the board/.test(midLine)]).toEqual([true, false])
+    await mid.unmount()
     /* a track past one Svg's height draws as stacked pieces with every press in one layer over them all (a piece's
        column once lay over the presses of the pieces above it), and a press redraws the frame from the same sources */
     const held = view.tracks[0]
@@ -686,17 +812,22 @@ describe('the AskerDo pane', () => {
     /* a far workstream's read that lands after another press leaves the view where that press put it */
     const ui = await mount($, 'desktop', 'home')
     await w.clock.settle()
-    const isOn = async (key: string) => (await ui.find({ key }))!.props.variant === 'primary'
+    const isOn = async (key: string) => ((await ui.find({ key })) || (await ui.find({ key: key + '~' })))!.props.variant === 'primary'
     const zoom = async () => {
-      await ui.press({ key: 'crumbp-0' })
-      for (const _ of [1, 2]) await ui.press({ key: String((await ui.findAll({ type: 'Box' })).map((z: any) => String(z.key)).find((x: string) => x.startsWith('gz-ws:WS-12-'))).replace(/^gz-/, 'gzp-') })
+      await pressAgain(ui, 'crumbp-0')
+      for (const _ of [1, 2]) await pressAgain(ui, String((await ui.findAll({ type: 'Box' })).map((z: any) => String(z.key)).find((x: string) => x.startsWith('gz-ws:WS-12-'))).replace(/^gz-/, 'gzp-'))
     }
     await zoom()
     await w.clock.advance(300)
-    expect((await pic(ui)).source).toContain('TR-90')
-    await ui.press({ key: 'graph-mine' })
+    /* a one-project workstream draws no brackets */
+    expect([(await pic(ui)).source.includes('TR-90'), await ui.find({ key: 'crumb-projects-1' })]).toEqual([true, undefined])
+    /* from Right now the workstream's part opens the whole workstream */
+    await pressAgain(ui, 'graph-now')
+    await pressAgain(ui, 'crumbp-1')
+    expect([await isOn('graph-all'), !!(await ui.find({ key: 'graph-pic' }))]).toEqual([true, true])
+    await pressAgain(ui, 'graph-mine')
     await zoom()
-    await ui.press({ key: 'graph-mine' })
+    await pressAgain(ui, 'graph-mine')
     await w.clock.advance(300)
     expect([await isOn('graph-mine'), (await pic(ui)).source.includes('TR-90')]).toEqual([true, false])
     await ui.unmount()
@@ -717,6 +848,8 @@ describe('the AskerDo pane', () => {
     w.questions = []
     w.root = 'C:/src/shop-cart-promo-fix2'
     w.open = [PANE_ID]
+    /* a band colour set draws on neither the band nor the pane's project line */
+    w.stored.bandTints = { [w.sid]: { value: 'blue', at: 1 } }
     on('session.root', () => ({ value: w.root }))
     w.git = (argv: string[]) => argv.includes('--show-toplevel')
       ? { exitCode: 0, stdout: [w.root, 'C:/src/shop/.git/worktrees/promo', 'C:/src/shop/.git', 'cart/promo-v2', ''].join('\n'), stderr: '' }
@@ -733,8 +866,17 @@ describe('the AskerDo pane', () => {
       .toEqual([[false, true, true, false, false], [false, true, false, true, false], [true, true, true, false, false]])
     const seen = opens().length - 1
     const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 11 }, view: {} } })
-    expect(await textOf(band, 'card-mark-where-group-0')).toMatch(/shop-cart-promo-fix2.*cart\/promo-v2/s)
+    /* a worktree's project is the main checkout's folder, marked, the card's path the working folder's; the branch stays a fact */
+    expect([await textOf(band, 'card-mark-project'), await textOf(band, 'card-mark-where-group-0'), await textOf(band, 'status-project')])
+      .toEqual([expect.stringMatching(/^shop\s*worktree\s*C:\/src\/shop-cart-promo-fix2$/), expect.stringMatching(/cart\/promo-v2/), 'shop'])
+    const fills = async (ui: any) => (await ui.findAll({ type: 'Box' })).filter((b: any) => /^(band-and-box|band-ground|pane-project)$/.test(String(b.key))).map((b: any) => b.props.backgroundColor)
+    expect(await fills(band)).toEqual([undefined])
     await band.unmount()
+    /* on the app's Latest channel the pane's title is the plugin's name alone, so the header carries the folder and branch */
+    const top = await mount($, 'desktop', 'tracks', PANE_ID, { ...PANE, bodyColumns: 70 })
+    const head = (await top.find({ key: 'pane-head-drawn' }))!.children[0].props
+    expect([head.alt, ['worktree', 'cart/promo-v2', 'shop-cart-promo-fix2'].filter((s) => !head.source.includes(s))]).toEqual([expect.stringMatching(/shop on cart\/promo-v2/), []])
+    await top.unmount()
     await turn(1)
     expect(opens().length - seen).toBe(1)
     /* outside git: the folder alone */
@@ -779,6 +921,9 @@ describe('the AskerDo pane', () => {
           place('track', 'TR-3', 'this track only', { profiles: ['settings-tr-3'], profile: 'settings-tr-3', value: 25, overridden: [] })] },
       { key: 'contract.weather', tab: 'replies', ...copy('Weather icon'), kind: 'bool', builtIn: true, value: true, layer: 'built-in', record: null, profile: null, scope: 'built-in',
         editable: true, changed: false, overridden: [], example: { kind: 'pair', a: ['Off', 'no icon'], b: ['On', 'an icon'] }, places: [place('default', 'default', 'everywhere')] },
+      { key: 'session.name', tab: 'sessions', ...copy('Session name'), kind: 'text', max: 120, builtIn: '', value: '', layer: 'built-in', record: null, profile: null, scope: 'built-in',
+        editable: true, changed: false, overridden: [], legend: [{ token: '{track}', words: 'the track' }, { token: '{leg}', words: 'the leg' }], example: { kind: 'text', text: 'A name.' },
+        places: [place('default', 'default', 'everywhere')] },
     ]
     const tabs = [['replies', 'Replies'], ['sessions', 'Sessions'], ['agents', 'Agents'], ['tests', 'Tests'], ['rules', 'Rules'], ['pc', 'This PC']]
       .map(([tab, name]) => ({ tab, name, summary: name + ' in one sentence.', changed: rows.filter((r) => r.tab === tab && r.changed).length }))
@@ -813,6 +958,9 @@ describe('the AskerDo pane', () => {
       await pressAgain(ui, 'set-more-contract.weather')
       await pressAgain(ui, 'set-sub-sessions')
       expect((await ui.find({ key: 'set-row-main.window' }))!.text).toContain('Handoff window')
+      /* a held track the session took in an earlier run names its leg from the track's newest handoff, never "?" */
+      const named = (await ui.find({ key: 'set-name-session.name' }))!.text
+      expect([/TR-\W?3\.2/.test(named), named.includes('?')]).toEqual([true, false])
       await pressAgain(ui, 'set-chip-main.window')
       expect((await ui.find({ key: 'set-pick-main.window' }))!.text).toContain('overridden on 1 track')
       await pressAgain(ui, 'set-at-main.window-default')
@@ -865,7 +1013,7 @@ describe('the AskerDo pane', () => {
       await w.clock.settle()
       await w.clock.advance(1000)
       await w.clock.settle()
-      expect([!!(await code()), !!(await ui.find({ key: 'set-phone-url' })), !!(await ui.find({ key: 'set-phone' }))]).toEqual([false, false, true])
+      expect([!!(await code()), !!(await ui.find({ key: 'set-phone-url' })), !!((await ui.find({ key: 'set-phone' })) || (await ui.find({ key: 'set-phone~' })))]).toEqual([false, false, true])
       await pressAgain(ui, 'set-sub-sessions')
       await ui.unmount()
     }
@@ -918,9 +1066,9 @@ describe('the AskerDo pane', () => {
       expect([await ui.find({ key: 'trk-press-TR-5' }), await ui.find({ key: 'trk-press-TR-3' })]).toEqual([undefined, undefined])
       expect(await textOf(ui, 'trk-tile-TR-6')).toContain('write the tests')
       expect(await ui.find({ key: 'sect-count-elsewhere' })).toBeDefined()
-      await ui.press({ key: 'parked-fold' })
+      await pressAgain(ui, 'parked-fold')
       expect(await trackKeys(ui)).toEqual(['trk-held-TR-3', 'trk-tile-TR-6', 'trk-tile-TR-5', 'trk-tile-TR-4', 'trk-tile-TR-8'])
-      await ui.press({ key: 'parked-fold' })
+      await pressAgain(ui, 'parked-fold')
       expect(await ui.find({ key: 'trk-tile-TR-8' })).toBeUndefined()
       await ui.unmount()
     }
@@ -971,16 +1119,32 @@ describe('the AskerDo pane', () => {
     const copies: any[] = []
     let take = true
     on('ui.copy', ($: any, e: any) => { copies.push(e); return { value: take ? { isCopied: true } : { isCopied: false, reason: 'no-clipboard' } } })
+    let bandAsks = 0
+    on('state.set', ($: any, e: any, next: any) => { if (e.key === 'drawn' && e.id === 'band') bandAsks++; return next(e) })
     await start($, w)
     const ui = await mount($, 'desktop')
-    await ui.press({ key: 'trk-press-TR-6' })
+    const band = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 11 }, view: {} } })
     await w.clock.settle()
+    bandAsks = 0
+    /* a press whose act only toasts is still drawn under its other key, so the focus leaves it; a double click's
+       second press, sent on the key drawn before, neither acts again nor flips the key back; the band, which draws
+       nothing the pane press changed, is not drawn again */
+    const drawn = (await ui.find({ key: 'trk-press-TR-6' })) ? 'trk-press-TR-6' : 'trk-press-TR-6~'
+    await Promise.all([ui.press({ key: drawn }), ui.press({ key: drawn })])
+    await w.clock.settle()
+    const other = drawn.endsWith('~') ? 'trk-press-TR-6' : 'trk-press-TR-6~'
+    expect([copies.length, !!(await ui.find({ key: drawn })), !!(await ui.find({ key: other }))]).toEqual([1, false, true])
     expect(copies.map((c: any) => c.text)).toEqual(['/askerdo resume TR-6'])
     expect(w.toasts.at(-1)).toMatch(/^Copied.*next line/)
     take = false
-    await ui.press({ key: 'trk-press-TR-6' })
+    await pressAgain(ui, 'trk-press-TR-6')
     await w.clock.settle()
     expect(w.toasts.at(-1)).toMatch(/^Could not copy.*\/askerdo resume TR-6/)
+    w.change()
+    await w.clock.advance(2000)
+    await w.clock.settle()
+    expect(bandAsks).toBe(0)
+    await band.unmount()
     /* nothing switched this session's track */
     expect(w.last('resume')).toBeUndefined()
     await ui.unmount()
@@ -1009,7 +1173,7 @@ describe('the AskerDo pane', () => {
     await start($, w)
     const ui = await mount($, 'desktop')
     expect((await ui.find({ key: 'trk-press-TR-6' }))?.props.variant).toBe('primary')
-    await ui.press({ key: 'trk-press-TR-6' })
+    await pressAgain(ui, 'trk-press-TR-6')
     expect(w.last('resume').args).toEqual(['resume', 'TR-6', '--session', 'sess-1', '--json'])
     /* Resume is the user's own act, so an idle session starts one turn carrying the kickoff */
     expect(w.prompts.at(-1)).toContain('Kickoff for TR-6.1')

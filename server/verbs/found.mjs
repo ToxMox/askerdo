@@ -223,9 +223,9 @@ export function offerOf(o) {
   return { ...o, flags: flags.join(' ') };
 }
 
-/* a tier 2 step on the held track (`id`) names before, or last with why nothing there needs it
-   sooner, so the board never offers a bare tier 2 it refuses. `hint` rides the first. */
-export const heldOffers = (id, hint) => [{ call: 'place', tier: 2, before: 'T-n', ...(hint ? { hint } : {}) },
+/* A tier 2 step on the held track (`id`): bare, it files ready now and first among the ready work;
+   with before, ahead of those tasks; with last and why nothing there needs it sooner, asked. `hint` rides the first. */
+export const heldOffers = (id, hint) => [{ call: 'place', tier: 2, ...(hint ? { hint } : {}) }, { call: 'place', tier: 2, before: 'T-n' },
   { call: 'place', tier: 2, last: '<why nothing on ' + (id || 'TR-n') + ' needs it sooner>' }];
 
 /* The hint as the call that fits: the held track (key `held`) is tier 2, another in `ownWs` tier 3,

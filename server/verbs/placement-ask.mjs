@@ -4,7 +4,7 @@ import { KEY_ORDERS } from '../records.mjs';
 import { TrackRefusal, loadRecord, writeFront } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
 import { BOARD_ASKS, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
-import { register } from './questions.mjs';
+import { register, sharesProject } from './questions.mjs';
 import { shownSectionsOf } from './work.mjs';
 
 const one = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -29,11 +29,10 @@ export function workOf(f = {}, name = '') {
 export const reasonOf = (asked = {}) => [asked.last, asked.whyElsewhere, asked.unplaced].map((v) => (typeof v === 'string' ? one(v) : '')).find(Boolean) || '';
 
 /* What an asked filing lacks, in words, or null: the reason, and new work's description,
-   which the user's press creates it with (`draft` null for an existing task). No `here` says nothing on the held track waits.
-   `board`: the reason the board words itself (the ready-now ask), else null. */
-export function placementLacks(asked, heldId, draft = null, board = null) {
+   which the user's press creates it with (`draft` null for an existing task). No `here` says nothing on the held track waits. */
+export function placementLacks(asked, heldId, draft = null) {
   const miss = [];
-  if (!reasonOf(asked) && !board) miss.push('the reason the question shows (last with why nothing on ' + heldId + ' needs it sooner, or whyElsewhere with why ' + heldId + ' does not cover it)');
+  if (!reasonOf(asked)) miss.push('the reason the question shows (last with why nothing on ' + heldId + ' needs it sooner, or whyElsewhere with why ' + heldId + ' does not cover it)');
   if (draft && !one(draft.description)) miss.push("a description, the job the new task holds and what done looks like, which the user's press creates it with (on the CLI --description)");
   return miss.length ? 'This filing is asked of the user, and it lacks ' + miss.join(', and ') : null;
 }
@@ -43,27 +42,53 @@ const taskWords = (db, ids) => ids.map((id) => {
   return id + (e ? ' (' + one(e.front.name) + ')' : '');
 }).join(', ');
 
+/* a workstream's project by its whole shared name: its first repo, else its first folder; '' for none */
+function projectOf(db, wsKey) {
+  const ws = wsKey ? loadRecord(db, wsKey) : null;
+  if (!ws) return '';
+  return one([].concat(ws.fields.projectRepos || [])[0] || [].concat(ws.fields.projects || [])[0] || '').replace(/\\/g, '/');
+}
+/* a shared name as a person reads it, as lib/project-id.mjs shortName */
+const shortName = (name) => String(name || '').split('/').filter(Boolean).pop() || '';
+
+/* the fields of a workstream, by key, for sharesProject; {} for none */
+const wsFields = (db, wsKey) => (wsKey && loadRecord(db, wsKey) || { fields: {} }).fields;
+
+/* a track or workstream by id and name, with its project when its projects do not
+   include the held track's (`home`, the held workstream's fields) */
+function placeWords(db, id, kind, home) {
+  const e = resolveRecord(db, String(id), { kinds: [kind] });
+  if (!e) return String(id);
+  const wsKey = kind === 'track' ? e.front.workstream : e.key;
+  const project = projectOf(db, wsKey);
+  const away = project && !sharesProject(home || {}, wsFields(db, wsKey));
+  return e.label + ' (' + [one(e.front.name), away ? 'in the ' + shortName(project) + ' project' : ''].filter(Boolean).join(', ') + ')';
+}
+/* the bare track and workstream ids in a board line (an unpark event, a wake, the board's own reason), named */
+const namedIn = (db, text, home) => one(text).replace(/\b(TR|WS)-\d+\b(?! \()/g, (id) => placeWords(db, id, id.startsWith('TR') ? 'track' : 'workstream', home));
+
 function hereWords(db, held, here) {
+  if (here.ready) return readyWords(db, held, []) + (here.after.length ? ', after ' + taskWords(db, here.after) : '');
   const parts = [];
   if (here.before.length) parts.push('before ' + taskWords(db, here.before));
   if (here.after.length) parts.push('after ' + taskWords(db, here.after));
   return 'on ' + held + (parts.length ? ', ' + parts.join(', ') : ', the next thing taken');
 }
 
-/* ready now only with no after; an after's work comes first (the ask naming one) */
-const readyWords = (db, held, before, after = []) => 'on ' + held + (after.length ? ', after ' + taskWords(db, after) : ', ready now')
+/* the ready-now press files first among the held track's ready work */
+const readyWords = (db, held, before) => 'on ' + held + ', ready now and first among its ready work'
   + (before && before.length ? ', before ' + taskWords(db, [].concat(before)) + ', the closing review' : '');
 
 /* `lastAt`: where a last on the held track lands now ({ after, before }), so the row names what it will wait on;
-   `readyAsked`: the place asked is ready now before the closing review */
-function askedWords(db, held, a, lastAt = null, readyAsked = false) {
+   `held`: the held track in words, `heldId` its id, `home` its workstream's fields */
+function askedWords(db, held, a, lastAt = null, heldId = '', home = {}) {
   if (a.onto) return 'as a step of ' + taskWords(db, [a.onto]);
   const later = /^\s*next-session\s*$/i.test(String(a.wake || '')) ? ', for a later session' : '';
-  if (a.unparkWhen) return 'on a new parked track' + (a.newTrack ? ' "' + one(a.newTrack) + '"' : '') + ' that opens at ' + one(a.unparkWhen);
-  if (a.track && a.track !== held) return 'on ' + a.track + later + (a.before && a.before.length ? ', before ' + taskWords(db, [].concat(a.before)) : '');
-  if (a.wake && !later) return 'in the inbox' + (a.workstream ? ' of ' + a.workstream : '') + ', waking ' + one(typeof a.wake === 'object' ? a.wake.kind + ' ' + a.wake.on : a.wake);
+  if (a.unparkWhen) return 'on a new parked track' + (a.newTrack ? ' "' + one(a.newTrack) + '"' : '') + ' that opens at ' + namedIn(db, a.unparkWhen, home);
+  if (a.track && a.track !== heldId) return 'on ' + placeWords(db, a.track, 'track', home) + later + (a.before && a.before.length ? ', before ' + taskWords(db, [].concat(a.before)) : '');
+  if (a.wake && !later) return 'in the inbox' + (a.workstream ? ' of ' + placeWords(db, a.workstream, 'workstream', home) : '')
+    + ', waking ' + namedIn(db, typeof a.wake === 'object' ? a.wake.kind + ' ' + a.wake.on : a.wake, home);
   if (later) return 'on ' + held + later;
-  if (readyAsked) return readyWords(db, held, a.before, [].concat(a.after || []).map(String));
   const at = lastAt || {};
   const after = [].concat(at.after || []);
   return 'last on ' + held + (after.length ? ', after ' + taskWords(db, after) : '')
@@ -79,29 +104,35 @@ function repoOf(db, wsKey) {
 
 /* askPlacement(db, placement, c): `placement` is the question's placement key less outcome and created;
    the held track by id; `lastAt` (not stored) words where a last lands; `ready` ({ before? }, stored as { before })
-   offers the ready-now press beside a last, filed at the before stored here; `readyAsked` and `reason` word the ready-now ask. Registers through the third wake's register and returns its result. */
+   offers the ready-now press beside a last, filed at the before stored here. Registers through the third wake's register and returns its result. */
 export function askPlacement(db, placement, c) {
   const p = placement || {};
   const heldRec = p.track ? resolveRecord(db, String(p.track), { kinds: ['track'] }) : null;
   if (!heldRec) throw new TrackRefusal('a placement question names the track the filing session holds');
-  const held = heldRec.label;
-  const lacks = placementLacks(p.asked, held, p.task ? null : p.draft || {}, p.reason || null);
+  const heldId = heldRec.label;
+  const home = wsFields(db, heldRec.front.workstream);
+  const held = placeWords(db, heldId, 'track', home);
+  const lacks = placementLacks(p.asked, heldId, p.task ? null : p.draft || {});
   if (lacks) throw new TrackRefusal(lacks + '. Nothing was filed.');
   /* no here, nothing on the held track waits on the work, so no do-it-here press */
-  const here = p.here ? { after: [].concat(p.here.after || []), before: [].concat(p.here.before || []) } : null;
+  const here = p.here ? { after: [].concat(p.here.after || []), before: [].concat(p.here.before || []), ...(p.here.ready ? { ready: true } : {}) } : null;
   const asked = Object.fromEntries(Object.entries(p.asked || {}).filter(([, v]) => given(v)));
   const item = p.task ? resolveRecord(db, String(p.task), { kinds: ['task'] }) : null;
   /* the head is the work's name whole, and the why leads with what the work is */
   const name = one(item ? item.front.name : p.draft && p.draft.name) || 'Found work';
   const what = workOf(item ? shownSectionsOf(loadRecord(db, item.key).body || '') : p.draft || {}, name);
-  const reason = reasonOf(asked) || one(p.reason);
+  /* the session's reason is framed as about the held track, so a "this track" in it has one reading */
+  const said = reasonOf(asked);
+  const lead = !said ? '' : said === one(asked.last) ? 'Why last on ' + held + ', the track the session holds: '
+    : said === one(asked.whyElsewhere) ? 'Why not on ' + held + ', the track the session holds: ' : 'Why it waits: ';
+  const reason = said ? lead + said : '';
   const at = here ? hereWords(db, held, here) : 'nothing on ' + held + ' needs it sooner';
-  const there = askedWords(db, held, asked, p.lastAt, Boolean(p.readyAsked));
+  const there = askedWords(db, held, asked, p.lastAt, heldId, home);
   const ready = p.ready ? readyWords(db, held, p.ready.before) : null;
-  /* a track with no closing review has none for the ready row to come before */
-  const readySaid = p.ready && [].concat(p.ready.before || []).length ? 'ready now, before the review' : 'ready now';
-  /* a last's Asked words name lastAt.after already, a ready-now ask its own after */
-  const named = new Set([].concat((p.lastAt || {}).after || [], p.readyAsked ? asked.after || [] : []).map(String));
+  /* the ready press puts it first among the track's ready work */
+  const readySaid = 'ready now, taken next';
+  /* a last's Asked words name lastAt.after already */
+  const named = new Set([].concat((p.lastAt || {}).after || []).map(String));
   const after = [].concat(asked.after || []).map(String).filter((id) => !named.has(id));
   const waits = after.length ? ', after ' + taskWords(db, after) : '';
   const ROW = {
@@ -123,11 +154,11 @@ export function askPlacement(db, placement, c) {
   /* the board words this question, so the length notes are not the session's to act on */
   const { warnings: _notes, ...r } = register(db, {
     kind: 'general', name, ask, why, blocking: false, pick, session: c.session, projectRepo: repo, workstream: ws ? ws.fields.id : undefined,
-    track: held, labels: [PLACEMENT_LABEL], [BOARD_ASKS]: true,
+    track: heldId, labels: [PLACEMENT_LABEL], [BOARD_ASKS]: true,
     options: rows,
   }, { by: c.by, pc: c.pc, ...(c.session ? { session: c.session } : {}), ...(c.date ? { now: c.date } : {}) });
   const stored = {
-    session: c.session, track: held, ...(item ? { task: item.label } : { draft: draftOf(p.draft) }), here, asked, ...(ready ? { ready: { before: [].concat(p.ready.before || []) } } : {}),
+    session: c.session, track: heldId, ...(item ? { task: item.label } : { draft: draftOf(p.draft) }), here, asked, ...(ready ? { ready: { before: [].concat(p.ready.before || []) } } : {}),
     from: Object.fromEntries(Object.entries(p.from || { via: 'place' }).filter(([, v]) => given(v))),
   };
   writeFront(db, loadRecord(db, r.key), { placement: stored }, KEY_ORDERS.question);

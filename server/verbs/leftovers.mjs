@@ -4,7 +4,7 @@ import { actorOf, addNote, labelOf } from '../records.mjs';
 import { RUN_BY_HINT, leftAtClose, runByOf, stepAt } from '../handoff-text.mjs';
 import { TrackRefusal, loadRecord } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
-import { LAID, askFiling, capture, inboxLacks, ladderPlace, landedTier, laterTrack, layOut, ownTrackLacks, parkTrack, policedHeld, realBefore, settlePlace } from './tracks.mjs';
+import { LAID, askFiling, capture, inboxLacks, ladderPlace, landedTier, laterTrack, layOut, ownTrackLacks, parkTrack, policedHeld, putFirst, realBefore, settlePlace } from './tracks.mjs';
 import { isNextSession, tracklessWs, wakeOf } from './upkeep.mjs';
 import { editRecord } from './work.mjs';
 
@@ -35,6 +35,7 @@ export function layLeftovers(db, home, steps, actor) {
   });
   const out = [];
   const fresh = new Map();
+  const firsts = [];
   const c = actorOf(actor);
   const heldRec = policedHeld(db, c);
   const onHeld = (task) => heldRec && onTrack(db, heldRec.key, task);
@@ -56,8 +57,7 @@ export function layLeftovers(db, home, steps, actor) {
     let lad = null;
     try {
       lad = stays ? null : ladderPlace(db, { ...s, name: s.name || s.task }, c,
-        { via: 'leftover', task: s.task, taskWs: home.workstream, marked: Boolean(heldRec), steps, laterReal: real[i], skip: skip(),
-          chain: (Array.isArray(s.after) ? s.after : []).map((a) => (Number.isInteger(a) && a >= 1 && a <= i ? out[a - 1].id : a)) });
+        { via: 'leftover', task: s.task, taskWs: home.workstream, marked: Boolean(heldRec), steps, laterReal: real[i], skip: skip() });
       if (lad && lad.ask) {
         /* the question outlives this call, so a step named by its number is named by its id */
         const n = /^\s*task-completes\s+(\d+)\s*$/i.exec(typeof s.unparkWhen === 'string' ? s.unparkWhen : '');
@@ -106,7 +106,8 @@ export function layLeftovers(db, home, steps, actor) {
     const step = home.follows && same && !stays && one.after === undefined ? { ...one, after: [home.follows] } : one;
     try {
       const laid = layOut(db, { track: on.key, steps: [step], session, nextSession: next, [LAID]: { bypass: Boolean(lad && lad.bypass) }, skip: [...skip()] }, actor).steps[0];
-      const settled = stays ? {} : settlePlace(db, laid.key, { ...(lad || { tier: landedTier(db, laid.key, session) }), ...(next ? { nextSession: true } : {}) }, actor, session ? { defaulted: laid.default || null } : {});
+      const settled = stays ? {} : settlePlace(db, laid.key, { ...(lad || { tier: landedTier(db, laid.key, session) }), ...(next ? { nextSession: true } : {}) }, actor, { later: true, ...(session ? { defaulted: laid.default || null } : {}) });
+      if (settled.ladder && settled.ladder.first) firsts.push(laid.key);
       out.push(same ? { ...laid, ...settled, step: i + 1 } : { ...laid, ...settled, step: i + 1, track: on.fields.id });
     } catch (e) {
       if (!isRefusal(e)) throw e;
@@ -115,6 +116,8 @@ export function layLeftovers(db, home, steps, actor) {
       throw new TrackRefusal(at + (m.startsWith(inner) ? m.slice(inner.length) : m.replace(/^step 1\b\.?\s*/, '')), e.data);
     }
   });
+  /* the steps that file ready now go first among the held track's ready work, in the order left */
+  if (firsts.length) putFirst(db, heldRec.key, firsts);
   /* parked once every step is laid, so "task-completes 2" can name a leftover by its number */
   const parked = [...fresh.values()].map((f) => {
     const n = /^\s*task-completes\s+(\d+)\s*$/i.exec(f.when);

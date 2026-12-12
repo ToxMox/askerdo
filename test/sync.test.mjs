@@ -117,12 +117,22 @@ test('the hook warns when settings.json does not select the style', () => {
   assert.equal(existsSync(sb.settingsPath), false);
 });
 
-test('the hook names the foreign style it found instead of ours', () => {
+test('the hook names the foreign style it found instead of ours, and moves the old lowercase name to AskerDo', () => {
   const sb = sandbox({ name: 'Probe' });
   writeFileSync(sb.settingsPath, JSON.stringify({ outputStyle: 'Explanatory' }));
   const out = sb.run();
   assert.ok(out.includes('outputStyle is "Explanatory"'), out);
   assert.deepEqual(sb.settings(), { outputStyle: 'Explanatory' });
+  assert.equal(existsSync(sb.settingsPath + '.bak'), false);
+  /* the app matches the name case sensitively, so the old value would leave the style unselected */
+  const old = sandbox({ name: 'Probe' });
+  const before = JSON.stringify({ model: 'opus', outputStyle: 'askerdo' });
+  writeFileSync(old.settingsPath, before);
+  const moved = old.run();
+  assert.deepEqual(old.settings(), { model: 'opus', outputStyle: 'AskerDo' });
+  assert.equal(readFileSync(old.settingsPath + '.bak', 'utf8'), before);
+  assert.ok(/^name: AskerDo$/m.test(old.style()), old.style());
+  assert.ok(!moved.includes('does not select it'), moved);
 });
 
 test('--install selects the style and keeps every other setting', () => {
@@ -130,15 +140,15 @@ test('--install selects the style and keeps every other setting', () => {
   const before = '{\n  "model": "opus",\n  "env": { "FOO": "bar" }\n}\n';
   writeFileSync(sb.settingsPath, before);
   const out = sb.run('--install');
-  assert.deepEqual(sb.settings(), { model: 'opus', env: { FOO: 'bar' }, outputStyle: 'askerdo' });
-  assert.ok(out.includes('selected the "askerdo" output style'), out);
+  assert.deepEqual(sb.settings(), { model: 'opus', env: { FOO: 'bar' }, outputStyle: 'AskerDo' });
+  assert.ok(out.includes('selected the "AskerDo" output style'), out);
   assert.equal(readFileSync(sb.settingsPath + '.bak', 'utf8'), before);
 });
 
 test('--install creates settings.json when there is none, without a backup', () => {
   const sb = sandbox({ name: 'Probe' });
   sb.run('--install');
-  assert.deepEqual(sb.settings(), { outputStyle: 'askerdo' });
+  assert.deepEqual(sb.settings(), { outputStyle: 'AskerDo' });
   assert.equal(existsSync(sb.settingsPath + '.bak'), false);
 });
 
@@ -169,7 +179,7 @@ test('--install replaces another output style and says what it was', () => {
   const sb = sandbox({ name: 'Probe' });
   writeFileSync(sb.settingsPath, '{"outputStyle":"Learning"}');
   const out = sb.run('--install');
-  assert.equal(sb.settings().outputStyle, 'askerdo');
+  assert.equal(sb.settings().outputStyle, 'AskerDo');
   assert.ok(out.includes('was "Learning"'), out);
 });
 

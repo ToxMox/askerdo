@@ -1,5 +1,5 @@
 <!-- The asleep face: favicon-quiet.svg with its top right ring replaced by a moon
-     crescent in the same footprint. Cut by scripts/cut-asleep-icons.mjs; never hand-edited. -->
+     crescent in the same footprint. Cut by the private asleep icon cutter; never hand-edited. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none" role="img" aria-label="AskerDo, asleep"><title>AskerDo, asleep</title><g transform="matrix(1.2403100775193798 0 0 1.2403100775193798 -11.720930232558144 -6.387596899224807)">
   
   <defs>

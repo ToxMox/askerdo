@@ -2,7 +2,7 @@
  *  under `claude plugin test`, fed synthetic `session.measure` and
  * step usage figures, the status line drawn on the terminal and the desktop. */
 import { describe, expect, test } from 'claude-code/testing'
-import { COLD_START, HEAVY, start } from './world.ts'
+import { COLD_START, HEAVY, pressAgain, start } from './world.ts'
 import { STOP_FIRST } from '../../../lib/mod-core.mjs'
 import { PLUGIN, SURFACES, world, mount, WINDOW, measure, meter, guardTip, notes, agentNotes, usage, step, guardOn } from './depth-kit.ts'
 
@@ -219,7 +219,7 @@ describe('the agent guard', () => {
     await w.clock.settle()
     const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'askerdo', props: { title: 'AskerDo', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
     await w.clock.settle()
-    await pane.press({ key: 'tab-home' })
+    await pressAgain(pane, 'tab-home')
     await w.clock.advance(1000)
     await w.clock.settle()
     if (await pane.find({ key: 'agents-done-fold' })) await pane.press({ key: 'agents-done-fold' })
@@ -231,23 +231,30 @@ describe('the agent guard', () => {
     console.log('size guard, kit: ' + read.split('\n').filter((l) => /drawing:|left out/.test(l)).join(' | '))
     const text = (n: any): number => (typeof n === 'string' ? n.length : !n || typeof n !== 'object' ? 0 : Array.isArray(n) ? n.reduce((s: number, c: any) => s + text(c), 0) : text(n.children))
     const all = (n: any): number => (typeof n === 'string' ? n.length : !n || typeof n !== 'object' ? 0 : Array.isArray(n) ? n.reduce((s: number, c: any) => s + all(c), 0) : Object.entries(n).reduce((s: number, [k, v]: any) => s + k.length + all(v), 0))
-    expect([nodes(root) < 2000, all(root) < 262144 && text(root) < 100000, /left out so the drawing stays whole: .*Activity/.test(read), /before it gave way/.test(read)]).toEqual([true, true, true, true])
-    /* each part that gave way says so on Home itself */
-    const said = [await pane.find({ key: 'feed-more' }), await pane.find({ key: 'agents-done-cut' }), await pane.find({ key: 'agents-run-more' })].filter(Boolean)
+    expect([nodes(root) < 2000, all(root) < 262144 && text(root) < 100000, /left out so the drawing stays whole: .*finished agents/.test(read), /before it gave way/.test(read)]).toEqual([true, true, true, true])
+    /* each part that gave way says so on Home itself; Home draws no Activity */
+    expect(await pane.find({ key: 'feed' })).toBeUndefined()
+    const said = [await pane.find({ key: 'agents-done-cut' }), await pane.find({ key: 'agents-run-more' })].filter(Boolean)
     expect(said.length > 0 && said.every((n: any) => /\d+ /.test(String(n.text)))).toBe(true)
     /* its presses land: the fold shuts and the tabs switch */
     await pane.press({ key: 'agents-toggle' })
     await w.clock.settle()
     expect(await pane.find({ key: 'agent-ag-0' })).toBeUndefined()
-    await pane.press({ key: 'tab-tracks' })
+    /* the Activity tab gives way by its oldest rows, its line saying how many, and never to the last drawing */
+    await pressAgain(pane, 'tab-activity')
+    await w.clock.settle()
+    const act = await pane.find({ key: 'askerdo-pane' })
+    expect([nodes(act) < 2000, all(act) < 262144 && text(act) < 100000, /\d+ older rows/.test(String((await pane.find({ key: 'feed-more' }))?.text)), await pane.find({ key: 'too-large' })])
+      .toEqual([true, true, true, undefined])
+    await pressAgain(pane, 'tab-tracks')
     await w.clock.settle()
     expect(await pane.find({ key: 'feed' })).toBeUndefined()
     await pane.unmount()
   })
 
-  /* a full Activity list (50 linked rows) leaves a long track's picture, six agents and seven shells room under
-     the 1800-node ceiling (the kit scene: 1941 to 1964 nodes at 30 a row, 1664 to 1680 at 25), so none of its rows give way */
-  test('a full Activity list keeps its rows cheap enough that a busy Home draws every one', HEAVY, async ($: any, on: any) => {
+  /* Activity's rows stay cheap (by this count 854 nodes for 50 before the cut and 704 after);
+     on a tab of its own, which draws every one of 50 */
+  test('a full Activity list keeps its rows cheap and its tab draws every one', HEAVY, async ($: any, on: any) => {
     const w = world(on)
     const at = new Date(Date.now() - 3600000)
     const ts = at.getFullYear() + '-' + String(at.getMonth() + 1).padStart(2, '0') + '-' + String(at.getDate()).padStart(2, '0') + 'T' + String(at.getHours()).padStart(2, '0') + ':00:00'
@@ -257,13 +264,44 @@ describe('the agent guard', () => {
     await w.clock.settle()
     const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'askerdo', props: { title: 'AskerDo', isFocused: true, bodyColumns: 50, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
     await w.clock.settle()
-    await pane.press({ key: 'tab-home' })
+    await pressAgain(pane, 'tab-activity')
     await w.clock.settle()
     const nodes = (n: any): number => (typeof n === 'string' ? 1 : !n || typeof n !== 'object' ? 0 : Array.isArray(n) ? n.reduce((s: number, c: any) => s + nodes(c), 0) : 1 + nodes(n.children))
     const feed = await pane.find({ key: 'feed' })
     const rows = (feed.children || []).filter((c: any) => String(c.key || (c.props && c.props.key) || '').startsWith('feed-'))
-    /* by this count the rows drew 854 nodes before the cut and 704 after, so the bound sits between */
     expect([rows.length, nodes(feed) < 780]).toEqual([50, true])
+    /* a tab at the ceiling, tipped over and back as its drawing comes and goes (the ceiling moved for it), keeps
+       its Activity rows from draw to draw, since a length that changes at each draw shakes the pane under the wheel */
+    const drawn: number[] = []
+    for (const f of ['0.42', '0.45', '0.42', '0.45', '0.42']) {
+      w.env.ASKERDO_DRAW_CEILING = f
+      w.change()
+      await w.clock.advance(3000)
+      await w.clock.settle()
+      const fd = await pane.find({ key: 'feed' })
+      drawn.push((fd.children || []).filter((c: any) => /^feed-(?!more)/.test(String(c.key || (c.props && c.props.key) || ''))).length)
+    }
+    expect([drawn[0] < 50, drawn.every((n) => n === drawn[0])]).toEqual([true, true])
+    /* while the window moves, the Activity tab's rows stay as drawn (the app anchors nothing); they land once it rests */
+    const rowsNow = async () => ((await pane.find({ key: 'feed' })).children || []).filter((c: any) => /^feed-(?!more)/.test(String(c.key || (c.props && c.props.key) || ''))).length
+    w.env.ASKERDO_DRAW_CEILING = ''
+    w.change()
+    await w.clock.advance(3000)
+    await w.clock.settle()
+    const props = (offset: number) => ({ title: 'AskerDo', isFocused: true, bodyColumns: 50, placement: 'dock', scroll: { offset, bodyRows: 40 }, view: {} })
+    const turning: number[] = [await rowsNow()]
+    await pane.redraw(props(5))
+    w.feed = w.feed.slice(0, 40)
+    w.change()
+    for (const off of [8, 11]) {
+      await w.clock.advance(300)
+      await pane.redraw(props(off))
+      await w.clock.settle()
+      turning.push(await rowsNow())
+    }
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    expect([turning, await rowsNow()]).toEqual([[50, 50, 50], 40])
     await pane.unmount()
   })
 
@@ -313,7 +351,7 @@ describe('the agent guard', () => {
       return [nodesIn(root) < 2000, chars < 262144 && textIn(root) < 100000, /left out so the drawing stays whole: .*the tracks|left out so the drawing stays whole: .*question/.test(read), /before it gave way/.test(read), /whole tab/.test(read), built <= 8]
     }
     for (const tab of ['tracks', 'questions']) {
-      await pane.press({ key: 'tab-' + tab })
+      await pressAgain(pane, 'tab-' + tab)
       if (tab === 'questions') await pane.press({ key: 'asleep-fold' })
       await w.clock.advance(1000)
       await w.clock.settle()
@@ -327,7 +365,7 @@ describe('the agent guard', () => {
     await w.clock.settle()
     expect(!!(await pane.find({ key: 'qcard-Q400' }))).toBe(true)
     /* the Tracks tab's lines, and its fold's press lands */
-    await pane.press({ key: 'tab-tracks' })
+    await pressAgain(pane, 'tab-tracks')
     await w.clock.settle()
     const tracksText = String((await pane.find({ key: 'tracks' }))?.text)
     expect([/tracks are not drawn here/.test(tracksText), /task and question rows are not drawn here/.test(tracksText)]).toEqual([true, true])

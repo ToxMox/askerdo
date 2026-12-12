@@ -22,7 +22,7 @@ const BAND = {
 /* the AskerDo pane on its Questions tab */
 async function mountPane($: any, surface: string, props: any = PANE) {
   const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE_ID, props })
-  await ui.press({ key: 'tab-questions' })
+  await pressAgain(ui, 'tab-questions')
   return ui
 }
 const mountBand = ($: any, surface: string, columns = 100) =>
@@ -137,7 +137,7 @@ describe('the Questions pane', () => {
       await ui.unmount()
     }
     const ui = await mountPane($, 'terminal')
-    await ui.press({ key: 'qrow-Q107' })
+    await pressAgain(ui, 'qrow-Q107')
     const pinned = await keysWith(ui, 'q')
     expect(pinned.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q107', 'qline-Q106', 'qline-Q120', 'qline-Q503', 'qline-Q600'])
     /* a record from before the ask: its name rides the foot line, and no ask line draws */
@@ -145,22 +145,22 @@ describe('the Questions pane', () => {
     expect(await ui.find({ key: 'qask-Q107' })).toBeUndefined()
     /* the band's reads, no second poll and no read of its own */
     expect(w.reads.filter((r: any) => r.url.includes('/local/band?')).length).toBe(1)
-    await ui.press({ key: 'pick-503a' })
+    await pressAgain(ui, 'pick-503a')
     expect(w.last('answer').args.slice(0, 4)).toEqual(['answer', 'Q503', '--pick', 'a'])
     expect(await ui.find({ key: 'qstrip-Q503' })).toBeUndefined()
     /* the one from elsewhere, pinned, is read whole once and answered through the same path */
-    await ui.press({ key: 'qrow-Q600' })
+    await pressAgain(ui, 'qrow-Q600')
     expect([!!(await ui.find({ key: 'qcard-Q600' })), w.cliRuns().filter((r: any) => r.args[0] === 'show' && r.args[1] === 'Q600').length]).toEqual([true, 1])
-    await ui.press({ key: 'pick-600b' })
+    await pressAgain(ui, 'pick-600b')
     expect(w.last('answer').args.slice(0, 4)).toEqual(['answer', 'Q600', '--pick', 'b'])
     /* a look draws a row per thing to try; a press ticks one and answers nothing, and the
        desktop's copy of the card draws the same tick */
     const answers = w.cliRuns().filter((r: any) => r.args[0] === 'answer').length
-    await ui.press({ key: 'qrow-Q120' })
+    await pressAgain(ui, 'qrow-Q120')
     expect(await keysWith(ui, 'qtick-Q120-')).toEqual(['qtick-Q120-0', 'qtick-Q120-1'])
     /* a board line is stored as markdown and draws with no raw asterisks or backticks */
     expect((await ui.find({ key: 'qboard-Q120-0' }))?.text).toMatch(/^Found this arc: [^*`]*askerdo track found TR-3[^*`]*$/)
-    await ui.press({ key: 'tick-Q120-1' })
+    await pressAgain(ui, 'tick-Q120-1')
     expect([(await ui.find({ key: 'qtick-Q120-0' }))?.text.includes('[ ]'), (await ui.find({ key: 'qtick-Q120-1' }))?.text.includes('[x]')]).toEqual([true, true])
     expect(w.cliRuns().filter((r: any) => r.args[0] === 'answer').length).toBe(answers)
     await ui.unmount()
@@ -230,7 +230,7 @@ describe('the Questions pane', () => {
       const w = decisionWorld(on)
       await start($, w)
       const ui = await mountPane($, surface)
-      await ui.press({ key: 'unfold-106b' })
+      await pressAgain(ui, 'unfold-106b')
       expect(await keysWith(ui, 'slot-')).toEqual(['slot-106b-headline', 'slot-106b-whyNot', 'slot-106b-undo'])
       expect((await ui.find({ key: 'slot-106b-headline' }))?.text).toBe('Each record is its own file.')
       expect((await ui.find({ key: 'slot-106b-whyNot' }))?.text).toBe('Why not: more to scan')
@@ -271,45 +271,45 @@ describe('the Questions pane', () => {
     /* a redraw while typing draws the field as it was, so it puts no older text back */
     await ui.redraw()
     expect((await ui.find({ key: 'qnote-Q106' }))?.props.value).toBe('')
-    await ui.press({ key: 'pick-106a' })
+    await pressAgain(ui, 'pick-106a')
     /* the note field moves into the strip with the words typed; its presses keyed by digit on the pinned card */
     expect(JSON.stringify(await ui.find({ key: 'qstrip-Q106' }))).toContain('"qnote-Q106"')
     expect((await ui.find({ key: 'qnote-Q106' }))?.props.value).toBe('files are the truth')
     expect((await ui.find({ key: 'qnow-Q106' }))?.props.hotkey).toBe('1')
-    await ui.press({ key: 'qqueue-Q106' })
+    await pressAgain(ui, 'qqueue-Q106')
     expect([w.last('answer'), await ui.find({ key: 'qstrip-Q106' })]).toEqual([undefined, undefined])
     expect((await ui.find({ key: 'qqueued-Q106' }))?.text).toContain('Queued 106a')
     expect(!!(await ui.find({ key: 'oqueued-106a' }))).toBe(true)
-    await ui.press({ key: 'pick-106b' })
+    await pressAgain(ui, 'pick-106b')
     expect(!!(await ui.find({ key: 'qunqueue-Q106' }))).toBe(true)
-    await ui.press({ key: 'qqueue-Q106' })
+    await pressAgain(ui, 'qqueue-Q106')
     expect([!!(await ui.find({ key: 'oqueued-106b' })), !!(await ui.find({ key: 'oqueued-106a' }))]).toEqual([true, false])
-    await ui.press({ key: 'pick-106a' })
-    await ui.press({ key: 'qcancel-Q106' })
+    await pressAgain(ui, 'pick-106a')
+    await pressAgain(ui, 'qcancel-Q106')
     expect([await ui.find({ key: 'qstrip-Q106' }), w.last('answer')]).toEqual([undefined, undefined])
-    await ui.press({ key: 'pick-106a' })
-    await ui.press({ key: 'qnow-Q106' })
+    await pressAgain(ui, 'pick-106a')
+    await pressAgain(ui, 'qnow-Q106')
     expect(w.last('answer').args).toEqual(['answer', 'Q106', '--pick', 'a', '--user', 'sess-1', '--json', '--note', 'files are the truth'])
     expect(w.toasts.at(-1)).toBe('Answered Q106 (store shape): 106a. Note: files are the truth')
     expect(await ui.find({ key: 'qcard-Q106' })).toBeUndefined()
     /* no note: the same path, no --note; the own questions pin first, so the name press pins the
        blocker and a desktop answers it by the whole card's tile (a press anywhere on it) */
-    await ui.press({ key: 'qrow-Q503' })
-    await ui.press({ key: 'tile-503a' })
-    await ui.press({ key: 'qnow-Q503' })
+    await pressAgain(ui, 'qrow-Q503')
+    await pressAgain(ui, 'tile-503a')
+    await pressAgain(ui, 'qnow-Q503')
     expect(w.last('answer').args).toEqual(['answer', 'Q503', '--pick', 'a', '--user', 'sess-1', '--json'])
     /* drop sends the field as its reason, and the card leaves */
     await ui.input({ key: 'qnote-Q107', text: 'not needed', kind: 'change' })
-    await ui.press({ key: 'qdrop-Q107' })
+    await pressAgain(ui, 'qdrop-Q107')
     expect(w.last('drop').args).toEqual(['drop', 'Q107', '--note', 'not needed', '--user', 'sess-1', '--json'])
     expect(w.toasts.at(-1)).toContain('Dropped Q107')
     expect(await ui.find({ key: 'qcard-Q107' })).toBeUndefined()
     /* snooze reads the field: empty it says how and records nothing; a date is the wake day */
-    await ui.press({ key: 'qsnooze-Q108' })
+    await pressAgain(ui, 'qsnooze-Q108')
     expect(w.last('snooze')).toBeUndefined()
     expect(w.toasts.at(-1)).toContain('YYYY-MM-DD')
     await ui.input({ key: 'qnote-Q108', text: '2026-11-01', kind: 'change' })
-    await ui.press({ key: 'qsnooze-Q108' })
+    await pressAgain(ui, 'qsnooze-Q108')
     expect(w.last('snooze').args).toEqual(['snooze', 'Q108', '--until', '2026-11-01', '--user', 'sess-1', '--json'])
     /* no lettered options: no grid, no ask-about; Enter in the field is the answer */
     expect((await ui.find({ key: 'qnote-Q109' }))?.props.placeholder).toBe('your answer')
@@ -320,14 +320,16 @@ describe('the Questions pane', () => {
     expect(w.last('answer').args).toEqual(['answer', 'Q109', '--user', 'sess-1', '--json', '--note', 'Moxglow'])
     /* the asleep one counts in no number and no crescent draws by the tab;
        its fold is shut until pressed, and Wake runs the verb as the user's act */
-    const tabWith = async () => [(await ui.find({ key: 'tab-questions' }))?.props.label, JSON.stringify(await ui.find({ key: 'tabbox-questions' })).includes('Crescent')]
+    /* the desktop's drawn header says the Questions tab's count in its words */
+    const tabWith = async () => { const h = await ui.find({ key: 'pane-head-drawn' }); return h ? [h.children[0].props.alt, false]
+      : [(await ui.find({ key: 'tab-questions' }))?.props.label, JSON.stringify(await ui.find({ key: 'tabbox-questions' })).includes('Crescent')] }
     const tabAsleep = await tabWith()
     expect([tabAsleep[1], await ui.find({ key: 'asleep-Q110' })]).toEqual([false, undefined])
-    await ui.press({ key: 'asleep-fold' })
+    await pressAgain(ui, 'asleep-fold')
     const rested = (await ui.find({ key: 'asleep-Q110' }))?.text
     expect(rested).toContain('Q110 nap one')
     /* a failed Wake says so on the row with no id or address, and the words go once the row leaves and returns */
-    await ui.press({ key: 'wake-Q110' })
+    await pressAgain(ui, 'wake-Q110')
     await w.clock.settle()
     await ui.redraw()
     const said = String((await ui.find({ key: 'asleep-Q110' }))?.text)
@@ -338,7 +340,7 @@ describe('the Questions pane', () => {
     await reread([napOne])
     expect((await ui.find({ key: 'asleep-Q110' }))?.text).toBe(rested)
     down = false
-    await ui.press({ key: 'wake-Q110' })
+    await pressAgain(ui, 'wake-Q110')
     expect(w.last('wake').args).toEqual(['wake', 'Q110', '--user', 'sess-1', '--json'])
     await w.clock.settle()
     await ui.redraw()
@@ -359,20 +361,20 @@ describe('the Questions pane', () => {
     await start($, w)
     const ui = await mountPane($, 'desktop')
     await ui.input({ key: 'qnote-Q106', text: 'files are the truth', kind: 'change' })
-    await ui.press({ key: 'pick-106a' })
-    await ui.press({ key: 'qqueue-Q106' })
-    await ui.press({ key: 'pick-106b' })
-    await ui.press({ key: 'qqueue-Q106' })
-    await ui.press({ key: 'pick-107a' })
-    await ui.press({ key: 'qqueue-Q107' })
+    await pressAgain(ui, 'pick-106a')
+    await pressAgain(ui, 'qqueue-Q106')
+    await pressAgain(ui, 'pick-106b')
+    await pressAgain(ui, 'qqueue-Q106')
+    await pressAgain(ui, 'pick-107a')
+    await pressAgain(ui, 'qqueue-Q107')
     await w.clock.settle()
     expect(w.last('answer')).toBeUndefined()
     expect(w.queuedFile['sess-1'].map((q: any) => q.id + q.letter)).toEqual(['Q106b', 'Q107a'])
     /* an open strip shows the count and Send, as the band does */
-    await ui.press({ key: 'pick-107a' })
+    await pressAgain(ui, 'pick-107a')
     expect((await ui.find({ key: 'qsendcount-Q107' }))?.text).toContain('2')
     expect(!!(await ui.find({ key: 'qsend-Q107' }))).toBe(true)
-    await ui.press({ key: 'qcancel-Q107' })
+    await pressAgain(ui, 'qcancel-Q107')
     const band = await mountBand($, 'desktop')
     expect((await band.find({ key: 'queued' }))?.text).toContain('2')
     const prompts = w.prompts.length
@@ -406,8 +408,8 @@ describe('the Questions pane', () => {
     await start($, w)
     const ui = await mountPane($, 'desktop')
     await $.turn.start({ text: 'work', turnId: 't1' })
-    await ui.press({ key: 'pick-106b' })
-    await ui.press({ key: 'qnow-Q106' })
+    await pressAgain(ui, 'pick-106b')
+    await pressAgain(ui, 'qnow-Q106')
     await w.clock.advance(4000)
     await w.clock.settle()
     expect(w.prompts.length).toBe(0)
@@ -421,8 +423,8 @@ describe('the Questions pane', () => {
     const w = decisionWorld(on)
     await start($, w)
     const ui = await mountPane($, 'desktop')
-    await ui.press({ key: 'ask-Q106' })
-    await ui.press({ key: 'pick-106b' })
+    await pressAgain(ui, 'ask-Q106')
+    await pressAgain(ui, 'pick-106b')
     await w.clock.settle()
     expect(w.prompts).toEqual(['Tell me more about 106b before I pick.'])
     expect(w.last('answer')).toBeUndefined()
@@ -484,16 +486,16 @@ describe('the Questions pane', () => {
     await w.clock.advance(15000)
     await w.clock.settle()
     const ui = await mountPane($, 'terminal')
-    await ui.press({ key: 'pick-111a' })
-    await ui.press({ key: 'qnow-Q111' })
+    await pressAgain(ui, 'pick-111a')
+    await pressAgain(ui, 'qnow-Q111')
     await w.clock.settle()
     await w.clock.advance(2000)
     await w.clock.settle()
     expect(w.prompts.slice(prompts + 1).filter((p: string) => p.includes('111a')).length).toBe(1)
     /* a line that never lands here holds no Send, and a second press meanwhile says so */
     for (const id of ['Q112', 'Q113']) {
-      await ui.press({ key: 'pick-' + id.slice(1) + 'a' })
-      await ui.press({ key: 'qqueue-' + id })
+      await pressAgain(ui, 'pick-' + id.slice(1) + 'a')
+      await pressAgain(ui, 'qqueue-' + id)
     }
     await ui.unmount()
     const toasts = w.toasts.length
@@ -517,7 +519,7 @@ describe('the Questions pane', () => {
     const band = await mountBand($, 'terminal')
     await band.press({ key: 'queued-send' })
     await w.clock.settle()
-    await ui.press({ key: 'pick-503a' })
+    await pressAgain(ui, 'pick-503a')
     expect(!!(await ui.find({ key: 'qstrip-Q503' }))).toBe(true)
     /* nothing drawn is read past here, so the surfaces go before the clock runs */
     await band.unmount()
@@ -615,12 +617,12 @@ describe('the Questions pane', () => {
     await start($, w)
     const ui = await mountPane($, 'terminal')
     /* a look's tick rides the snapshot */
-    await ui.press({ key: 'qrow-Q120' })
-    await ui.press({ key: 'tick-Q120-0' })
-    await ui.press({ key: 'qrow-Q106' })
-    await ui.press({ key: 'pick-106b' })
-    await ui.press({ key: 'qqueue-Q106' })
-    await ui.press({ key: 'pick-107a' })
+    await pressAgain(ui, 'qrow-Q120')
+    await pressAgain(ui, 'tick-Q120-0')
+    await pressAgain(ui, 'qrow-Q106')
+    await pressAgain(ui, 'pick-106b')
+    await pressAgain(ui, 'qqueue-Q106')
+    await pressAgain(ui, 'pick-107a')
     await ui.input({ key: 'qnote-Q107', text: 'typed before the respawn', kind: 'change' })
     await w.clock.advance(1000)
     await w.clock.settle()
@@ -639,7 +641,7 @@ describe('the Questions pane', () => {
     expect((await ui.find({ key: 'qsendcount-Q107' }))?.text).toMatch(/^1 answer/)
     await start($, w)
     expect(!!(await ui.find({ key: 'qstrip-Q107' }))).toBe(true)
-    await ui.press({ key: 'qrow-Q120' })
+    await pressAgain(ui, 'qrow-Q120')
     expect((await ui.find({ key: 'qtick-Q120-0' }))?.text).toContain('[x]')
     await ui.unmount()
   })
@@ -652,7 +654,7 @@ describe('the band\'s buttons and name', () => {
     await start($, w)
     const ui = await mountBand($, 'desktop')
     expect(await ui.find({ type: 'Text', text: 'command names' })).toBeDefined()
-    await ui.press({ key: 'name-Q503' })
+    await pressAgain(ui, 'name-Q503')
     await w.clock.settle()
     expect(w.panes.map((p: any) => [p.id, p.title.startsWith('AskerDo'), p.focus])).toEqual([[PANE_ID, true, true]])
     /* the card pinned at the top; the keys stay with the pane, so its hotkeys work at once */

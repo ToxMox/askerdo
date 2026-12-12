@@ -26,7 +26,7 @@ export async function pageRefusals(ui: any, under: any): Promise<Record<string, 
 }
 
 /* via: the local route ran it, or a process (a 409, the server's start, or a script with no route) */
-export type Run = { script: string; args: string[]; stdin?: string; env?: Record<string, string>; via: 'route' | 'process' }
+export type Run = { script: string; args: string[]; stdin?: string; env?: Record<string, string>; via: 'route' | 'process'; cwd?: string }
 
 /* the local server's address, as its local.json names it */
 export const LOCAL_ROOT = 'http://127.0.0.1:7777/' + 'a'.repeat(32) + '/'
@@ -269,7 +269,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
         ...(verb === 'drop' ? { answer: 'Dropped.' + (flag('note') ? ' ' + flag('note') : '') } : { snooze: { until: flag('until'), trigger: flag('trigger') } }) })))
       w.questions = w.questions.filter((q: any) => !hit(q))
       w.marker += '+'
-      return json({ id: label, status })
+      /* the real snooze answers with the wake it stored */
+      return json({ id: label, status, ...(verb === 'snooze' ? { snooze: { ...(flag('until') ? { until: flag('until') } : {}), ...(flag('trigger') ? { trigger: flag('trigger') } : {}) } } : {}) })
     }
     if (verb === 'note') {
       /* a task's note lands in its journal, which show reads back */
@@ -316,7 +317,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       if (t.session && t.session !== sess && flag('continues') !== t.session) t.since = new Date().toISOString()
       take(t, sess)
       const h = t.handoffs.at(-1) || null
-      return json({ acquired: true, track: t.id, key: t.key, session: sess, handoff: h, kickoff: 'Kickoff for ' + (h ? h.id : t.id), ...(w.resumeExtra || {}) })
+      return json({ acquired: true, track: t.id, key: t.key, name: t.name, leg: (h ? Number(String(h.id).split('.')[1]) || 0 : 0) + 1, session: sess, handoff: h,
+        workstream: { id: t.workstream, name: 'the ' + t.workstream + ' stream' }, kickoff: 'Kickoff for ' + (h ? h.id : t.id), ...(w.resumeExtra || {}) })
     }
     if (verb === 'handoff write') {
       const p = JSON.parse(stdin || '{}')
@@ -520,7 +522,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     return w.cli(args, stdin, env)
   }
   /* every run, routed or spawned: answers can be slowed or a verb held */
-  w.exec = async (via: 'route' | 'process', script: string, args: string[], stdin?: string, env?: Record<string, string>) => {
+  w.exec = async (via: 'route' | 'process', script: string, args: string[], stdin?: string, env?: Record<string, string>, cwd?: string) => {
     if (w.slowAnswers && String(script).endsWith('askerdo.mjs') && args[0] === 'answer') {
       w.maxActive = Math.max(w.maxActive, ++w.active)
       for (let i = 0; i < 50; i++) await Promise.resolve()
@@ -529,7 +531,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     if (w.hold && args.slice(0, 2).join(' ') === w.hold.verb) await w.hold.until
     /* an answer that takes a while on the mocked clock, so a press settles while it saves */
     if (w.answerWait && args[0] === 'answer') await w.clock.sleep(w.answerWait)
-    w.runs.push({ script, args, stdin, env, via })
+    w.runs.push({ script, args, stdin, env, via, ...(cwd ? { cwd } : {}) })
     return w.script(script, args, stdin, env)
   }
   w.spawns = () => w.runs.filter((r: Run) => r.via === 'process')
@@ -539,7 +541,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
   on('process.run', async ($: any, e: any) => {
     if (e.argv[0] === 'git') { w.gitRuns.push(e.argv); return { value: w.git(e.argv, e.init && e.init.cwd) } }
     const [, script, ...args] = e.argv
-    return { value: await w.exec('process', script, args, e.init && e.init.stdin, e.init && e.init.env) }
+    return { value: await w.exec('process', script, args, e.init && e.init.stdin, e.init && e.init.env, e.init && e.init.cwd) }
   })
   /* the local server (board/local.json under a store root): its CLI route answers from
      the fake CLI and sends back (409) what must run in the caller, as the server does;
@@ -587,7 +589,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
        handoff, and the inbox peek of the boxes asked for, as `track mine` and the peek answered */
     const lines = held ? w.tracks.filter((x: any) => x.workstream === held.workstream && !['done', 'dropped'].includes(x.state)) : []
     const view = (x: any) => ({ id: x.id, key: x.key, name: x.name, state: x.state, parkReason: x.parkReason, text: x.text, now: x.now, chain: x.id,
-      holder: x.session ? { session: x.session } : null, readySet: x.readySet || [], done: 0, junction: null, edges: [], critical: { length: 0, path: [] },
+      holder: x.session ? { session: x.session } : null, readySet: x.readySet || [], done: x.done || 0, total: x.total, junction: null, edges: [], critical: { length: 0, path: [] },
       /* the board's hold field, by the board's own test over w.decisions */
       ...(holdOn(w.decisions, x.id, x.since) ? { hold: { on: true } } : {}),
       tasks: (x.tasks || []).map((id: string) => ({ id, key: 'k' + id, name: id, status: 'open', ...((x.now || []).some((n: any) => n.id === id) ? { word: { is: 'running' } } : {}) })) })
@@ -867,5 +869,5 @@ export const twiceAtMost = (row: any, cards = 1) => !!row && !!row.a
 /* a desktop press redraws its button under another key, so a second press finds it by its first */
 export async function pressAgain(ui: any, key: string) {
   const keys = (await ui.findAll({ type: 'Button' })).map((b: any) => String(b.key))
-  await ui.press({ key: keys.find((k: string) => k === key) || keys.find((k: string) => k.startsWith(key)) || key })
+  await ui.press({ key: keys.find((k: string) => k === key) || keys.find((k: string) => k === key + '~') || keys.find((k: string) => k.startsWith(key)) || key })
 }

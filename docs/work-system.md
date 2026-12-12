@@ -80,9 +80,9 @@ The verbs, in one table:
 | `ws edit <id>` | `--name`, `--add-label`/`--remove-label`, `--add-ref`/`--remove-ref`, `--add-project`/`--remove-project`, `--add-outcome`/`--remove-outcome`, `--handoff` |
 | `ws close <id>` | status closed plus the date; `--outcome <text>` |
 | `reopen <WS-n>` | a prematurely closed workstream back to open |
-| `task create` | payload on stdin; issues `T-n`; a session's names its place (`--tier 2 --before` at a real place on the track it holds, filed at once; `--last`, `3` with `--track` or `--unpark-when`, `4` with `--workstream` and `--track` or `--wake`, or `--wake next-session`, with the reason and `--here-before`, asked of the user first), and the board places it or asks (Creating, below); every filing on no track names its `--wake` |
+| `task create` | payload on stdin; issues `T-n`; a session's names its place (`--tier 2` on the track it holds, filed at once: ahead of `--before`, or with none first among its ready work; `--last`, `3` with `--track` or `--unpark-when`, `4` with `--workstream` and `--track` or `--wake`, or `--wake next-session`, with the reason and `--here-before`, asked of the user first), and the board places it or asks (Creating, below); every filing on no track names its `--wake` |
 | `task update <id>` | `--status open\|done\|dropped`, `--in-hand`/`--let-go` (with `--session`), `--take-over`, `--reason` (starting a task that is not ready), `--note` (a journal paragraph in the same call), `--priority`, `--name`, `--add-label`/`--remove-label`, `--check-add`/`--check-done`/`--check-strike`; with `--status done` or `dropped`, `--leftovers` reads the steps the close leaves on stdin, each filed as a task with it; `--move-steps` reads the moves of open steps someone else does on stdin; the mod's `task_update` tool |
-| `task edit <id>` | the field flips: `--status`, `--priority`, `--name`, `--workstream`, `--clear-workstream`, `--serves`, `--clear-serves`, the label and ref flags, `--in-hand`, `--let-go`, `--take-over`, `--close "with T-n"` and `--clear-close`; `--tier` with its answer, as on `task create`, moves it (onto the held track at a real place at once; off it, or to a later session, asked first), and `--wake` alone wakes an inbox task again; `--leftovers` as on `task update`. A task has no plan or ordinal on the board (`--plan` and `--ordinal` are refused) |
+| `task edit <id>` | the field flips: `--status`, `--priority`, `--name`, `--workstream`, `--clear-workstream`, `--serves`, `--clear-serves`, the label and ref flags, `--in-hand`, `--let-go`, `--take-over`, `--close "with T-n"` and `--clear-close`; `--tier` with its answer, as on `task create`, moves it (onto the held track at once, unless sent `--last`; last, off it, or to a later session, asked first), and `--wake` alone wakes an inbox task again; `--leftovers` as on `task update`. A task has no plan or ordinal on the board (`--plan` and `--ordinal` are refused) |
 | `note <id>` | `--body "text"`, or the body on stdin; appends one stamped journal paragraph to a workstream, task, track or knowledge record |
 | `track new`, `list`, `show`, `mine`, `park`, `finish`, `drop`, `splinter`, `capture`, `layout`, `reorder`, `found` | tracks (Tracks and handoffs, below) |
 | `resume <TR-n>` | take a track with its kickoff |
@@ -192,7 +192,7 @@ looks outward from the work in hand:
 |-|-|
 | a plain defect in the work in hand with one right fix that fits this turn | none: fix it, file nothing |
 | a step on the task whose worker will do it, in hand or not | a checklist step (`task_update` `checks`, `check add`); on another open task, `moveSteps` `onto` it |
-| a real place on the track the session holds | `place` (`task create`) on that track with `after` what it needs and `before` the open tasks that must not finish without it: filed at once |
+| the track the session holds | `place` (`task create`) on that track with `after` what it needs and `before` the open tasks that must not finish without it, or no `before` for work that can start now: filed at once |
 | last on that track, or anywhere off it: another track, a new or parked track, another workstream or project, an inbox, a later session | the same call with the place asked for, its reason and `here`, the real place on the held track: asked of the user, nothing created until their press |
 | anything only the user can decide or do, or nothing needs it | `ask`, with `gates` when a task exists |
 
@@ -211,20 +211,25 @@ not gate its task by itself: when the task needs the answer, the
 question gates it (`gates` at registration, or `question edit Q60
 --add-gate T-13`).
 
-**A real place is free; anything else is asked.** A filing from a
-session that holds a track lands at once when at least one open task on
-that track, other than its closing review, waits on the new work:
-directly (`before`, `--before`) or through a later step of the same
-call that itself has a real place. The closing review is an open review
-no open task on the track waits on; one a look or a fix waits on is
-mid-track, so `before` naming it is a real place. Every id in
-`before` must be an open task on the held track and every id in
-`after` must exist; a wrong id is refused, naming it. A step whose `after` reaches open work on the held
-track that nothing there follows but the closing review is the track's
-end: there is no order to be last in, so it lands at once with no
-`before` (a `last` sent with it is still asked). When the held track has
-no open task but the one being closed and the closing review, the work
-lands on the track and is the next thing taken.
+**The held track is free; last and anything else is asked.** A tier 2
+filing from a session that holds a track lands on that track at once
+unless it says `last`. With a real place, at least one open task on the
+track other than its closing review waiting on the new work (directly,
+`before`, `--before`, or through a later step of the same call that
+itself has one), it goes ahead of those tasks. With none, it is ready
+now: it goes first among the track's ready work, ahead of every other
+task in the track's order, so it is taken before any other ready task;
+its `after` edges stay, so it waits on what it names, and the closing
+review waits on it, so the track cannot finish while it is open. A
+close's leftovers, `moveSteps` and a layout that file several such steps
+put them first in the order the call lists them. The closing review is
+an open review no open task on the track waits on; one a look or a fix
+waits on is mid-track, so `before` naming it is a real place. Every id
+in `before` must be an open task on the held track and every id in
+`after` must exist; a wrong id is refused, naming it. A `last` sent with
+a blank or template line is refused; when the held track has no open
+task but the one being closed and the closing review, a `last` lands at
+once, since there is no order to be last in.
 
 Every other place is asked: last on the held track (`last`, `--last`,
 which puts a task before the track's closing review, so it waits until
@@ -241,25 +246,25 @@ is missing: the place asked for, its reason (`last`'s line, or
 `whyElsewhere`, `--why-elsewhere`, one line on why the held track's real
 place does not fit; one parked on, or woken by, the held track's own
 end, task or question adds, after a semicolon, why it cannot start
-sooner), and `here` (`--here-before`, `--here-after`), the real place on
-the held track the work would otherwise take, checked as a real place,
-left out when nothing on the held track waits on the work. A `before`
-naming only the held track's closing review is asked too, and the board
-words its reason: with no `after`, the place asked reads ready now,
-before the closing review, and the reason says the work can start now;
-with an `after`, it reads after that work, before the closing review.
+sooner), and `here` (`--here-before`, `--here-after`), the place on
+the held track the work would otherwise take: with a `before` naming an
+open task there, checked as a real place; with none (or one naming only
+the closing review), ready now, so its press files the work first among
+the track's ready work; left out, the question has no
+do-it-on-this-track row.
 
 Nothing is created while the user decides. The board registers a
 question labelled `placement` in the filing's own transaction, on the
 filing session and its held track, not blocking: its gist says what was
 found, why the session asks to move it, where it would sit on the held
 track and where the session asks to put it, by task name. Its options
-are, in order: do it on this track (created at `here`); put it where
+are, in order: do it on this track (created at `here`, first among the
+ready work when `here` is ready now); put it where
 asked (the session's pick, created at the place asked for, making the
 parked track when that is the place); on a `last` on the held track,
-ready now, before the review (created on the held track waiting on no
-other task, before the closing review the question named when it was
-asked); let's talk where it fits; drop it. Letters run a, b, c in that
+ready now (created on the held track waiting on no other task, first
+among its ready work, before the closing review the question named when
+it was asked, left out when `here` is ready now, the same place); let's talk where it fits; drop it. Letters run a, b, c in that
 order over the rows the question has. A filing with no `here` has no
 do-it-on-this-track row, so no press adds a dependency nobody meant:
 a last's options are then a, put it where asked (the pick); b, ready
@@ -282,8 +287,8 @@ work is open: `track finish` and `track drop` refuse, naming each.
 A filing's result is the task, `{ asked }` with the question, or a
 refusal naming the call that fits. A close's or a handoff's leftovers,
 `moveSteps` into new tasks and `track layout` on a held track that
-already has tasks are placed step by step: steps at a real place are
-filed, each asked step becomes its own question, and the close or the
+already has tasks are placed step by step: tier 2 steps that are not
+last are filed, each asked step becomes its own question, and the close or the
 handoff lands in the same call; a refused step (a wrong id, no place
 named) refuses the whole call. A layout onto a held track with no tasks
 yet is laid out whole. `track capture` and `task create` with a named
@@ -380,9 +385,9 @@ or `task` as a handoff's step takes them (`{ "check": 3, "runBy" }`
 files the task's open step 3 instead), and each names its place as a
 filing does (`tier`, `track`, `workstream`, `newTrack` and
 `unparkWhen`, `unplaced`, `wake`, `last`, `whyElsewhere` and `here`).
-Each step follows the found work rule: a step at a real place on the
-held track (after the closing task when it names no `after`) is filed
-with the close, and each step asked last, off the track or for a later
+Each step follows the found work rule: a tier 2 step on the held track
+(after the closing task when it names no `after`; with no `before`,
+first among the track's ready work) is filed with the close, and each step asked last, off the track or for a later
 session becomes its own placement question, created only on the user's
 press; an inbox step the user approves goes through every inbox
 filing's refusals. The close and its leftovers land in one transaction:
@@ -396,7 +401,7 @@ open", "known limit") with no leftovers filed, a note naming one on a task
 already done or dropped, and a track finish or drop whose outcome or
 reason names one each get a line to the session (on the tool's result, or
 as a note after a hub CLI call from the shell) pointing at the nearest home
-that comes back on its own: a task at a real place on the held track, or
+that comes back on its own: a task on the held track, which files at once, or
 a question that asks the user for another place; the call goes through as made, and a record is
 flagged once a session.
 
@@ -737,9 +742,9 @@ node ~/.claude/askerdo/cli.mjs shelf
   taking it; `track show TR-4.2` one handoff in full. `track mine
   --session <own-id>` prints the held track (renewing its lease) and its
   workstream's tracks.
-- **A new idea.** `track capture --tier 2 --before T-n --name "..."`
-  adds a task to the held track at a real place, and the session carries
-  on. Another track (`--tier 3 --track TR-4`), another workstream's inbox
+- **A new idea.** `track capture --tier 2 --name "..."` adds a task to
+  the held track first among its ready work (with `--before T-n`, ahead
+  of that task), and the session carries on. Another track (`--tier 3 --track TR-4`), another workstream's inbox
   (`--tier 4 --workstream WS-3 --wake <event>`) or `--task T-20` moving
   an existing task off the held track asks the user first, as any
   filing off it does (Creating, above). `track splinter TR-4 --name
@@ -781,8 +786,8 @@ node ~/.claude/askerdo/cli.mjs shelf
   inbox tasks woken with no home) and `brief.md`. The skill hands the
   brief to one reader agent, then gives each lost or stale item the
   nearest home that comes back on its own, under the found work rule: a
-  task at a real place on the held track at once, and any other place
-  asked of the user.
+  task on the held track at once, and last or any other place asked of
+  the user.
 - **Big tasks.** Any task may carry a checklist of steps, each done by
   whoever runs the task: `check add T-13 --text "..."` (`--at` a
   position), `check done T-13 1` (`--undo`), `check strike T-13 2 --why
@@ -827,8 +832,8 @@ the tool share one check (`lib/handoff-payload.mjs`):
   or `"question-answered Q-n"`): the write makes that track in the
   workstream, lays the step on it and parks it until the event; leftovers
   naming the same name share it. A step that files new work or moves a
-  task names its place as a filing does (Creating, above): a step at a
-  real place on the track lands with the write, and each step asked
+  task names its place as a filing does (Creating, above): a tier 2 step
+  on the track lands with the write, and each step asked
   last, off the track or for a later session becomes its own placement
   question, named in the write's result; one naming a task already on
   the track places nothing and needs none. A task's close takes the
@@ -1223,8 +1228,9 @@ The task and track calls past the routine ones in
   (the `task_update` tool's `leftovers`), each `{ "name",
   "description", "runBy", ... }` with its place as a handoff's
   leftover, or `{ "check": 2, "runBy", ... }` for an open step, which
-  takes the step's text. A step at a real place on the task's own track
-  (`after`, `before`) becomes a task with the close; a step asked last,
+  takes the step's text. A tier 2 step on the task's own track (`after`,
+  `before`, or with no `before` first among its ready work) becomes a
+  task with the close; a step asked last,
   on a new parked track (`newTrack` with `unparkWhen`), in the inbox
   (`unplaced` with `wake`) or anywhere else off the track carries its
   reason and `here`, and becomes the user's placement question, created

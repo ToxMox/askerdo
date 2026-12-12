@@ -199,12 +199,12 @@ function undoFix(step) {
     case 'edge add': return ['edge', 'remove', a[2], a[3], '--reason', 'undo of the doctor'];
     case 'question edit': return flag('--add-gate') !== undefined ? ['question', 'edit', a[2], '--remove-gate', flag('--add-gate')] : null;
     /* a woken or dropped question goes back asleep on the conditions it had; a snooze that stored none takes a trigger,
-       since the board snoozes on at least one */
+       since the board snoozes on at least one. Its words go back as words, though the record they name has ended since */
     case 'wake':
     case 'drop': {
       const z = was.snooze;
       if (!z) return null;
-      const on = [...(z.until ? ['--until', z.until] : []), ...(z.trigger ? ['--trigger', z.trigger] : []), ...(z.wakeOn ? ['--wake-on', z.wakeOn + (z.wakeStatus ? ':' + z.wakeStatus : '')] : [])];
+      const on = [...(z.until ? ['--until', z.until] : []), ...(z.trigger ? ['--trigger', z.trigger, '--as-words'] : []), ...(z.wakeOn ? ['--wake-on', z.wakeOn + (z.wakeStatus ? ':' + z.wakeStatus : '')] : [])];
       return [step.op === 'wake' ? 'snooze' : 'reopen', a[1], ...(on.length ? on : ['--trigger', 'the user wakes it'])];
     }
     /* a cleared handoff folder goes back to the one the workstream named, with no seed: the printed git revert

@@ -392,10 +392,12 @@ export function trackGraph(db, trackKey, nowMs = Date.now()) {
       const d = g.nodes.get(k);
       if (d && !own.has(k) && !isEnded(d)) names[d.id] = d.name;
     }
+    /* a dropped task is no done work, so it counts as neither done nor a task, as Right now leaves it out */
+    const kept = mine.filter((n) => n.status !== 'dropped');
     return {
       now, ready, tasks, edges, names,
       critical: { length: critical.length, path: critical.path.map((k) => g.nodes.get(k).id) },
-      done: mine.length - open.length, total: mine.length,
+      done: kept.length - open.length, total: kept.length,
     };
   });
 }

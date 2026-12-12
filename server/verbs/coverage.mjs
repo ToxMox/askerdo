@@ -267,6 +267,17 @@ function coversGiven(db, key) {
 
 const completedOnce = (db, key) => !!db.stmt(`SELECT 1 FROM activity WHERE record = ? AND json_extract(line, '$.changes.status[0]') IN ('done', 'completed') LIMIT 1`).get(key);
 
+/* a review ready to start that has not, never completed, with no list: it reads every uncovered
+   code task its track holds when it completes (defaultList), so a due review widens it; one that waits
+   on open work (a closing review) would hold the new work until then, so a station is laid before it */
+export const widens = (db, key) => !completedOnce(db, key) && !startsOf(db, key).length
+  && !db.stmt('SELECT 1 FROM covers WHERE review = ? LIMIT 1').get(key)
+  && !db.stmt("SELECT 1 FROM depends d JOIN records r ON r.key = d.\"on\" WHERE d.task = ? AND r.status NOT IN ('done', 'dropped') LIMIT 1").get(key);
+
+/* a review started and never completed, with no list: what it reads is fixed at its start (defaultList's cut) */
+export const startedOpen = (db, key) => !completedOnce(db, key) && startsOf(db, key).length > 0
+  && !db.stmt('SELECT 1 FROM covers WHERE review = ? LIMIT 1').get(key);
+
 /* Whether an open review reads `task` when it completes: a list it holds is what its first
    completion keeps, and a given list is all it reads after a reopen too; one the board
    reopened reads nothing new. */
@@ -514,10 +525,19 @@ export function trackReview(db, trackKey, s = reviewSettings(db, trackKey)) {
   const running = reviews.filter((r) => r.status !== 'done' && r.status !== 'dropped');
   /* a running review whose given list holds late work is reading it; a step is planned only for the rest */
   const holds = db.stmt('SELECT 1 FROM covers WHERE review = ? AND task = ?');
-  const reading = running.filter((r) => coversGiven(db, r.key) && !boardReopened(db, r.key))
-    .map((r) => ({ id: r.id, tasks: late.filter((t) => holds.get(r.key, t.key)).map((t) => t.id) })).filter((r) => r.tasks.length);
+  /* a started review with no list reads its default list as of its start, so a station is laid only for the work since */
+  const reads = (r) => {
+    if (coversGiven(db, r.key) && !boardReopened(db, r.key)) return (t) => !!holds.get(r.key, t.key);
+    if (!startedOpen(db, r.key)) return null;
+    const keys = new Set(defaultList(db, loadRecord(db, r.key), null));
+    return (t) => keys.has(t.key);
+  };
+  const reading = running.map((r) => ({ r, has: reads(r) })).filter((x) => x.has)
+    .map(({ r, has }) => ({ id: r.id, tasks: late.filter(has).map((t) => t.id) })).filter((r) => r.tasks.length);
   const rest = late.filter((t) => !reading.some((r) => r.tasks.includes(t.id)));
-  const next = rest.length ? running.find((r) => rest.every((t) => after(r, t) && willRead(db, r.key, t.key))) : null;
+  /* a ready unstarted review with no list reads them all, unless the work waits on it */
+  const wide = (r, t) => widens(db, r.key) && !upstreamOf(db, t.key).has(r.key);
+  const next = rest.length ? running.find((r) => rest.every((t) => wide(r, t) || (after(r, t) && willRead(db, r.key, t.key)))) : null;
   const stale = reviews.filter((r) => r.status === 'open' && leftOpen(db, r.key)).map((r) => ({ id: r.id, name: r.name }));
   return {
     depth: s.depth, due, ...(due ? { why: 'size' } : {}), size: s.tasks, since,

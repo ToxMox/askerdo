@@ -130,6 +130,9 @@ let kickAgain = false;
    server; every read this server makes goes through it. */
 let localBoard = null;
 let localTiming = () => {};
+/* the rehearsal rig's clock (--rig-clock[=ms], passed by the rig alone): the cache reads time at the rig's
+   moment, as the rig's board does; a real server never takes it and runs on real time */
+const rigClock = rigClockArg();
 /* the board this PC hosts, this server's child while it runs */
 let hostBoard = null;
 
@@ -158,6 +161,13 @@ async function main() {
   process.on('SIGINT', () => shutdown('interrupted'));
   process.on('SIGTERM', () => shutdown('terminated'));
   listenWithHandshake();
+}
+
+function rigClockArg() {
+  const a = process.argv.slice(2).find((x) => x === '--rig-clock' || x.startsWith('--rig-clock='));
+  if (!a) return null;
+  const ms = Number(a.slice('--rig-clock='.length));
+  return { at: a.includes('=') && Number.isFinite(ms) ? ms : null };
 }
 
 function argRoot() {
@@ -599,6 +609,7 @@ function startLocalBoard() {
     timing: (...a) => localTiming(...a),
     config: () => saved.full,
     local: base,
+    ...(rigClock ? { now: () => new Date(rigClock.at ?? Date.now()) } : {}),
   });
   /* the tray's readings follow the cache: one tick per change */
   localBoard.onChange(() => kickTick());
@@ -1392,6 +1403,14 @@ function handle(req, res) {
   }
   /* the ensure's call at a session start, which brings back a tray the person closed */
   if (req.method === 'POST' && rest === 'api/tray') return trayApi(res);
+  /* the rig moved its clock: the copies past their turn at its new moment are read again before the answer */
+  if (rigClock && req.method === 'POST' && rest === 'clock') {
+    return readBody(req, res, async (b) => {
+      rigClock.at = Number.isFinite(b && b.at) ? b.at : null;
+      if (localBoard) await localBoard.retime();
+      sendJson(res, 200, { ok: true, at: rigClock.at });
+    });
+  }
   if (req.method === 'POST' && rest === 'stop') {
     /* an ensure replacing the version it saw stops only that one, so a session
        start racing another never stops the server the other just started */

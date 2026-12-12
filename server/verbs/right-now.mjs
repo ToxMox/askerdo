@@ -2,11 +2,13 @@
    task the reading session or its agents hold, each with its whole checklist, open runs, open gate
    and newest linked commit. Reads only. */
 import { readTx } from '../db.mjs';
+import { clockOf } from '../records.mjs';
 import { labelGates, resolveRecord } from './labels.mjs';
 import { itemsOf, keyOf, loadRecord, wordsOf } from './graph.mjs';
 import { shownSectionsOf } from './work.mjs';
 import { isReview } from './found.mjs';
 import { workOf } from './placement-ask.mjs';
+import { trackReview } from './coverage.mjs';
 
 const ENDED_QUESTION = ['answered', 'dropped'];
 const CARDS_MAX = 12;
@@ -39,19 +41,24 @@ function cardOf(db, key, word) {
 
 /* rightNow(db, { session, track, tasks }): `track` the held one (its road), `tasks` ids the reader
    holds beside the ones its session's open runs serve */
-export function rightNow(db, input = {}) {
+export function rightNow(db, input = {}, actor, opts) {
   const o = input && typeof input === 'object' ? input : {};
   const session = typeof o.session === 'string' ? o.session : '';
   return readTx(db, () => {
-    const now = Date.now();
-    let road = [];
+    const now = clockOf(actor, opts).getTime();
+    let road = [], locked = false;
     const tk = o.track ? keyOf(db, String(o.track), 'track') : null;
     if (tk) {
       const rows = db.stmt(`SELECT ti.task AS key, r.fields FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ? ORDER BY ti.position`).all(tk)
         .map((r) => ({ key: r.key, f: JSON.parse(r.fields) }));
       const words = wordsOf(db, rows.map((r) => r.key), now);
+      /* done work no finished review covers, by the review readout the track bar reads */
+      const rv = trackReview(db, tk);
+      const open = new Set(rv ? rv.uncovered.map((t) => t.id) : []);
+      /* a finish held for a review, the track bar's padlock */
+      locked = !!(rv && rv.locked && !rv.planned);
       road = rows.filter((r) => r.f.status !== 'dropped').map((r) => ({ id: r.f.id, name: r.f.name, is: (words.get(r.key) || {}).is || r.f.status || 'open',
-        ...(isReview(r.f) ? { review: true } : {}), ...(labelsOf(r.f).includes('look') ? { look: true } : {}) }));
+        ...(isReview(r.f) ? { review: true } : {}), ...(labelsOf(r.f).includes('look') ? { look: true } : {}), ...(open.has(r.f.id) ? { unreviewed: true } : {}) }));
     }
     const keys = new Set(session ? db.stmt(`SELECT DISTINCT rt.task FROM run_tasks rt JOIN runs r ON r.id = rt.run WHERE r.ended IS NULL AND r.session = ? ORDER BY rt.task`)
       .all(session).map((x) => x.task) : []);
@@ -63,6 +70,6 @@ export function rightNow(db, input = {}) {
     const words = wordsOf(db, list, now);
     const num = (c) => Number(String(c.id).replace(/\D/g, '')) || 0;
     const cards = list.map((k) => cardOf(db, k, words.get(k))).filter((c) => c.status !== 'done' && c.status !== 'dropped').sort((x, y) => num(x) - num(y));
-    return { at: new Date(now).toISOString(), track: o.track || null, road, cards };
+    return { at: new Date(now).toISOString(), track: o.track || null, road, ...(locked ? { locked } : {}), cards };
   });
 }

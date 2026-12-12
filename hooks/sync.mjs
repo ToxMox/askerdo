@@ -5,7 +5,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, readdirSync, cpSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildOutputStyle, buildChatPreferences, STYLE_NAME } from '../lib/builder.js';
+import { buildOutputStyle, buildChatPreferences, STYLE_FILE, STYLE_NAME } from '../lib/builder.js';
 import {
   MOVED_FILE, pluginRoot, pluginVersion, claudeHome, dataDir, envSeam, liveSeam, loadConfig, oldDirEdits, pcDir, pluginDataDir, replacedCopy, sandboxHome, storeRoot,
 } from '../lib/node-helpers.mjs';
@@ -21,7 +21,7 @@ const sandbox = sandboxHome();
 
 /* resolved per call: the tests point HOME and USERPROFILE at a sandbox */
 const claudeDir = () => claudeHome();
-const stylePath = () => join(claudeDir(), 'output-styles', STYLE_NAME + '.md');
+const stylePath = () => join(claudeDir(), 'output-styles', STYLE_FILE + '.md');
 const settingsPath = () => join(claudeDir(), 'settings.json');
 
 /* Never creates the dir: a log line about nothing would seed a stray data dir
@@ -170,6 +170,7 @@ async function main() {
   if (sandbox && sandbox.home) projectStyle(style, version);
   await writeCommand();
   await keepPluginUpdates(cfg);
+  renameSelected();
   if (args.has('--install')) selectStyle();
   /* a sandbox home has no settings of its own, so the nag would always be false there */
   else if (!quiet && !(sandbox && sandbox.home)) warnUnselected();
@@ -356,8 +357,26 @@ function selectStyle() {
   log('outputStyle set to ' + STYLE_NAME + (previous ? ' (was ' + previous + ')' : ''));
 }
 
-/* Hook mode never edits settings.json, so a style that nothing selects is a
-   silent no-op. Say so instead. */
+/* the style's name was the old lowercase one, which the app matches case
+   sensitively, so a setting naming it moves with the name in every mode. Any other
+   value, and a file that is not a JSON object, is left as it is. */
+function renameSelected() {
+  const OLD_NAME = 'askerdo';
+  const p = settingsPath();
+  const raw = read(p);
+  let obj;
+  try { obj = JSON.parse(raw); } catch { return; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.outputStyle !== OLD_NAME) return;
+  const bak = backup_(p, raw);
+  obj.outputStyle = STYLE_NAME;
+  writeFileSync(p, JSON.stringify(obj, null, 2) + '\n');
+  process.stdout.write('AskerDo: the output style is named "' + STYLE_NAME + '", so ~/.claude/settings.json now selects it by that name (it said "' + OLD_NAME + '")'
+    + (bak ? '; the file as it was is in ' + basename(bak) : '') + '.\n');
+  log('outputStyle renamed from ' + OLD_NAME + ' to ' + STYLE_NAME + (bak ? ', backup ' + basename(bak) : ''));
+}
+
+/* Hook mode never otherwise edits settings.json, so a style that nothing selects
+   is a silent no-op. Say so instead. */
 function warnUnselected() {
   let current;
   try {

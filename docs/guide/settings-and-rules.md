@@ -68,6 +68,8 @@ On a board these are set at the default layer only.
 |`pointers.knowledge`|Knowledge pointers|on|A session editing a file a knowledge record names is pointed at that record|
 |`placement.mode`|Task placement|ask me|Whether a session asks you before it files work last on its track or off it, or lets the model choose the place|
 |`placement.times`|Bypass times|15, 60, 240, 480 minutes|The times the tray's Task placement bypass offers, up to 8, each from 1 to 10080 minutes|
+|`band.colour`|Band colour|none|The ground of the AskerDo pane's drawn header (none keeps the mark's gradient): none, red, orange, yellow, green, aqua, blue, violet or magenta; a single session's is picked in its own Settings tab and kept on that PC|
+|`session.name`|Session name|`{project} · {track}.{leg} {track-name}`|The name a session takes in the app's session list when its first act resumes or starts a track: words and the tokens `{project}`, `{track}`, `{leg}`, `{track-name}`, `{workstream}` and `{workstream-name}`; empty means the built-in pattern|
 
 Task placement is set at any layer, the more specific layer winning, and changes only by your press in the Settings tab or on the board's settings page; `settings set` refuses it. Bypass times is read at the default layer. The tray's **Task placement bypass** menu outranks the setting and writes none of its layers: every session or one session for a time from the list, one session until it ends, or every session until you turn it off. A go answer does the same for one planned set of moves: your yes on a question with a `go` option carries every placement under the task it gates until that task closes. Under any of these a move lands at the place named, another session's running task included.
 
@@ -137,6 +139,8 @@ node ~/.claude/askerdo/cli.mjs profile show-effective TR-12 --rules
 |Depth and agent guard settings|Within seconds in every open session.|
 |Test and dispatch settings, rule lines|From your next prompt in every open session, and in every agent dispatched after it.|
 |Task placement|At once: the board reads it on each filing.|
+|Band colour|Within seconds on the pane header of every open session it reaches, a session's own at once.|
+|Session name|The next session whose first act resumes or starts a track; a session already named keeps its name.|
 |Board link and token|When this PC joins a board.|
 |Board backups folder|The next copy: `askerdo backup`, or the first session start of the next day.|
 |Docker board container|The first session start of the next day.|

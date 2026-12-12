@@ -18,13 +18,15 @@ import {
   commandLead, heldText, lostTrackNote,
   AGENT_TOOLS, ASK_TOOL, agentChecks, firstTellingCard, flagLine, flagNote, hubLands, isHubShell, movesTrack, namesBoardId, replyChecks,
 } from '../../lib/mod-core.mjs'
-import { clashText, toldClash } from '../../lib/mod-core.mjs'
+import { NOW_KEY_ROW, clashText, toldClash } from '../../lib/mod-core.mjs'
 import { closedFinished, inboxWaiting, withWaiting } from '../../lib/mod-core.mjs'
 import { forecastWaits, needsYouAlert } from '../../lib/mod-core.mjs'
 import { withColumns } from '../../lib/mod-core.mjs'
 import { cellPx, fontReadLine, paneFontOf, setPaneFont } from '../../lib/mod-core.mjs'
 import { bandDropFacts, cutFact } from '../../lib/mod-core.mjs'
 import { ageText } from '../../lib/mod-core.mjs'
+import { bandTint, projectLabel } from '../../lib/mod-core.mjs'
+import { legAfter, resumeTitle } from '../../lib/mod-core.mjs'
 import { receiptRow, receiptsOf } from '../../lib/mod-core.mjs'
 import { changedStub, longAsk, rewordResult, rewordedSince } from '../../lib/mod-core.mjs'
 import { agentsBlockFor, briefPaths, dispatchRoles, withRules } from '../../lib/mod-core.mjs'
@@ -42,7 +44,8 @@ import { capFirst, keepWhole, nameOf } from '../../lib/mod-core.mjs'
 import { carryBlock, offlineLine, withOffline } from '../../lib/mod-core.mjs'
 import { feedRows, updatedText } from '../../lib/mod-core.mjs'
 import { hubLauncherAt, isHubRegister, isLocalId, localCard, localEvent, localResult, pruneLocal, withLocal } from '../../lib/mod-core.mjs'
-import { NOW_INSET, agentsHeadLive, agentsTree, askerdoPane, backgroundTree, bgRows, fitRow, graphTree, homeTree, paneTitle, standLine, stopWords, whereFacts, whereParts } from './home.tsx'
+import { NOW_INSET, activityTree, agentsHeadLive, agentsTree, askerdoPane, backgroundTree, bgRows, fitRow, graphTree, homeTree, nowFinLive, nowSigRow, nowTickLive, paneHeader, paneTitle, pausedLine, projectLine, standLine, stopWords, whereFacts, whereParts } from './home.tsx'
+import { headerFolder, headerPicture } from '../../lib/pane-header.mjs'
 import { freshField, newSettingsView, settingsTree } from './settings.tsx'
 import type { SettingsPlace } from './settings.tsx'
 import type { Where } from './home.tsx'
@@ -51,13 +54,13 @@ import type { FlightCut } from './home.tsx'
 import { DRAW_CEILING, DRAW_NEAR, countsUnder, pageCounts } from '../../lib/mod-core.mjs'
 import { overrideTellingTree, underReply } from './questions.tsx'
 import { heldTrack, heldViews, homeGraph, localUrl, mineOf, statusModel, versionWords } from '../../lib/mod-core.mjs'
-import { NOW_FINISHED_MS, lastSentences, liveWords, namedSteps, rightNowModel, selfRing, stepClaims, testCount } from '../../lib/mod-core.mjs'
+import { NOW_FINISHED_MS, lastSentences, liveWords, namedSteps, nowTicks, rightNowModel, selfRing, stepClaims, testCount } from '../../lib/mod-core.mjs'
 import { answeringOf } from '../../lib/mod-core.mjs'
 import { actLabel, callPressText, parseOverride } from '../../lib/mod-core.mjs'
 import { briefDecisionIds, forgedFiling, hubAnswers, namesQuestion, placedRelay, userMarked, isHubBoardWrite, isHubFactWrite, isHubOverride, isHubTaskWrite, seamedEnv, overrideArgs, overrideCard, overrideOn, overrideResult, overrideTold } from '../../lib/mod-core.mjs'
 import { FG_SHOW_MS, LIVE_AGENT, agentsModel, heldOver, heldWaitOf, agentsSegment, backgroundModel, bgRebuilt, flightWindows, flightsKept, flightsRebuilt, handoffOthers, handoffWrites, runningNames, runningWork, taskEnds } from '../../lib/mod-core.mjs'
 import { blockSettled, continueLineOf, dispatchRunBlock, heldRunsRefusal, keptStateNote, liveRunIds, replyAsks, reportsIn, runEndHow, settleWords, stateNoteNamed, stopReadyWords, stopSettleWords } from '../../lib/mod-core.mjs'
-import { closedInbox, commitsIn, dueAway, hubRan, inboxLeft, offTrackSlip } from '../../lib/mod-core.mjs'
+import { closedInbox, commitsIn, dueAway, hubRan, inboxLeft, offTrackSlip, shellAskedIds } from '../../lib/mod-core.mjs'
 import { leftCalls, leftNote } from '../../lib/mod-core.mjs'
 import { noteHolder, noteWaits } from '../../lib/sender-words.mjs'
 import { rewriteOffer, droppedTexts, droppedWords, amendedWords, titleLine } from '../../lib/note-scope.mjs'
@@ -67,7 +70,7 @@ import { answerLetters, legacyOf } from '../../server/ask-shape.mjs'
 import { asleepWake, holdOn, settles } from '../../server/web/draw.mjs'
 import { STOP_FIRST, handoffCurrency, stepChanges, stepTool } from '../../lib/mod-core.mjs'
 import { updateProblems, wrappedLine } from '../../lib/handoff-payload.mjs'
-import { AGENTS_COUNT, AGENTS_LINE, AGENT_LINE, CARD_COUNT, CARD_LINE, NOW_AT, NOW_LINE, agentLive, countLive, liveSetsBook, partsLive, statusFrame, statusRow } from './status.tsx'
+import { AGENTS_COUNT, AGENTS_LINE, AGENT_LINE, CARD_COUNT, CARD_LINE, NOW_AT, NOW_LINE, NOW_TICK, agentLive, countLive, faultHoldBook, liveSetsBook, partCard, partsLive, statusFrame, statusRow, wordLink } from './status.tsx'
 import type { StatusRow } from './status.tsx'
 import { type NeedsDrop, bandTree, rowQuestion } from './band.tsx'
 import { checkHealth, health, healthDue, healthStale, sawLocal } from './health.ts'
@@ -219,7 +222,24 @@ async function spawn($: any, argv: string[], init: any): Promise<any> {
   const env = await seamEnv($)
   const routed = await routeRun($, argv, init, env).catch((err: any) => failedRun('the call to the local server broke (' + String((err && err.message) || err) + ')'))
   if (routed) return routed
-  return $.process.run(argv, env ? { ...init, env } : init)
+  return runHere($, argv, env ? { ...init, env } : init)
+}
+
+/* a process with no cwd starts in the session's folder, which a removed worktree
+   leaves gone; it then starts in the session's project root (where routed verbs run), else the
+   main checkout, and is refused when none is there. Every mod process with no cwd comes here */
+async function runHere($: any, argv: string[], init: any): Promise<any> {
+  if (init && init.cwd) return $.process.run(argv, init)
+  let here = ''
+  try { here = String(await $.session.cwd() || '') } catch {}
+  /* an exists check the engine refuses leaves the engine's default as it was */
+  if (!here || await $.fs.exists(here).catch(() => true)) return $.process.run(argv, init)
+  let root = ''
+  try { root = String(await $.session.root() || '') } catch {}
+  for (const d of [root, mem.cwd, where.now && where.now.main]) {
+    if (typeof d === 'string' && d && !sameDir(d, here) && await $.fs.exists(d).catch(() => false)) return $.process.run(argv, { ...init, cwd: d })
+  }
+  return notRun('the session\'s folder ' + here.replace(/\\/g, '/') + ' is gone and no project folder is there to start in, so nothing was written')
 }
 
 /* ---- the local server's route ---- */
@@ -379,7 +399,7 @@ function startLocal($: any, env?: Record<string, string>): Promise<string> {
     route.starting = (async () => {
       const argv = ['node', $.plugin.root + '/bin/askerdo.mjs', 'board', '--json']
       let r: any
-      try { r = await $.process.run(argv, { timeoutMs: 30000, ...(env ? { env } : {}) }) } catch (err: any) { r = { exitCode: -1, stderr: String((err && err.message) || err) } }
+      try { r = await runHere($, argv, { timeoutMs: 30000, ...(env ? { env } : {}) }) } catch (err: any) { r = { exitCode: -1, stderr: String((err && err.message) || err) } }
       if (r && r.exitCode === 0) {
         route.refused = undefined
         route.down = undefined
@@ -753,20 +773,22 @@ async function readWhere($: any): Promise<void> {
   const git = async (argv: string[]) => { try { return await $.process.run(argv, { cwd: root, timeoutMs: 10000 }) } catch { return null } }
   const r = await git(GIT_WHERE)
   const lines = r ? String(r.stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : []
-  let branch: string | null = null, worktree = false
+  let branch: string | null = null, worktree = false, main: string | undefined
   if (lines.length >= 3) {
     /* a linked worktree's git dir is its own, under the main tree's common one */
     worktree = !sameDir(lines[1], lines[2])
+    /* the app lists a worktree's session under the main checkout, whose .git is the common dir */
+    if (worktree && /[\\/]\.git[\\/]?$/i.test(lines[2])) main = lines[2].replace(/[\\/]\.git[\\/]?$/i, '')
     branch = lines[3] && lines[3] !== 'HEAD' && r.exitCode === 0 ? lines[3] : null
     /* a detached head shows its short hash; an unborn branch (no commit yet) its name */
     const alt = branch ? null : await git(r.exitCode === 0 ? ['git', 'rev-parse', '--short', 'HEAD'] : ['git', 'symbolic-ref', '--short', 'HEAD'])
     if (alt && alt.exitCode === 0) branch = String(alt.stdout || '').trim() || null
   }
   if (gen !== where.gen) return
-  const next: Where = { root, worktree, branch }
+  const next: Where = { root, worktree, branch, ...(main ? { main } : {}) }
   const was = where.now
   where.now = next
-  if (!was || was.root !== next.root || was.branch !== next.branch || !!was.worktree !== worktree) {
+  if (!was || was.root !== next.root || was.branch !== next.branch || !!was.worktree !== worktree || was.main !== next.main) {
     laterRedraw($)
     await retitle($)
   }
@@ -841,6 +863,57 @@ function driftHome(): { text: string; href?: string } | null {
   const card = drift.line.doctor ? (procs.cards || []).find((c: any) => c && c.slug === 'doctor-a-project') : null
   const href = card && Number(card.runs) > 0 ? recordHref(band.local, card.key || card.id, card.url) : ''
   return href ? { text: drift.line.text, href } : { text: drift.line.text + (drift.line.doctor ? ' (/askerdo:doctor)' : '') }
+}
+
+/* the session's project from its folder, never the board's; a spare is no project */
+function projectNow(): { name: string; path: string; worktree: boolean } | null {
+  return where.now && !isSpare(where.now.root) ? projectLabel(where.now) : null
+}
+
+/* the band colour. board: the rules read's tint (the session's project, then its workstream, track and task,
+   narrowest first); own: this PC's session tints by session id, kept in the mod's store, never on the board.
+   the desktop pane's drawn header is its one drawing, so a change redraws the pane alone */
+const TINTS_KEY = 'bandTints'
+const TINTS_KEPT = 40
+const tint: { board?: { value: string; level?: string; record?: string | null } | null; key?: string; own?: Record<string, { value: string; at: number }>; asked?: boolean } = {}
+function tintNow(): { name: string; fill: string; from: { level: string; record: string | null } } | null {
+  const mine = tint.own && mem.id ? tint.own[mem.id] : undefined
+  return bandTint(tint.board, mine ? { value: mine.value, record: mem.id } : null)
+}
+async function tintOwnRead($: any): Promise<void> {
+  if (tint.asked) return
+  tint.asked = true
+  try { const v = await $.store.get(TINTS_KEY); tint.own = v && typeof v === 'object' ? v : {} } catch { tint.own = {} }
+  if (tint.own && mem.id && tint.own[mem.id]) laterRedraw($, PANE_ONLY)
+}
+/* at each band load, once what it reads moved: the session, its track, its folder or a profile; never per draw */
+async function readTint($: any): Promise<void> {
+  void tintOwnRead($)
+  const sid = await sessionId($)
+  const key = [sid, await boundTrack($, sid).catch(() => ''), await projectDir($), guard.profilesAt ?? ''].join('|')
+  if (key === tint.key) return
+  tint.key = key
+  const b = await readRules($).catch(() => null)
+  if (tint.key !== key) return
+  const next = b && b.tint ? b.tint : b && b.values && typeof b.values['band.colour'] === 'string' ? { value: b.values['band.colour'] } : null
+  /* an unread board keeps the tint last read, and the next band load asks again (readRules spaces the retries) */
+  if (!b) { tint.key = undefined; return }
+  if (JSON.stringify(next) === JSON.stringify(tint.board || null)) return
+  tint.board = next
+  laterRedraw($, PANE_ONLY)
+}
+/* the session's own tint, set or cleared (value undefined) from its Settings tab; the oldest sessions' go past a few dozen */
+async function tintOwnSet($: any, value: string | undefined): Promise<void> {
+  await tintOwnRead($)
+  const sid = await sessionId($)
+  if (!sid) return
+  const own = { ...(tint.own || {}) }
+  if (value === undefined) delete own[sid]
+  else own[sid] = { value, at: Date.now() }
+  const kept = Object.entries(own).sort((a: any, b: any) => b[1].at - a[1].at).slice(0, TINTS_KEPT)
+  tint.own = Object.fromEntries(kept)
+  try { await $.store.set(TINTS_KEY, tint.own) } catch {}
+  qpaneRedraw($, PANE_ONLY)
 }
 
 /* an open pane takes the new title; never with focus, and never an open of a closed pane
@@ -1092,10 +1165,10 @@ const VERIFY_ENTRY = {
   },
 }
 
-/* the places a filing names, as place, a close's leftovers and a handoff's take them: a real place on the held track lands, any other asks */
-const TIER_LINES = 'tier 2: the track this session holds, at a real place: after is what it needs and before the tasks on it that must not finish without it; it files at once. '
-  + 'One whose after reaches the work at the track\'s end (open work nothing there follows but the closing review) needs no before and files at once as the end. '
-  + 'Asking to put it last on that track (last, with why), ready now with only its closing review after it (before naming that review alone), on another track or a parked one an event opens (tier 3: track, or unparkWhen with newTrack), '
+/* the places a filing names, as place, a close's leftovers and a handoff's take them: tier 2 on the held track lands unless sent last, any other asks */
+const TIER_LINES = 'tier 2: the track this session holds; it files at once. With before (the tasks on it that must not finish without it) it goes ahead of them; '
+  + 'with no before it is ready now and goes first among the track\'s ready work, so it is taken before any other ready task, its after kept and the closing review still after it. '
+  + 'Asking to put it last on that track (last, with why), on another track or a parked one an event opens (tier 3: track, or unparkWhen with newTrack), '
   + 'in another workstream or project (tier 4: workstream with a track there, or wake for its inbox; a date wake says why that date in unplaced), '
   + 'or for a later session (wake next-session) creates nothing: it asks the user, with the reason and with here naming the real place on the held track it would otherwise take (left out when nothing there waits on it), and their press creates it or not.'
 const PLACE_ANSWER = {
@@ -1110,7 +1183,8 @@ const PLACE_ANSWER = {
   whyElsewhere: { type: 'string', description: 'Tier 3 or 4 from a session that holds a track: why the held track\'s real place does not fit, one line, shown to the user in the placement question' },
   last: { type: 'string', description: 'Tier 2: asks to put it last on the held track (before its closing review), with why nothing there needs it sooner, one line, shown to the user in the placement question, which also offers ready now, with only the closing review waiting on it; here still names the real place, when one waits' },
   here: { type: 'object', additionalProperties: false, description: 'With a place that asks (last, tier 3 or 4, a wake): the real place on the held track the work would otherwise take, '
-    + 'after what it needs and before the tasks that must not finish without it; the question offers it beside the place asked for. Left out when nothing on the held track waits on the work: the question then has no do-it-on-this-track press',
+    + 'after what it needs and before the tasks that must not finish without it; the question offers it beside the place asked for. With no before (or one naming only the closing review) it is ready now, '
+    + 'and its press files the work first among the track\'s ready work. Left out, the question has no do-it-on-this-track press',
     properties: { after: { type: 'array', items: { type: 'string' } }, before: { type: 'array', items: { type: 'string' } } } },
 }
 
@@ -1122,7 +1196,7 @@ const LEFTOVER_STEP = {
   name: { type: 'string', description: 'The step, one line' },
   task: { type: 'string', description: 'T-n: an existing task, moved onto the track' },
   after: { type: 'array', description: 'What it waits on: T-n ids, or the number of an earlier step here (1 first)', items: { anyOf: [{ type: 'string' }, { type: 'integer' }] } },
-  before: { type: 'array', description: 'What waits on it: T-n ids alone (a later step here names this one in its own after). A tier 2 step names before, the tasks on the track that wait on it, unless its after reaches the work at the track\'s end; last asks the user', items: { type: 'string' } },
+  before: { type: 'array', description: 'What waits on it: T-n ids alone (a later step here names this one in its own after). A tier 2 step with none files ready now, first among the track\'s ready work; last asks the user', items: { type: 'string' } },
   description: { type: 'string', description: 'Required for a new step: what the next worker needs to start, why it was left, what it touches, what done looks like; '
     + 'a ruling is named by its K-n and statement, never quoted from the chat. A step filed by its check number takes that step\'s text, and one naming a task needs none' },
   priority: { type: 'string', enum: ['high', 'medium', 'low'] },
@@ -1323,7 +1397,7 @@ const toolsFor = (n: string) => [
         leftovers: {
           type: 'array',
           description: 'With status done or dropped: the steps this close leaves, nothing filed or closed if one is refused. '
-            + 'Each names its place as place takes it: tier 2 at a real place on the held track (with no after, after the closing task), or after the work at its end, files with the close; '
+            + 'Each names its place as place takes it: tier 2 on the held track files with the close (with no after, after the closing task; with no before, first among the ready work); '
             + 'a step asked last, off the track or for a later session becomes ' + n + '\'s placement question, its block in the result and its card under the reply that pastes it, created only on their press, while the close lands. '
             + 'The board checks each place and answers one that does not fit with the call that does',
           items: {
@@ -1338,7 +1412,7 @@ const toolsFor = (n: string) => [
           type: 'array',
           description: 'Open steps this task\'s worker will not do, each moved by its number to one place and struck with where it went: '
             + 'onto an open task (onto), to a question already asked (question), or filed as a new task with the place fields, as a leftover is: '
-            + 'at a real place on the held track, or after the work at its end, it lands, and anywhere else, or onto a task on another track, asks ' + n + ' first. '
+            + 'at tier 2 on the held track it lands (with no before, first among the ready work), and last, anywhere else, or onto a task on another track asks ' + n + ' first. '
             + 'A step moved to a question does not gate this task by itself: when the task needs its answer, the question gates the task (ask with gates naming it). '
             + 'A refused move writes nothing; a close with leftovers goes in its own call',
           items: {
@@ -1359,9 +1433,8 @@ const toolsFor = (n: string) => [
     name: 'place',
     description: 'File found work, or place a task that has no home (an inbox task, a due one, an end). '
       + TIER_LINES + ' '
-      + 'When nothing else is open on the held track but the task being closed and its closing review, the work goes on it at once and is the next thing taken. '
       + 'An asked filing answers with the question\'s id and the block to paste, as ask does, and its card draws under the reply that pastes the block; '
-      + 'after a talk (option c) the place settled is filed with question and ' + n + '\'s words. A session that holds no track files as before. '
+      + 'after a talk (option c) the place settled is filed with question and ' + n + '\'s words, and work named in the note of a placement answer the same way, with the note\'s words: it lands once at the place that answer settled. A session that holds no track files as before. '
       + 'Work for a task\'s own worker is a step on that task, in hand or not (task_update checks.add, or moveSteps onto it); an open task that covers it takes a note; '
       + 'what only ' + n + ' can decide or do is a question (ask). '
       + 'The board checks the place against what this session holds and answers one that does not fit with the call that does. '
@@ -1378,8 +1451,8 @@ const toolsFor = (n: string) => [
         runBy: { type: 'string', description: 'New work: who runs it, orchestrator, fork or agent:<model>' },
         ...PLACE_ANSWER,
         after: { type: 'array', items: { type: 'string' }, description: 'Tier 2 or 3: T-n ids on that track it waits on' },
-        before: { type: 'array', items: { type: 'string' }, description: 'Tier 2 or 3: T-n ids on that track that must not finish without it; at tier 2 the real place, none when after reaches the work at the track\'s end, else last asks ' + n },
-        question: { type: 'string', description: 'Q-n: the placement question a talk settled; with words, the one filing it lets through at the place sent' },
+        before: { type: 'array', items: { type: 'string' }, description: 'Tier 2 or 3: T-n ids on that track that must not finish without it; at tier 2, left out, the work is ready now and first among the track\'s ready work' },
+        question: { type: 'string', description: 'Q-n: the placement question a talk settled, or one whose answer\'s note names this work; with words, the one filing it lets through: at the place sent after a talk, at the place the answer settled for its note' },
         words: { type: 'string', description: 'With question: ' + n + '\'s words that settled the place' },
       },
     },
@@ -1443,7 +1516,7 @@ const toolsFor = (n: string) => [
           type: 'array',
           description: 'The steps left, in order: each becomes a task on the track (a name matching an open task there is that task), waits on its after, and is waited on by its before, '
             + 'so the next session takes the next step from the ready set. The state carries the thinking and never orders work. '
-            + 'Each new step names its place as place takes it: tier 2 at a real place, with its before or after the work at the track\'s end, lands on the track; '
+            + 'Each new step names its place as place takes it: tier 2 lands on the track, ahead of its before, or with none first among the ready work; '
             + 'one asked last, off the track or for a later session becomes ' + n + '\'s placement question on the track, its block in the result and its card under the reply that pastes it, created only on their press, while the handoff lands. '
             + 'A leftover you cannot place at all (is it work) goes to ' + n + ' through ask',
           items: { type: 'object', additionalProperties: false, required: ['runBy'], properties: LEFTOVER_STEP },
@@ -1983,6 +2056,7 @@ async function loadBand($: any): Promise<void> {
     if (band.loaded && was === why) return
     band.loaded = true
     void readDrift($).catch(() => {})
+    void readTint($).catch(() => {})
     loadDrawn($, first, n)
     return
   }
@@ -2001,11 +2075,13 @@ async function loadBand($: any): Promise<void> {
   band.graph = graph && graph.view ? (ws ? { workstream: ws, view: graph.view, picture: graph.picture || null } : graph) : null
   band.loaded = true
   void readDrift($).catch(() => {})
+  void readTint($).catch(() => {})
   /* the pane's own reads of this change start now, so they land inside the draw's gather */
   if (paneFaces.size) {
     shelfGraphs($)
     const which = view.filter.trim() ? 'all' : 'own'
-    if (view.tab === 'home') { paneOverview($, foldOpen($, 'graph')); feedRead($, which) }
+    if (view.tab === 'home') paneOverview($, foldOpen($, 'graph'))
+    if (view.tab === 'activity') feedRead($, which)
     /* a board change's release waits on them (coolTick); a first load draws at once */
     if (!first) paneReadsAdd($, [farMaps.loading, picOv.loading, feed.loading[which]])
   }
@@ -2872,7 +2948,7 @@ function wentTo(owner: any, sid: string): string {
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 /* this PC's day as YYYY-MM-DD, the day asleepWake reads "due now" against */
 const todayIs = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
-const SNOOZE_HOW = 'To snooze, write when in the note field: a date as YYYY-MM-DD, or the words that should wake it.'
+const SNOOZE_HOW = 'To snooze, write when in the note field: a date as YYYY-MM-DD, "task-completes T-n", "track-ends TR-n" or "question-answered Q-n" to wake it when that record ends, or other words as a note, which wake nothing by themselves.'
 
 /* drop and snooze from a card, the user's acts recorded and told as the user's chip answers
    are; the field's words are the drop's reason or the snooze's wake. */
@@ -2891,9 +2967,11 @@ async function recordEnd($: any, verb: 'drop' | 'snooze', id: string, words: str
   if (ownsIt(owner, sid)) userDelivers($, site)
   kick($)
   if (verb === 'drop') return { ok: true, text: 'Dropped ' + label + (words ? ': ' + words : '') + '.' + wentTo(owner, sid) }
-  /* the wake in the Asleep row's own words */
-  const wake = asleepWake(DAY.test(words) ? { until: words } : { trigger: words }, todayIs()).text.replace(/[.!?]+$/, '')
-  return { ok: true, text: 'Snoozed ' + label + ' ' + wake + '.' + wentTo(owner, sid) }
+  /* the wake the board stored (a linked wake for words in a wake form), in the Asleep row's own words */
+  const z = (r.json && r.json.snooze) || (DAY.test(words) ? { until: words } : { trigger: words })
+  const wake = asleepWake(z, todayIs()).text.replace(/[.!?]+$/, '')
+  const idle = z.trigger && !z.until && !z.wakeOn ? ' Nothing wakes it by itself: press Wake on its Asleep row when that comes.' : ''
+  return { ok: true, text: 'Snoozed ' + label + ' ' + wake + '.' + idle + wentTo(owner, sid) }
 }
 
 /* the Asleep group's Wake press, the user's act with no model turn: 'busy' while the board
@@ -3022,6 +3100,56 @@ async function tellBrief($: any, text: string): Promise<'turn' | 'note' | ''> {
   return 'note'
 }
 
+/* the session's name in the app's list. Set once per app row, when its first act resumes or starts a
+   track: held here until the next UserPromptSubmit (the kickoff's turn) hands it to the engine as sessionTitle. A typed
+   prompt before it, or a name already set, closes the row for good, so a later resume or a hand-given name stands */
+const NAMED_KEY = 'named'
+const naming: { pending?: string; facts?: any; closed?: Set<string> } = { closed: new Set() }
+async function nameRow($: any): Promise<string> { return (await hostId($)) || (await sessionId($)) }
+async function nameShut($: any, k: string): Promise<boolean> {
+  if (naming.closed!.has(k)) return true
+  try { if (((await $.store.get(NAMED_KEY)) || {})[k]) { naming.closed!.add(k); return true } } catch {}
+  return false
+}
+async function nameClose($: any, how: 'named' | 'typed'): Promise<void> {
+  const k = await nameRow($)
+  if (!k || naming.closed!.has(k)) return
+  naming.closed!.add(k)
+  await saveMarks($, k, how, NAMED_KEY)
+}
+/* the project as the pane's top line names it, else the folder's own name */
+function nameProject(): string {
+  const p = projectNow()
+  return p ? p.name : mem.cwd ? whereParts(String(mem.cwd)).name : ''
+}
+async function nameAtTake($: any, r: any): Promise<void> {
+  naming.facts = { ...r, project: nameProject() }
+  if (await nameShut($, await nameRow($))) return
+  const rules = await readRules($).catch(() => null)
+  const pattern = rules && rules.values && typeof rules.values['session.name'] === 'string' ? rules.values['session.name'] : ''
+  const title = resumeTitle(pattern, r, nameProject())
+  if (title) naming.pending = title
+}
+/* the Settings tab's facts for its session name line: the last take's, else the held track's, its leg after the
+   track's newest handoff as the band read it; with neither known the tab draws its made-up sample, never a "?" */
+function nameFacts(): any {
+  const f = naming.facts
+  const held = heldNow()
+  if (f && f.track && (!held || held.id === f.track)) {
+    const ws = f.workstream || {}
+    return { project: f.project, track: f.track, leg: f.leg, trackName: f.name, workstream: ws.id, workstreamName: ws.name }
+  }
+  const hs = band.near && band.near.handoffs
+  if (!held || !held.id || !hs || typeof hs !== 'object') return null
+  const h = hs[held.id]
+  return { project: nameProject(), track: held.id, leg: legAfter(h && h.id), trackName: held.name, workstream: held.workstream, workstreamName: held.workstreamName }
+}
+/* a prompt the user typed (no command, not the mod's own) ends the first prompt's window */
+function nameTyped(e: any): boolean {
+  const kind = e.origin && e.origin.kind
+  return !e.command && !e.isMeta && !(e.origin && e.origin.asUser === true) && (!kind || kind === 'composer' || kind === 'bridge')
+}
+
 /* `inCommand`: typed as /askerdo resume, whose turn the command holds until it answers;
    `inPrompt`: a line in a prompt, whose text carries the kickoff, so nothing is told */
 async function resumeCmd($: any, parsed: any, inCommand = false, inPrompt = false): Promise<string> {
@@ -3060,6 +3188,7 @@ async function resumeCmd($: any, parsed: any, inCommand = false, inPrompt = fals
   await liftFreeze($, sid)
   kick($)
   folderFlag($, r.json.handoffChecks)
+  await nameAtTake($, r.json).catch(() => {})
   /* the verify-first's pass or fail per repo above the kickoff; a failure never blocks */
   const verify = verifyLines(r.json.verify)
   const head = (r.json.splintered ? 'Started ' + r.json.track + ' from ' + r.json.parent + ', held by this session.'
@@ -3196,6 +3325,7 @@ async function trackCmd($: any, args: string): Promise<string> {
     setTrack(r.json.id, r.json.key)
     await writeMarker($, sid)
     await liftFreeze($, sid)
+    await nameAtTake($, { track: r.json.id, name: p.name, leg: 1, workstream: { id: p.workstream } }).catch(() => {})
     kick($)
     return 'Started ' + r.json.id + ' ' + p.name + ' in ' + p.workstream + ', held by this session.'
   }
@@ -3238,6 +3368,7 @@ async function trackCmd($: any, args: string): Promise<string> {
   if (!r.ok) return failed('Splintering ' + target, r)
   setTrack(r.json.id, r.json.key)
   await writeMarker($, sid)
+  await nameAtTake($, { track: r.json.id, name: p.name, leg: 1 }).catch(() => {})
   kick($)
   return 'Started ' + r.json.id + ' ' + p.name + ', held by this session.' + (r.json.chain ? '\n' + r.json.chain : '')
     + (r.json.parked ? '\n' + target + ' is parked behind it; /askerdo resume ' + target + ' goes back.' : '')
@@ -3327,6 +3458,7 @@ async function askerdoCmd($: any, args: string, inPrompt = false): Promise<strin
   if (p.verb === 'open') return openSet($)
   if (p.verb === 'answer') return answerCmd($, p.args)
   if (p.verb === 'home') return paneCmd($, 'home')
+  if (p.verb === 'activity') return paneCmd($, 'activity')
   if (p.verb === 'questions') return paneCmd($, 'questions')
   if (p.verb === 'board') return boardCmd($)
   if (p.verb === 'track') return trackCmd($, p.args)
@@ -3378,7 +3510,7 @@ const commandFailed = () => ({ text: PLUGIN + ': /' + COMMAND + ' failed before 
 type PicView = { level: number; ws: string; tr: string | null; sel: string | null }
 /* now, Where we stand shows Right now, its default until a press picks another view; nowOpen, its rows unfolded */
 const view: { tab: PaneTab; filter: string; filterSeed: string; chosen?: boolean; unfolded: Set<string>; pic: PicView | null; picOf?: string; done: boolean; bgDone: boolean; bgMore: Set<string>; seeded?: PaneTab;
-  now?: boolean; nowOpen?: Set<string>; agentsMore?: Set<string> } = { tab: 'home', filter: '', filterSeed: '', unfolded: new Set(), pic: null, done: false, bgDone: false, bgMore: new Set(), now: true }
+  now?: boolean; nowOpen?: Set<string>; agentsMore?: Set<string>; head?: string } = { tab: 'home', filter: '', filterSeed: '', unfolded: new Set(), pic: null, done: false, bgDone: false, bgMore: new Set(), now: true }
 
 /* the moment this PC last drew a workstream (or the Overview) before this session's first
    draw, asked once a session for each, which the since line reads */
@@ -3414,7 +3546,7 @@ function iconsReady($: any): Promise<void> {
   }
   return iconsRead
 }
-const TAB_NAMES: Record<PaneTab, string> = { home: 'Home', questions: 'Questions', tracks: 'Tracks', settings: 'Settings', guide: 'Guide' }
+const TAB_NAMES: Record<PaneTab, string> = { home: 'Home', activity: 'Activity', questions: 'Questions', tracks: 'Tracks', settings: 'Settings', guide: 'Guide' }
 
 /* Every opener, command or press: an open pane redraws on the tab asked for. Questions
    opens with the keys and Esc closes it, the card asked for pinned at the top. */
@@ -3436,12 +3568,12 @@ async function openPane($: any, tab: PaneTab, focus?: string, press = false): Pr
   qpaneRedraw($)
   void readWhere($).catch(() => {})
   /* Tracks at a track: the focus scrolls its tile's name into view (desktop) */
-  if (tab === 'tracks' && focus && r && r.isPlaced !== false) try { await $.ui.focus({ requestId: PANE_ID, key: 'tname-' + focus + '-link' }) } catch {}
+  if (tab === 'tracks' && focus && r && r.isPlaced !== false) try { await $.ui.focus({ requestId: PANE_ID, key: drawnKey('tname-' + focus + '-link') }) } catch {}
   if (tab === 'questions' && r && r.isPlaced !== false) {
     /* a desktop focuses the pane's frame, outside the tree its hotkeys answer in, so
        the ring goes onto the pinned card; the focus scrolls to it, so the view goes back up */
     const ring = deskRing()
-    if (ring) try { await $.ui.focus({ requestId: PANE_ID, key: ring }) } catch {}
+    if (ring) try { await $.ui.focus({ requestId: PANE_ID, key: drawnKey(ring) }) } catch {}
     /* fail-open: the 2.1.299 kit answers a press's scroll with "no implementation" */
     if (focus || ring) try { await $.ui.scroll({ to: 'start', in: PANE_ID }) } catch {}
   }
@@ -3467,8 +3599,9 @@ async function paneCmd($: any, tab: PaneTab): Promise<string> {
   return r && r.isPlaced === false ? 'The AskerDo pane waits to be drawn: ' + r.reason + '.' : 'Opened the AskerDo pane on ' + TAB_NAMES[tab] + '.'
 }
 
-/* Home's activity, this project's (own) or every project's once the filter has
-   words (all), each read once per store change; the filter itself works on what was read. */
+/* the Activity tab's rows, this project's (own) or every project's once the filter has
+   words (all), each read once per store change; the filter itself works on what was read. As many
+   of either as the tab's ladder can draw, the rest named by its left out line */
 type FeedRead = { mark?: string; lines?: any[]; wsNames?: Record<string, string>; error?: string }
 const feed: { own?: FeedRead; all?: FeedRead; loading: Record<string, Promise<void> | undefined> } = { loading: {} }
 
@@ -3476,9 +3609,11 @@ function feedRead($: any, which: 'own' | 'all'): FeedRead | undefined {
   const have = feed[which]
   const mark = String(band.marker)
   if ((!have || have.mark !== mark) && !feed.loading[which]) {
+    /* the first read (the tab opened, the filter widened) draws at once; one a board change moved waits for the gate */
+    const asked = !have
     feed.loading[which] = (async () => {
       const argv = which === 'own'
-        ? ['activity', '--limit', '50', '--places', '--project', await projectDir($), '--json']
+        ? ['activity', '--limit', '300', '--places', '--project', await projectDir($), '--json']
         : ['activity', '--limit', '300', '--places', '--json']
       const r = await cli($, argv)
       const lines = r.ok && r.json && Array.isArray(r.json.lines) ? r.json.lines : null
@@ -3489,7 +3624,8 @@ function feedRead($: any, which: 'own' | 'all'): FeedRead | undefined {
       feed[which] = now
       /* the same lines read again draw nothing; what Home shows is checked at the gate */
       const shown = (f?: FeedRead) => JSON.stringify(f ? [f.lines, f.wsNames, f.error] : null)
-      if (shown(now) !== shown(was)) boardRedraw($, [], true)
+      if (asked) qpaneRedraw($, PANE_ONLY)
+      else if (shown(now) !== shown(was)) boardRedraw($, [], true)
     })().catch(() => {}).finally(() => { feed.loading[which] = undefined })
   }
   return have
@@ -3557,6 +3693,8 @@ async function settingsWrite($: any, argv: string[], key: string, done: (r: Run)
   if (r.ok) {
     /* the session's own save reaches its next prompt even before the board's revision moves */
     rules.loading = undefined
+    /* the band's tint reads again at once */
+    if (key === TINT_KEY) { tint.key = undefined; void readTint($).catch(() => {}) }
     sview.note = { key, ok: true, ...done(r) }
     delete sview.drafts[key]
     delete sview.at[key]
@@ -3606,14 +3744,38 @@ async function phoneLink($: any): Promise<void> {
   try { $.clock.after(Math.max(0, Number.isFinite(left) ? left : 0) + 500, ran('phone link timer', () => { if (sview.phone === link) { sview.phone = undefined; laterRedraw($, PANE_ONLY) } })) } catch {}
   qpaneRedraw($, PANE_ONLY)
 }
+/* the band colour's session layer lives in the mod's store: a write picked there, or with none picked while
+   the session's own tint is the one the pane header draws */
+const TINT_KEY = 'band.colour'
+const ownTint = (key: string, at?: SettingsPlace): boolean => key === TINT_KEY && (at ? at.level === 'session' : !!(tint.own && mem.id && tint.own[mem.id]))
+function tintSaved(key: string, text: string): void {
+  sview.note = { key, ok: true, text, dim: 'At once in this session: the pane header draws it.' }
+  delete sview.at[key]
+}
+/* the settings read's band colour row with the session's own layer: a place in the picker, and the value drawn when set */
+function withOwnTint(json: any): any {
+  if (!json || !Array.isArray(json.rows) || !mem.id) return json
+  const mine = tint.own ? tint.own[mem.id] : undefined
+  const rows = json.rows.map((r: any) => {
+    if (!r || r.key !== TINT_KEY) return r
+    const place = { level: 'session', record: mem.id, scope: 'this session only', reaches: 'this session alone, kept on this PC', profiles: [], profile: null,
+      ...(mine ? { value: mine.value } : {}) }
+    const out = { ...r, places: [...(r.places || []), place] }
+    return mine ? { ...out, value: mine.value, layer: 'session', record: mem.id, scope: 'this session only', changed: true } : out
+  })
+  return { ...json, rows }
+}
+
 function settingsActions($: any): any {
   return {
     redraw: () => qpaneRedraw($, PANE_ONLY),
     phone: () => { void phoneLink($).catch((e: any) => { sview.phone = { error: String((e && e.message) || e) }; qpaneRedraw($, PANE_ONLY) }) },
     set: (key: string, value: string, at?: SettingsPlace) => {
+      if (ownTint(key, at)) { void tintOwnSet($, value).then(() => { tintSaved(key, 'Set for this session only, on this PC.'); qpaneRedraw($) }).catch(() => {}); return }
       void settingsWrite($, ['settings', 'set', key, value, ...atArgs(at)], key, (r) => savedWords(key, r, false), pressOf('set', key, value, at)).catch(() => {})
     },
     unset: (key: string, at?: SettingsPlace) => {
+      if (ownTint(key, at)) { void tintOwnSet($, undefined).then(() => { tintSaved(key, 'Removed from this session; the wider layer\'s tint applies.'); qpaneRedraw($) }).catch(() => {}); return }
       void settingsWrite($, ['settings', 'unset', key, ...atArgs(at)], key, (r) => savedWords(key, r, true), pressOf('unset', key, undefined, at)).catch(() => {})
     },
     /* a rule line rides a profile: added or dropped (switched off) on the home profile, which the
@@ -3675,24 +3837,39 @@ function pressed($: any, act: () => void, sites: Site[] = OWN): () => void {
    that focus raises its card wherever the pointer is; so a desktop press redraws its button under
    the other of two keys, the focus falls off the band and typing goes to the prompt */
 const HAND = '~'
-const handed = new Set<string>()
+/* each site's handed keys apart: the status row's keys draw on the band and in Home's copy alike, so a press
+   flips, redraws and is judged only where it was drawn */
+type HandSite = 'band' | 'pane' | 'card'
+const handed: Record<HandSite, Set<string>> = { band: new Set(), pane: new Set(), card: new Set() }
 const baseKey = (k: string) => (k.endsWith(HAND) ? k.slice(0, -HAND.length) : k)
 /* a fold ring's press too, in a pane or a reply's card: the focus put back on it would
    turn :focus-visible at the next key down, and the app's focus shadow draw a second ring round it */
 const RING_PRESS = /^c?unfold-/
-function handOff(e: any): void {
-  if (e.plugin !== PLUGIN || e.surface !== 'desktop' || typeof e.element !== 'string') return
-  const k = baseKey(e.element)
-  if (e.component !== 'AbovePrompt' && e.component !== 'PromptHint' && !RING_PRESS.test(k)) return
-  if (handed.has(k)) handed.delete(k)
-  else handed.add(k)
+/* every press in the pane too: while a press holds the focus, each draw brings the window back to it,
+   so the wheel is pulled up a step at a time (the field rows of 2026-12-10) */
+const HANDED_SITES: Record<string, HandSite> = { AbovePrompt: 'band', PromptHint: 'band', Pane: 'pane' }
+/* the redraw site of each, for a press whose act draws nothing */
+const HAND_DRAWS: Record<HandSite, Site | null> = { band: 'band', pane: 'pane', card: null }
+/* the key a pane button is drawn under now, for a focus asked by its own key */
+const drawnKey = (k: string) => (handed.pane.has(k) ? k + HAND : k)
+function handSite(e: any): HandSite | null {
+  if (e.plugin !== PLUGIN || e.surface !== 'desktop' || typeof e.element !== 'string') return null
+  return HANDED_SITES[e.component] || (RING_PRESS.test(baseKey(e.element)) ? 'card' : null)
 }
-/* a desktop ring press on a key the mod no longer draws was sent before its redraw (a second click,
-   a press reported twice): its toggle would undo the first and its flip put the key out of step */
-function ringStale(e: any): boolean {
-  if (e.plugin !== PLUGIN || e.surface !== 'desktop' || typeof e.element !== 'string' || !RING_PRESS.test(e.element)) return false
+function handOff(e: any): HandSite | null {
+  const site = handSite(e)
+  if (!site) return null
   const k = baseKey(e.element)
-  return e.element !== (handed.has(k) ? k + HAND : k)
+  if (!handed[site].delete(k)) handed[site].add(k)
+  return site
+}
+/* a desktop press on a key the mod no longer draws was sent before its redraw (a second click, a press
+   reported twice): its act would run again and its flip put the key out of step, the focus pull back */
+function pressStale(e: any): boolean {
+  const site = handSite(e)
+  if (!site) return false
+  const k = baseKey(e.element)
+  return e.element !== (handed[site].has(k) ? k + HAND : k)
 }
 /* The ring press log for the local timings: each desktop ring press, whether its key was the one
    drawn, the toggles it made, and each surface's draws in the window after it (count, own ms,
@@ -3875,6 +4052,7 @@ function lagProbe($: any): void {
       lagged.last = now; lagged.n++
       if (late > lagged.max) { lagged.max = late; if (late >= LAG_PLACE) lagged.worst = lagPlace(now, late) }
       if (late >= LAG_NEAR) lagged.late++
+      faultHolds.beat(now, late >= LAG_NEAR)
       if (late >= HELD_LATE) heldSeen(now, late)
       if (beat.timer === undefined) beatArm()
     })
@@ -3926,6 +4104,9 @@ function lagRows(): any[] {
   for (const h of lagged.helds.splice(0)) rows.push({ x: 'held', ...h })
   for (const s of lagged.sizes.splice(0)) rows.push({ x: 'size', ...s })
   for (const d of lagged.depths.splice(0)) rows.push({ x: 'depth', ...d })
+  if (scrollBook.open && Date.now() - scrollBook.open.last > SCROLL_GAP_MS) scrollShut()
+  rows.push(...scrollBook.out.splice(0), ...drewRows())
+  if (scrollBook.lost) { rows.push({ x: 'scroll', lost: scrollBook.lost }); scrollBook.lost = 0 }
   lagged.match = [0, 0, 0, 0, 0]
   lagged.max = lagged.n = lagged.late = 0
   lagged.check = [0, 0, 0, 0]
@@ -4014,7 +4195,7 @@ function ringsOut(): { log: string; back: () => void } {
   return { log: out.length ? JSON.stringify(out) : '', back: ends.back }
 }
 
-/* rings: a pane or a reply, where only the fold rings' presses hand off */
+/* rings: a reply's card, where only the fold rings' presses hand off */
 /* the same walk keeps each id and flag in a Text whole (keepWhole); a node nothing changes stays the same object */
 const wholeKept = new Map<string, string>()
 function wholeText(s: string): string {
@@ -4024,26 +4205,44 @@ function wholeText(s: string): string {
   return w
 }
 /* children copied only from the first one that changes */
-function walkKids(list: any[], surface: string, rings: boolean, inText: boolean): any[] {
+function walkKids(list: any[], surface: string, site: HandSite, inText: boolean): any[] {
   let out: any[] | null = null
   for (let i = 0; i < list.length; i++) {
     const c = list[i]
-    const d = typeof c === 'string' ? (inText ? wholeText(c) : c) : c && typeof c === 'object' ? handedKeys(c, surface, rings, inText) : c
+    const d = typeof c === 'string' ? (inText ? wholeText(c) : c) : c && typeof c === 'object' ? handedKeys(c, surface, site, inText) : c
     if (d !== c && !out) out = list.slice(0, i)
     if (out) out.push(d)
   }
   return out || list
 }
-function handedKeys(n: any, surface: string, rings = false, inText = false): any {
+function handedKeys(n: any, surface: string, site: HandSite, inText = false): any {
   if (typeof n === 'string') return inText ? wholeText(n) : n
   if (surface !== 'desktop' || !n || typeof n !== 'object') return n
-  if (Array.isArray(n)) return walkKids(n, surface, rings, inText)
+  if (Array.isArray(n)) return walkKids(n, surface, site, inText)
   if (n.type === 'Svg') return n
-  const kids = Array.isArray(n.children) ? walkKids(n.children, surface, rings, inText || n.type === 'Text') : n.children
+  const kids = Array.isArray(n.children) ? walkKids(n.children, surface, site, inText || n.type === 'Text') : n.children
   const k = n.type === 'Button' && n.props && n.props.key
-  const hand = typeof k === 'string' && handed.has(k) && (!rings || RING_PRESS.test(k))
-  if (!hand && kids === n.children) return n
-  return { ...n, props: hand ? { ...n.props, key: k + HAND } : n.props, ...(Array.isArray(n.children) ? { children: kids } : {}) }
+  const hand = typeof k === 'string' && handed[site].has(k)
+  const box = site === 'pane' && n.type === 'Box' && Array.isArray(kids)
+  /* a picture with others beside it gets a Box of its own size; a picture alone (a press laid over it aside) sizes its Box */
+  const flow = box ? kids.filter((c: any) => !(c && c.props && c.props.position === 'absolute')) : []
+  const lone = flow.length === 1 ? picRoom(flow[0]) : null
+  const held = flow.length > 1 && kids.some(picRoom) ? kids.map((c: any) => { const r = picRoom(c); return r ? { type: 'Box', props: { ...r, flexShrink: 0 }, children: [c] } : c }) : kids
+  const p = n.props || {}
+  const hold = lone ? { ...(p.height === undefined && p.minHeight === undefined ? { minHeight: lone.minHeight } : {}), ...(p.width === undefined && p.minWidth === undefined ? { minWidth: lone.minWidth + padCells(p) } : {}) } : null
+  if (!hand && !(hold && Object.keys(hold).length) && held === n.children) return n
+  return { ...n, props: hand ? { ...n.props, key: k + HAND } : hold ? { ...n.props, ...hold } : n.props, ...(Array.isArray(n.children) ? { children: held } : {}) }
+}
+/* the app's draw takes each loaded picture out of the old tree before it swaps, and a Box gone short above a focused
+   field (or narrow, its row's words wrapping anew) pulls the window up by that much; so in the pane a Box keeps each
+   picture's room itself, in 20 px rows and the font's cells */
+const ROW_PX = 20
+/* a Box's own side padding, which its least width counts in */
+const padCells = (p: any): number => [p.paddingLeft, p.paddingRight].reduce((n: number, v: any) => n + (Number(v ?? p.paddingX ?? p.padding) || 0), 0)
+function picRoom(c: any): { minHeight: number; minWidth: number } | null {
+  if (!c || typeof c !== 'object' || c.type !== 'Svg' || !c.props) return null
+  const w = Number(c.props.width), h = Number(c.props.height)
+  return w > 0 && h > 0 ? { minHeight: h / ROW_PX, minWidth: w / cellPx() } : null
 }
 
 /* the PC's first problem from `askerdo status`, looked at again when the route finds its
@@ -4085,7 +4284,7 @@ const healthArgv = ($: any, args: string[]) => ['node', $.plugin.root + '/bin/as
 async function healthProcess($: any, args: string[]): Promise<any> {
   const env = await seamEnv($)
   const init = { timeoutMs: 60000 }
-  return $.process.run(healthArgv($, args), env ? { ...init, env } : init)
+  return runHere($, healthArgv($, args), env ? { ...init, env } : init)
 }
 
 /* The problem's press: its verb run here, else its command copied, else Home, where its row and card are */
@@ -4182,11 +4381,11 @@ function statusPresses($: any): { guard: () => void; shelf: () => void; home: ()
 /* each pane section's fold, read once from $.store and saved there on every press;
    with nothing saved Parked is shut and every other section open. The saved `agentsOpen` still
    says Agents' fold until a press saves the new key. */
-type FoldKey = 'graph' | 'agents' | 'background' | 'activity' | 'pickup' | 'elsewhere' | 'parked' | 'asleep'
-const FOLD_KEYS: FoldKey[] = ['graph', 'agents', 'background', 'activity', 'pickup', 'elsewhere', 'parked', 'asleep']
+type FoldKey = 'graph' | 'agents' | 'background' | 'pickup' | 'elsewhere' | 'parked' | 'asleep'
+const FOLD_KEYS: FoldKey[] = ['graph', 'agents', 'background', 'pickup', 'elsewhere', 'parked', 'asleep']
 /* the Questions tab's Asleep group is shut too until pressed */
 const folds: { open: Record<FoldKey, boolean>; ready?: Promise<void>; read: boolean; early: boolean; pressed: Set<FoldKey> } = {
-  open: { graph: true, agents: true, background: true, activity: true, pickup: true, elsewhere: true, parked: false, asleep: false }, read: false, early: false, pressed: new Set(),
+  open: { graph: true, agents: true, background: true, pickup: true, elsewhere: true, parked: false, asleep: false }, read: false, early: false, pressed: new Set(),
 }
 /* the one read; a press made before it came back stands, and a draw that did not wait redraws */
 function foldRead($: any): Promise<void> {
@@ -4274,6 +4473,8 @@ function homeGraphKept(args: any): any {
    model's sig, never a tree, and a draw builds the open tab's tree from the model */
 const PANE_READS: Record<PaneTab, Slice[]> = {
   home: ['board', 'queue', 'view', 'flights', 'status'],
+  /* queue: an open question's row opens its card */
+  activity: ['board', 'queue', 'view'],
   /* status: the minute tick's "updated" line rides the status row's causes */
   questions: ['board', 'queue', 'cards', 'view', 'status'],
   tracks: ['board', 'view', 'status'],
@@ -4320,7 +4521,12 @@ async function paneModel($: any, e: any): Promise<any> {
   const els = $.ui.resolve(e)
   const liveRows = !!liveEls(els, e).Client
   const now = Date.now()
-  const key = [tab, tupleOf('pane'), cols, surface, liveRows, liveFault.has(e.component + ' ' + surface), rings].join('|')
+  /* the project line's name moves without a board change */
+  const pj = projectNow()
+  /* the header's ground, folder and branch and the part whose card is open move it too */
+  const tn = surface === 'desktop' ? tintNow() : null
+  const key = [tab, tupleOf('pane'), cols, surface, liveRows, liveFault.has(e.component + ' ' + surface), rings, pj ? pj.name + (pj.worktree ? '+' : '') : '',
+    tn ? tn.name : '', surface === 'desktop' && where.now ? where.now.root + '@' + (where.now.branch || '') : '', view.head || ''].join('|')
   const at = surface + ' ' + e.requestId
   const k = paneKept.get(at)
   if (k && k.key === key && now < k.until) return k.m
@@ -4336,8 +4542,9 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   /* the badge counts this session's own; the tab's header says the ones from elsewhere apart */
   const counts = { questions: qm.own + (qm.more || 0), tracks: tm.total }
   /* the board link follows the tab: Questions this project's Needs you, Home and Tracks the board's overview */
-  const link = tab === 'questions' ? band.url : (band.views && band.views[tab === 'settings' || tab === 'guide' ? 'home' : tab]) || band.url
-  const m: any = { tab, now, cols, surface, counts, link, sigs: {} }
+  const link = tab === 'questions' ? band.url : (band.views && band.views[tab === 'settings' || tab === 'guide' || tab === 'activity' ? 'home' : tab]) || band.url
+  const m: any = { tab, now, cols, surface, counts, link, sigs: {}, project: projectNow() }
+  if (surface === 'desktop') headModel($, m, qm.blocking)
   if (tab === 'questions') {
     const pin = pinnedOf(qm, qpane).pinned
     if (pin) void fullCard($, pin.id).catch(() => {})
@@ -4351,8 +4558,17 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   if (tab === 'settings') {
     const read = settingsRead($)
     const held = heldNow()
-    return Object.assign(m, { settings: { json: read && read.json, error: read && read.error, track: held && held.id ? { id: held.id, name: held.name } : null,
-      project: read && read.dir ? whereParts(read.dir).name : undefined, bypass: band.near && band.near.bypass } })
+    return Object.assign(m, { settings: { json: read && withOwnTint(read.json), error: read && read.error, track: held && held.id ? { id: held.id, name: held.name } : null,
+      project: read && read.dir ? whereParts(read.dir).name : undefined, bypass: band.near && band.near.bypass, naming: nameFacts() } })
+  }
+  if (tab === 'activity') {
+    const wide = !!view.filter.trim()
+    const read = feedRead($, wide ? 'all' : 'own')
+    /* the board on the LAN is plain http, which the desktop does not open, so a row's page
+       goes through the local server's sign-in route, as the tray console's does */
+    const viaLocal = (r: any) => (r.heading ? r : { ...r, href: recordHref(band.local, r.key || r.id, r.href) })
+    const rows = read && read.lines ? feedRows(read.lines, { filter: view.filter, now, wsNames: read.wsNames }).map(viaLocal) : null
+    return Object.assign(m, { wide, read, rows, openQ: qm.cards.map((c: any) => c.id) })
   }
   const b = bandParts($)
   /* Home's copy draws the band's calls, waiting row and offline line, never its questions */
@@ -4362,19 +4578,13 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   /* 'ws-inbox' is the picture's inbox fold, kept as the user left it */
   const open = new Set([...listOf(hm && hm.calls).map((c: any) => c && c.key), 'ws-inbox'])
   for (const id of view.unfolded) if (!open.has(id)) view.unfolded.delete(id)
-  const wide = !!view.filter.trim()
-  const read = feedRead($, wide ? 'all' : 'own')
-  /* the board on the LAN is plain http, which the desktop does not open, so a row's page
-     goes through the local server's sign-in route, as the tray console's does */
-  const viaLocal = (r: any) => (r.heading ? r : { ...r, href: recordHref(band.local, r.key || r.id, r.href) })
-  const rows = read && read.lines ? feedRows(read.lines, { filter: view.filter, now, wsNames: read.wsNames }).map(viaLocal) : null
   /* drawn for the width this draw reports, so a pane dragged wider draws more columns */
   let gm: any
   const heldId = band.mine && band.mine.held ? band.mine.track : undefined
   if (view.picOf !== heldId) { view.picOf = heldId; view.pic = null; picPressed += 1 }
   try {
     gm = homeGraphKept({ graph: band.graph, overview: paneOverview($, foldOpen($, 'graph')), far: farGraph($), mine: band.mine, local: band.near ? band.local || true : false, view: view.pic,
-      looks: picLooks.got, icons: picIcons, boardUrl: band.views && band.views.home, columns: cols, cell: cellPx(), draw: surface === 'desktop', pc: hereNow().pc, rightNow: !!(view.now && heldId) })
+      looks: picLooks.got, icons: picIcons, boardUrl: band.views && band.views.home, columns: cols, cell: cellPx(), draw: surface === 'desktop', pc: hereNow().pc, rightNow: !!(view.now && heldId), repo: band.scope?.repo || '' })
   } catch {
     /* the view that failed keeps the way back to the held track */
     gm = { lines: [], why: 'The picture could not be drawn from what the local board holds.',
@@ -4389,8 +4599,24 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   if (am) void nowFetch($).catch(() => {})
   /* Right now on the desktop while chosen; on the terminal, which has no views pair, under the lines */
   if (graphOpen && heldId && (surface === 'desktop' ? view.now : true)) gm = { ...gm, now: nowModel($, (am && am.rows) || []) }
-  return Object.assign(m, { b, hm, sm: statusOf($), wide, read, rows, openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
+  return Object.assign(m, { b, hm, sm: statusOf($), openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
     line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion), drift: driftHome(), font: appFont.line })
+}
+
+/* the desktop header's picture at this draw's width, from the status row's model (its mark and parts),
+   the band colour, the folder and branch the app's title no longer shows; and the part whose card is open */
+function headModel($: any, m: any, blocking: number): void {
+  const sm = statusOf($)
+  m.sm = sm
+  const segs: any[] = sm ? sm.segments : []
+  const w = where.now
+  const tn = tintNow()
+  const pic = headerPicture({ width: (Number(m.cols) || 0) * cellPx(), tab: m.tab, project: m.project, folder: w ? headerFolder(w.root) : '', branch: (w && w.branch) || '',
+    segments: segs, mark: sm ? sm.mark : null, counts: { questions: m.counts.questions, blocking }, board: !!cardHref(m.link), tint: tn ? tn.fill : null })
+  const open = view.head ? [...segs, sm && sm.mark].find((s: any) => s && s.key === view.head && s.card) : null
+  /* a card whose part went shuts, so a part drawn again later opens only on its own press */
+  if (view.head && sm && !open) view.head = undefined
+  m.head = { pic, card: open ? { seg: open, card: JSON.stringify(open.card) } : null }
 }
 
 /* the Questions and Tracks tabs' models, which every tab's head counts from: they read no view, so a fold
@@ -4412,21 +4638,30 @@ function tabsModels($: any, now: number): { qm: any; tm: any } {
    rows and heading) less what their Clients draw, which turns over by itself */
 function paneSig(m: any, live: PaneLive): string {
   if (m.loading) return m.sig0
+  /* every key a pane press handed off, read past the model's kept sig: a press whose act draws nothing still moves it */
+  return paneModelSig(m, live) + (m.surface === 'desktop' ? '|' + [...handed.pane].sort().join(' ') : '')
+}
+function paneModelSig(m: any, live: PaneLive): string {
   const lk = (live.count ? 'c' : '') + (live.rows ? 'r' : '')
   if (m.sigs[lk]) return m.sigs[lk]
   const sets = (k: string, v: any) => (v instanceof Set ? [...v].sort() : v)
-  const head = [m.tab, m.counts, m.link, m.cols, paneFontOf(), m.surface, m.surface === 'desktop' ? [...handed].filter((k) => RING_PRESS.test(k)).sort() : null]
+  const head = [m.tab, m.counts, m.link, m.cols, paneFontOf(), m.surface, m.project, m.head ? m.head.pic.source : '', m.head && m.head.card ? m.head.card.card : null]
   let body: any
   if (m.tab === 'questions') body = [m.qm, { ...qpane, notes: undefined }, updatedText(m.at, m.now), m.asleepOpen, [...wakes]]
   else if (m.tab === 'tracks') body = [m.tm, m.tview]
   else if (m.tab === 'guide') body = m.guide
   else if (m.tab === 'settings') body = [m.settings, sview, Math.floor(m.now / 60000)]
+  else if (m.tab === 'activity') body = [m.rows, view.filter, view.filterSeed, m.wide, m.read && m.read.error, m.openQ]
   else {
     const running = [...((m.am && m.am.rows) || []), ...((m.bm && m.bm.rows) || [])].filter((r: any) => !r.done).map((r: any) => stopState(r.id))
-    body = [m.hm, m.b.fold.open, m.b.still, [...view.unfolded].sort(), m.sm ? hintSig(homeStatus(m.sm), live.count) : null,
-      [m.rows, view.filter, view.filterSeed, m.wide, m.read && m.read.error, m.openQ],
-      [picSig(m.gm), m.graphOpen, m.line],
-      [flightSig(m.am, live.rows, true), flightSig(m.bm, live.rows, false), folds.open.agents, folds.open.background, folds.open.activity, view.done, view.bgDone, view.bgMore, running],
+    /* after a teardown the rows draw plain: their layout as the live check reads it, their ticking words apart */
+    const plain = m.surface === 'desktop' && liveFault.has('Pane ' + m.surface)
+    const shaped = live.rows || plain
+    body = [m.hm, m.b.fold.open, m.b.still, [...view.unfolded].sort(), m.sm && !m.head ? hintSig(homeStatus(m.sm), live.count) : null,
+      m.openQ,
+      [shaped ? nowPicSig(m.gm) : picSig(m.gm), m.graphOpen, m.line],
+      [flightSig(m.am, shaped, true), flightSig(m.bm, shaped, false), folds.open.agents, folds.open.background, view.done, view.bgDone, view.bgMore, running],
+      plain ? faultHolds.words('Pane ' + m.surface, plainWords(m), m.now) : null,
       m.versions, m.drift, m.font]
   }
   return (m.sigs[lk] = JSON.stringify([head, body], sets))
@@ -4438,6 +4673,20 @@ function flightSig(fm: any, live: boolean, agents: boolean): any {
   const rows = (fm.rows || []).map((r: any) => (r.done ? r : { id: r.id, under: r.under, ended: r.ended, stop: r.stop, kind: r.kind, bare: r.bare, job: r.job, command: r.command, status: r.status }))
   return agents ? { rows } : { ...fm, rows }
 }
+/* the picture's model less what Right now's live pieces draw (each row's ticking figures, the finished lines' ages) */
+const nowPicSigs = new WeakMap<object, string>()
+function nowPicSig(gm: any): string {
+  if (!gm || typeof gm !== 'object' || !gm.now) return picSig(gm)
+  let s = nowPicSigs.get(gm)
+  if (s === undefined) {
+    const rm = gm.now
+    s = JSON.stringify({ ...gm, now: { ...rm, cards: undefined, lines: undefined, board: (rm.board || []).map(nowSigRow), finished: (rm.finished || []).map((f: any) => ({ ...f, age: undefined, since: undefined })) } })
+    nowPicSigs.set(gm, s)
+  }
+  return s
+}
+/* the words the plain rows draw: the models less the raw times their words are made from */
+const plainWords = (m: any): string => JSON.stringify([m.gm, m.am, m.bm], (k, v) => ((k === 'ran' || k === 'last') && typeof v === 'number' ? undefined : v))
 /* the picture's model written out once per build of it */
 const picSigs = new WeakMap<object, string>()
 function picSig(gm: any): string {
@@ -4486,6 +4735,17 @@ function paneTreeOf($: any, e: any, m: any): any {
     }
     tabBuild = (t: TracksTrim) => paneTree(els, tm, m.tview, act, cols, surface, t)
     rungs = tracksRungs(tm, m.tview)
+  } else if (m.tab === 'activity') {
+    const openQ = new Set(m.openQ)
+    const openRow = (r: any) => (r.kind === 'question' && openQ.has(r.id) ? () => { void openPane($, 'questions', r.id).catch(() => {}) } : null)
+    tabBuild = (t: ActivityTrim) => {
+      const feed = feedCut(m.rows, t.rows)
+      return activityTree(els, { rows: feed.rows, filter: view.filter, seed: view.filterSeed, wide: m.wide, error: m.read && m.read.error, more: feed.more }, (v: string) => {
+        view.filter = String(v || '')
+        qpaneRedraw($, PANE_ONLY)
+      }, surface, cols, openRow)
+    }
+    rungs = activityRungs((m.rows || []).length)
   } else if (m.tab === 'guide') {
     body = guideTree(els, m.guide, surface === 'desktop')
   } else if (m.tab === 'settings') {
@@ -4508,9 +4768,9 @@ function paneTreeOf($: any, e: any, m: any): any {
     const sm = m.sm && homeStatus(m.sm)
     /* the guard's press under its own name, so `guard` below is still the guard's state */
     const { guard: guardTap, shelf, agents: openAgents, health: fixHealth } = statusPresses($)
-    const status = sm ? statusKeptTree('home', liveEls(els, e), sm, null, { columns: inside, surface, guard: guardTap, shelf, agents: openAgents, health: fixHealth, wrap: true, cards: false }) : null
+    /* the desktop's header carries the status row */
+    const status = sm && !m.head ? statusKeptTree('home', liveEls(els, e), sm, null, { columns: inside, surface, guard: guardTap, shelf, agents: openAgents, health: fixHealth, wrap: true, cards: false }) : null
     const openQ = new Set(m.openQ)
-    const openRow = (r: any) => (r.kind === 'question' && openQ.has(r.id) ? () => { void openPane($, 'questions', r.id).catch(() => {}) } : null)
     /* a press steps the view in the pane; a question open here opens its card; anything else is a page */
     const picPress = (a: any): (() => void) | null => {
       if (!a) return null
@@ -4522,16 +4782,19 @@ function paneTreeOf($: any, e: any, m: any): any {
     }
     /* the picture's tree per picture model, its fold, width and the questions open here */
     const inboxOpen = view.unfolded.has('ws-inbox')
-    const gkey = [surface, !!els.Svg, m.graphOpen, m.line, cols, inboxOpen, [...openQ].join(','), trim.pic || ''].join('|')
+    /* a live piece's fault draws the picture's live parts plain too */
+    const gels = liveEls(els, e)
+    const gkey = [surface, !!els.Svg, !!gels.Client, m.graphOpen, m.line, cols, inboxOpen, [...openQ].join(','), trim.pic || ''].join('|')
     const gk = graphKept.get(surface)
     const graph = trim.pic === 'line' ? graphLine(els, () => { drawCause('tab', 'tracks'); view.tab = 'tracks'; view.chosen = true; qpaneRedraw($, PANE_ONLY) })
-      : gk && gk.gm === m.gm && gk.key === gkey ? gk.tree : graphTree(els, m.gm, picPress, surface,
+      : gk && gk.gm === m.gm && gk.key === gkey ? gk.tree : graphTree(gels, m.gm, picPress, surface,
       { open: m.graphOpen, toggle: () => foldSet($, 'graph', !foldOpen($, 'graph')), line: m.line, columns: cols, lean: trim.pic === 'lean',
         now: { toggle: (row: string, agent?: string) => nowToggle($, row, agent), press: picPress, stop: { state: stopState, press: (id: string, job: string) => stopPress($, id, job) } },
         inbox: { open: inboxOpen, toggle: () => { if (!view.unfolded.delete('ws-inbox')) view.unfolded.add('ws-inbox'); qpaneRedraw($, PANE_ONLY) } } })
     if (trim.pic !== 'line') graphKept.set(surface, { gm: m.gm, key: gkey, tree: graph })
     const { am, bm } = m
     const stop = { state: stopState, press: (id: string, job: string) => stopPress($, id, job) }
+    const paused = faultHolds.held(e.component + ' ' + surface)
     const agentsPart = am ? agentsTree(liveEls(els, e), am, foldOpen($, 'agents'), () => foldSet($, 'agents', !foldOpen($, 'agents')), surface, cols,
       { open: view.done, toggle: () => { view.done = !view.done; qpaneRedraw($, PANE_ONLY) } }, stop, trim.cut,
       { has: (id: string) => !!view.agentsMore && view.agentsMore.has(id), toggle: (id: string) => {
@@ -4540,33 +4803,53 @@ function paneTreeOf($: any, e: any, m: any): any {
         drawCause('zoom', 'agents-more')
         qpaneRedraw($, PANE_ONLY)
         void snapSave($)
-      } }) : null
+      } }, paused) : null
     const bgPart = bm ? backgroundTree(liveEls(els, e), bm, foldOpen($, 'background'), () => foldSet($, 'background', !foldOpen($, 'background')), surface, cols, stop,
       { has: (id: string) => view.bgMore.has(id), toggle: (id: string) => { if (!view.bgMore.delete(id)) view.bgMore.add(id); qpaneRedraw($, PANE_ONLY) } },
       { open: view.bgDone, toggle: () => { view.bgDone = !view.bgDone; qpaneRedraw($, PANE_ONLY) } }, trim.cut) : null
-    const agents = agentsPart && bgPart ? els.Box({ key: 'in-flight', flexDirection: 'column', rowGap: 1, children: [agentsPart, bgPart] }) : agentsPart || bgPart
-    const read = m.read
+    /* with no agents running, the reason line heads Background's rows */
+    const parts = [agentsPart || (bgPart && paused ? pausedLine(els, Number(cols) || 0) : null), bgPart].filter(Boolean)
+    const agents = parts.length > 1 ? els.Box({ key: 'in-flight', flexDirection: 'column', rowGap: 1, children: parts }) : parts[0] || null
     const folded = trim.fold ? els.Box({ key: 'copy-folded', children: [els.Text({ dimColor: true, wrap: 'wrap',
       children: 'The board\'s calls are drawn folded while Home holds this much; the board link above has each one whole.' })] }) : null
     const copy = [ours, folded, status]
-    const feed = feedCut(m.rows, trim.feed)
-    return homeTree(els, copy, { rows: feed.rows, filter: view.filter, seed: view.filterSeed, wide: m.wide, error: read && read.error, more: feed.more }, (v: string) => {
-      view.filter = String(v || '')
-      qpaneRedraw($, PANE_ONLY)
-    }, surface, cols, graph, agents, openRow, m.versions, () => { view.tab = 'guide'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }, m.drift,
-      { open: foldOpen($, 'activity'), toggle: () => foldSet($, 'activity', !foldOpen($, 'activity')) }, m.font)
+    return homeTree(els, copy, graph, agents, m.versions, () => { view.tab = 'guide'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }, m.drift, surface, m.font)
   }
-  const wrap = (b: any) => handedKeys(askerdoPane(els, m.tab, m.counts, cardHref(m.link) || undefined, (t: PaneTab) => {
+  const onTab = (t: PaneTab) => {
     drawCause('tab', t)
     view.tab = t
     view.chosen = true
+    view.head = undefined
     qpaneRedraw($, PANE_ONLY)
-  }, b, surface), surface, true)
+  }
+  const head = m.head && els.Svg ? headTree($, els, m, onTab) : null
+  const wrap = (b: any) => handedKeys(askerdoPane(els, m.tab, m.counts, cardHref(m.link) || undefined, onTab, b, head ? null : projectLine(els, m.project), cols, head), surface, 'pane')
   const last = () => wrap(tooLarge(els, m.tab))
   /* Home folds its calls only for a call open, never for the picture's inbox fold alone */
-  if (homeBuild) rungs = homeRungs((m.rows || []).length, Math.max(m.am ? m.am.rows.length : 0, m.bm ? m.bm.rows.length : 0), [...view.unfolded].some((id) => id !== 'ws-inbox'))
+  if (homeBuild) rungs = homeRungs(Math.max(m.am ? m.am.rows.length : 0, m.bm ? m.bm.rows.length : 0), [...view.unfolded].some((id) => id !== 'ws-inbox'))
   const build = tabBuild || homeBuild
   return ladderGuard(surface + '|' + m.tab, build ? (t: any) => wrap((build as any)(t)) : () => wrap(body), rungs, last).tree
+}
+
+/* the header's presses: a tab's switches the tab, the board's is its link, a band part's opens its card
+   (a picture shows no hover card), a second press on it shuts it; the card ends in the act the part had on the band */
+function headTree($: any, els: any, m: any, onTab: (t: PaneTab) => void): any {
+  const { Button } = els
+  const press = (k: string): { key: string; go?: () => void; href?: string } | null => {
+    if (k.startsWith('tab-')) return { key: k, go: () => onTab(k.slice(4) as PaneTab) }
+    if (k === 'board') { const href = cardHref(m.link); return href ? { key: 'pane-board', href } : null }
+    const id = k.slice('part-'.length)
+    return { key: 'head-' + id, go: () => { drawCause('zoom', 'head-' + id); view.head = view.head === id ? undefined : id; qpaneRedraw($, PANE_ONLY) } }
+  }
+  const s = m.head.card && m.head.card.seg
+  if (!s) return paneHeader(els, m.head.pic, press)
+  const p = statusPresses($)
+  /* a default Button's fill is near clear on the light theme, so the card's act is a primary one, sized to its words */
+  const act = s.key === 'guard' || s.key === 'health' ? els.Box({ key: 'head-act', flexDirection: 'row', children: [s.key === 'guard'
+    ? Button({ key: 'head-guard-toggle', label: 'Turn the guard ' + (s.pic.state === 'on' ? 'off' : 'on'), onPress: p.guard, variant: 'primary' })
+    : Button({ key: 'head-health-fix', label: 'Fix it', onPress: p.health, variant: 'primary' })] })
+    : s.href ? wordLink(els, 'head-' + s.key + '-open', s.href, (s.key === 'hour' || s.key === 'week' ? 'Open the usage page' : 'Open it on the board') + ' ↗', true) : null
+  return paneHeader(els, m.head.pic, press, partCard(els, s, Number(m.cols) || 0, act))
 }
 
 /* Home's status row less the mark, whose face and count are the questions waiting elsewhere;
@@ -4580,7 +4863,8 @@ function homeStatus(sm: any): any {
 }
 
 /* ---- no drawing past the desktop page's bounds (pageCounts in mod-core) ---- */
-type HomeTrim = { feed?: number; cut?: FlightCut; pic?: 'lean' | 'line'; fold?: boolean }
+type HomeTrim = { cut?: FlightCut; pic?: 'lean' | 'line'; fold?: boolean }
+type ActivityTrim = { rows?: number }
 /* each drawing's counts, so its timing rows count it once */
 const drawnCounts = new WeakMap<object, { nodes: number; depth: number; chars: number; text: number; gave?: number; words?: string[]; builds?: number; from?: { nodes: number; chars: number; text: number } }>()
 const countsOf = (tree: any) => {
@@ -4589,7 +4873,7 @@ const countsOf = (tree: any) => {
   if (!c) { c = pageCounts(tree); drawnCounts.set(tree, c) }
   return c
 }
-/* the newest k of Activity's entries, a day heading left with no row under it dropped, and how many rows went */
+/* the newest k of the Activity tab's entries, a day heading left with no row under it dropped, and how many rows went */
 function feedCut(rows: any[] | null, k?: number): { rows: any[] | null; more: number } {
   if (!Array.isArray(rows) || !(Number(k) >= 0) || (k as number) >= rows.length) return { rows, more: 0 }
   const kept = rows.slice(0, k)
@@ -4650,7 +4934,12 @@ function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: (
   const fits = (y: Built) => countsUnder(y.c, ceil)
   let x = at({})
   if (band) bandGave.set(band, !fits(x))
-  if (fits(x)) { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
+  const kept = ladderKept.get(key)
+  const r0 = kept && kept.i >= 0 && rungs[kept.i] && rungs[kept.i].step === kept.step && rungs[kept.i].hi >= 0 ? rungs[kept.i] : null
+  /* a drawing that gave way stays cut until the whole one falls under the near mark, so a tab at the
+     bound (the Activity tab) does not grow and shrink by its rows from one draw to the next under the wheel */
+  const near = { nodes: ceil.nodes * DRAW_NEAR.nodes / DRAW_CEILING.nodes, depth: DRAW_NEAR.depth, chars: ceil.chars * DRAW_NEAR.chars / DRAW_CEILING.chars, text: ceil.text * DRAW_NEAR.text / DRAW_CEILING.text }
+  if (fits(x) && (!r0 || countsUnder(x.c, near))) { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
   const from = { nodes: x.c.nodes, chars: x.c.chars, text: x.c.text }
   let gave: string[] = []
   const done = (step: number, k: number, i = -1) => {
@@ -4663,13 +4952,13 @@ function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: (
     gave = end ? end.words : [...gave, 'the whole tab']
     const tree = last(); x = { tree, c: countsOf(tree) }; const out = done(end ? end.step : 6, 0); ladderKept.delete(key); return out
   }
-  const kept = ladderKept.get(key)
-  const r0 = kept && kept.i >= 0 && rungs[kept.i] && rungs[kept.i].step === kept.step && rungs[kept.i].hi >= 0 ? rungs[kept.i] : null
   if (r0 && kept) {
     const k = Math.min(kept.k, r0.hi)
     const y = at(r0.trim(k))
     if (fits(y)) { x = y; gave = r0.words(k); return done(r0.step, k, kept.i) }
   }
+  /* the whole drawing fits, short of the near mark: it goes out whole rather than searched for a new cut */
+  if (fits(x)) { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
   let prev = x
   for (const [i, r] of rungs.entries()) {
     if (r.hi < 0) continue
@@ -4695,26 +4984,27 @@ function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: (
   }
   return lastly()
 }
-/* Home gives way: Activity's oldest rows, the finished flights, the running past a count, the picture's side
-   parts, the picture; then, with a call open, the same with the calls folded (folded alone
-   first, step 7). Each part leaves a line on Home saying so */
-function homeRungs(n: number, runs: number, unfolded: boolean): Rung[] {
+/* Home gives way: the finished flights, the running past a count, the picture's side parts, the picture; then,
+   with a call open, the same with the calls folded (folded alone first, step 7). Each part leaves a line on Home saying so */
+function homeRungs(runs: number, unfolded: boolean): Rung[] {
   const pass = (fold: boolean): Rung[] => {
     const f: HomeTrim = fold ? { fold } : {}
     const before = fold ? ['the open calls\' text'] : []
-    const feed = (k: number) => (n ? [k > 0 ? 'the oldest Activity rows' : 'every Activity row'] : [])
-    const flights = [...before, ...feed(0), 'the finished agents and background tasks']
+    const flights = [...before, 'the finished agents and background tasks']
     const running = [...flights, 'every running row']
     const rungs: Rung[] = fold ? [{ step: 7, hi: 0, trim: () => f, words: () => before }] : []
-    rungs.push({ step: 1, hi: n - 1, n, trim: (k) => ({ ...f, feed: k }), words: (k) => [...before, ...feed(k)] },
-      { step: 2, hi: 0, trim: () => ({ ...f, feed: 0, cut: { done: true } }), words: () => flights },
-      { step: 3, hi: Math.max(0, runs), n: runs, trim: (r) => ({ ...f, feed: 0, cut: { done: true, run: r } }),
+    rungs.push({ step: 2, hi: 0, trim: () => ({ ...f, cut: { done: true } }), words: () => flights },
+      { step: 3, hi: Math.max(0, runs), n: runs, trim: (r) => ({ ...f, cut: { done: true, run: r } }),
         words: (r) => [...flights, r > 0 ? 'the running rows past the first ' + r : 'every running row'] },
-      { step: 4, hi: 0, trim: () => ({ ...f, feed: 0, cut: { done: true, run: 0 }, pic: 'lean' }), words: () => [...running, 'the picture\'s side parts'] },
-      { step: 5, hi: 0, trim: () => ({ ...f, feed: 0, cut: { done: true, run: 0 }, pic: 'line' }), words: () => [...running, 'the picture\'s side parts', 'the picture'] })
+      { step: 4, hi: 0, trim: () => ({ ...f, cut: { done: true, run: 0 }, pic: 'lean' }), words: () => [...running, 'the picture\'s side parts'] },
+      { step: 5, hi: 0, trim: () => ({ ...f, cut: { done: true, run: 0 }, pic: 'line' }), words: () => [...running, 'the picture\'s side parts', 'the picture'] })
     return rungs
   }
   return [...pass(false), ...(unfolded ? pass(true) : [])]
+}
+/* the Activity tab gives way by its oldest rows past a count, its left out line saying how many */
+function activityRungs(n: number): Rung[] {
+  return n ? [{ step: 1, hi: n - 1, n, trim: (k) => ({ rows: k }), words: (k) => [k > 0 ? 'the oldest Activity rows' : 'every Activity row'] }] : []
 }
 /* the section of the Tracks tab the user opened last, whose tracks give way after the others' */
 let tracksOpened = ''
@@ -4837,6 +5127,7 @@ const TOO_LARGE: Record<string, string> = {
   home: 'Home holds too much to draw whole right now. The Questions tab lists each question, the Tracks tab shows where we stand, and the board link above has the rest.',
   questions: 'The Questions tab holds too many cards to draw whole right now; the board link above lists every question.',
   tracks: 'The Tracks tab holds too much to draw whole right now; the board link above shows the workstream whole.',
+  activity: 'The Activity tab holds too much to draw whole right now; the filter narrows it to what you look for.',
 }
 function tooLarge(els: any, tab: string): any {
   const words = TOO_LARGE[tab] || 'This tab holds too much to draw whole right now; the board link above shows it whole.'
@@ -5364,7 +5655,8 @@ const READS: Record<string, Slice[]> = {
   hint: HINT_READS,
   get band() { return drawnOn.has('desktop') ? BAND_DESK : BAND_READS },
   /* the open tab's */
-  get pane() { return PANE_READS[view.tab] || SLICES },
+  /* the desktop's header carries the band's parts on every tab, so every tab reads what its status row reads */
+  get pane() { const r = PANE_READS[view.tab] || SLICES; return drawnOn.has('desktop') ? [...new Set([...r, ...HINT_READS])] : r },
 }
 function touch(...moved: Slice[]): void {
   for (const s of moved) slices[s]++
@@ -5497,11 +5789,11 @@ function ticksKept(): Record<string, { v?: number; on: number[] }> {
   const listed = new Map(questionCards().filter((q: any) => q && q.id).map((q: any) => [q.id, Number(q.version) || 1]))
   return Object.fromEntries(Object.entries(all).filter(([id, t]) => (listed.has(id) ? (t.v || 1) === listed.get(id) : answerQueue.items.has(id)) && t.on.length))
 }
-/* Right now's unfolded rows ride the snapshot while their task is still in the read */
+/* Right now's unfolded rows ride the snapshot while their task is still in the read; its key's fold always */
 function nowOpenKept(): string[] {
   const all = [...(view.nowOpen || [])]
   const cards = nowState.result && Array.isArray(nowState.result.cards) ? new Set(nowState.result.cards.map((c: any) => c && c.id)) : null
-  return cards ? all.filter((k) => cards.has(k.split(' ')[0])) : all
+  return cards ? all.filter((k) => k === NOW_KEY_ROW || cards.has(k.split(' ')[0])) : all
 }
 function snapOf(): Snapshot {
   const ticks = ticksKept()
@@ -5623,6 +5915,9 @@ const OWN: Site[] = ['band', 'hint', 'pane']
 /* The old asks, shims onto the scheduler. A press of the user's draws at once, in the order given
    (its own surface first) */
 function qpaneRedraw($: any, sites: string[] = EVERY, slice: Slice = 'view'): void {
+  acted.n++
+  acted.at = Date.now()
+  for (const s of sites) actDrew[s] = acted.n
   touch(slice)
   ringLead(sites)
   schedNow($, sites)
@@ -5760,9 +6055,144 @@ const drawGate: { busy?: boolean; want: Set<Site>; why: Set<string> } = { want: 
 function quietRedraw($: any, sites: Site[]): void {
   laterRedraw($, [...sites, 'band', 'pane'], 'status')
 }
+/* the app draws each pane tree whole, so nothing anchors its scroll and a height change above the window jolts
+   the view. While the window moves (each row it moves asks the hook again with a new scroll.offset), the tab's last
+   drawing is handed back as it was; what came meanwhile lands SCROLL_REST_MS after the last move, unless the user acts */
+const SCROLL_REST_MS = 600
+/* The Activity tab too, where rows arrive at the top */
+const HELD_TABS = ['home', 'activity']
+const scrollHold = new Map<string, { off: number; cols: number; tab: string; tree: any; moved: number; acts?: number; timer?: any; serial?: number }>()
+const acted = { n: 0, at: 0 }
+/* the act count at each site's last asked draw, so a press can tell whether its act drew where it was pressed */
+const actDrew: Record<string, number> = {}
+/* why the last call drew (t tab, c columns, a an act, r at rest, n none kept), whether its offset moved, and when */
+const holdSaw = { why: '', moved: false, now: 0 }
+async function heldPane($: any, k: string, e: any): Promise<any> {
+  const h = scrollHold.get(k)
+  const off = Number(e.props && e.props.scroll && e.props.scroll.offset)
+  holdSaw.moved = false
+  holdSaw.now = Date.now()
+  if (!h || !Number.isFinite(off)) { holdSaw.why = 'n'; return undefined }
+  const now = holdSaw.now = await clockNow($)
+  if (off !== h.off) { h.off = off; h.moved = now; h.acts = acted.n; holdSaw.moved = true }
+  const cols = Number(e.props && e.props.bodyColumns) || 0
+  holdSaw.why = !HELD_TABS.includes(h.tab) || h.tab !== view.tab ? 't' : h.cols !== cols ? 'c' : acted.n !== h.acts ? 'a' : now - h.moved >= SCROLL_REST_MS ? 'r' : ''
+  if (holdSaw.why) return undefined
+  if (!h.timer) try { h.timer = $.clock.after(SCROLL_REST_MS - (now - h.moved) + 20, ran('scroll rest', () => { h.timer = undefined; siteRedraw($, ['pane'], true) })) } catch {}
+  return h.tree
+}
+/* each burst of the pane's scroll as the app asks it, for the timing log: per call the ms in, the offset, how it
+   was answered (h held, else holdSaw's why) and the drawing's number; each drawing's nodes. Bounded per burst and per read */
+const SCROLL_CALLS = 40, SCROLL_ROWS = 2, SCROLL_GAP_MS = 2000
+const scrollBook: { open?: { z: number; last: number; v: string; p: number; n: number; h: number; c: string[]; k: Record<number, number>; f: string }; out: any[]; lost: number; serial: number; held: string } = { out: [], lost: 0, serial: 0, held: '' }
+function scrollShut(): void {
+  const o = scrollBook.open
+  if (!o) return
+  scrollBook.open = undefined
+  scrollBook.out.push({ x: 'scroll', s: o.last - o.z, v: o.v, p: o.p, n: o.n, h: o.h, c: o.c.join('_'), k: Object.entries(o.k).map(([s, n]) => s + '.' + n).join('_'), f: o.f })
+  if (scrollBook.out.length > SCROLL_ROWS) { scrollBook.out.shift(); scrollBook.lost++ }
+}
+function scrollBurst(now: number, opens: boolean, moved: boolean): any {
+  let o = scrollBook.open
+  if (o && now - o.last > SCROLL_GAP_MS) { scrollShut(); o = undefined }
+  if (!o) {
+    if (!opens) return undefined
+    o = scrollBook.open = { z: now, last: now, v: view.tab + (view.tab === 'home' ? (view.now ? ' now' : view.pic ? ' level ' + view.pic.level : '') : ''), p: acted.at ? now - acted.at : -1, n: 0, h: 0, c: [], k: {}, f: scrollBook.held }
+  }
+  if (moved) o.last = now
+  return o
+}
+function scrollNote(off: number, how: string, serial: number, tree?: any): void {
+  try {
+    const now = holdSaw.now
+    const o = scrollBurst(now, holdSaw.moved || how === 'h', holdSaw.moved)
+    if (!o) return
+    o.n++
+    if (how === 'h') o.h++
+    if (o.c.length < SCROLL_CALLS) o.c.push((now - o.z) + '.' + off + '.' + how + '.' + serial)
+    if (tree && o.k[serial] === undefined && Object.keys(o.k).length < SCROLL_CALLS) o.k[serial] = countsOf(tree).nodes
+  } catch {}
+}
+/* what made each fresh pane drawing differ from the last one: each part of it (the pane's top-level Boxes, Where we
+   stand's and the Agents section's one level down) counted when it changed, with the first words that changed in the first
+   three, so the timing log names what ticks outside a live piece */
+const drewBook: { n: number; same: number; last: Map<string, string>; parts: Record<string, number>; said: string[]; tab: string } = { n: 0, same: 0, last: new Map(), parts: {}, said: [], tab: '' }
+const DEEP_PARTS = /^(home|graph|agents|now)$/
+function partsOf(tree: any): Map<string, any> {
+  const out = new Map<string, any>()
+  const keyOf = (n: any, i: number) => String((n && (n.key ?? (n.props && n.props.key))) ?? '#' + i)
+  const kids = (n: any) => (n && typeof n === 'object' && Array.isArray(n.children) ? n.children : [])
+  const walk = (n: any, at: string, depth: number) => kids(n).forEach((c: any, i: number) => {
+    const k = keyOf(c, i), name = at ? at + '/' + k : k
+    if (depth < 3 && DEEP_PARTS.test(k) && kids(c).length) walk(c, name, depth + 1)
+    else out.set(name, c)
+  })
+  walk(tree, '', 0)
+  return out
+}
+function wordsOf(n: any, out: string[] = []): string[] {
+  if (n === null || n === undefined) return out
+  if (typeof n !== 'object') { out.push(String(n)); return out }
+  if (Array.isArray(n)) { for (const c of n) wordsOf(c, out); return out }
+  for (const [k, v] of Object.entries(n)) {
+    if (k === 'source' || typeof v === 'function') continue
+    if (v && typeof v === 'object') wordsOf(v, out)
+    else if (v !== undefined) out.push(k + '=' + v)
+  }
+  return out
+}
+function drewNote(tree: any): void {
+  try {
+    if (view.tab !== drewBook.tab) { drewBook.tab = view.tab; drewBook.last.clear() }
+    drewBook.n++
+    let moved = false
+    for (const [k, part] of partsOf(tree)) {
+      const s = JSON.stringify(part, (key, v) => (key === 'source' && typeof v === 'string' ? v.length : v))
+      const was = drewBook.last.get(k)
+      drewBook.last.set(k, s)
+      if (was === undefined || was === s) continue
+      moved = true
+      drewBook.parts[k] = (drewBook.parts[k] || 0) + 1
+      if (drewBook.said.length < 3 && !drewBook.said.some((x) => x.startsWith(k + ': '))) {
+        const a = wordsOf(JSON.parse(was)), b = wordsOf(JSON.parse(s))
+        let i = 0
+        while (i < a.length && i < b.length && a[i] === b[i]) i++
+        drewBook.said.push(k + ': ' + String(a[i] ?? '(none)').slice(0, 60) + ' to ' + String(b[i] ?? '(none)').slice(0, 60))
+      }
+    }
+    if (!moved) drewBook.same++
+  } catch {}
+}
+function drewRows(): any[] {
+  if (!drewBook.n) return []
+  const row = { x: 'drew', n: drewBook.n, u: drewBook.same, v: drewBook.tab, p: Object.entries(drewBook.parts).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, c]) => k + ' ' + c).join(', '), e: drewBook.said.join('; ') }
+  drewBook.n = 0; drewBook.same = 0; drewBook.parts = {}; drewBook.said = []
+  return [row]
+}
+/* the app's own scroll and focus moves in the pane, between the draws: s by:contentRows at the offset asked; f the key taking the ring */
+function scrollMove(e: any, focus: boolean): void {
+  try {
+    const now = Date.now()
+    /* what holds the focus when a burst opens (a field the person clicked into before the wheel turned) */
+    if (focus) scrollBook.held = String(e.element || 'none').replace(/[^\w.-]/g, '').slice(0, 40) + '.' + String((e.origin && e.origin.kind) || '')
+    const o = scrollBurst(now, !focus, !focus)
+    if (!o || o.c.length >= SCROLL_CALLS) return
+    o.c.push((now - o.z) + '.' + (focus ? 'f.' + String(e.element || 'none').replace(/[^\w-]/g, '').slice(0, 40) + '.' + String((e.origin && e.origin.kind) || '')
+      : Number(e.offset) + '.s' + Number(e.by) + '.' + Number(e.contentRows)))
+  } catch {}
+}
 async function paneSite($: any, e: any): Promise<any> {
   const k = e.surface + ' ' + e.requestId
+  const kept = await heldPane($, k, e)
+  const off = Number(e.props && e.props.scroll && e.props.scroll.offset)
+  if (kept) { scrollNote(off, 'h', Number(scrollHold.get(k)?.serial) || 0); return kept }
   const tree = await paneDraw($, e)
+  const was = scrollHold.get(k)
+  if (was && was.timer) try { was.timer.cancel() } catch {}
+  const serial = ++scrollBook.serial
+  scrollNote(off, holdSaw.why || 'f', serial, tree)
+  drewNote(tree)
+  scrollHold.set(k, { off, cols: Number(e.props && e.props.bodyColumns) || 0, tab: view.tab, tree, moved: was ? was.moved : 0, acts: was ? was.acts : undefined, serial })
   const m = paneDrew.get(k)
   const live = { count: hasKey(tree, AGENTS_COUNT), rows: !!(m && m.liveRows) }
   paneFaces.set(k, { e, sig: m ? paneSig(m, live) : '', live })
@@ -5824,7 +6254,7 @@ function bandSig($: any, e: any, live: boolean): string {
   const ages = qs.map((q: any) => (q && q.born ? ageText(now - q.born) : ''))
   const p = e.props || {}
   return JSON.stringify([bandKept.sig, ages, sm ? hintSig(sm, live) : null, p.bodyColumns, paneFontOf(), p.maxRows, !!p.hasSurvey,
-    desk ? [...handed].sort() : null, liveFault.has(e.component + ' ' + e.surface)])
+    desk ? [...handed.band].sort() : null, liveFault.has(e.component + ' ' + e.surface)])
 }
 /* one check at a time; a cause meanwhile checks again after it. A surface whose slices have not moved
    since its count was written or it was checked is not checked */
@@ -6002,6 +6432,7 @@ function liveAnswer($: any, e: any): any {
 const liveSets = liveSetsBook()
 const CARD_SITE: Record<string, string> = { AbovePrompt: 'band', PromptHint: 'hint' }
 function liveProps($: any, e: any, key: string): any {
+  if (key.startsWith(NOW_TICK)) return nowTickAnswer(key.slice(NOW_TICK.length))
   const row = [AGENT_LINE, NOW_LINE, CARD_LINE].find((p) => key.startsWith(p))
   if (key !== AGENTS_LINE && key !== AGENTS_COUNT && key !== CARD_COUNT && !row) return null
   /* the count and its card line read the status row's own segment, as the band draws it */
@@ -6041,6 +6472,44 @@ function onSecond(r: any): any {
 /* a drawing where a live line failed (its component on that surface) draws them as plain text, redrawn each second as before */
 const liveFault = new Set<string>()
 const liveEls = (els: any, e: any) => (liveFault.has(e.component + ' ' + e.surface) ? { ...els, Client: undefined } : els)
+/* the live pieces come back when the fault's hold ends (faultHoldBook), each surface drawn again */
+const faultHolds = faultHoldBook()
+const faultTimers = new Map<string, any>()
+function liveFaultHeard($: any, e: any): void {
+  const k = e.component + ' ' + e.surface
+  liveFault.add(k)
+  try { if (faultTimers.has(k)) faultTimers.get(k).cancel() } catch {}
+  faultTimers.delete(k)
+  const hold = faultHolds.heard(k, String(e.phase), Date.now())
+  if (hold === undefined) return
+  faultWait($, k, hold)
+}
+/* past the hold, a PC still busy keeps the text (readable, the reason line says why) and is asked again */
+const CALM_ASK_MS = 2000
+function faultWait($: any, k: string, ms: number): void {
+  try {
+    faultTimers.set(k, $.clock.after(ms, ran('live fault hold', () => {
+      if (!faultHolds.calm(Date.now())) return faultWait($, k, CALM_ASK_MS)
+      faultTimers.delete(k)
+      faultHolds.back(k, Date.now())
+      liveFault.delete(k)
+      boardRedraw($, OWN, false, 'status')
+    })))
+  } catch {}
+}
+/* a session's end ends each running hold, so a /clear's conversation draws its live pieces at once;
+   a load or run fault holds no timer and stays text until a reload */
+function liveFaultsEnd(): boolean {
+  const now = Date.now()
+  for (const [k, t] of faultTimers) {
+    try { t.cancel() } catch {}
+    faultHolds.back(k, now)
+    liveFault.delete(k)
+  }
+  const had = faultTimers.size > 0
+  faultTimers.clear()
+  return had
+}
 
 /* The band's answer path, with the card's note; the band's strip records as the band */
 async function qpanePick($: any, id: string, letter: string, version?: number, site: PressSite = 'pane'): Promise<void> {
@@ -6140,7 +6609,7 @@ function cardActions($: any, pick: QuestionsActions['pick'], end: QuestionsActio
     tick: (id: string, item: number, version: number) => tickFlip($, id, item, version, sites(id)),
     note: (id: string, value: string) => { qpane.notes[id] = value; void snapSave($) },
     expand: (id: string) => { qpane.expanded = id; qpaneRedraw($, sites(id)); void fullCard($, id).catch(() => {}) },
-    noteFocus: (id: string) => { void Promise.resolve($.ui.focus({ requestId: PANE_ID, key: 'qnote-' + id })).catch(() => {}) },
+    noteFocus: (id: string) => { void Promise.resolve($.ui.focus({ requestId: PANE_ID, key: drawnKey('qnote-' + id) })).catch(() => {}) },
     /* a press on an answered card says what stands rather than drawing nothing */
     stands: (id, s) => toast($, s.ended || answeredWords(id, s.name, s.answered || ''), 'press'),
   }
@@ -6192,9 +6661,9 @@ function statusOf($: any): any {
     shelf: band.shelf, elsewhere: band.elsewhere, asleep: band.asleep, here: { pc: hereNow().pc }, now, segment,
     /* what the track's and task's tooltips read beside them */
     graph: band.graph, handoffs: band.near && band.near.handoffs, questions: band.questions, local: band.local,
-    version: ownVersion($), health: healthShown($), bypass: band.near && band.near.bypass,
+    version: ownVersion($), health: healthShown($), bypass: band.near && band.near.bypass, project: projectNow(),
   })
-  /* the AskerDo button's card names the folder and branch too */
+  /* the AskerDo button's card names the branch too, under the project it leads with */
   const facts = whereFacts(where.now)
   if (m && m.mark && m.mark.card && facts) m = { ...m, mark: { ...m.mark, card: { ...m.mark.card, where: facts } } }
   Object.assign(k, { key: tupleOf('hint') + band.loaded, guard: guard.state, where: where.now, segment, until: nextSecond(now), m })
@@ -6213,7 +6682,7 @@ const guardToggle = ($: any) => () => { void guardPress($).catch(() => {}) }
    carries the row on the band (hintFace cedes). */
 async function statusDraw($: any, e: any, next: any, m: any = statusOf($)): Promise<any> {
   if (!m) return next(e)
-  return handedKeys(statusKeptTree('hint', liveEls($.ui.resolve(e), e), m, await next(e), { columns: e.viewport && e.viewport.columns, surface: e.surface, ...statusPresses($) }), e.surface)
+  return handedKeys(statusKeptTree('hint', liveEls($.ui.resolve(e), e), m, await next(e), { columns: e.viewport && e.viewport.columns, surface: e.surface, ...statusPresses($) }), e.surface, 'band')
 }
 /* the status row's segments per site, surface, columns and live flag, built again only when its
    model moved; the frame round them (the app's hint, the two groups) is drawn each time */
@@ -6225,7 +6694,8 @@ const cardFit = (r: any, cols: number) => fitRow(r, cols, true, false)
 const cardFitOf = (site: string, surface: string) => { const c = cardCells.get(site + ' ' + surface); return c ? (r: any) => cardFit(r, c) : undefined }
 function statusKeptTree(site: string, els: any, m: any, hint: any, given: any): any {
   const opts = { ...given, fit: cardFit }
-  const at = [site, opts.surface, opts.columns, !!els.Client, !!els.Svg, opts.cards === false].join(' ')
+  /* the desktop row's fit counts in the app font's widths */
+  const at = [site, opts.surface, opts.columns, !!els.Client, !!els.Svg, opts.cards === false, paneFontOf()].join(' ')
   const k = statusRows.get(at)
   let row = k && k.m === m ? k.row : undefined
   if (!row) {
@@ -6745,6 +7215,22 @@ async function stepsAsked($: any, steps: any, useId?: string): Promise<string> {
   for (const s of Array.isArray(steps) ? steps : []) {
     if (!s || !s.asked || !s.asked.id) continue
     out.push('Step ' + s.step + ': ' + await placementTold($, s.asked, useId ? useId + '#' + s.step : undefined))
+  }
+  if (out.length) landedNow()
+  return out.join('\n\n')
+}
+
+/* a placement question a shell filing raised keeps its card and hands back its block, as the place tool's;
+   only this session's own open one, and one card per question */
+async function shellAsked($: any, ids: string[], useId?: string): Promise<string> {
+  const sid = await sessionId($).catch(() => mem.id || '')
+  const out: string[] = []
+  for (const [i, id] of ids.entries()) {
+    if ([...told.values()].some((t: any) => t && t.id === id)) continue
+    const s = await cli($, ['show', id, '--json']).catch(() => null)
+    const q: any = s && s.ok ? s.json : null
+    if (!q || q.status !== 'open' || !(Array.isArray(q.labels) && q.labels.includes('placement')) || (q.session && sid && q.session !== sid)) continue
+    out.push(await placementTold($, { ...q, wake: undefined, path: undefined }, useId ? (ids.length > 1 ? useId + '#' + (i + 1) : useId) : undefined, id))
   }
   if (out.length) landedNow()
   return out.join('\n\n')
@@ -7874,7 +8360,7 @@ const namesOf = (...s: any[]) => s.filter((x) => typeof x === 'string' && x.trim
 /* argv with no shell, off the tool's wall time; never throws */
 const modGit = ($: any) => async (dir: string, args: string[]) => {
   try {
-    const r = await $.process.run(['git', '-C', dir, ...args], { timeoutMs: 10000, env: { GIT_OPTIONAL_LOCKS: '0' } })
+    const r = await runHere($, ['git', '-C', dir, ...args], { timeoutMs: 10000, env: { GIT_OPTIONAL_LOCKS: '0' } })
     return { status: r.exitCode, out: String(r.stdout || '') }
   } catch { return { status: -1, out: '' } }
 }
@@ -8133,7 +8619,29 @@ function nowModel($: any, rows: any[]): any {
     self: selfRing(lastReading() || firstUsage.reading, guard.state && guard.state.main), sid: mem.id, page: (x: any) => recordHref(band.local, x.key || x.id) || '', now })
   if (read && read.error) m.error = read.error
   if (m.cards.some((c: any) => c.workers.length) || m.finished.length) nowArm($)
+  nowRows.clear()
+  for (const r of m.board) nowRows.set(r.key, r)
   return m
+}
+/* the board rows the last build drew, by row key, which Right now's live pieces turn over from */
+const nowRows = new Map<string, any>()
+/* a Right now piece's props now: kind, ':', the row's key (a finished line's: its task); {} keeps what it shows */
+function nowTickAnswer(rest: string): any {
+  const at = rest.indexOf(':')
+  const kind = rest.slice(0, at), id = rest.slice(at + 1)
+  const now = Date.now()
+  if (kind === 'fin') {
+    const f = nowKept.finished[id]
+    return f ? { props: nowFinLive({ sha: f.sha ? String(f.sha).slice(0, 7) : '', since: Date.parse(String(f.done || '')) || Number(f.at) || now }, now) } : {}
+  }
+  const r = nowRows.get(id)
+  if (!r) return {}
+  const agent = r.kind === 'agent'
+  const { am } = inFlight()
+  const row = agent ? ((am && am.rows) || []).find((x: any) => x.id === r.agent) : null
+  const t = nowTicks({ agent, live: nowLive.get(agent ? r.agent : 'self'), took: r.took, row, now,
+    self: agent ? null : selfRing(lastReading() || firstUsage.reading, guard.state && guard.state.main) })
+  return { props: nowTickLive(kind, { ...r, live: t.live, age: t.live.age, ran: t.ran, ring: t.ring, state: r.gate ? 'gate' : t.live.quiet ? 'quiet' : 'run' }) }
 }
 /* a row unfolds and folds on its own press, kept through a redraw and a respawn; an agent's last
    sentences are read as its row unfolds */
@@ -8350,7 +8858,11 @@ async function runEnd($: any, agentId: string, answer: string, word?: string, ru
   let r = await localVerb($, 'endRun', { input, session: kept.session })
   /* a report past the route's body limit goes cut */
   if (!r.ok && /over \d+ bytes/.test(String(r.error)) && input.report) r = await localVerb($, 'endRun', { input: { ...input, report: input.report.slice(0, REPORT_CUT) }, session: kept.session })
-  if (!r.ok) return
+  if (!r.ok) {
+    if (!endRefused(r.error)) await endsOwedEdit($, sid || kept.session, (list) => [...list.filter((x) => x.input.agentId !== agentId),
+      { session: kept.session, at: Date.now(), input: { ...input, ...(input.report ? { report: input.report.slice(0, OWED_REPORT) } : {}) } }].slice(-20)).catch(() => {})
+    return
+  }
   runTick.open = runTick.open.filter((x: any) => !(x && x.agentId === agentId))
   const ended = r.result && r.result.run
   if (ended) { runTick.ended.push(ended); if (runTick.ended.length > RUN_ENDED_KEPT) runTick.ended.shift() }
@@ -8362,6 +8874,41 @@ async function runEnd($: any, agentId: string, answer: string, word?: string, ru
   for (const t of runTaskIds(ended)) {
     await cli($, ['note', t, '--session', sid || kept.session, '--json'], body)
     lanes.byTask.delete(t)
+  }
+}
+
+/* an end the board did not take (the local server down, a live update) is kept in the store and
+   sent again each minute, so the run ends with its agent; a refusal of the run itself is never sent again */
+const ENDS_OWED_KEY = 'endsOwed:'
+const ENDS_OWED_MS = 86400000
+const OWED_REPORT = 20000
+type EndOwed = { session: string; at: number; input: any }
+const endRefused = (error: any): boolean => /no run of this session|another session's|a run ends as one of/.test(String(error))
+const owedChain: { p: Promise<unknown> } = { p: Promise.resolve() }
+function endsOwedEdit($: any, sid: string, fn: (list: EndOwed[]) => EndOwed[] | Promise<EndOwed[]>): Promise<EndOwed[]> {
+  const p = owedChain.p.then(async () => {
+    let list: EndOwed[] = []
+    try { const v = await $.store.get(ENDS_OWED_KEY + sid); if (Array.isArray(v)) list = v } catch {}
+    const next = await fn(list)
+    try { if (next.length) await $.store.set(ENDS_OWED_KEY + sid, next); else if (list.length) await $.store.delete(ENDS_OWED_KEY + sid) } catch {}
+    return next
+  })
+  owedChain.p = p.catch(() => {})
+  return p
+}
+/* an agent live again (a resume adopts its open run) owes no end */
+async function endsOwedSend($: any, sids: string[], live: string[]): Promise<void> {
+  for (const s of [...new Set(sids)]) {
+    await endsOwedEdit($, s, async (list) => {
+      const left: EndOwed[] = []
+      for (const x of list) {
+        if (live.includes(String(x.input.agentId)) || Date.now() - x.at > ENDS_OWED_MS) continue
+        const r = await localVerb($, 'endRun', { input: x.input, session: x.session })
+        if (r.ok) runTick.open = runTick.open.filter((o: any) => !(o && o.agentId === x.input.agentId))
+        else if (!endRefused(r.error)) left.push(x)
+      }
+      return left
+    })
   }
 }
 
@@ -8470,9 +9017,9 @@ async function stopCheck($: any, e: any): Promise<string> {
     if (!track && !kept) return ''
     await readClosed($, sid)
     if (closedAs(sid) === 'handed off') return ''
-    const view = track ? await localVerb($, 'trackView', { input: { track }, session: sid }) : null
+    const [view, held] = track ? await stopReads($, sid, track) : [null, null]
     const v = view && view.ok && view.result ? view.result : null
-    if (track && await holdHere($, sid, track, v)) return ''
+    if (track && holdHere(sid, track, v, held)) return ''
     if (kept) {
       const left = (await Promise.all(mine.map((s) => unsettledSweep($, sid, s))))
       const runs = left.flatMap((x) => x.left).filter((x) => !owedNow(x))
@@ -8503,11 +9050,15 @@ function waitsOnUser(sid: string, mine: string[], e: any): boolean {
   return asked || (local.sid === sid && localOpen().length > 0) || replyAsks(e && e.last_assistant_message)
 }
 /* the user's hold on the track: a decision labelled hold, since this session took it */
-async function holdHere($: any, sid: string, track: string, v: any): Promise<boolean> {
-  const r = await localVerb($, 'decisionsFor', { input: { track }, session: sid })
-  if (!r.ok) return false
+function holdHere(sid: string, track: string, v: any, r: any): boolean {
+  if (!r || !r.ok) return false
   const h = v && v.holder
   return holdOn(Array.isArray(r.result) ? r.result : [], track, h && h.session === sid ? h.since : '')
+}
+/* the stop's two board reads at once; the turn's start sends them too, so the stop
+   finds them in the local server's cache instead of waiting on the board at the turn's end */
+function stopReads($: any, sid: string, track: string): Promise<[any, any]> {
+  return Promise.all([localVerb($, 'trackView', { input: { track }, session: sid }), localVerb($, 'decisionsFor', { input: { track }, session: sid })])
 }
 
 /* a main loop workflow's run ends with its notification's or the list's word */
@@ -8559,6 +9110,7 @@ async function runTickNow($: any): Promise<void> {
     /* the sweep's work: an agent the list shows ended with no turn.complete seen */
     if (Array.isArray(listed)) { void flightSweep($, listed).catch(() => {}); heldSweep($, listed, await clockNow($), heldWaitOf(await seamEnv($).catch(() => undefined))) }
     const agentIds = liveRunIds(listed, flightList(), bgList())
+    await endsOwedSend($, [sid, ...runTick.sids], agentIds).catch(() => {})
     /* a session with no lease, no open run and nothing live writes nothing; the first tick always writes */
     if (runTick.quiet && !agentIds.length && !mem.track && !(band.hand && band.hand.length)) { runTick.last = Date.now(); return }
     const r = await localVerb($, 'renewLease', { input: { session: sid, agentIds }, session: sid })
@@ -9293,26 +9845,38 @@ function textsOf(m: any): string[] {
 
 /* the rules in force, read again only when the session, its track or the board's
    profiles revision changes (the guard's read where no local board says it); never per tool call */
-const rules: { key?: string; guard?: any; rev?: number; loading?: Promise<any> } = {}
+/* a failed read is asked again after 30 s, doubling to 10 min while it keeps failing (no board at all),
+   so a slow board at start costs no session its rules and a missing one costs no spawn per call */
+const RULES_RETRY_MS = 30000
+const RULES_RETRY_MOST = 600000
+const rules: { key?: string; guard?: any; rev?: number; loading?: Promise<any>; failedAt?: number; fails?: number } = {}
 async function readRules($: any): Promise<any> {
   const sid = await sessionId($)
   const tr = await boundTrack($, sid)
   const dir = await projectDir($)
   const key = sid + '|' + (tr || '') + '|' + dir
   const rev = guard.profilesAt
-  if (rules.loading && rules.key === key && (rev !== undefined ? rules.rev === rev : rules.guard === guard.state)) return rules.loading
+  const wait = Math.min(RULES_RETRY_MS * 2 ** Math.max(0, (rules.fails || 1) - 1), RULES_RETRY_MOST)
+  const stale = rules.failedAt !== undefined && (await clockNow($)) - rules.failedAt >= wait
+  if (rules.loading && !stale && rules.key === key && (rev !== undefined ? rules.rev === rev : rules.guard === guard.state)) return rules.loading
   rules.key = key
   rules.guard = guard.state
   rules.rev = rev
-  rules.loading = (async () => {
+  rules.failedAt = undefined
+  const p: Promise<any> = (async () => {
     const argv = ['node', $.plugin.root + '/scripts/rules.mjs', '--cwd', dir, '--session', sid]
     if (tr) argv.push('--track', tr)
     const r = await spawn($, [...argv, '--json'], { timeoutMs: 15000 })
     let j: any = null
     try { j = JSON.parse(String(r.stdout || '')) } catch {}
     return r.exitCode === 0 && j && typeof j.text === 'string' ? j : null
-  })().catch(() => null)
-  return rules.loading
+  })().catch(() => null).then(async (j) => {
+    const at = j ? undefined : await clockNow($)
+    if (rules.loading === p) { rules.failedAt = at; rules.fails = j ? 0 : (rules.fails || 0) + 1 }
+    return j
+  })
+  rules.loading = p
+  return p
 }
 
 /* the engine records the system prompt at a conversation's first request and rewrites
@@ -10051,10 +10615,10 @@ async function bandSite($: any, e: any, next: any): Promise<any> {
   const oursAt = (t: BandTrim) => b && b.model && handedKeys(bandTree(els, bandCut(b.model, t), b.answer, {
     columns: e.props.bodyColumns, rows: e.props.maxRows - (sm ? 1 : 0), now: Date.now(), short, surface: e.surface,
     open: b.open, submit: b.submit, send: b.send, press: b.press, fold: b.fold, strip: b.strip, still: b.still, dropped: (d) => { drops = d },
-  }), e.surface)
+  }), e.surface, 'band')
   /* after oursAt, whose draw says what the needs line dropped */
   const statusAt = (t: BandTrim) => (sm ? handedKeys(statusKeptTree('band', liveEls(els, e), statusCut(dropsOn(sm, drops), t), null,
-    { columns: e.props.bodyColumns, surface: e.surface, ...statusPresses($), ...(t.bare ? { cards: false } : {}) }), e.surface) : null)
+    { columns: e.props.bodyColumns, surface: e.surface, ...statusPresses($), ...(t.bare ? { cards: false } : {}) }), e.surface, 'band') : null)
   const ours = oursAt({})
   const status = statusAt({})
   const at = Date.now()
@@ -10201,7 +10765,7 @@ async function replySite($: any, e: any, next: any): Promise<any> {
   const parts = e.surface === 'desktop' && text && !e.props.isSummary ? tellingParts(text, drawn) : { body: text, footer: '' }
   const shown = parts.body
   const reply = await next(shown !== text ? { ...e, props: { ...e.props, text: shown } } : e)
-  const handed = cards.map((c) => handedKeys(c, e.surface, true))
+  const handed = cards.map((c) => handedKeys(c, e.surface, 'card'))
   /* past the page's bounds the cards past a count give way to one line, the reply itself kept */
   const n = handed.length
   const cut = (k: number) => underReply(els, reply, [...handed.slice(0, k), cardsCut(els, n - k)], parts.footer)
@@ -10305,6 +10869,7 @@ export const register: Register = (on: any) => {
     if (e.agentId === undefined) {
       await followFolder($).catch(() => {})
       void readWhere($).catch(() => {})
+      if (mem.track && mem.id) void stopReads($, mem.id, mem.track).catch(() => {})
     }
     const r = await next(e)
     if (e.agentId === undefined) {
@@ -10513,6 +11078,11 @@ export const register: Register = (on: any) => {
           if (c) keepInbox(c.track, c.ids, !!c.more, c.due || [], undefined, c.away || [])
         }
         if (hub && res && !res.isError) bound.push(...await leftFlags($, e).catch(() => [] as string[]))
+        /* a backgrounded call's output comes later, in a file the mod does not read, so it draws no card */
+        if (hub && e.agentId === undefined && res && !res.deny && res.result && !toolInput(e).run_in_background) {
+          const ids = shellAskedIds(res.result.stdout)
+          if (ids.length) bound.push(await shellAsked($, ids, e.tool_use_id).catch(() => ''))
+        }
         /* a filing the CLI landed answers a refused one, as the tools' landings do */
         if (hub && e.agentId === undefined && res && !res.isError && !res.deny && hubLands(toolInput(e).command)
           && !/\brefused\b/i.test(String((res.result && res.result.stdout) || '') + String((res.result && res.result.stderr) || ''))) landedNow()
@@ -10574,7 +11144,9 @@ export const register: Register = (on: any) => {
   on('session.end', async ($: any, e: any, next: any) => {
     /* first, inside the end's 1.5 s budget */
     const ending = bypassEnd($, e.sessionId, String(e.reason || ''))
+    const held = liveFaultsEnd()
     if (e.reason === 'clear') {
+      if (held) boardRedraw($, OWN, false, 'status')
       try { await $.env.set('ASKERDO_BYPASS_SEEN', '*') } catch {}
       /* the cleared conversation's notes go with it; an undelivered answer is taken again */
       for (const x of takeLater()) { try { if (x.drop) void x.drop() } catch {} }
@@ -10601,6 +11173,7 @@ export const register: Register = (on: any) => {
     if (kind === 'task-notification') for (const t of taskEnds(e.text)) if (bgTasks.has(t.id)) bgEnd($, t.id, t.status, undefined, true, 'prompt')
     /* a started session's first prompt (not typed) runs its whole /askerdo resume line */
     const started = (await startedResume($, e).catch(() => '')) || (await sentCommand($, e).catch(() => ''))
+    if (!started && nameTyped(e)) await nameClose($, 'typed').catch(() => {})
     if (!e.command && !e.isMeta && (!kind || kind === 'composer' || kind === 'bridge')) await liftFreeze($, await sessionId($)).catch(() => {})
     if (namesBoardId(e.text)) engage($)
     /* a typed /askerdo:onboard runs the skill with no Skill call */
@@ -10642,6 +11215,17 @@ export const register: Register = (on: any) => {
     try { r = await next({ ...e, ...told, ...(extra.length ? { context: [...(e.context || []), ...extra] } : {}) }) } catch (err) { later.unshift(...xs); throw err }
     rode(xs)
     return r
+  }).catch(($: any, e: any, next: any) => next(e))
+
+  /* the name a first act's resume or start left, handed to the engine with the next prompt (measured on
+     2.1.341: a mod's own submit raises this hook, a command answered by command.run does not) */
+  on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    const r = await next(e)
+    const title = naming.pending
+    if (!title) return r
+    naming.pending = undefined
+    await nameClose($, 'named').catch(() => {})
+    return { ...(r || {}), sessionTitle: title }
   }).catch(($: any, e: any, next: any) => next(e))
 
   /* the command answers itself: no model turn */
@@ -10772,15 +11356,19 @@ export const register: Register = (on: any) => {
 
   /* a press on the band or the status line hands the focus off its button (handOff) */
   on('ui.press', ($: any, e: any, next: any) => {
+    acted.n++
+    acted.at = Date.now()
     const mark = pressStarted()
     /* a press no row took leaves its wait to no later row */
     const drop = () => { if (lagged.press === mark) lagged.press = undefined }
-    const stale = ringStale(e)
+    const stale = pressStale(e)
     ringPress(e, stale)
     if (stale) { drop(); return { element: e.element } }
-    handOff(e)
+    const draws = HAND_DRAWS[handOff(e) || 'card']
+    const acts = acted.n
     const out = next(e)
-    void Promise.resolve(out).then(drop, drop)
+    /* an act that asked no draw (a toast alone) still draws its button under the other key, so the focus leaves it */
+    void Promise.resolve(out).then(() => { drop(); if (draws && !((actDrew[draws] || 0) > acts)) qpaneRedraw($, [draws]) }, drop)
     return out
   }).catch(($: any, e: any, next: any) => next(e))
 
@@ -10788,6 +11376,9 @@ export const register: Register = (on: any) => {
   on('ui.render', { component: 'Pane', requestId: PANE_ID }, ($: any, e: any) => ringDraw($, 'pane', () => drawKept($, 'pane ' + e.surface + ' ' + e.requestId, () => paneSite($, e)), ['pane'], Number(e.props && e.props.bodyColumns)))
   on('ui.render', { component: 'Pane', requestId: OLD_PANE_IDS[0] }, ($: any, e: any) => ringDraw($, 'pane', () => drawKept($, 'pane ' + e.surface + ' ' + e.requestId, () => paneSite($, e))))
   on('ui.render', { component: 'Pane', requestId: OLD_PANE_IDS[1] }, ($: any, e: any) => ringDraw($, 'pane', () => drawKept($, 'pane ' + e.surface + ' ' + e.requestId, () => paneSite($, e))))
+  /* the pane's scroll and focus moves, passed on untouched, for the scroll rows of the timing log */
+  on('ui.scroll', { component: 'Pane', requestId: PANE_ID }, ($: any, e: any, next: any) => { scrollMove(e, false); return next(e) }).catch(($: any, e: any, next: any) => next(e))
+  on('ui.focus', { component: 'Pane', requestId: PANE_ID }, ($: any, e: any, next: any) => { scrollMove(e, true); return next(e) }).catch(($: any, e: any, next: any) => next(e))
   on('ui.close', ($: any, e: any, next: any) => { paneForget(e.id); return next(e) }).catch(($: any, e: any, next: any) => next(e))
   on('ui.open', ($: any, e: any, next: any) => { paneForget(e.id); return next(e) }).catch(($: any, e: any, next: any) => next(e))
   on('ui.message', ($: any, e: any, next: any) => {
@@ -10798,7 +11389,7 @@ export const register: Register = (on: any) => {
   })
   /* each fault its own row in the timings beside the held rows, so a teardown sets against them by time */
   on('ui.fault', ($: any, e: any, next: any) => {
-    liveFault.add(e.component + ' ' + e.surface)
+    liveFaultHeard($, e)
     const at = new Date().toISOString()
     faultAdd('ui.fault ' + at + ' ' + (++boot.uiFaults), 'ui.fault ' + e.component + ' ' + e.surface + ' at ' + at + ', ' + e.phase + ' ' + e.element
       + ' (' + e.module + ', ' + e.requestId + '): ' + e.reason + liveSets.words(e))

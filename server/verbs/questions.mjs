@@ -12,7 +12,8 @@ import { longAsk } from '../ask-text.mjs';
 import { LOOK_ANSWERS, checkShape, gistOf, storedShape } from '../ask-shape.mjs';
 import { ENDED, UsageError, canonLabel, pickLabel, refsFor, resolveRecord, shownFront, strList } from './labels.mjs';
 import { noteRead } from './history.mjs';
-import { onEnding } from './upkeep.mjs';
+import { onEnding, unparkWhenOf } from './upkeep.mjs';
+import { spelledWake } from '../web/draw.mjs';
 import { isRelease, releaseLine } from './found.mjs';
 import { endSessionRuns, openRunSql } from './runs.mjs';
 import { isPlacement, placementAnswered } from './placement-answer.mjs';
@@ -1057,19 +1058,35 @@ function endingOf(db, link, d) {
 }
 
 /* --until, --trigger and --wake-on, read before the store is; null when none is given */
-function wakeInput({ until, trigger, wakeOn }) {
+function wakeInput({ until, trigger, wakeOn, asWords }) {
   if (until === undefined && trigger === undefined && wakeOn === undefined) return null;
   if (until !== undefined && !DAY_RE.test(until)) throw new UsageError('--until must be YYYY-MM-DD');
   if (trigger !== undefined && !String(trigger).trim()) throw new UsageError('--trigger needs text');
-  return { until, trigger, link: wakeOn === undefined ? null : parseWakeOn(wakeOn) };
+  if (asWords && trigger === undefined) throw new UsageError('--as-words keeps a --trigger as words; give the --trigger');
+  return { until, trigger, asWords: Boolean(asWords), link: wakeOn === undefined ? null : parseWakeOn(wakeOn) };
+}
+
+/* words in a wake form (task-completes T-n, track-ends TR-n, question-answered Q-n) are the
+   linked wake they spell, read by the park's own parser; like a park, any ending of the record wakes it.
+   Words after the record stay as the trigger's note */
+function spelledLink(db, trigger) {
+  const w = trigger === undefined ? null : spelledWake(trigger);
+  if (!w) return null;
+  try { return { ...unparkWhenOf(db, w.form + ' ' + w.ref, '--trigger'), rest: w.rest }; } catch (err) { throw new UsageError(err.message); }
 }
 
 /* the snooze a question stores, its link checked against the board */
 function snoozeOf(db, q, w, d) {
-  const link = w.link && { ...w.link };
+  const spelled = w.asWords ? null : spelledLink(db, w.trigger);
+  /* the put-back of a reword names both, the link and the words that spelled it */
+  if (spelled && w.link && resolve(db, w.link.wakeOn, isQuestionToken(w.link.wakeOn) ? ['question'] : null, d)?.key !== spelled.on) {
+    throw new UsageError('--trigger "' + String(w.trigger).trim() + '" spells a wake and --wake-on names another; give one of them');
+  }
+  const link = w.link ? { ...w.link } : spelled ? { wakeOn: spelled.on } : null;
+  if (spelled && !spelled.rest) w = { ...w, trigger: undefined };
   if (link) {
     const end = endingOf(db, link, d);
-    if (end.ref === q.key) throw new UsageError('--wake-on names ' + q.front.id + ' itself; a question cannot wait on its own ending');
+    if (end.ref === q.key) throw new UsageError((w.link ? '--wake-on' : '--trigger') + ' names ' + q.front.id + ' itself; a question cannot wait on its own ending');
     if (end.ending) throw new UsageError(end.label + ' is already ' + end.ending + '; a wake trigger names an ending that has not happened yet');
     link.wakeOn = end.ref;
   }
@@ -1100,14 +1117,21 @@ export function wake(db, input = {}, actor, opts = {}) {
   return tx(db, () => {
     const q = loadQuestion(db, input.id, today(opts));
     if (q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is ' + q.front.status + ', not snoozed');
-    const was = snapFront(q.front);
-    q.front.status = 'open';
-    delete q.front.snooze;
-    delete q.front.wokeBy;
-    saveQ(db, q);
-    log(db, actor, { at: stamp(opts), verb: 'wake', front: q.front, changes: changesOf(was, q.front) });
+    wakeOne(db, q, actor, stamp(opts));
     return { id: q.front.id, status: 'open' };
   });
+}
+
+/* the wake verb's own write, its row read by the fan-out; returns the snooze it ended, by label */
+function wakeOne(db, q, actor, at, note) {
+  const ended = shownFront(db, q.front).snooze || {};
+  const was = snapFront(q.front);
+  q.front.status = 'open';
+  delete q.front.snooze;
+  delete q.front.wokeBy;
+  saveQ(db, q);
+  log(db, actor, { at, verb: 'wake', front: q.front, changes: changesOf(was, q.front), ...(note ? { note } : {}) });
+  return ended;
 }
 
 /* A dropped question back to open, or to snoozed with the wake conditions given (the doctor's undo of a drop) */
@@ -1494,10 +1518,13 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
     if (c.track) c.track = refFor(db, c.track, 'track', d);
     const addRefs = addGate.map((g) => refFor(db, g, 'task', d));
     const removeRefs = removeGate.map((g) => filterRef(db, g, d));
-    const q = loadQuestion(db, c.id, d);
+    let q = loadQuestion(db, c.id, d);
     if (movedSince(q, c.version)) throw new UsageError(q.front.id + ' moved since version ' + c.version + ' (now ' + q.version + '); read it again');
     /* the board words a placement question and its track stops the finish, so no edit changes either */
     if (isPlacement(q.front)) throw new UsageError(q.front.id + ' is a placement question the board asked; it changes only by its answer or drop');
+    /* a reword tells the question again, so a sleeper wakes first, by the wake verb's own write */
+    const woke = rewording && q.front.status === 'snoozed' ? wakeOne(db, q, who, at) : null;
+    if (woke) q = loadQuestion(db, c.id, d);
     const before = snapFront(q.front);
     const warnings = [];
     const worded = rewording ? reword(db, q, c.payload, at, d, warnings) : { parts: [] };
@@ -1555,7 +1582,7 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
     /* a rewording answers as register does, so the mod's card reads the numbered ask */
     const said = rewording ? { key: q.key, ask: q.front.ask, ...(worded.p.revisits.length ? { reverses: parseReverses(worded.p.reverses) } : {}),
       ...(worded.p.kind ? boardOf(worded.p.shape) : {}) } : {};
-    const out = { id: q.front.id, kind: 'question', name: q.front.name, changed, ...(rewording ? { reworded: worded.parts, ...said } : {}) };
+    const out = { id: q.front.id, kind: 'question', name: q.front.name, changed, ...(rewording ? { reworded: worded.parts, ...said } : {}), ...(woke ? { woke } : {}) };
     if (warnings.length) out.warnings = warnings;
     if (!changed.length && !worded.parts.length) return { ...out, version: q.version };
     q.front.updated = at;

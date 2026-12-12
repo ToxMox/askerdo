@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { HEAVY, pageRefusals, pressAgain, start } from './world.ts'
 import { fitRow } from '../home.tsx'
-import { AGENTS_COUNT, liveSetsBook } from '../status.tsx'
+import { AGENTS_COUNT, faultHoldBook, liveSetsBook } from '../status.tsx'
 import { liveBook } from '../agentline.tsx'
 import { PLUGIN, HINT, world, mount, measure, CALLS, live, bar, wallSteps, step, deskHost, guardOn } from './depth-kit.ts'
 
@@ -260,6 +260,34 @@ describe('the agent guard', () => {
     faultBook.keep({ ...faultSite, element: AGENTS_COUNT, data: { line: true, keys: [AGENTS_COUNT, 'agents-line', 'agent-line-ag-1'], sets: { 'agents-line': [['mount', 0, 0], ['hand', 12, 980], ['hand', 9, 1490]] } } })
     const faultWords = faultBook.words({ ...faultSite, element: 'agents-line' })
     expect([/3 pieces/.test(faultWords), /mount\D+0\D+0\D+hand\D+12\D+980\D+hand\D+9\D+1490/.test(faultWords), faultBook.words({ ...faultSite, element: 'agent-line-ag-1' }).includes('hand')]).toEqual([true, true, false])
+    /* a render the app's frame missed under load (the app tears down every piece of the frame) holds the pieces as
+       text only past the burst: the burst's later faults keep one hold, a burst soon after the return holds longer, a quiet
+       spell starts over, and a module that failed to load stays text (the kit raises no ui.fault, so the book is driven) */
+    const holds = faultHoldBook(10, 100)
+    const burst = [holds.heard('Pane desktop', 'render', 0), holds.heard('Pane desktop', 'render', 5)]
+    holds.back('Pane desktop', 15)
+    const again = holds.heard('Pane desktop', 'render', 50)
+    holds.back('Pane desktop', 70)
+    expect([burst, again, holds.heard('Pane desktop', 'render', 500), holds.heard('Hint desktop', 'load', 0), holds.heard('Hint desktop', 'render', 9)])
+      .toEqual([[10, 10], 20, 10, undefined, undefined])
+    /* past the hold the pieces wait for the mod's ticks to keep time for a spell (a field session came back four
+       times into a busy PC, each torn down again); the hold reads held for the reason line, a module's failure never does */
+    const calmBook = faultHoldBook(10000, 600000, 60000)
+    const ticks = (from: number, to: number, late: boolean) => { for (let t = from; t < to; t += 250) calmBook.beat(t, late) }
+    const quietBefore = calmBook.calm(0)
+    ticks(0, 30000, true)
+    calmBook.heard('Pane desktop', 'render', 30000)
+    const busyPast = [calmBook.calm(40000), calmBook.held('Pane desktop')]
+    ticks(30000, 80000, false)
+    const stillBusy = calmBook.calm(80000)
+    ticks(80000, 95000, false)
+    const calmAt = calmBook.calm(95000)
+    calmBook.back('Pane desktop', 95000)
+    expect([quietBefore, busyPast, stillBusy, calmAt, calmBook.held('Pane desktop'), holds.held('Hint desktop')]).toEqual([true, [false, true], false, true, false, false])
+    /* while the rows draw plain their ticking words are read at most every 10 s, so a busy spell's Home is not drawn
+       fresh each second; words that stood still change at once */
+    const said = [[0, '12s'], [1000, '13s'], [9000, '21s'], [10000, '22s'], [40000, '22s'], [40500, '23s']].map(([t, w]) => calmBook.words('Pane desktop', w as string, t as number))
+    expect(said).toEqual(['12s', '12s', '12s', '22s', '22s', '23s'])
     await pane.unmount()
     await ui.unmount()
   })
@@ -297,10 +325,18 @@ describe('the agent guard', () => {
     await w.clock.settle()
     expect([opened.slice(0, 2), renews().length - renewsWas, renews().at(-1).body.input.agentIds, w.boardRuns.filter((r: any) => r.agentId === 'ag-7').length])
       .toEqual([[['swept-lane', 'ag-7', ['T-41']], ['stopped-lane', 'ag-8', ['T-42']]], 1, ['ag-7', 'ag-8', 'ag-9'], 1])
+    /* an end the board does not take (a live update) is sent again at the next minute */
+    w.fail.endRun = 'the local server did not answer within 10 s; it may have run'
     await $.tool.call({ tool: 'SubagentHandback', message: 'Built the idle lane.', agentId: 'ag-9' })
     goneList[2].status = 'failed'
     for (let i = 0; i < 3; i++) { await w.clock.advance(2000); await w.clock.settle() }
-    expect(w.verbs.filter((v: any) => v.name === 'endRun').map((v: any) => [v.body.input.agentId, v.body.input.report])).toEqual([['ag-9', 'Built the idle lane.']])
+    delete w.fail.endRun
+    const idleRun = () => w.boardRuns.find((r: any) => r.agentId === 'ag-9')
+    expect(idleRun().ended).toBeNull()
+    await w.clock.advance(60000)
+    await w.clock.settle()
+    expect([w.verbs.filter((v: any) => v.name === 'endRun').map((v: any) => [v.body.input.agentId, v.body.input.report]), !!idleRun().ended, idleRun().report])
+      .toEqual([[['ag-9', 'Built the idle lane.'], ['ag-9', 'Built the idle lane.']], true, 'Built the idle lane.'])
     goneList[0].status = 'killed'
     await $.turn.start({ text: 'work', turnId: 't-main-sweep' })
     await w.clock.settle()

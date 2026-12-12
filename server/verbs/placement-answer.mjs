@@ -1,11 +1,11 @@
 /* The answer side of the placement rule:
    the user's press on a placement question creates the task, as the session that filed it,
    inside the answer's own transaction, with no model turn. */
-import { addNote, byOf, guardHeadings, logVerb } from '../records.mjs';
+import { KEY_ORDERS, actorOf, addNote, byOf, guardHeadings, logVerb } from '../records.mjs';
 import { UsageError, resolveRecord } from './labels.mjs';
-import { TrackRefusal, addItem } from './graph.mjs';
+import { TrackRefusal, addItem, loadRecord, writeFront } from './graph.mjs';
 import { editRecord, fileRecord } from './work.mjs';
-import { readyBefore } from './tracks.mjs';
+import { putFirst, readyBefore } from './tracks.mjs';
 import { APPROVED, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
 
 const ENDED_TASK = ['done', 'dropped'];
@@ -82,6 +82,45 @@ function create(db, q, p, place, filer) {
   return r.id;
 }
 
+/* ready now goes first among its track's ready work: the ready press, a ready-now here, and a place asked on the held
+   track at tier 2 with no last or wake (a question asked under the older rule, worded ready now); the id back */
+function readyFirst(db, p, outcome, id) {
+  const a = p.asked || {};
+  const now = outcome === 'ready' || (outcome === 'here' && Boolean((p.here || {}).ready))
+    || (outcome === 'asked' && Number(a.tier) === 2 && given(a.track) && String(a.track) === String(p.track) && !given(a.last) && !given(a.wake) && !given(a.unparkWhen) && !given(a.onto));
+  const e = now ? resolveRecord(db, id, { kinds: ['task'] }) : null;
+  const row = e ? db.stmt('SELECT track FROM track_items WHERE task = ?').get(e.key) : null;
+  if (row) putFirst(db, row.track, [e.key]);
+  return id;
+}
+
+/* The filing a placement answer's note names (talkOf's settled talk): at the place that answer settled,
+   whatever place the call names, once per note. `file(input)` files or moves it as the caller's verb does. */
+const OFF_KEYS = [...ASKED_KEYS, 'unplaced', 'here', 'question', 'words', 'ladder', 'whyMark'];
+export function fileAtSettled(db, talk, input, file, actor) {
+  const q = loadRecord(db, talk.key);
+  const p = q.fields.placement;
+  const live = livePlace(db, p.settled);
+  if (live.why) throw new TrackRefusal(talk.id + ' settled a place that is gone (' + live.why + '): place the work its note names as any found work');
+  const rest = Object.fromEntries(Object.entries(input || {}).filter(([k]) => !OFF_KEYS.includes(k)));
+  let id;
+  let out;
+  if (given(live.place.onto)) {
+    const t = resolveRecord(db, String(live.place.onto), { kinds: ['task'] });
+    if (!t || ENDED_TASK.includes(t.front.status) || !given(rest.name)) throw new TrackRefusal(talk.id + ' settled a step onto ' + live.place.onto + ', which takes new work by name while that task is open');
+    out = { ...addItem(db, { task: t.key, text: rest.name }, actor), id: t.label };
+    id = t.label;
+  } else {
+    out = file({ ...rest, ...live.place, [APPROVED]: q.fields.id });
+    id = out.id;
+  }
+  const e = resolveRecord(db, id, { kinds: ['task'] });
+  writeFront(db, q, { placement: { ...p, noteFiled: id } }, KEY_ORDERS.question);
+  const c = actorOf(actor);
+  addNote(db, e.key, { at: c.at, actor: c.by, body: guardHeadings('Filed at the place ' + talk.id + ' settled, as its answer\'s note asked: "' + p.note + '"') });
+  return { ...out, settledBy: talk.id };
+}
+
 /* What a session hears for a placement question it tried to settle. */
 export function userAnswersIt(id) {
   const n = String(id).replace(/^Q/, '');
@@ -100,7 +139,8 @@ export function placementAnswered(db, q, answer, c) {
   if (/^session:/.test(byOf(c.actor))) throw new UsageError(userAnswersIt(front.id) + '; nothing was written');
   if (given(p.created)) {
     throw new UsageError(front.id + ' already created ' + p.created + ' at the place pressed, so its answer stands: move or drop '
-      + p.created + ' itself (task edit, or task update --status dropped)');
+      + p.created + ' itself (task edit, or task update --status dropped)'
+      + (given(p.note) && !given(p.noteFiled) ? '; the work its note names is filed by the session with question ' + front.id + ', once, at that place' : ''));
   }
   const pick = answer.drop ? null : answer.pick ? String(answer.pick).trim() : null;
   const table = pressTable(p);
@@ -109,6 +149,7 @@ export function placementAnswered(db, q, answer, c) {
   let outcome = answer.drop ? 'drop' : table[pick] || 'talk';
   let made = null;
   let why = null;
+  let sentOf = null;
   if (outcome === 'here' || outcome === 'asked' || outcome === 'ready') {
     /* ready now waits on nothing, before the review the card named, so a closed review is stale;
        a question stored before that (ready: true) reads the review now */
@@ -117,9 +158,10 @@ export function placementAnswered(db, q, answer, c) {
       ? { track: p.track, before: (p.here || {}).before, after: (p.here || {}).after }
       : outcome === 'ready' ? { track: p.track, ...ready() }
         : Object.fromEntries(ASKED_KEYS.filter((k) => given((p.asked || {})[k])).map((k) => [k, p.asked[k]]));
+    sentOf = sent;
     const live = livePlace(db, sent);
     const filer = { session: p.session, pc: c.pc, now: c.now };
-    const tried = live.why ? live : attempt(db, () => create(db, q, p, live.place, filer));
+    const tried = live.why ? live : attempt(db, () => readyFirst(db, p, outcome, create(db, q, p, live.place, filer)));
     if (tried.why) {
       why = tried.why;
       outcome = 'stale';
@@ -133,7 +175,9 @@ export function placementAnswered(db, q, answer, c) {
       logVerb(db, { ts: c.at, verb: 'note', kind: 'task', id: e.label, key: e.key, name: e.front.name, changes: {}, by: byOf(c.actor), pc: c.pc, note: text });
     }
   }
-  front.placement = { ...p, outcome, ...(made ? { created: made.id } : {}) };
+  /* the place pressed and the answer's note stay, so work the note names files there once (fileAtSettled) */
+  const noted = made && given(answer.note) && String(answer.note).trim() ? { settled: sentOf, note: String(answer.note).trim() } : {};
+  front.placement = { ...p, outcome, ...(made ? { created: made.id } : {}), ...noted };
   return {
     outcome, ...(made ? { created: made } : {}), ...(why ? { why } : {}),
     changes: { outcome: [p.outcome || null, outcome], ...(made ? { created: [null, made] } : {}), ...(why ? { why: [null, why] } : {}) },

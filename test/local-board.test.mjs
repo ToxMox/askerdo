@@ -623,7 +623,8 @@ test('the band carries the held track, its graph with each line\'s last handoff,
       { x: 'held', l: 2130, b: ['ui.render pane 12'], i: ['tool.call Read agent +2130'], d: Date.UTC(2026, 10, 11, 19, 3, 24, 640), w: 'busy', g: 2130, r: 'cooldown timer, 20 ms in, 2150 ms long' },
       { k: 'Q1a', c: 'strip', s: 0, t: '', n: 0, o: -1, f: 'card', a: { card: 2, band: 1 }, q: { card: 3, band: 1200 }, z: Date.UTC(2026, 10, 12, 15, 2, 33, 500),
         d: { card: [2, 12, 40, 1177, 0, 1], band: [2, 17, 1352, 1893] } },
-      { x: 'size', w: 'pane', v: 'home', n: 1700, l: 21, c: 228000, t: 85000, g: 3 }, { x: 'end', a: 'a1b2c3', e: 'waiting', o: 'running', p: 'turn', z: Date.UTC(2026, 10, 12, 23, 9, 26, 0) }]) });
+      { x: 'size', w: 'pane', v: 'home', n: 1700, l: 21, c: 228000, t: 85000, g: 3 }, { x: 'end', a: 'a1b2c3', e: 'waiting', o: 'running', p: 'turn', z: Date.UTC(2026, 10, 12, 23, 9, 26, 0) },
+      { x: 'scroll', s: 1180, v: 'home level 2', p: 300, n: 3, h: 2, c: '0.1.h.5_80.2.s1.120_620.2.r.6', k: '6.261', f: 'qnote-Q7.person' }]) });
     assert.deepEqual([band.track.id, band.track.workstream, band.graph.workstream], [t.id, ws.id, ws.id]);
     assert.match(band.track.url, /\/r\/[^/]+$/, 'the track\'s page, which its segment opens');
     assert.deepEqual([band.track.url, band.hand[0].url].map((u) => u.startsWith(signed + 'r/')), [true, true]);
@@ -657,7 +658,9 @@ test('the band carries the held track, its graph with each line\'s last handoff,
     timed.splice(0, timed.length, ...timed.filter(([verb]) => verb !== 'board call'));
     assert.deepEqual(timed.map(([verb, ms]) => [verb, ms]), [['band redraw', 42], ['ring press', 55], ['ring redraw reply', 55], ['ring redraw pane', 25],
       ['redraw board', 9], ['redraw board band', 4], ['redraw board card', 9], ['mod thread lag', 320], ['redraw check', 75], ['live lines', 6], ['send lap', 317],
-      ['mod draw stuck', 2], ['mod decision match', 23.9], ['mod thread held', 2130], ['redraw strip', 1893], ['redraw strip card', 1177], ['redraw strip band', 1893], ['drawing near the page bound', 228000], ['agent end', 0]]);
+      ['mod draw stuck', 2], ['mod decision match', 23.9], ['mod thread held', 2130], ['redraw strip', 1893], ['redraw strip card', 1177], ['redraw strip band', 1893], ['drawing near the page bound', 228000], ['agent end', 0], ['pane scroll', 1180]]);
+    /* a scroll burst names its held draws, the view and each call apart; and the focus it opened under */
+    assert.deepEqual([/\b2 held\b/.test(timed[19][2]), /home level 2/.test(timed[19][2]), /80\.2\.s1\.120 620\.2\.r\.6/.test(timed[19][2]), /qnote-Q7\.person/.test(timed[19][2])], [true, true, true, true]);
     /* an agent's turn end names the agent, what the engine listed and what the mod did, at its own time */
     assert.deepEqual([/a1b2c3/.test(timed[18][2]), /waiting/.test(timed[18][2]), /running/.test(timed[18][2]), timed[18][2].includes('23:09:26')], [true, true, true, true]);
     /* the draw row's page counts, and the row a drawing near the page's bounds writes with its tab and step */
@@ -755,12 +758,14 @@ test('a run nobody renews turns unconfirmed through the local server past three 
   const b = await startBoard();
   const dir = tempDir('askerdo-store-');
   let lb = null;
+  let other = null;
   try {
     const post = on(b);
     const ws = await post('createRecord', { kind: 'workstream', name: 'Quiet', description: 'A run goes quiet.', projectRepos: ['c:/repos/quiet'] });
     const t = await post('newTrack', { name: 'Line', workstream: ws.id, session: 's1' }, { session: 's1' });
     const task = await post('capture', { track: t.id, name: 'Left running', intent: 'Its session went away.' }, { session: 's1' });
     await post('taskUpdate', { id: task.id, inHand: true }, { session: 's1' });
+    await post('openRun', { tasks: [task.id], worker: 'agent', agentId: 'ag-1', job: 'Side job' }, { session: 's1' });
     /* last heard 150 s ago on the board's clock, and this PC's clock a minute ahead: the board still says running */
     const heard = (ms) => b.db.prepare('UPDATE runs SET heard = ? WHERE ended IS NULL').run(new Date(Date.now() - ms).toISOString());
     heard(150000);
@@ -770,19 +775,30 @@ test('a run nobody renews turns unconfirmed through the local server past three 
     assert.equal(await word(), 'running');
     /* the board's clock passes the turn with no row: no renewal, nothing else changes */
     heard(600000);
+    /* another PC's local server holds the same view, read unconfirmed */
+    other = local({ url: b.url, token: newToken(b.db, 'laptop').token }, tempDir('askerdo-store-'));
+    await caught(other, b);
+    const far = async () => (await other.graph(ws.id, false)).view.tracks.find((x) => x.id === t.id).unconfirmed;
+    assert.equal(await far(), 1);
     assert.equal(await word(), 'unconfirmed', 'a kept read is not served past its word\'s turn');
     const by = Date.now() + 8000;
     while ((await lb.band({ session: 's1' })).graph.view.tracks.find((x) => x.id === t.id).unconfirmed !== 1) {
       if (Date.now() > by) throw new Error('the band\'s view never read the turned word');
       await lb.wait(lb.status().seq, 500);
     }
-    /* the turn back: a renewal through this PC writes no row, yet the kept read and the band say running again */
-    await lb.call('renewRuns', { input: {}, session: 's1' });
+    /* the turn back: a renewal through this PC writes no row, yet the kept read and the band say running again;
+       it renews the session's run alone, while the words name the dead agent's run on the same task */
+    await lb.call('renewRuns', { input: { sessionRuns: true }, session: 's1' });
     assert.equal(await word(), 'running', 'a renewal drops the kept read calling its run unconfirmed');
     const back = Date.now() + 8000;
     while ((await lb.band({ session: 's1' })).graph.view.tracks.find((x) => x.id === t.id).unconfirmed !== 0) {
       if (Date.now() > back) throw new Error('the band\'s view kept the unconfirmed word after the renewal');
       await lb.wait(lb.status().seq, 500);
     }
-  } finally { if (lb) await lb.stop(); await b.close(); }
+    /* the renewal reaches the other PC's copy too, with no row and no turn of its own */
+    while (await far() !== 0) {
+      if (Date.now() > back) throw new Error('another PC\'s view kept the unconfirmed word after the renewal');
+      await other.wait(other.status().seq, 500);
+    }
+  } finally { if (lb) await lb.stop(); if (other) await other.stop(); await b.close(); }
 });

@@ -181,7 +181,7 @@ function render(anim) {
   const oldSvg = anim && old ? old.innerHTML : '';
   if (V.sel && V.sel.startsWith('ws:') && !G.P.ov.some((o) => 'ws:' + o.id === V.sel)) needOverview();
   let P = shown();
-  pic.querySelector('.crumbs').innerHTML = crumbs(P, V, { pane: narrow }).map((c) => {
+  pic.querySelector('.crumbs').innerHTML = crumbs(P, V).map((c) => {
     if (!c.k) return '<span class="cur">' + esc(c.words) + '</span>';
     const r = pressView(G.P, V, c.k);
     return '<a href="' + esc(r.view ? addressOf(r.view) : '/') + '" data-k="' + esc(c.k) + '">' + esc(c.words) + '</a>';
@@ -242,6 +242,8 @@ function applyDoc(doc, addr, keepOpen) {
   document.querySelectorAll('#view details').forEach((d, i) => { if (open[i]) d.open = true; });
   document.title = doc.title;
   document.body.dataset.seq = doc.body.dataset.seq;
+  for (const k of ['turn', 'unheard']) { if (doc.body.dataset[k] !== undefined) document.body.dataset[k] = doc.body.dataset[k]; else delete document.body.dataset[k]; }
+  armTurn();
   const icon = doc.getElementById('favicon');
   if (icon) document.getElementById('favicon').href = icon.href;
   const nav = doc.getElementById('nav');
@@ -508,6 +510,8 @@ const locks = navigator.locks && typeof navigator.locks.request === 'function' ?
 const me = Math.random().toString(36).slice(2);
 const pageSeq = () => Number(document.body.dataset.seq || 0);
 let heard = pageSeq();
+/* the board's stamp of the last answer heard, so a renewal between two polls still reaches the page */
+let since = Number(document.body.dataset.at || 0) - 1;
 let stale = false;
 const pageWait = backoff();
 const pollWait = backoff();
@@ -528,11 +532,22 @@ async function refreshNow() {
   } finally { refreshing = false; }
 }
 
-/* any seq unlike the page's, a board ahead or behind (a restore), redraws the page */
-function hear(seq) {
+/* any seq unlike the page's, a board ahead or behind (a restore), redraws the page; so does a
+   renewal of a run it calls unconfirmed */
+function hear(seq, runs, at) {
   if (!Number.isInteger(seq)) return;
   heard = seq;
-  if (seq !== pageSeq()) refreshNow();
+  if (Number.isFinite(at)) since = Math.max(since, at);
+  const unheard = (document.body.dataset.unheard || '').split(',').filter(Boolean).map(Number);
+  if (seq !== pageSeq() || (Array.isArray(runs) && runs.some((r) => unheard.includes(r)))) refreshNow();
+}
+
+/* a running word turns unconfirmed with no change on the board, so the page reads again at its turn */
+let turnTimer = 0;
+function armTurn() {
+  clearTimeout(turnTimer);
+  const t = document.body.dataset.turn;
+  if (t !== undefined && Number.isFinite(Number(t))) turnTimer = setTimeout(refreshNow, Number(t) + 2000);
 }
 
 let polling = null;
@@ -541,16 +556,17 @@ async function holdPoll() {
   polling = ctl;
   try {
     while (!ctl.signal.aborted && !document.hidden) {
-      let seq;
+      let got = {};
       try {
-        const res = await fetch('/web/wait?after=' + heard, { cache: 'no-store', signal: ctl.signal });
+        const res = await fetch('/web/wait?after=' + heard + '&since=' + since, { cache: 'no-store', signal: ctl.signal });
         if (res.status === 401) { location.reload(); return; }
-        seq = (await res.json()).seq;
+        got = await res.json();
       } catch { if (ctl.signal.aborted) break; }
+      const { seq, runs, at } = got || {};
       if (Number.isInteger(seq)) {
         pollWait.reset();
-        if (chan) chan.postMessage({ t: 'seq', seq });
-        hear(seq);
+        if (chan) chan.postMessage({ t: 'seq', seq, runs, at });
+        hear(seq, runs, at);
       } else await pollWait.wait();
     }
   } finally { if (polling === ctl) polling = null; }
@@ -589,7 +605,7 @@ function tick() {
 if (chan) {
   chan.onmessage = ({ data }) => {
     if (!data) return;
-    if (data.t === 'seq') hear(data.seq);
+    if (data.t === 'seq') hear(data.seq, data.runs, data.at);
     else if (data.t === 'beat') {
       beatSeen = Date.now();
       if (polling && data.id < me) stepDown(false);
@@ -634,4 +650,5 @@ if (document.fonts && !document.fonts.check('600 15px Geist')) {
 // a link to a track's finished list opens it
 if (location.hash === '#done') { const d = document.getElementById('done'); if (d) d.open = true; }
 settingsInit();
+armTurn();
 lead();

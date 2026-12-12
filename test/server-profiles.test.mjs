@@ -286,3 +286,40 @@ test('placement.mode changes only by the user, and the narrower layer wins', () 
   pf.settingsSet(db, { key: 'placement.mode', value: 'ask', at: 'track', record: 'TR-1' }, user);
   assert.equal(mode('TR-1'), 'ask');
 });
+
+/* the band colour resolves narrowest first from the session's own project, never its workstream's first;
+   a workstream's follows it into each project it spans; clearing a layer falls back; the session's own tint (kept
+   by the mod on its PC) wins over all and none draws plain */
+test('the band colour resolves by scope from the session\'s own project and falls back when a layer clears', async () => {
+  const { bandTint } = await import('../lib/mod-core.mjs');
+  const db = tree();
+  const APP2 = 'C:/repos/web';
+  putRecord(db, { key: K.ws, kind: 'workstream', slug: 'x', body: '', fields: { key: K.ws, id: 'WS-1', name: 'ws', status: 'open', projects: [APP, APP2], created: AT, updated: AT } });
+  const tint = (cwd) => rulesBlock(pf.rulesFor(db, { cwd, track: 'TR-1', session: 's1' })).tint;
+  const set = (value, at, record) => pf.settingsSet(db, { key: 'band.colour', value, at, record }, actor);
+  set('blue', 'project', APP);
+  set('green', 'project', APP2);
+  assert.deepEqual([tint(APP).value, tint(APP2).value, tint(APP2).level], ['blue', 'green', 'project']);
+  set('violet', 'workstream', 'WS-1');
+  assert.deepEqual([tint(APP).value, tint(APP2).value], ['violet', 'violet']);
+  set('aqua', 'track', 'TR-1');
+  assert.deepEqual([tint(APP2).value, tint(APP2).level, tint(APP2).record], ['aqua', 'track', 'TR-1']);
+  pf.settingsUnset(db, { key: 'band.colour', at: 'track', record: 'TR-1' }, actor);
+  pf.settingsUnset(db, { key: 'band.colour', at: 'workstream', record: 'WS-1' }, actor);
+  assert.equal(tint(APP2).value, 'green');
+  assert.throws(() => set('#ff0000', 'project', APP), /Band colour/);
+  assert.deepEqual([bandTint(tint(APP2), { value: 'red' }).from.level, bandTint(tint(APP2), { value: 'none' }), bandTint(tint(APP2), null).name], ['session', null, 'green']);
+});
+
+/* a session name pattern set on a track reaches the rules read, its tokens filled from a resume's
+   answer, and a pattern naming an unknown token is refused with the tokens allowed */
+test('a session name pattern fills its tokens from the resume, and an unknown token is refused naming the allowed ones', async () => {
+  const { resumeTitle } = await import('../lib/mod-core.mjs');
+  const db = tree();
+  pf.settingsSet(db, { key: 'session.name', value: '{workstream} {track}.{leg}: {track-name} [{project}]', at: 'track', record: 'TR-1' }, actor);
+  const pattern = rulesBlock(pf.rulesFor(db, { cwd: APP, track: 'TR-1', session: 's1' })).values['session.name'];
+  const r = { track: 'TR-1', name: 'Field fixes', leg: 3, workstream: { id: 'WS-1', name: 'ws' } };
+  assert.equal(resumeTitle(pattern, r, 'app'), 'WS-1 TR-1.3: Field fixes [app]');
+  assert.match(resumeTitle('', { ...r, leg: undefined, handoff: { id: 'TR-1.4' } }, 'app'), /^app .* TR-1\.5 Field fixes$/);
+  assert.throws(() => pf.settingsSet(db, { key: 'session.name', value: '{track} {branch}', at: 'default' }, actor), /\{project\}.*not \{branch\}/);
+});

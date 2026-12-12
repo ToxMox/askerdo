@@ -469,7 +469,8 @@ function trackRow(db, t, nowMs) {
    and full; its press opens the Tracks tab at the track (`pane`, the mod's), else its page. */
 function reviewRow(db, t) {
   const r = trackReview(db, t.key);
-  if (!r || !r.due) return null;
+  /* an open review that reads them all (planned) leaves nothing to do, so Home asks nothing */
+  if (!r || !r.due || r.planned) return null;
   const n = r.uncovered.length;
   const ids = r.uncovered.slice(0, 8).map((u) => u.id).join(', ') + (n > 8 ? ' and ' + (n - 8) + ' more' : '');
   return {

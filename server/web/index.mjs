@@ -17,6 +17,7 @@ import {
 } from './pages.mjs';
 import { overrideView } from '../verbs/override.mjs';
 import { boardVersion } from '../version.mjs';
+import { HEARD_MS } from '../paths.mjs';
 import { settingsModel, settingsWrite } from './settings.mjs';
 import { SIGNED_OUT_LINE, settingsPage } from './settings-page.mjs';
 
@@ -64,6 +65,22 @@ function loadAssets() {
   return { files, kit: pageKit({ marks, icons, assets: { css: '/web/board.css?v=' + css.v, client: '/web/client.mjs?v=' + client.v }, version: boardVersion() }) };
 }
 
+/* a page's run words, as the pane's copies keep them: ms until its first running word turns
+   unconfirmed (null for none) and the runs it calls unconfirmed, which a renewal may bring back */
+function runWords(m, base) {
+  let turn = Infinity;
+  const unheard = new Set();
+  const walk = (v) => {
+    if (!v || typeof v !== 'object') return;
+    if (Array.isArray(v)) { for (const e of v) walk(e); return; }
+    if (v.is === 'running' && typeof v.heard === 'string') { const t = Date.parse(v.heard); if (Number.isFinite(t)) turn = Math.min(turn, t + HEARD_MS); }
+    if (v.is === 'unconfirmed' && Number.isInteger(v.run)) unheard.add(v.run);
+    for (const k in v) walk(v[k]);
+  };
+  walk(m);
+  return { turn: turn === Infinity ? null : Math.min(HEARD_MS, Math.max(0, turn - base)), unheard: [...unheard].sort((a, b) => a - b) };
+}
+
 /* A path segment decoded, or null when it is not valid percent-encoding. */
 const decoded = (s) => { try { return decodeURIComponent(s); } catch { return null; } };
 
@@ -89,19 +106,25 @@ export function createWeb({ db, clock = null } = {}) {
   const { files, kit } = loadAssets();
   const waiters = new Set();
   const opts = () => (clock ? { now: clock() } : {});
+  /* the renewals that brought runs back, for a poll asked between two holds; stamps never repeat */
+  const heardLog = [];
+  let last = 0;
+  const stamp = () => (last = Math.max(Date.now(), last + 1));
+  let began = Date.now();
 
-  function page(view, title, main, { seq, ws, track, data, face, status } = {}) {
-    return shell(kit, { title, view, main, seq: seq ?? lastSeq(db), face: face || faceNow(db, opts()), links: navLinks(db, ws, track), data, status });
+  function page(view, title, main, { seq, ws, track, data, face, status, words } = {}) {
+    const live = { at: began, ...(words ? runWords(words, typeof words.now === 'number' ? words.now : Date.now()) : {}) };
+    return shell(kit, { title, view, main, seq: seq ?? lastSeq(db), face: face || faceNow(db, opts()), links: navLinks(db, ws, track), data, status, live });
   }
 
   function wsPage(key, at = null) {
     const m = workstreamModel(db, key, opts());
-    return page('ws', m.ws.id + ' ' + m.ws.name, workstreamPage(kit, m, at), { seq: m.seq, ws: m.ws.id, data: pictureData(kit, m.picture, { kind: 'ws', ws: m.ws.id }) });
+    return page('ws', m.ws.id + ' ' + m.ws.name, workstreamPage(kit, m, at), { seq: m.seq, ws: m.ws.id, data: pictureData(kit, m.picture, { kind: 'ws', ws: m.ws.id }), words: m });
   }
 
   function trackPageOf(key) {
     const m = trackModel(db, key, opts());
-    return page('track', m.track.id + ' ' + m.track.name, trackPage(kit, m), { seq: m.seq, ws: m.ws.id, track: m.track.id, data: m.picture ? pictureData(kit, m.picture, { kind: 'track', ws: m.ws.id, tr: m.track.id }) : null });
+    return page('track', m.track.id + ' ' + m.track.name, trackPage(kit, m), { seq: m.seq, ws: m.ws.id, track: m.track.id, data: m.picture ? pictureData(kit, m.picture, { kind: 'track', ws: m.ws.id, tr: m.track.id }) : null, words: m });
   }
 
   function recordRoute(label, at) {
@@ -113,21 +136,24 @@ export function createWeb({ db, clock = null } = {}) {
       if (st && st.status === 'open') return wsPage(found.key);
     }
     const m = recordModel(db, found.key);
-    return page('', m.label + ' ' + (m.title || m.kind), recordPage(kit, m, found));
+    return page('', m.label + ' ' + (m.title || m.kind), recordPage(kit, m, found), { words: m });
   }
 
-  /* Held until the board moves past `after`, or WAIT_MS passes; a page ahead of the
-     board (a restore) is answered at once, so it redraws. */
+  /* Held until the board moves past `after`, a renewal brings runs back, or WAIT_MS passes; a page
+     ahead of the board (a restore) is answered at once, so it redraws. `since` is the last answer's
+     `at`, and the runs heard after it answer at once. */
   function wait(req, res, url) {
     const after = Number(url.searchParams.get('after'));
-    const reply = (seq) => {
-      const text = JSON.stringify({ seq }) + '\n';
+    const since = Number(url.searchParams.get('since'));
+    const reply = (seq, runs) => {
+      const text = JSON.stringify({ seq, at: stamp(), ...(runs && runs.length ? { runs } : {}) }) + '\n';
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
       res.end(text);
     };
     const now = lastSeq(db);
-    if (!Number.isInteger(after) || now !== after) return reply(now);
-    const waiter = { after, done: (seq) => { waiters.delete(waiter); clearTimeout(timer); if (!res.writableEnded) reply(seq); } };
+    const missed = Number.isFinite(since) ? [...new Set(heardLog.filter((h) => h.at > since).flatMap((h) => h.runs))] : [];
+    if (!Number.isInteger(after) || now !== after || missed.length) return reply(now, missed);
+    const waiter = { after, done: (seq, runs) => { waiters.delete(waiter); clearTimeout(timer); if (!res.writableEnded) reply(seq, runs); } };
     const timer = setTimeout(() => waiter.done(lastSeq(db)), WAIT_MS);
     waiters.add(waiter);
     req.on('close', () => { waiters.delete(waiter); clearTimeout(timer); });
@@ -192,6 +218,7 @@ export function createWeb({ db, clock = null } = {}) {
 
   async function web(req, res, ctx) {
     const { url } = ctx;
+    began = Date.now();
     const path = url.pathname;
     if (req.method === 'POST' && ['/settings/set', '/settings/unset', '/settings/rule'].includes(path)) return settingsPost(req, res, ctx, path.slice(10));
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
@@ -207,7 +234,7 @@ export function createWeb({ db, clock = null } = {}) {
     let out;
     if (path === '/' || path === '') {
       const m = overviewModel(db, opts());
-      out = page('overview', 'AskerDo board', overviewPage(kit, m), { seq: m.seq, face: m.face, data: pictureData(kit, m.picture, { kind: 'overview' }) });
+      out = page('overview', 'AskerDo board', overviewPage(kit, m), { seq: m.seq, face: m.face, data: pictureData(kit, m.picture, { kind: 'overview' }), words: m });
     } else if (path.startsWith('/ws/')) {
       const label = decoded(path.slice(4));
       const key = label === null ? null : workstreamKey(db, label);
@@ -261,6 +288,14 @@ export function createWeb({ db, clock = null } = {}) {
 
   /* The API calls this after each commit's activity rows are pushed. */
   web.changed = (seq) => { for (const w of [...waiters]) if (seq > w.after) w.done(seq); };
+  /* a renewal writes no row; the pages calling its runs unconfirmed read again. Kept ten minutes,
+     far past a poll's hold and its longest wait after a failure */
+  web.heard = (runs) => {
+    const at = stamp();
+    heardLog.push({ at, runs });
+    while (heardLog.length && (heardLog.length > 200 || heardLog[0].at < at - 600000)) heardLog.shift();
+    for (const w of [...waiters]) w.done(lastSeq(db), runs);
+  };
   web.close = () => { for (const w of [...waiters]) w.done(lastSeq(db)); };
   return web;
 }

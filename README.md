@@ -4,7 +4,7 @@
 
 <table>
 <tr>
-<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: the status line at the top, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first"></td>
+<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on Right now: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card on its task"></td>
 <td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options side by side, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
 </tr>
 <tr>
@@ -20,9 +20,10 @@ AskerDo runs inside the Claude desktop app and Claude Code. Its board runs on yo
 A plugin adds skills, hooks and an output style. A mod changes the app itself, and AskerDo is both: most of what you see of it is drawn into the Claude desktop app's own window:
 
 - **The Needs you band** above the prompt box: each open question with its answer chips, answers waiting and answers queued; the calls only you can close (a held track gone quiet, a review due, an override) wait on Home in the AskerDo pane, and the status row's amber chip names what to fix when AskerDo on this PC needs it.
-- **The status row** on the band's last line: the context and usage rings, the agents running and their depth, the agent guard, the track and task this session holds, and the shelf.
+- **The status row** on the band's last line: the context and usage rings, the session's project, the agents running and their depth, the agent guard, the track and task this session holds, and the shelf.
+- **Session names**: a session whose first act resumes a track is named for it in the app's session list, the project first, then the track's id with its leg and the track's name (`shop-site · TR-12.3 Release prep`); the **Session name** setting takes your own pattern of tokens, with a legend and this session's name under the field.
 - **Question cards** under the reply that asked, answered with one press, with the reply's Needs you footer drawn under the last card.
-- **The AskerDo pane** beside the conversation, with **Home**, **Questions**, **Tracks**, **Settings** and **Guide** tabs.
+- **The AskerDo pane** beside the conversation, with **Home**, **Activity**, **Questions**, **Tracks**, **Settings** and **Guide** tabs under a drawn header: the project, its branch and folder, the held track and task, the band's rings and guard and the board link, on the **Band colour** you set or the AskerDo mark's gradient.
 - **Right now** on Home: a row for each worker, this session and each agent, with its task and current step, its context, how long it has run and its last call; a worker waiting on you shows amber with its question and an Answer press, and a press unfolds the row into the task's card.
 - **The picture** on Home: the held track's stations with what waits on what, its critical path, the session and its agents on it and what changed since your last look. Drawn a task a row, as a narrow pane draws it, each task wears a folder; a press closes it round the tasks it links to far off, each with a ↗ that opens it on the board, and lights what the task waits on and frees. The picture zooms out to the workstream's tracks and to every workstream.
 - **Links everywhere**: every track, task, question and decision name the pane and the band's hover cards draw opens its page on the board.
@@ -44,7 +45,7 @@ Claude Code in a terminal gets the same band, status row and `/askerdo` command,
 
 ![The board's workstream page: each track a pill with its open, ready and done counts, a line marked 1 wait from Units and the table to Moon phase column, a parked track below them, the legend, and panels for the three questions that need you, the parked track and the inbox's three tasks on no track, each with its wake: one due now that the task it waited on is done, one waking Nov 14 and one when the parked track ends](docs/img/readme/board-workstream.png)
 
-The AskerDo mark on the status row shows what waits elsewhere; hover it for the list.
+The AskerDo mark on the status row shows what waits elsewhere; hover it for the list, under the session's project and folder.
 
 ![The mark's hover card: one question from elsewhere on this PC, the project folder and the AskerDo version](docs/img/readme/hover-mark.png)
 
@@ -62,11 +63,11 @@ The track on the status row opens its card: progress, what is ready next, the lo
 
 ![A tray popup: a blocking question, its name, the project and track, the session's pick and an Answer button](docs/img/readme/tray-popup.png)
 
-**The AskerDo pane.** A pane beside the conversation has Home, Questions, Tracks, Settings and Guide tabs; the Guide tab lists these docs, each opening on GitHub at the version you run. `/askerdo` drives it all.
+**The AskerDo pane.** A pane beside the conversation has one drawn header that carries the project, the held track and its task and the band's figures, and under it a dock of six tabs, Home, Activity, Questions, Tracks, Settings and Guide, each an icon over its name (a narrow pane keeps the icons alone); the Guide tab lists these docs, each opening on GitHub at the version you run. `/askerdo` drives it all.
 
-![The AskerDo pane on Home: the status line at the top, two agents running each with its stop button, Where we stand on Right now with the held track's tasks as a row of dots (1 in work, 4 done, 7 to go) and this session's card on its task, and Activity listing the project's latest changes, newest first](docs/guide/img/pane-home.png)
+![The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on Right now: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card on its task](docs/guide/img/pane-home.png)
 
-Home holds the calls only you can close over the status line, the agents this session has running, where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks), and the project's activity, newest first.
+Home holds the calls only you can close, the agents this session has running, and where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks). The Activity tab lists the project's changes, newest first.
 
 ## In motion
 
@@ -136,7 +137,7 @@ Every option lives in the Settings tab of the AskerDo pane (`/askerdo pane`, the
 
 ## Task placement
 
-A session files work it finds at a real place on the track it holds; last on that track or anywhere off it, it asks you first. Three roads take that question away, each yours to turn on:
+A session files work it finds on the track it holds at once, ahead of what needs it or, when nothing waits on it, first among the ready work; last on that track or anywhere off it, it asks you first. Three roads take that question away, each yours to turn on:
 
 - **A go answer.** A planned set of moves across tracks is asked once, as one question. Your yes carries every placement under the task it gates until that task closes.
 - **The tray.** The tray's right-click menu has **Task placement bypass**: every session or one session, for a time from your list, one session until it ends, or every session until you turn it off. Any tray switch outranks the setting.
@@ -160,7 +161,7 @@ Under each road a move lands at the place named, another session's running task 
 |Path|Content|
 |-|-|
 |`~/.claude/output-styles/askerdo.md`|the contract, as a generated output style ending with its desktop and terminal sections (where the mod runs it adds the session's one to the prompt); rewritten whole on every change|
-|`~/.claude/settings.json`|one key, `"outputStyle": "askerdo"`; every other setting is preserved. On a yes to the auto-update offer, also `autoUpdate` on the `askerdo` entry under `extraKnownMarketplaces` when that entry is there|
+|`~/.claude/settings.json`|one key, `"outputStyle": "AskerDo"`; every other setting is preserved. A session start that finds the style's earlier lowercase name `"askerdo"` there rewrites it to `"AskerDo"`, after the same backup copy. On a yes to the auto-update offer, also `autoUpdate` on the `askerdo` entry under `extraKnownMarketplaces` when that entry is there|
 |`~/.claude/plugins/known_marketplaces.json`|on a yes to the auto-update offer, `"autoUpdate": true` on the `askerdo` entry, the switch `/plugin` shows under Marketplaces; every other key is preserved|
 |`~/.claude/settings.json.bak` (then `.bak1`, ...)|copy taken before that key is written, which normally happens once|
 |`<data>/config.json`|your saved options, custom rules included|

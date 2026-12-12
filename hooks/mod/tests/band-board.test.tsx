@@ -46,7 +46,7 @@ describe('the band', () => {
     await start($, w)
     /* the band's answers and the pane's run through one queue */
     const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: PANE_ID, props: PANE })
-    await pane.press({ key: 'tab-questions' })
+    await pressAgain(pane, 'tab-questions')
     w.slowAnswers = true
     await Promise.all(['pick-106a', 'pick-107b', 'pick-109a'].map((key) => pane.press({ key })))
     await w.clock.settle()
@@ -369,7 +369,7 @@ describe('the band', () => {
     const callKeys = async (ui: any) => (await ui.findAll({ type: 'Box' })).map((b: any) => String(b.key)).filter((k: string) => /^calls?-/.test(k))
     const home = async (surface: string) => {
       const pane = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE_ID, props: PANE })
-      await pane.press({ key: 'tab-home' })
+      await pressAgain(pane, 'tab-home')
       return pane
     }
     for (const surface of SURFACES) {
@@ -387,7 +387,7 @@ describe('the band', () => {
       await pane.unmount()
       /* on a narrow Home a call's words wrap whole over its presses, never cut */
       const narrow = await $.ui.mount({ plugin: PLUGIN, surface, component: 'Pane', requestId: PANE_ID, props: { ...PANE, bodyColumns: 24 } })
-      await narrow.press({ key: 'tab-home' })
+      await pressAgain(narrow, 'tab-home')
       const words = (await narrow.findAll({ type: 'Text' })).filter((t: any) => plain(t.text) === look.text)
       expect([words.length, words[0] && words[0].props.wrap, (await pressKeys(narrow)).length]).toEqual([1, 'wrap', 5])
       await narrow.unmount()

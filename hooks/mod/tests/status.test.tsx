@@ -3,7 +3,7 @@
  * row. */
 import { describe, expect, test } from 'claude-code/testing'
 import { statusModel, statusPicture } from '../../../lib/mod-core.mjs'
-import { COLD_START, HEAVY, plain, start, world } from './world.ts'
+import { COLD_START, HEAVY, plain, pressAgain, start, world } from './world.ts'
 
 const PLUGIN = 'askerdo'
 const HINT = { isDraft: false, isWorking: false, hint: '? for shortcuts' }
@@ -143,7 +143,7 @@ describe('the status line', () => {
     await w.clock.settle()
     const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'PromptHint', props: HINT })
     expect(await ui.find({ key: 'engine-hint' })).toBeDefined()
-    expect(await segKeys(ui)).toEqual(['status-context', 'status-week', 'status-guard', 'status-thread'])
+    expect(await segKeys(ui)).toEqual(['status-context', 'status-week', 'status-project', 'status-guard', 'status-thread'])
     /* each card hidden at rest, shown on hover, opening leftward over the line, the terminal's dark card */
     const card = (await ui.find({ key: 'status-context' }))!.children[1]
     expect([card.props.position, card.props.display, card.props.left === -(card.props.width + 1)]).toEqual(['absolute', 'none', true])
@@ -182,7 +182,7 @@ describe('the status line', () => {
     expect([col.props.rowGap, col.children.map((r: any) => r.props.key)]).toEqual([1, ['needs-you', 'askerdo-status']])
     /* the desktop draws the empty shelf as a gray 0, the terminal none; the mark opens the row;
        before the engine's first figures the W ring draws blank in its place */
-    expect(await segKeys(ui)).toEqual(['status-mark', 'status-context', 'status-week', 'status-guard', 'status-thread', 'status-shelf'])
+    expect(await segKeys(ui)).toEqual(['status-mark', 'status-context', 'status-week', 'status-project', 'status-guard', 'status-thread', 'status-shelf'])
     const percentOf = async (k: string) => faceOf((await ui.find({ key: k }))!).find((c: any) => c && c.type === 'Text')?.children.join('')
     expect(await percentOf('status-week')).toBeUndefined()
     /* the shelf's count is Text after its picture, as the rings'
@@ -192,10 +192,11 @@ describe('the status line', () => {
     /* two groups pushed apart, the mark and the meters left, the rest at the row's end */
     const row = (await ui.find({ key: 'askerdo-status' }))!
     expect([row.props.justifyContent, row.children.map((g: any) => g.children.map((b: any) => b.props.key))]).toEqual(['space-between',
-      [['status-mark', 'status-context', 'status-week'], ['status-guard', 'status-thread', 'status-shelf']]])
+      [['status-mark', 'status-context', 'status-week', 'status-project'], ['status-guard', 'status-thread', 'status-shelf']]])
     /* each segment is a picture; the shield's, the mark's and the shelf's presses are blank
        plain Buttons laid over them; each wider than its picture, cut to the picture's box */
-    for (const k of await segKeys(ui)) expect(faceOf((await ui.find({ key: k }))!)[0].type).toBe('Svg')
+    /* the project's name is plain dim words */
+    for (const k of await segKeys(ui)) expect(faceOf((await ui.find({ key: k }))!)[0].type).toBe(k === 'status-project' ? 'Text' : 'Svg')
     const pressOver = async (k: string) => {
       const f = faceOf((await ui.find({ key: k }))!)
       const p = f.find((c: any) => c && c.props.position === 'absolute')
@@ -237,7 +238,8 @@ describe('the status line', () => {
     /* the mark's card heads with the mark and lists Q106, waiting outside this session, as a row with no answer chips */
     const markCard = (await ui.find({ key: 'status-mark' }))!.children.find((c: any) => c.props.display === 'none')
     const qrow = await ui.find({ key: 'card-mark-q-Q106' })
-    expect([markCard.children[0].children[0].type, !!qrow, JSON.stringify(qrow).includes('"Button"')]).toEqual(['Svg', true, false])
+    /* the session's project leads the card, over the mark's head */
+    expect([markCard.children[0].props.key, markCard.children[1].children[0].type, !!qrow, JSON.stringify(qrow).includes('"Button"')]).toEqual(['card-mark-project', 'Svg', true, false])
     /* the first model reply's figures replace the blank week ring with its own; no five-hour rate, no 5 ring */
     await $.session.measure({ context: { window: 1000000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 29 }], changed: ['rateLimits'] })
     /* a figure draws at the gate's next release */
@@ -287,6 +289,7 @@ describe('the status line', () => {
 
   test('the status row shrinks in its fixed order and keeps its right end', HEAVY, async ($: any, on: any) => {
     const w = world(on)
+    w.cwd = 'C:/src/garden-site'
     w.questions = []
     w.tracks[0].name = 'band and status row work'
     w.hand = [{ id: 'T-62', name: 'agents in flight and their depth bars under the band' }, { id: 'T-63', name: 'cards' }]
@@ -315,8 +318,18 @@ describe('the status line', () => {
       const [gap, track, task, hour, ...rest] = await at(n)
       return [gap, form(track, R), form(task, T), hour, ...rest]
     }
-    expect(await read(140)).toEqual([3, 'whole', 'whole', '44%', '38%', '12%', '0', true])
-    expect(await read(132)).toEqual([2, 'whole', 'whole', '44%', '38%', '12%', '0', true])
+    /* the project's name stays while the gaps tighten, then goes whole before anything else */
+    const named = async (bodyColumns: number) => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...BAND, bodyColumns } })
+      const s = await ui.find({ key: 'status-project' })
+      const gap = (await ui.find({ key: 'askerdo-status-left' }))!.props.columnGap
+      await ui.unmount()
+      return [s ? 'name' : undefined, gap]
+    }
+    expect([await named(150), await named(140), await named(134), await named(128)])
+      .toEqual([['name', 3], ['name', 2], ['name', 1], [undefined, 2]])
+    expect(await read(160)).toEqual([3, 'whole', 'whole', '44%', '38%', '12%', '0', true])
+    expect(await read(128)).toEqual([2, 'whole', 'whole', '44%', '38%', '12%', '0', true])
     expect(await read(100)).toEqual([1, 'whole', 'cut', '44%', '38%', '12%', '0', true])
     expect(await read(70)).toEqual([1, 'cut', 'cut', '44%', '38%', '12%', '0', true])
     expect(await read(55)).toEqual([1, 'cut', 'id', '44%', '38%', '12%', '0', true])
@@ -333,10 +346,40 @@ describe('the status line', () => {
     }
     expect(await kept(28)).toEqual([['mark', 'context', 'guard', 'thread'], undefined, '12%'])
     expect(await kept(24)).toEqual([['mark', 'context', 'guard'], undefined, '12%'])
+    /* the pane header folds Home's copy of the band in, one line down to 238 px, cutting its names in the
+       band's order (the task's, then the track's, then the task keeps its id) and drawing no wrapped row */
+    const home = async (bodyColumns: number) => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'askerdo',
+        props: { title: 'Home', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
+      await pressAgain(ui, 'tab-home')
+      const src = String((await ui.find({ key: 'pane-head-drawn' }))!.children[0].props.source)
+      const drawnAs = (whole: string) => src.includes('>' + whole + '<') ? 'whole' : [...whole].some((_, n) => n > 2 && src.includes('>' + whole.slice(0, n).trimEnd() + '…<')) ? 'cut' : 'id'
+      const out = [drawnAs(R), drawnAs(T.replace(/^T-62 /, '').replace(/ \+1$/, '')), !!(await ui.find({ key: 'status-line' }))]
+      await ui.unmount()
+      return out
+    }
+    expect([await home(106), await home(55), await home(28)]).toEqual([['whole', 'whole', false], ['whole', 'cut', false], ['cut', 'id', false]])
     /* the terminal's line budgets the whole columns: the hint gives way, the track and task take glyphs */
     const term = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'PromptHint', props: HINT, viewport: { columns: 40, rows: 30 } })
     const glyph = async (t: string) => !!(await term.find({ type: 'Text', text: t }))
     expect([await glyph('≣'), await glyph('▣')]).toEqual([true, true])
     await term.unmount()
+    /* the desktop counts its words in the font's widths, so a 65-letter track name and the project show
+       while the drawn row fits at its tightest gaps; where it does not, the project goes first and the name stays whole */
+    const L = 'Field fixes round: the road grid, the band colour and four faults'
+    w.tracks[0].name = L
+    w.hand = []
+    w.change()
+    await w.clock.settle()
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    const shows = async (n: number) => {
+      const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...BAND, bodyColumns: n } })
+      const out = [form(await label(ui, 'thread'), L), !!(await ui.find({ key: 'status-project' }))]
+      await ui.unmount()
+      return out
+    }
+    expect(await shows(108)).toEqual(['whole', true])
+    expect(await shows(95)).toEqual(['whole', false])
   })
 })

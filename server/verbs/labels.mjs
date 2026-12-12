@@ -5,6 +5,7 @@ import {
   DAY_RE, STAMP_RE, addDays, dayOf, getMeta, isKey, labelOf, setMeta, stampDay,
 } from '../records.mjs';
 import { shortName } from '../web/graph.mjs';
+import { spelledWake } from '../web/draw.mjs';
 
 export class UsageError extends Error {}
 
@@ -223,7 +224,18 @@ export function shownFront(db, front, memo = new Map()) {
   if (out.snooze && typeof out.snooze === 'object' && typeof out.snooze.wakeOn === 'string') {
     out.snooze = { ...out.snooze, wakeOn: lab(out.snooze.wakeOn) };
   }
+  const ended = out.status === 'snoozed' && !(out.snooze || {}).wakeOn ? wordsEnded(db, out.snooze) : '';
+  if (ended) out.snooze = { ...out.snooze, ended };
   return out;
+}
+
+/* A words-only sleeper (one snoozed before snoozes stored a linked wake) whose words name a record that has ended never wakes:
+   what ended, for every readout that lists sleepers, else '' */
+export function wordsEnded(db, snooze) {
+  const w = snooze && typeof snooze.trigger === 'string' ? spelledWake(snooze.trigger) : null;
+  const e = w && w.ref ? resolveRecord(db, w.ref, { kinds: [w.kind] }) : null;
+  const status = e ? String(e.front.status || '') : '';
+  return e && ENDED[w.kind].includes(status) ? e.label + ' is already ' + status : '';
 }
 
 /* ---- resolve by date (askerdo resolve) ---- */

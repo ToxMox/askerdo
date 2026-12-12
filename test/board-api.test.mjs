@@ -76,6 +76,24 @@ test('a dear read never holds the board\'s thread, and a picture is computed onc
     await verb(b, 'noteRecord', { id: ws.id, text: 'a change' });
     await verb(b, 'pictureView', { workstream: ws.id });
     assert.equal(b.api.pool.counts.ran, 2, 'a change reads it again');
+    /* a renewal writes no activity row, yet the run it heard reads running again, as Right now reads it */
+    const knots = await verb(b, 'newTrack', { name: 'Knots', workstream: ws.id });
+    const t = await verb(b, 'capture', { track: knots.id, name: 'Tie the bowline', description: 'd' });
+    const at = (ms) => new Date(Date.now() - ms).toISOString();
+    await boardRequest('POST', '/api/v1/verbs/taskUpdate', { input: { id: t.id, inHand: true }, session: 's1', opts: { now: at(10 * 60000) } }, { url: b.url, token: b.token });
+    const word = async () => (await verb(b, 'workstreamView', { workstream: ws.id })).tracks.find((x) => x.name === 'Knots').tasks[0].word.is;
+    assert.equal(await word(), 'unconfirmed');
+    await boardRequest('POST', '/api/v1/verbs/renewRuns', { input: {}, session: 's1', opts: { now: at(0) } }, { url: b.url, token: b.token });
+    assert.equal(await word(), 'running', 'the renewed run reads running, not the answer kept before it');
+    /* a test board's GET reads at the clock its header names, as its writes do */
+    const later = await raw(b.url + '/api/v1/workstreams/' + ws.id, { authorization: 'Bearer ' + b.token, 'x-askerdo-protocol': String(PROTOCOL), 'x-askerdo-now': new Date(Date.now() + 10 * 60000).toISOString() });
+    assert.equal(JSON.parse(later.body).result.tracks.find((x) => x.name === 'Knots').tasks[0].word.is, 'unconfirmed');
+    /* a run passing its turn unheard is no row either, and the kept view is not served past it */
+    const turn = Date.now() + 1000;
+    db.prepare('UPDATE runs SET heard = ? WHERE ended IS NULL').run(new Date(turn - 3 * 60000).toISOString());
+    assert.equal(await word(), 'running');
+    await new Promise((ok) => setTimeout(ok, Math.max(0, turn - Date.now()) + 50));
+    assert.equal(await word(), 'unconfirmed', 'the view kept before the turn is read again');
   } finally { await b.close(); db.close(); }
 });
 

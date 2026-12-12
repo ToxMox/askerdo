@@ -3,14 +3,15 @@
  * the app's own hint stays beside them. On the desktop the same segments are the band's
  * last row, drawn as pictures, opened by the
  * AskerDo mark. Drawn from the model alone (statusModel); index.ts owns the reads. */
-import { cardText, cellPx, cellWidth, chipGroups, chipHeader, fillGlyph, kindPicture, moonPicture, rowParts, rowsText, statusPicture } from '../../lib/mod-core.mjs'
+import { PINK_WORDS, cardText, cellNarrow, cellPx, cellWidth, chipGroups, chipHeader, fillGlyph, kindPicture, moonPicture, rowParts, rowsText, statusPicture, textMeasure } from '../../lib/mod-core.mjs'
 
 type CardPart = { text: string; tone?: string; pic?: any; href?: string; weight?: string }
 /* an agent's row in its card, its depth bar drawn on the desktop */
 type CardRow = { id: string; job: string; detail: string; tone: string; done?: boolean; meter?: any; under?: number }
 export type StatusSegment = {
-  key: string; text: string; tone: string; tip: string; press?: string; href?: string; pic?: any; empty?: boolean; short?: string
-  card?: { title: string; parts: CardPart[]; press?: string; rows?: CardRow[]; head?: CardHead; groups?: CardFact[][]; where?: CardFact[] | null; questions?: any[]; here?: any; foot?: string; asleep?: any[]; asleepMore?: number }
+  key: string; text: string; tone: string; tip: string; press?: string; href?: string; pic?: any; empty?: boolean; short?: string; plain?: boolean
+  card?: { title: string; parts: CardPart[]; press?: string; rows?: CardRow[]; head?: CardHead; groups?: CardFact[][]; where?: CardFact[] | null; questions?: any[]; here?: any; foot?: string; asleep?: any[]; asleepMore?: number
+    project?: { name: string; path: string; worktree?: boolean } }
 }
 /* a tooltip's head and its groups of facts, each led by a picture */
 type CardHead = { icon: string; title: string; state?: { text: string; tone?: string } | null }
@@ -37,15 +38,16 @@ const TONES: Record<string, any> = {
 }
 /* a picture's label: the theme's secondary words at rest, its amber and red past a line */
 const LABEL: Record<string, string> = { sky: 'inactive', dim: 'inactive', amber: 'warning', red: 'error' }
-/* a card number's color by its tone: the theme's blue, amber, red and green */
-const INK: Record<string, string> = { sky: 'suggestion', amber: 'warning', red: 'error', green: 'success' }
+/* a card number's color by its tone: the theme's blue, amber, red and green, and the review pink */
+const INK: Record<string, string> = { sky: 'suggestion', amber: 'warning', red: 'error', green: 'success', pink: PINK_WORDS }
 /* the app's popover, at most 360 px, in the pane's cells (42 at Anthropic Sans) */
 export const cardCells = () => Math.floor(360 / cellPx())
 /* a picture's room between it and its label, in px */
 const PIC_GAP = 4
 /* the desktop row's left group, the rest pushed to the row's right end */
 /* the agents segment closes the left group, so its coming and going moves nothing else */
-const LEFT = new Set(['mark', 'context', 'hour', 'week', 'agents'])
+/* the project's name sits before the agents, so it stays put while they come and go */
+const LEFT = new Set(['mark', 'context', 'hour', 'week', 'project', 'agents'])
 /* U+2007, a digit wide */
 const FIGURE = ' '
 
@@ -209,7 +211,7 @@ function pictureFace(els: any, s: StatusSegment, opts: StatusOpts): { face: any;
   /* the card's head sets its title one gap from the ink, so its picture leaves out the label's gap */
   const hp = label ? statusPicture(s.pic, 0) : p
   const on = pressOf(s, opts)
-  const cells = Math.ceil(p.width / 8) + (label ? cellWidth(label) : 0)
+  const cells = deskPic(p.width) + (label ? deskWords(label) : 0)
   /* the pane's copy wraps; the band's row does not */
   const press = on ? pressOver(els, on.key, cells, on.act, undefined, !opts.wrap) : s.href ? linkOver(els, linkKey(s), cells, s.href) : null
   const color = s.pic.labelTone ? INK[s.pic.labelTone] : LABEL[s.pic.tone] || 'inactive'
@@ -242,6 +244,7 @@ function deskCard(els: any, s: StatusSegment, svg: any, pressed: boolean, cols?:
   if (c.questions) return elsewhereCard(els, s, svg, pressed, cols)
   const parts = c.parts.map((p) => (p.tone && INK[p.tone] ? <Text color={INK[p.tone]}>{p.text}</Text> : p.text))
   return [
+    projectHead(els, c, 'card-' + s.key + '-'),
     <Box key={'card-head-' + s.key} flexDirection="row" columnGap={1}>{svg}<Text bold>{c.title}</Text></Box>,
     (c.rows && liveClient(els, CARD_COUNT, partsLive(s), '100%')) || <Text wrap="wrap">{parts}</Text>,
     ...(c.rows || []).map((r) => agentRow(els, fit ? fit(r) : r, 'card-row-', true, r.done ? undefined : CARD_LINE + r.id)),
@@ -250,6 +253,33 @@ function deskCard(els: any, s: StatusSegment, svg: any, pressed: boolean, cols?:
     c.where && c.where.length ? factGroup(els, c.where, 'card-' + s.key + '-where-', 0) : null,
     asleepGroup(els, c, 'card-' + s.key + '-'),
   ]
+}
+
+/* a band part's card as a press on the pane header opens it (a picture shows no hover card): what its hover
+   card says, drawn in place, then its act (act: the press or link the band's part had) */
+export function partCard(els: any, s: StatusSegment, cols: number, act: any): any {
+  const { Box, Svg } = els
+  if (!s || !s.card || !s.pic) return null
+  const p = statusPicture(s.pic, 0)
+  const body = deskCard(els, s, <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />, false, cols)
+  return <Box key={'head-card-' + s.key} flexDirection="column" rowGap={0.5} borderStyle="round" borderDimColor paddingX={1}>{[...body, act]}</Box>
+}
+
+/* the mark's card opens with the session's project, large and bold, its folder's path dim under it,
+   set apart from the facts that follow */
+function projectHead(els: any, c: NonNullable<StatusSegment['card']>, k: string): any {
+  const p = c.project
+  if (!p || !p.name) return null
+  const { Box, Text } = els
+  return (
+    <Box key={k + 'project'} flexDirection="column" rowGap={0.2} paddingBottom={0.4}>
+      <Box key={k + 'project-name'} flexDirection="row" columnGap={1} alignItems="center" flexWrap="wrap">
+        <Text weight="semibold" size="heading" wrap="wrap">{p.name}</Text>
+        {p.worktree ? <Text dimColor>worktree</Text> : null}
+      </Box>
+      {p.path ? <Text key={k + 'project-path'} dimColor wrap="wrap">{p.path}</Text> : null}
+    </Box>
+  )
 }
 
 /* the mark's asleep rows after its folder and branch, each the dim crescent, the number and name, what wakes it dim */
@@ -328,7 +358,7 @@ function elsewhereCard(els: any, s: StatusSegment, svg: any, pressed: boolean, c
       {g.rows.map(row)}
     </Box>
   ))
-  return [head, ...groups, pressed && c.press ? <Text key={k + 'press'} dimColor wrap="wrap">{c.press}</Text> : null,
+  return [projectHead(els, c, k), head, ...groups, pressed && c.press ? <Text key={k + 'press'} dimColor wrap="wrap">{c.press}</Text> : null,
     c.where && c.where.length ? factGroup(els, c.where, k + 'where-', 0) : null,
     asleepGroup(els, c, k),
     /* the head counts questions here, so the version closes the card */
@@ -506,6 +536,8 @@ export const AGENT_LINE = 'agent-line-'
 export const NOW_LINE = 'now-line-'
 /* a Right now line's key ends with the row's task after this mark, which an agent's id never holds */
 export const NOW_AT = '@'
+/* a Right now row's ticking parts (its ring, age and call words), each a live piece: kind, ':', the row's key */
+export const NOW_TICK = 'now-tick-'
 export const CARD_LINE = 'card-row-line-'
 export const AGENTS_COUNT = 'status-agents-count'
 export const CARD_COUNT = 'card-agents-count'
@@ -518,6 +550,66 @@ export function liveClient(els: any, key: string, props: any, width?: string): a
   /* k: its key, by which one ask of its drawing answers it (agentline.tsx) */
   const p = { ...props, k: key }
   return <Client key={key} {...(width ? { width } : {})} module="./agentline.tsx" props={p} />
+}
+
+/* the app tears down every piece of a frame when one misses its 2000 ms render under load, so a render fault's
+   text lasts base ms past a burst's last fault, doubled while bursts come back within most ms of the pieces' return
+   (each a teardown); a module that failed to load or run waits for a reload */
+export type FaultHolds = {
+  heard: (k: string, phase: string, now: number) => number | undefined; back: (k: string, now: number) => void
+  beat: (now: number, late: boolean) => void; calm: (now: number) => boolean; held: (k: string) => boolean
+  words: (k: string, sig: string, now: number) => string
+}
+/* a return while the PC is still busy was torn down again within a minute (four in three minutes), so past the
+   hold the pieces come back only once the mod's own ticks kept time for a spell: under 1 in 20 late across spell ms */
+export function faultHoldBook(base = 10000, most = 600000, spell = 60000, gap = 10000): FaultHolds {
+  const book = new Map<string, { hold: number; open: boolean; back?: number; stay?: boolean }>()
+  const said = new Map<string, { at: number; sig: string }>()
+  /* [second, ticks, late ticks], oldest first */
+  const secs: number[][] = []
+  return {
+    /* the ms from now until the pieces may come back; undefined: never this load */
+    heard(k: string, phase: string, now: number): number | undefined {
+      const f = book.get(k) || { hold: 0, open: false }
+      book.set(k, f)
+      if (f.stay || phase !== 'render') { f.stay = true; return undefined }
+      if (!f.open) f.hold = f.back !== undefined && now - f.back < most ? Math.min(f.hold * 2, most) : base
+      f.open = true
+      return f.hold
+    },
+    back(k: string, now: number): void {
+      const f = book.get(k)
+      if (f) { f.open = false; f.back = now }
+    },
+    beat(now: number, late: boolean): void {
+      const s = Math.floor(now / 1000)
+      let b = secs[secs.length - 1]
+      if (!b || b[0] !== s) secs.push(b = [s, 0, 0])
+      b[1]++
+      if (late) b[2]++
+      while (secs.length && secs[0][0] <= s - spell / 1000) secs.shift()
+    },
+    /* no ticks heard (the probe stopped) leaves the hold alone to decide */
+    calm(now: number): boolean {
+      const from = Math.floor((now - spell) / 1000)
+      let n = 0, late = 0
+      for (const [s, t, l] of secs) if (s > from) { n += t; late += l }
+      return late * 20 <= n
+    },
+    /* a teardown's hold is running: the pieces draw as text until it ends */
+    held(k: string): boolean {
+      const f = book.get(k)
+      return !!f && f.open && !f.stay
+    },
+    /* the plain rows' ticking words as the redraw check reads them, taken again at most every gap ms, so a busy
+       spell's Home is drawn fresh only when its words changed and never each second (a hover's flicker) */
+    words(k: string, sig: string, now: number): string {
+      const was = said.get(k)
+      if (was && (was.sig === sig || now - was.at < gap)) return was.sig
+      said.set(k, { at: now, sig })
+      return sig
+    },
+  }
 }
 
 /* the live pieces' last state sets by drawing, as their asks carry them (agentline.tsx: [cause, ms since the
@@ -578,10 +670,20 @@ function formOf(s: StatusSegment, over: Map<string, string | null>, desk: boolea
   if (v !== null) return { ...s, text: v }
   return { ...s, text: TERM_ICON[s.key] || s.text.replace(/\s*\d+%?$/, '') }
 }
+/* the desktop row counts the font's measured widths, at the narrowest cell until the font is read so it
+   never runs past the band; its labels draw tabular, so each digit counts as the widest one */
+const wideDigit = new Map<number, string>()
+function deskWords(s: string): number {
+  const at = cellNarrow()
+  if (!wideDigit.has(at)) wideDigit.set(at, [...'0123456789'].reduce((a, d) => (textMeasure(d, 14, 400) > textMeasure(a, 14, 400) ? d : a)))
+  return textMeasure(String(s).replace(/\d/g, wideDigit.get(at) as string), 14, 400) / at
+}
+const deskPic = (px: number) => px / cellNarrow()
+const rowCells = (s: string, desk: boolean) => (desk ? deskWords(s) : cellWidth(s))
 function cellsOf(s: StatusSegment, desk: boolean): number {
-  if (!(desk && s.pic)) return cellWidth(s.text)
+  if (!(desk && s.pic)) return rowCells(s.text, desk)
   const label = s.pic.label as string | undefined
-  return Math.ceil(statusPicture(s.pic, label ? PIC_GAP : 0).width / 8) + (label ? cellWidth(label) : 0)
+  return deskPic(statusPicture(s.pic, label ? PIC_GAP : 0).width) + (label ? deskWords(label) : 0)
 }
 /* a label's body kept to `keep` letters, back to its last whole word unless that leaves under `min` */
 function wordCut(b: string[], keep: number, min: number): string {
@@ -598,14 +700,30 @@ function shrinkPlan(segs: StatusSegment[], budget: number | undefined, desk: boo
     return drawn.reduce((n, s) => n + cellsOf(formOf(s, over, desk), desk), 0) + gap * (drawn.length - 1) + (extra ? extra + gap : 0)
   }
   if (budget === undefined) return { gap: GAP, over, gone }
+  /* the project's name stays while the row fits at its tightest gaps, then goes first and whole */
+  for (const gap of [GAP, 2, 1]) if (width(gap) <= budget) return { gap, over, gone }
+  if (segs.some((s) => s.key === 'project')) gone.add('project')
   for (const gap of [GAP, 2, 1]) if (width(gap) <= budget) return { gap, over, gone }
   /* a label cut to the room at gap 1, its head and tail kept, never below `min` of its body */
   const room = budget
   const cut = (key: string, head: string, body: string, tail: string, min: number): boolean => {
     const b = [...body]
     over.delete(key)
-    const keep = Math.max(min, b.length - (width(1) - room) - 1)
-    if (keep < b.length) over.set(key, head + wordCut(b, keep, min) + ELLIPSIS + tail)
+    const set = (keep: number) => { if (keep < b.length) over.set(key, head + wordCut(b, keep, min) + ELLIPSIS + tail) }
+    if (!desk) {
+      set(Math.max(min, b.length - (width(1) - room) - 1))
+      return width(1) <= room
+    }
+    if (width(1) <= room) return true
+    /* letters are not cells there: the most letters whose cut fits by measure, a longer cut never narrower */
+    let lo = min, hi = b.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      set(mid)
+      if (width(1) <= room) lo = mid
+      else hi = mid - 1
+    }
+    set(lo)
     return width(1) <= room
   }
   /* counted whole, a long task name would hide every label, so it gives way first, then the
@@ -656,7 +774,9 @@ export function statusRow(els: any, m: any, opts: StatusOpts = {}): StatusRow {
   const { Box, Text, Button, Link } = els
   const desk = opts.surface === 'desktop'
   /* an empty shelf is the desktop's gray 0; the mark opens the desktop's row; the terminal draws neither */
-  const all: StatusSegment[] = desk ? [m.mark, ...m.segments].filter(Boolean) : m.segments.filter((s: StatusSegment) => !s.empty)
+  const segsIn: StatusSegment[] = desk ? [m.mark, ...m.segments].filter(Boolean) : m.segments.filter((s: StatusSegment) => !s.empty)
+  /* the pane's copy sits under the pane's own project line, so it draws no name */
+  const all = opts.wrap ? segsIn.filter((s) => s.key !== 'project') : segsIn
   const cols = Number.isFinite(opts.columns) ? (opts.columns as number) : undefined
   const card = cardColors(opts.surface)
   const drawn: any[] = []
@@ -673,10 +793,10 @@ export function statusRow(els: any, m: any, opts: StatusOpts = {}): StatusRow {
     const pic = desk && s.pic ? pictureFace(els, s, opts) : null
     const on = pressOf(s, opts)
     const tip = tipLine(s, !!on || !!s.href)
-    const w = pic ? pic.cells : cellWidth(s.text)
-    const room = cols === undefined ? tip.length : Math.max(1, cols - fromRight - w - 1)
+    const w = pic ? pic.cells : rowCells(s.text, desk)
+    const room = cols === undefined ? tip.length : Math.max(1, Math.floor(cols - fromRight - w - 1))
     /* a tooltip of grouped facts is as wide as the app's popover, not its flat line */
-    const facts = !!(pic && s.card && (s.card.groups || s.card.questions || (s.card.where && s.card.where.length)))
+    const facts = !!(pic && s.card && (s.card.groups || s.card.questions || s.card.project || (s.card.where && s.card.where.length)))
     /* so is the agents card, whose rows turn over each second: its width never follows their words */
     const rows = !!(pic && s.card && s.card.rows && s.card.rows.length)
     const width = Math.min(facts || rows ? cardCells() : tip.length, room)
@@ -691,7 +811,7 @@ export function statusRow(els: any, m: any, opts: StatusOpts = {}): StatusRow {
     drawn.unshift(
       <Box key={'status-' + s.key} flexShrink={0}>
         {pic ? pic.face : on ? <Button key={on.key} plain onPress={on.act}>{face}</Button> : s.href ? <Link key={linkKey(s)} href={s.href}>{face}</Link> : face}
-        {opts.cards === false ? null : (
+        {opts.cards === false || s.plain ? null : (
           <Box position="absolute" top={0} left={-(width + 1)} width={width} display="none" hover={{ display: 'flex' }} backgroundColor={card.bg}
             {...(desk ? { flexDirection: 'column' } : {})} {...(facts ? { rowGap: 1 } : {})}>
             {body}

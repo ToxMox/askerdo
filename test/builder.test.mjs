@@ -59,7 +59,7 @@ test('no marker machinery survives in the generated style', () => {
 
 test('the output style frontmatter keeps the coding instructions', () => {
   const s = buildOutputStyle(base);
-  assert.ok(s.startsWith('---\nname: askerdo\n'));
+  assert.ok(s.startsWith('---\nname: AskerDo\n'));
   assert.match(s, /^keep-coding-instructions: true$/m);
 });
 
@@ -354,8 +354,8 @@ test('the mod section carries the ask tool in hub mode only, and names its check
   assert.ok(hub.includes('`/askerdo handoff`') && hub.includes('the shelf'));
   assert.ok(hub.includes('em and en dashes') && hub.includes('a footer state that disagrees with line 1'));
   assert.ok(!hub.includes('a raised hand with nothing owed') && !hub.includes('bare IDs'));
-  /* only a real place on the held track is free; last or off it asks with four presses */
-  assert.ok(hub.includes('at a real place') && hub.includes('let\'s talk where it fits') && !hub.includes('last resort'));
+  /* the held track is free, ready-now work first among its ready work; last or off it asks with four presses */
+  assert.ok(hub.includes('first among that track\'s ready work') && hub.includes('let\'s talk where it fits') && !hub.includes('last resort'));
   /* the confirmed statement is carried, the words stay in the record */
   assert.ok(hub.includes('`confirmed`') && hub.includes('words stay in the record'));
   /* a ruling is meant to last; a one-off instruction is carried out or noted on its task */

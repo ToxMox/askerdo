@@ -6,6 +6,7 @@ import { cellWidth, clampWords, dotPicture, statusPicture, switchPicture } from 
 import { PRESS_RIM, SKY, pressFace, pressOver } from './status.tsx'
 import { FOLD_CELLS, OPEN, SHUT, fitWords, foldEnd, foldHead, foldRing, paneCells } from './fold.tsx'
 import { cellNarrow, cellPx } from '../../lib/mod-core.mjs'
+import { fillName, unknownTokens } from '../../lib/mod-core.mjs'
 
 /* where a write goes: a layer and its record (none for default and this PC) */
 export type SettingsPlace = { level: string; record?: string | null }
@@ -22,7 +23,8 @@ export type SettingsView = {
   phone?: { busy?: boolean; url?: string; expires?: string; rows?: string[]; error?: string }
 }
 /* json: settings --json; error: the last read failed (the rows are the read before) */
-export type SettingsModel = { json?: any; error?: string; track?: { id: string; name: string } | null; project?: string; bypass?: { quiet?: boolean } | null }
+/* naming: this session's facts for the session name's line, none while it holds no track */
+export type SettingsModel = { json?: any; error?: string; track?: { id: string; name: string } | null; project?: string; bypass?: { quiet?: boolean } | null; naming?: any }
 export type SettingsActions = {
   redraw: () => void
   set: (key: string, value: string, at?: SettingsPlace) => void
@@ -57,7 +59,7 @@ export function valueWords(row: any, v = row.value): string {
   if (row.kind === 'percent') return v + '%'
   if (row.kind === 'bool') return v ? 'on' : 'off'
   if (row.kind === 'choice') return (row.choices && row.choices[v]) || String(v)
-  if (row.kind === 'text') return v === '' ? 'none' : String(v)
+  if (row.kind === 'text') return v === '' ? (row.legend ? 'the built-in pattern' : 'none') : String(v)
   if (row.kind === 'texts') return Array.isArray(v) ? (v.length ? plural(v.length, row.key === BYPASS_TIMES ? 'time' : 'line') : 'none') : String(v)
   return String(v)
 }
@@ -305,7 +307,9 @@ function settingRow(d: Draw, row: any): any {
       </Box>)
     return <Box key={'set-row-' + k} flexDirection="column" rowGap={0.5}>{[labelOf(d, row, ring), help, say, ...tail]}</Box>
   }
-  const ctl = control(d, row)
+  const named = row.legend && row.editable ? nameLine(d, row) : null
+  const ctl = named ? <Box key={'set-ctlw-' + k} flexDirection="column" rowGap={0.3} flexShrink={1} minWidth={0}>{control(d, row)}{named}</Box> : control(d, row)
+  if (row.legend && row.editable) tail.unshift(nameLegend(d, row))
   const note = noteOf(d, row)
   const chipBox = chip(d, row)
   if (d.wide) {
@@ -335,6 +339,31 @@ function settingRow(d: Draw, row: any): any {
       {note}
       {tail}
     </Box>)
+}
+
+/* the name the pattern as typed gives this session, or an example where it holds no track; an unknown token is named */
+const NAME_SAMPLE = { project: 'shop-site', track: 'TR-12', leg: 2, trackName: 'Release prep', workstream: 'WS-3', workstreamName: 'Launch' }
+function nameLine(d: Draw, row: any): any {
+  const { Box, Text } = d.els
+  const k = row.key
+  const typed = Object.hasOwn(d.v.drafts, k) ? d.v.drafts[k] : String(row.value ?? '')
+  const bad = unknownTokens(typed)
+  const own = d.m.naming && d.m.naming.track
+  const words = bad.length ? 'Not a token: ' + bad.join(', ') + '.' : (own ? 'This session: ' : 'For example: ') + fillName(typed, own ? d.m.naming : NAME_SAMPLE)
+  return <Box key={'set-name-' + k}><Text {...(bad.length ? { color: 'warning' } : { dimColor: true })} wrap="wrap">{words}</Text></Box>
+}
+/* the tokens' legend under the row: the token beside its words on a wide pane, above them on a narrow one */
+const LEGEND_COLS = 18
+function nameLegend(d: Draw, row: any): any {
+  const { Box, Text } = d.els
+  const k = row.key
+  const side = d.cols >= MID
+  const items = (row.legend || []).map((t: any) => (
+    <Box key={'set-leg-' + k + '-' + t.token} flexDirection={side ? 'row' : 'column'} columnGap={1}>
+      <Box key={'set-legt-' + k + '-' + t.token} flexShrink={0} {...(side ? { width: LEGEND_COLS } : {})}><Text weight="semibold">{t.token}</Text></Box>
+      <Box key={'set-legw-' + k + '-' + t.token} flexShrink={1} minWidth={0} {...(side ? {} : { paddingLeft: 2 })}><Text dimColor wrap="wrap">{t.words}</Text></Box>
+    </Box>))
+  return <Box key={'set-legend-' + k} flexDirection="column" rowGap={side ? 0.2 : 0.4}>{items}</Box>
 }
 
 /* the label and its changed dot; a ring given ends the line, level with the label's first line */
@@ -385,7 +414,8 @@ function control(d: Draw, row: any): any {
     const words = String(t ?? (Object.hasOwn(d.v.drafts, k) ? d.v.drafts[k] : shown)).trim()
     d.act.set(k, row.kind === 'percent' ? words.replace(/%$/, '').trim() : words, at)
   }
-  const keep = (t: string) => { d.v.drafts[k] = String(t ?? '') }
+  /* a pattern's example line follows the typing */
+  const keep = (t: string) => { d.v.drafts[k] = String(t ?? ''); if (row.legend) d.act.redraw() }
   if (row.kind === 'percent' || row.kind === 'tokens') {
     return (
       <Box key={'set-ctl-' + k} flexDirection="row" columnGap={1} alignItems="center" flexWrap="wrap">
@@ -539,13 +569,15 @@ function resetOf(d: Draw, row: any): any {
   const k = row.key
   if (!row.changed || !row.editable || (d.board && k === 'contract.custom')) return null
   const built = row.builtIn === undefined ? '' : valueWords(row, row.builtIn)
-  const narrow = d.board && LEVELS.indexOf(row.layer) > 0
+  /* the band colour's session layer is narrowest of all */
+  const own = row.layer === 'session'
+  const narrow = (d.board && LEVELS.indexOf(row.layer) > 0) || own
   let label = 'Back to built-in', said = built ? 'The built-in value is ' + built + '.' : '', at: SettingsPlace | undefined
   if (narrow) {
     /* a narrow terminal cannot wrap a button: the dim line after it says the rest */
     label = !d.desk && d.cols < 40 ? 'Remove' : 'Remove from this layer'
     at = { level: row.layer, record: row.record }
-    const i = LEVELS.indexOf(row.layer)
+    const i = own ? LEVELS.length : LEVELS.indexOf(row.layer)
     const under = ((row.places || []) as any[]).filter((p: any) => LEVELS.indexOf(p.level) < i && p.value !== undefined).pop()
     said = 'Without it, ' + (under ? valueWords(row, under.value) + ' from ' + under.scope : 'the built-in ' + (built || 'value')) + ' applies here.'
   } else if (d.board && row.layer === 'default' && !k.startsWith('contract.')) at = { level: 'default' }
@@ -567,6 +599,7 @@ function picker(d: Draw, row: any): any {
     const here = p.level === now.level && (p.record || null) === (now.record || null)
     let said: string
     if (p.level === 'pc') said = 'This PC\'s config.json: ' + p.reaches + '.'
+    else if (p.level === 'session') said = 'Kept by AskerDo on this PC: ' + p.reaches + '.' + (p.value !== undefined ? ' Sets ' + valueWords(row, p.value) + ' now.' : '')
     else {
       const name = p.profile || (p.profiles && p.profiles[0])
       const where = p.level === 'default' ? (name ? 'On ' + name + ', your default profile' : 'On your default profile')

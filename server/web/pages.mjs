@@ -50,18 +50,21 @@ const holdsHtml = (gates, open = '', close = '') => gates.map((g, n) => '<span c
 const NAV = [['overview', 'Overview'], ['ws', 'Workstream'], ['track', 'Track'], ['needs', 'Needs you'], ['activity', 'Activity'], ['rulings', 'Rulings'], ['settings', 'Settings']];
 const FIXED = { overview: '/', needs: '/needs-you', activity: '/activity', rulings: '/rulings', settings: '/settings' };
 
-export function shell(kit, { title, view, main, seq, face = 'app', links = {}, data = null, status = 200, script = true }) {
+export function shell(kit, { title, view, main, seq, face = 'app', links = {}, data = null, status = 200, script = true, live = {} }) {
   const nav = NAV.map(([v, name]) => {
     const href = FIXED[v] || links[v];
     if (!href) return '';
     return '<a href="' + esc(href) + '"' + (view === v ? ' class="on" aria-current="page"' : '') + '>' + name + '</a>';
   }).join('');
+  /* when the page drew, and its run words' turn and unheard runs, which its script watches */
+  const lives = (live.at ? ' data-at="' + live.at + '"' : '') + (Number.isFinite(live.turn) ? ' data-turn="' + live.turn + '"' : '')
+    + (live.unheard && live.unheard.length ? ' data-unheard="' + live.unheard.join(',') + '"' : '');
   const json = data ? '<script type="application/json" id="gdata">' + JSON.stringify(data).replace(/</g, '\\u003c') + '</script>' : '';
   return {
     status,
     html: '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n'
       + '<title>' + esc(title) + '</title>\n<link rel="icon" id="favicon" href="' + kit.marks[face] + '">\n'
-      + '<link rel="stylesheet" href="' + kit.assets.css + '">\n</head>\n<body data-seq="' + (seq || 0) + '">\n<div class="wrap">\n'
+      + '<link rel="stylesheet" href="' + kit.assets.css + '">\n</head>\n<body data-seq="' + (seq || 0) + '"' + lives + '>\n<div class="wrap">\n'
       + '<header class="top"><a class="brand" href="/"><img width="20" height="20" alt="AskerDo" src="' + kit.marks.app + '"><span>AskerDo board</span></a>'
       + '<nav class="nav" id="nav">' + nav + '</nav>'
       + '<form class="find" action="/search" role="search"><input type="search" name="q" placeholder="Search, or a label" aria-label="Search the board"></form></header>\n'

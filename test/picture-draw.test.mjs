@@ -445,11 +445,9 @@ test('a finished junction stays a done station on its line, the side line leavin
   /* one with no words after the cut shows its id alone */
   for (const name of ['Account system: the fixed release and the vendor exit', 'Account system']) {
     const twin = pictureOf({ views: [{ workstream: 'WS-8', name: 'Account system: login, API, website and app', tracks: [{ ...tv('TR-2', [task('T-2')]), name }] }] });
-    for (const pane of [false, true]) {
-      const words = crumbs(twin, { level: 2, ws: 'WS-8', tr: 'TR-2' }, { pane }).map((c) => c.words).join(' ');
-      assert.ok(words.split('Account system').length <= 2, words);
-      if (name.includes(':')) assert.match(words, /TR-2 \S/, 'the track keeps a name: ' + words);
-    }
+    const words = crumbs(twin, { level: 2, ws: 'WS-8', tr: 'TR-2' }).map((c) => c.words).join(' ');
+    assert.ok(words.split('Account system').length <= 2, words);
+    if (name.includes(':')) assert.match(words, /TR-2 \S/, 'the track keeps a name: ' + words);
   }
 });
 

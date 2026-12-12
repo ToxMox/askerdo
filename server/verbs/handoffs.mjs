@@ -5,19 +5,21 @@
    repo's verify-first summary: the loose-file, worktree and branch lists stay on the PC. */
 import { tx, readTx } from '../db.mjs';
 import { actorOf, clockOf, isFullStamp, kebab, logVerb, mintKey, pcOfCall, putHandoff, unguardHeadings } from '../records.mjs';
-import { TrackRefusal, loadRecord, recordOf, trackGraph } from './graph.mjs';
+import { TrackRefusal, addEdge, loadRecord, recordOf, trackGraph } from './graph.mjs';
+import { editRecord } from './work.mjs';
 import { resolveRecord } from './labels.mjs';
 import {
   CHAIN_NO, LAID, NEWEST_FIRST, acquireLease, chainOf, holderPlain, isStalled, layOut, noHandoff, openLeaves, parkTrack, projectInbox, quietSince, releaseLease, splinter, stateOf, takeOver, unparkOf, MOVES,
 } from './tracks.mjs';
 import { CLI, UNTAKEN_MAX, ageText, checkpointOf, goalNote, growthLines, kickoffInput, kickoffText, mentions, untakenTracks, workstreamHead } from './kickoff.mjs';
 import { foundWork, inboxOffers } from './found.mjs';
-import { reviewHead, trackReview } from './coverage.mjs';
+import { reviewHead, trackReview, widens } from './coverage.mjs';
 import { handKeys, letGoHand, noteRecord, restateGoal } from './work.mjs';
 import { applyOps, cutLines, opsProblems, reviewStep, staleToolsLine, stateProblems, waitingOf, whereProblems } from '../handoff-text.mjs';
 import { layLeftovers } from './leftovers.mjs';
 import { workersOf } from './runs.mjs';
 import { boardVersion } from '../version.mjs';
+import { legAfter } from '../session-name.mjs';
 
 /* Today's budgets (lib/handoff-payload.mjs). A focus, state or whereWeWere over its
    budget is stored as sent and the PC's result asks for a patch; the request body bounds them. */
@@ -270,15 +272,33 @@ function nextTrackOf(db, ref, rec) {
   return t;
 }
 
-/* the review step the readout would ask for (reviewStep), when one is due and none plans to read the rest */
+/* the review step the readout would ask for (reviewStep), when one is due and none plans to read the rest;
+   an open review ready and not yet started, with no list, is widened to them instead, its name and edges, and no second laid */
 function layReview(db, rec, session, actor) {
   const r = trackReview(db, rec.key);
-  if (!r || !r.due || r.planned) return null;
+  if (!r || !r.due) return null;
   const read = new Set((r.reading || []).flatMap((x) => x.tasks));
   const rest = r.uncovered.filter((t) => !read.has(t.id));
   if (!rest.length) return null;
+  if (r.planned) return widenReview(db, r.planned, rest, actor);
   const step = layOut(db, { track: rec.key, steps: [reviewStep(rest, checkpointOf(db, rec.key))], session, [LAID]: { bypass: true } }, actor).steps[0];
   return { id: step.id, name: step.name };
+}
+
+function widenReview(db, id, rest, actor) {
+  const rv = resolveRecord(db, id, { kinds: ['task'] });
+  if (!rv || !widens(db, rv.key)) return null;
+  /* the board's own name is the one reviewStep gave the tasks it waited on; a name written by hand stays */
+  const before = db.stmt(`SELECT r.label AS id FROM depends d JOIN track_items ti ON ti.task = d."on" JOIN records r ON r.key = d."on"
+    WHERE d.task = ? ORDER BY ti.position`).all(rv.key);
+  const was = loadRecord(db, rv.key).fields.name;
+  const boards = before.length > 0 && reviewStep(before).name === was;
+  const why = 'the review station due here reads it, so the open review widens to it';
+  const added = rest.filter((t) => addEdge(db, { task: id, on: t.id, reason: why }, actor).added);
+  if (!added.length) return null;
+  const name = boards ? reviewStep(rest).name : was;
+  if (name !== was) editRecord(db, { id, name }, actor);
+  return { id, name, widened: true };
 }
 
 /* writeHandoff(db, { track, focus, state, whereWeWere, rulings, waitingOnUser,
@@ -326,7 +346,7 @@ function writeOn(db, input, actor) {
     const mineSince = session ? (db.stmt('SELECT since FROM leases WHERE track = ? AND session = ?').get(rec.key, session) || {}).since : null;
     const silent = session ? silentInHand(db, session, mineSince) : [];
     const hand = session ? letGoHand(db, session, actor, 'handed off at ' + rec.fields.id + '.' + m, key) : [];
-    /* the session's runs with a branch, ended by this write or still open (its agents'), for the PC's remote check */
+    /* the session's runs with a branch, ended by this write or still open, for the PC's remote check */
     const runs = session ? db.stmt(`SELECT id, worker, job, pc, repo, branch, ended, how FROM runs WHERE session = ? AND branch IS NOT NULL AND branch <> ''
       AND (handoff = ? OR ended IS NULL) ORDER BY id`).all(session, key).map((r) => ({ run: r.id, worker: r.worker, job: r.job, pc: r.pc, repo: r.repo, branch: r.branch, ended: r.ended, how: r.how })) : [];
     /* a goal restated at the handoff amends the track's as a note does, the handoff its why */
@@ -525,8 +545,9 @@ export function resumeTrack(db, input = {}, actor) {
     if (move === 'splinter') {
       const s = splinter(db, { from: rec.key, name: input.name, goal: input.goal, session, pc }, actor);
       const k = kickoffInput(db, s.key, null, opts);
+      const made = loadRecord(db, s.key);
       return {
-        acquired: true, splintered: true, track: s.id, key: s.key, parent: id, session, handoff: null, chain: s.chain, parked: s.parked,
+        acquired: true, splintered: true, track: s.id, key: s.key, name: made ? made.fields.name || '' : '', leg: 1, parent: id, session, handoff: null, chain: s.chain, parked: s.parked,
         workstream: k.workstream, kickoff: kickoffText(k, { mode: 'resumed' }),
         next: 'Tell the user: ' + s.chain + (s.parked ? '; ' + id + ' is parked behind this, and /askerdo resume ' + id + ' goes back' : '') + '.',
       };
@@ -555,7 +576,9 @@ export function resumeTrack(db, input = {}, actor) {
     const k = kickoffInput(db, rec.key, h, opts);
     const after = loadRecord(db, rec.key);
     return {
-      acquired: true, track: id, key: rec.key, session, pc, ...(from ? { takenOverFrom: from } : {}), handoff: h,
+      /* the track's name and the leg this session runs, for the session's name in the app's list */
+      acquired: true, track: id, key: rec.key, name: after.fields.name || '', leg: legAfter(h ? h.id : k.lastHandoff && k.lastHandoff.id),
+      session, pc, ...(from ? { takenOverFrom: from } : {}), handoff: h,
       noHandoff: !h, state: stateOf(db, after), chain: k.view.chain, answersSince: k.answers, workstream: k.workstream,
       kickoff: kickoffText(k, { mode: 'resumed', away: away ? { pc, nextPc: away } : null }),
       ...(from ? { next: id + ' was taken from ' + holderPlain(db, rec.key, from, { now: nowMs, pc }) + '; that session hears so at its next prompt.' } : {}),

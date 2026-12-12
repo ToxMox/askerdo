@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { backup, check, exportTo } from './maint.mjs';
 import { lastCheck, timingSummary } from './timings.mjs';
-import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
+import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, HEARD_MS, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
 import { tx } from './db.mjs';
 import { clockOf, labelOf, logVerb, stampNow } from './records.mjs';
 import { loadRecord } from './verbs/graph.mjs';
@@ -367,6 +367,9 @@ function send(res, status, body, headers = {}) {
   res.end(text);
 }
 
+/* the clock a test board's read runs at (createApi clock: true); a real board never reads it */
+export const CLOCK_HEADER = 'x-askerdo-now';
+
 /* createApi({ db, dataDir, archiveDir, timingsFile, backupsDir, clock, web, container }):
    `backupsDir` is a folder or a function read at each backup;
    `clock` lets a request set the verbs' clock (test boards only); `web(req, res,
@@ -413,6 +416,18 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     return rows.length;
   }
 
+  /* a renewal writes no row, so the other PCs' streams hear the runs it brought back from
+     unconfirmed (none on most renewals); no id, so it moves no cursor */
+  function told(out, device) {
+    if (out && Array.isArray(out.woke) && out.woke.length) {
+      /* and the board's open pages, the renewing PC's too */
+      if (web && web.heard) web.heard(out.woke);
+      const text = frame('heard', { at: out.at, runs: out.woke });
+      for (const c of clients) if (c.device !== device) c.res.write(text);
+    }
+    return out;
+  }
+
   function afterWrite(res, n) {
     if (!n) return;
     writes += n;
@@ -440,7 +455,8 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     if (v === undefined || v === null || Number(v) !== PROTOCOL) throw new HttpError(426, protocolMessage(v === undefined || v === null ? NaN : v, PROTOCOL), { protocol: PROTOCOL });
   }
 
-  /* a test board's request may set the clock, as it does the verbs' */
+  /* a test board's request may set the clock, as it does the verbs': a write in its body, a read in CLOCK_HEADER */
+  const readClock = (req) => (clock && req.headers[CLOCK_HEADER] ? { now: String(req.headers[CLOCK_HEADER]) } : {});
   const nowOf = (body) => (clock && body.opts && typeof body.opts === 'object' && body.opts.now !== undefined
     ? clockOf({ now: body.opts.now }).getTime() : Date.now());
 
@@ -481,6 +497,14 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     return true;
   }
 
+  /* a renewal writes no activity row but turns its runs' words, so the open runs' last heard is part of the change;
+     so is a run passing its turn unheard, or a kept view would read running for up to KEEP_MS past it */
+  const changeOf = () => {
+    const r = db.stmt('SELECT total(julianday(heard)) AS h, count(CASE WHEN julianday(heard) < julianday(?) THEN 1 END) AS t FROM runs WHERE ended IS NULL')
+      .get(new Date(Date.now() - HEARD_MS).toISOString());
+    return lastSeq(db) + ' ' + r.h + ' ' + r.t;
+  };
+
   /* a dear read on a read thread, a picture once per board change for every PC; a refusal
      or a stopped thread runs it here instead, so its words and status are the board's own; a read
      past the cap is answered busy, since running it here would hold the board for every PC */
@@ -489,7 +513,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     let text;
     try {
       text = await (ONCE_PER_CHANGE.has(name) && opts.now === undefined
-        ? pool.once(name + ' ' + JSON.stringify(input ?? null), lastSeq(db), () => pool.run(name, input, actor, opts))
+        ? pool.once(name + ' ' + JSON.stringify(input ?? null), changeOf(), () => pool.run(name, input, actor, opts))
         : pool.run(name, input, actor, opts));
     } catch (e) {
       // a read the close failed answers nothing: its thread's exit can land after the caller closed the db
@@ -519,13 +543,13 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     afterWrite(res, pump());
   }
 
-  function record(label) {
+  function record(label, at = {}) {
     const e = resolveRecord(db, label);
     if (!e) throw new HttpError(404, 'no record ' + label);
-    if (e.kind === 'question') return runVerb(db, 'show', e.key, {});
-    if (e.kind === 'track') return runVerb(db, 'trackView', { track: e.key }, {});
+    if (e.kind === 'question') return runVerb(db, 'show', e.key, at);
+    if (e.kind === 'track') return runVerb(db, 'trackView', { track: e.key }, at);
     if (e.kind === 'handoff' || e.kind === 'profile') return { kind: e.kind, key: e.key, front: e.front };
-    return runVerb(db, 'readRecord', e.key, {});
+    return runVerb(db, 'readRecord', e.key, at);
   }
 
   /* Rows after a cursor, a page at a time: a PC handed the working set still
@@ -537,7 +561,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     return db.stmt('SELECT seq, line, pc FROM activity WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit).map((r) => eventOf(db, r));
   }
 
-  function events(req, res, url, device) {
+  function events(req, res, url, device, at = {}) {
     const raw = req.headers['last-event-id'] ?? url.searchParams.get('after');
     const after = raw === undefined || raw === null || raw === '' ? NaN : Number(raw);
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' });
@@ -548,7 +572,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     const top = lastSeq(db);
     const client = { res, cursor: top, device };
     if (!Number.isInteger(after) || after < 0 || after > top || top - after > GAP_MAX) {
-      const ws = runVerb(db, 'workingSet', {}, {});
+      const ws = runVerb(db, 'workingSet', {}, at);
       client.cursor = ws.seq;
       res.write(frame('snapshot', ws, ws.seq));
     } else {
@@ -652,6 +676,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
               const { actor, opts } = callArgs(body, device);
               return offThread(name, res, name, body.input, actor, opts, () => call(name, body, device));
             }
+            if (name === 'renewRuns' || name === 'renewLease') return timed(name, res, () => told(call(name, body, device), device));
             return timed(name, res, () => call(name, body, device));
           }
           if (rest === 'login-link') {
@@ -664,21 +689,22 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
         }
         if (req.method === 'GET') {
           const device = authOf(req, { cookieOk: true });
-          if (rest === 'events') return events(req, res, url, device);
-          if (rest === 'snapshot') return timed('GET snapshot', res, () => runVerb(db, 'boardSnapshot', {}, {}));
+          const at = readClock(req);
+          if (rest === 'events') return events(req, res, url, device, at);
+          if (rest === 'snapshot') return timed('GET snapshot', res, () => runVerb(db, 'boardSnapshot', {}, at));
           if (rest === 'working-set') {
-            if (pool) return offThread('GET working-set', res, 'workingSet', {}, {}, {}, () => runVerb(db, 'workingSet', {}, {}));
-            return timed('GET working-set', res, () => runVerb(db, 'workingSet', {}, {}));
+            if (pool) return offThread('GET working-set', res, 'workingSet', {}, at, at, () => runVerb(db, 'workingSet', {}, at));
+            return timed('GET working-set', res, () => runVerb(db, 'workingSet', {}, at));
           }
           if (rest === 'activity') return timed('GET activity', res, () => activityAfter(url));
           /* one command on a PC prints every tier's summary */
           if (rest === 'timings') return send(res, 200, { ok: true, result: { rows: timingSummary(timingsPath), lastCheck: lastCheck(checksPath) } });
-          if (rest.startsWith('records/')) return timed('GET record', res, () => record(decodeURIComponent(rest.slice(8))));
+          if (rest.startsWith('records/')) return timed('GET record', res, () => record(decodeURIComponent(rest.slice(8)), at));
           if (rest.startsWith('workstreams/')) {
             const ws = decodeURIComponent(rest.slice(12));
             const input = { workstream: ws, all: url.searchParams.get('all') === '1' };
-            if (pool) return offThread('GET workstream', res, 'workstreamView', input, {}, {}, () => runVerb(db, 'workstreamView', input, {}));
-            return timed('GET workstream', res, () => runVerb(db, 'workstreamView', { workstream: ws, all: url.searchParams.get('all') === '1' }, {}));
+            if (pool) return offThread('GET workstream', res, 'workstreamView', input, at, at, () => runVerb(db, 'workstreamView', input, at));
+            return timed('GET workstream', res, () => runVerb(db, 'workstreamView', input, at));
           }
         }
         throw new HttpError(404, 'no route ' + req.method + ' ' + path);

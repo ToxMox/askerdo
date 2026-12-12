@@ -11,6 +11,7 @@ import {
 } from './labels.mjs';
 import { knowledgeInProject, knowledgeInWs, reopenQuestion, wakeLinked } from './questions.mjs';
 import { APPROVED } from './placement-seam.mjs';
+import { fileAtSettled } from './placement-answer.mjs';
 import { bypassFor } from './bypass.mjs';
 import { TrackRefusal, addItem, itemsOf, loadRecord, readiness, settleChecks, shownWorkers } from './graph.mjs';
 import { decisionsFor } from './decisions.mjs';
@@ -25,7 +26,7 @@ import { afterTask, reviewScopeOf } from './coverage.mjs';
 import { isReview } from './found.mjs';
 import { blockOf } from './task-block.mjs';
 import { SETTLED, afterEnding, gateEnding } from './ending.mjs';
-import { closeHeldRefusal, endSessionRuns, endTaskRuns, openRun, openRunsOn, othersRuns, withWorkers } from './runs.mjs';
+import { HEARD_MS, closeHeldRefusal, endSessionRuns, endTaskRuns, openRun, openRunsOn, othersRuns, withWorkers } from './runs.mjs';
 
 export { UsageError };
 /* the record moved since the caller read it */
@@ -444,6 +445,7 @@ export function fileRecord(db, input = {}, actor) {
   const ended = ['done', 'dropped'].includes(String(input.status || ''));
   return tx(db, () => {
     const talk = talkOf(db, question, words, c);
+    if (talk && talk.settled) return fileAtSettled(db, talk, input, (at) => fileRecord(db, at, actor), actor);
     /* a session's filing names its tier and is placed by the ladder; a task filed ended has no place */
     const lad = ended ? null : ladderPlace(db, input, c, { via: 'create', marked: Boolean(policedHeld(db, c)) && !input[APPROVED], free: Boolean(talk) });
     /* last or off the held track is asked of the user, and nothing is created */
@@ -553,10 +555,13 @@ const HAND = `SELECT rt.task AS key, max(r.started) AS since FROM runs r JOIN ru
 /* the tasks a session has in hand (its open session runs), newest taken first, as keys. */
 export const handKeys = (db, session) => (session ? db.stmt(HAND).all(session).map((r) => r.key) : []);
 
-/* A handoff ends the session's runs in hand as handed on, naming the handoff; keys newest first. */
+/* A handoff ends the session's runs as handed on, naming the handoff, and gives back the keys in hand,
+   newest first. Its agents' runs not heard lately end too, an end the board missed that would make the
+   next leg's dispatch a take-over; one the run tick still renews is a live agent's, kept open. */
 export function letGoHand(db, session, actor, note, handoff) {
-  const ctx = actorOf(actor);
-  return endSessionRuns(db, { session, handoff, note }, asActor(ctx, session));
+  const as = asActor(actorOf(actor), session);
+  endSessionRuns(db, { session, handoff, note, worker: 'agent', unheardFor: HEARD_MS }, as);
+  return endSessionRuns(db, { session, handoff, note }, as);
 }
 
 /* What started a task's work, else null: a session held it, an agent ran it, or
@@ -634,6 +639,8 @@ export function editRecord(db, input = {}, actor) {
   if (leaving && !TERMINAL.task.includes(rest.status)) throw new UsageError('leftovers go with closing the task: status done or dropped in the same call');
   if (leaving && !Array.isArray(leftovers)) throw new UsageError('leftovers is a list of steps: { name, runBy }, each on the closing task\'s track, a newTrack or unplaced with its wake');
   return tx(db, () => {
+    const noted = question !== undefined ? talkOf(db, question, words, actorOf(actor)) : null;
+    if (noted && noted.settled) return fileAtSettled(db, noted, input, (at) => editRecord(db, at, actor), actor);
     const out = fieldNamed(rest) ? editFields(db, rest, actor) : null;
     const c = actorOf(actor);
     const e = target(db, rest.id, ['task'], c.day, 'edit');
@@ -1015,7 +1022,7 @@ export function reopenRecord(db, input = {}, actor, opts) {
   return tx(db, () => {
     const hit = resolveRecord(db, String(input.id ?? '').trim(), { day: ctx.day });
     if (hit && hit.kind === 'question') return reopenQuestion(db, input, actor, opts);
-    if (['until', 'trigger', 'wakeOn'].some((k) => input[k] !== undefined)) throw new UsageError('--until, --trigger and --wake-on snooze a reopened question, not a ' + ((hit && hit.kind) || 'record'));
+    if (['until', 'trigger', 'wakeOn', 'asWords'].some((k) => input[k] !== undefined && input[k] !== false)) throw new UsageError('--until, --trigger and --wake-on snooze a reopened question, not a ' + ((hit && hit.kind) || 'record'));
     if (hit && hit.kind === 'task') throw new UsageError('a task reopens through task edit --status, not the reopen verb');
     if (hit && hit.kind === 'knowledge') throw new UsageError('a knowledge record has no reopen verb: a retired one comes back by knowledge reinstate ' + hit.label + ' --reason; a superseded or withdrawn one stays ended');
     const e = target(db, input.id, ['workstream'], ctx.day, 'reopen');

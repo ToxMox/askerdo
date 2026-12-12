@@ -301,6 +301,7 @@ describe('the band', () => {
       running: 2, ready: 3, toGo: 5, holder: { session: 'sess-1' } }
     w.near = (s: string, p: string, l: string) => ({ ...w.bandOf(s, p, l), track })
     on('ui.render', { component: 'PromptHint' }, () => ({ type: 'Box', props: { key: 'engine-hint' }, children: [] }))
+    on('classic.UserPromptSubmit', () => ({}))
     await start($, w)
     const card = async (ui: any) => (await ui.find({ key: 'status-thread' }))?.text
     for (const surface of SURFACES) {
@@ -329,8 +330,13 @@ describe('the band', () => {
     const ui = await mount($, 'desktop')
     expect(await card(ui)).toContain('TR-4')
     await ui.unmount()
+    /* the session's first act took TR-4 from TR-4.2, so the kickoff's prompt names it once, its leg the third */
+    const named = await $.classic.UserPromptSubmit({ prompt: 'Kickoff for TR-4.2', session_title: 'Resume TR-4' })
+    expect(named.sessionTitle).toMatch(/TR-4\.3 parked line$/)
     await $.prompt.submit({ text: 'go on' })
     expect(w.prompts.at(-1)).not.toContain('no longer holds')
+    await $.command.run({ command: 'askerdo', args: 'resume TR-3' })
+    expect((await $.classic.UserPromptSubmit({ prompt: 'Kickoff for TR-3' })).sessionTitle).toBeUndefined()
   })
 
   test('under the app\'s box the band still draws above it, and the box is kept', async ($: any, on: any) => {

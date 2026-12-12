@@ -79,11 +79,13 @@ describe('the reply checks (flag, never rewrite)', () => {
   test('place sends its tier and denies an agent; a refused filing left unfiled is named at the turn\'s end', async ($: any, on: any) => {
     const w = checked(on)
     on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '{"track":"TR-3","steps":[{"step":1,"id":"T-93"}]}\n', stderr: '' } }))
+    /* the CLI's plain words for an asked filing */
+    on('tool.call', { tool: 'PowerShell' }, () => ({ result: { stdout: 'nothing filed: Q604 asks the user where it goes, and its answer files it\n', stderr: '' } }))
     const base = w.cli
     /* a filing last or off the track answers with what register returns */
     const FOUR = ['do it on this track', 'put it where asked', 'let\'s talk where it fits', 'drop it'].map((option, i) => ({ type: 'abcd'[i], option, getsYou: 'g' }))
     const asked = (id: string, name: string) => ({ id, key: id.toLowerCase() + 'key', name, ask: 'Where does it go: here (a) or where asked (b, my pick)?', track: 'TR-3' })
-    for (const [id, name] of [['Q600', 'Sort the notes'], ['Q601', 'Tidy the docs'], ['Q602', 'Check the port'], ['Q603', 'A home for T-42']]) {
+    for (const [id, name] of [['Q600', 'Sort the notes'], ['Q601', 'Tidy the docs'], ['Q602', 'Check the port'], ['Q603', 'A home for T-42'], ['Q604', 'Fix the scroll']]) {
       w.questions.push({ ...asked(id, name), status: 'open', gist: 'found mid-task', options: FOUR, pick: 'b', blocking: false, labels: ['placement'] })
     }
     w.cli = (args: string[], stdin?: string, env?: any) => {
@@ -142,7 +144,11 @@ describe('the reply checks (flag, never rewrite)', () => {
       expect([String(r.result).includes('Filed'), String(r.result).includes('Nothing was created'), String(r.result).includes('exactly, once:\n\n❓ ' + id)]).toEqual([false, true, true])
     }
     expect(String(close.result)).toContain('T-92')
-    for (const [use, id, text] of [['tu-off', 'Q601', off.result], ['tu-close', 'Q602', close.result]] as const) {
+    /* a filing the shell's CLI raised keeps its card and hands back its block too */
+    const shell = await $.tool.call({ tool: 'PowerShell', tool_use_id: 'tu-shell', command: 'node ~/.claude/askerdo/cli.mjs ' + 'task create --tier 3 --track TR-4 --why-elsewhere x --name y' })
+    const shellBlock = (shell.context || []).find((t: string) => t.includes('exactly, once:'))
+    expect(String(shellBlock)).toContain('exactly, once:\n\n❓ Q604')
+    for (const [use, id, text] of [['tu-off', 'Q601', off.result], ['tu-close', 'Q602', close.result], ['tu-shell', 'Q604', shellBlock]] as const) {
       const said = 'Found work.\n\n' + HAND + ' **Needs you:** ' + String(text).split('exactly, once:\n\n')[1]
       await replyRow($, 'msg-' + use, said)
       const ui = await mountReply($, 'desktop', 'msg_' + use + '-t0', said)
@@ -314,6 +320,25 @@ describe('the reply checks (flag, never rewrite)', () => {
   })
 })
 
+/* a caller-run verb starts in the session's folder by default, which a removed worktree leaves gone */
+describe('a process whose folder is gone', () => {
+  test('the fact tool runs from the project root while the session\'s folder is gone, and is refused plainly when no folder is there', async ($: any, on: any) => {
+    const w = world(on)
+    const gone = new Set<string>()
+    on('fs.exists', ($: any, e: any) => ({ value: !gone.has(String(e.path).replace(/\\/g, '/')) }))
+    on('session.root', () => ({ value: 'C:/src/proj' }))
+    await start($, w)
+    w.cwd = 'C:/src/proj/.claude/worktrees/merge'
+    gone.add(w.cwd)
+    const knowledge = () => w.spawns().filter((r: any) => r.args[0] === 'knowledge')
+    const ok = await w.call($, { tool: 'mcp__askerdo__fact', title: 'A trap', body: 'Seen in the round.' })
+    expect([String(ok.result).includes('K-90'), knowledge().map((r: any) => r.cwd)]).toEqual([true, ['C:/src/proj']])
+    gone.add('C:/src/proj')
+    const no = await w.call($, { tool: 'mcp__askerdo__fact', title: 'A trap', body: 'Seen in the round.' })
+    expect([String(no.deny).includes('gone'), knowledge().length]).toEqual([true, 1])
+  })
+})
+
 describe('the Agent-call checks', () => {
   /* each check by its profile key; the size rule only while the injection is off */
   test('with rules in force, a brief with no state note and no size rule is flagged and still dispatched', async ($: any, on: any) => {
@@ -356,6 +381,15 @@ describe('the Agent-call checks', () => {
     await $.turn.complete({ answer: OK + ' **Dispatched** the fixer.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
     expect(flags(w)).toEqual([])
     expect((await notes($, w))).toEqual([])
+    /* a failed read (a board slow at start) is asked again once its wait passes, never on each call */
+    const reads = () => w.runs.filter((x: any) => x.script.endsWith('/rules.mjs')).length
+    const was = reads()
+    w.rules = RULES
+    await w.call($, { tool: 'Agent', description: 'the second', prompt: 'Fix it.' })
+    expect(reads()).toBe(was)
+    w.ahead = 31000
+    await w.call($, { tool: 'Agent', description: 'the third', prompt: 'Fix it too.' })
+    expect(reads()).toBe(was + 1)
   })
 
   /* the agent settles a brief against the rules it carries, so no line in a brief or its file refuses */

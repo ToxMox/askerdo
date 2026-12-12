@@ -90,11 +90,12 @@ askerdo drop <question id>
 askerdo snooze <question id>
   hide a question until a wake condition (at least one flag; the first to fire wakes it)
   --until <value>: YYYY-MM-DD
-  --trigger <value>: words that wake it
+  --trigger <value>: "task-completes T-n", "track-ends TR-n" or "question-answered Q-n" wakes it when that record ends, any words after it kept as a note; other words (a deferral such as "next session") are a note for whoever reads it, and nothing wakes it by itself
   --wake-on <value>: <record id>[:<ending status>]
   --user <value>: the session the user pressed snooze in: their act, told to that session too
   --session <value>: your own session id
   --json: print JSON
+  --as-words: keeps --trigger as words that wake nothing, even worded as a wake (puts back a sleeper as it was)
 ```
 
 ### wake
@@ -247,9 +248,10 @@ askerdo reopen <record id>
   reopen a closed workstream, or a dropped question: open, or snoozed again with --until, --trigger or --wake-on
   --session <value>: your own session id
   --until <value>: a question: YYYY-MM-DD
-  --trigger <value>: a question: words that wake it
+  --trigger <value>: a question: "task-completes T-n", "track-ends TR-n" or "question-answered Q-n" wakes it when that record ends, any words after it kept as a note; other words (a deferral such as "next session") are a note for whoever reads it, and nothing wakes it by itself
   --wake-on <value>: a question: <record id>[:<ending status>]
   --json: print JSON
+  --as-words: a question: keeps --trigger as words that wake nothing, even worded as a wake (puts back a sleeper as it was)
 ```
 
 ### subscribe
@@ -308,9 +310,9 @@ askerdo ws close <WS-n id>
 
 ```text
 askerdo task create
-  create a task; a session's names its tier and that tier's answer (--tier 2 on the track it holds, 3 another track or a parked one, 4 another workstream); a real place on the track the session holds files at once, and last or off that track creates nothing and asks the user where it goes
+  create a task; a session's names its tier and that tier's answer (--tier 2 on the track it holds, 3 another track or a parked one, 4 another workstream); tier 2 on the track the session holds files at once, with no --before first among its ready work, and last or off that track creates nothing and asks the user where it goes
   stdin: JSON payload
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (--before what must not finish without it files at once, as does --after the work at its end, which nothing there follows; --last with why nothing there needs it sooner, or --before naming only its closing review, is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
   --track <value>: TR-n: the track it goes on
   --workstream <value>: WS-n: the workstream it goes in (tier 4 names it, with --track there or --wake)
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
@@ -323,9 +325,9 @@ askerdo task create
   --last <value>: with --tier 2 and no --before: one line on why nothing on the track you hold needs the task sooner, the reason the placement question shows the user; a tier 2 filing with neither --before nor --last is refused
   --review-scope <value>: a review task reads track (its own track, the default) or project (every code task in the project since the last project-wide review)
   --session <value>: your own session id
-  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here; left out when nothing there waits on it, and the question then has no do-it-here press (repeatable)
-  --here-after <value> (repeatable): with --here-before: a T-n the work would wait on at that place (repeatable)
-  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words
+  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here (--here-after alone: ready now, first among the track's ready work); with neither, the question has no do-it-here press (repeatable)
+  --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
+  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --json: print JSON
@@ -336,7 +338,7 @@ askerdo task create
 ```text
 askerdo task edit <T-n id>
   flip a task's fields
-  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step at a real place on the track the session holds (before an open task there, or after the work at its end, which nothing there follows but the closing review) files at once, while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description
+  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step on the track the session holds files at once (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description
   --name <value>
   --status <value>: open, dropped or done; a start is --in-hand with --session
   --priority <value>: high, medium or low
@@ -350,7 +352,7 @@ askerdo task edit <T-n id>
   --session <value>: your own session id
   --intent <value>: rewrite its Intent in place, before its work starts (no session held it, no agent ran it); after that note T-n --intent with --body saying why amends it
   --description <value>: rewrite its Description in place, on the same terms as --intent
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (--before what must not finish without it files at once, as does --after the work at its end, which nothing there follows; --last with why nothing there needs it sooner, or --before naming only its closing review, is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
   --track <value>: TR-n: the track it goes on
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
   --after <value> (repeatable): a T-n on that track it waits on (repeatable)
@@ -360,9 +362,9 @@ askerdo task edit <T-n id>
   --unpark-when <value>: with --tier 3: the event that opens the new parked track, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"
   --why-elsewhere <value>: with --tier 3 or 4 from a session that holds a track: one line on why that track does not cover the work, the reason the placement question shows the user; one parked on, or woken by, that track's own end, task or question adds after a semicolon why it cannot start sooner
   --last <value>: with --tier 2 and no --before: one line on why nothing on the track you hold needs the task sooner, the reason the placement question shows the user; a tier 2 filing with neither --before nor --last is refused
-  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here; left out when nothing there waits on it, and the question then has no do-it-here press (repeatable)
-  --here-after <value> (repeatable): with --here-before: a T-n the work would wait on at that place (repeatable)
-  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words
+  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here (--here-after alone: ready now, first among the track's ready work); with neither, the question has no do-it-here press (repeatable)
+  --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
+  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --add-label <value> (repeatable)
@@ -386,7 +388,7 @@ askerdo task edit <T-n id>
 ```text
 askerdo task update <T-n id>
   a task on the board; --in-hand with --session starts it for the session that takes it (an agent's run opens at its dispatch); closing it carries its leftovers, so nothing found while doing it is left in the closing note
-  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step at a real place on the track the session holds (before an open task there, or after the work at its end, which nothing there follows but the closing review) files at once, while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description; with --move-steps: a JSON list of moves, each naming an open step by its number (check) and one destination: { "check", "onto": "T-n" } adds it to that open task's steps, { "check", "question": "Q-n" } names a question already asked, and { "check", "runBy", "tier", ...the leftover fields } files it as a new task as a leftover is (its description left out, the step's number, task and text)
+  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step on the track the session holds files at once (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description; with --move-steps: a JSON list of moves, each naming an open step by its number (check) and one destination: { "check", "onto": "T-n" } adds it to that open task's steps, { "check", "question": "Q-n" } names a question already asked, and { "check", "runBy", "tier", ...the leftover fields } files it as a new task as a leftover is (its description left out, the step's number, task and text)
   --reason <value>: why it starts or is taken in hand before it is ready
   --status <value>: open, dropped or done; a start is --in-hand with --session
   --priority <value>
@@ -593,7 +595,7 @@ askerdo track splinter <TR-n id (the parent)>
 ```text
 askerdo track capture
   a new idea, or an existing task, onto a track or the workstream's inbox; the session carries on; a session that holds a track names the tier, and last or off that track asks the user
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (--before what must not finish without it files at once, as does --after the work at its end, which nothing there follows; --last with why nothing there needs it sooner, or --before naming only its closing review, is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
   --track <value>: TR-n
   --workstream <value>: WS-n: its inbox
   --name <value>
@@ -607,9 +609,9 @@ askerdo track capture
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
   --after <value> (repeatable): a T-n on that track it waits on (repeatable)
   --session <value>: your own session id
-  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here; left out when nothing there waits on it, and the question then has no do-it-here press (repeatable)
-  --here-after <value> (repeatable): with --here-before: a T-n the work would wait on at that place (repeatable)
-  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words
+  --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here (--here-after alone: ready now, first among the track's ready work); with neither, the question has no do-it-here press (repeatable)
+  --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
+  --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --json: print JSON
@@ -619,7 +621,7 @@ askerdo track capture
 
 ```text
 askerdo track layout <TR-n id>
-  lay a line of work out on its track: each step a task; after (T-n ids and earlier step numbers) and before (T-n ids alone, the tasks that wait on the step) are "depends on" edges, so the next task comes from the ready set; on the track you hold with nothing else open it is laid whole, with work open there a step at a real place (or after the work at its end) files and one last (last with its line, and here { after, before }) asks the user; onto a track you do not hold each step asks the user (whyElsewhere and here)
+  lay a line of work out on its track: each step a task; after (T-n ids and earlier step numbers) and before (T-n ids alone, the tasks that wait on the step) are "depends on" edges, so the next task comes from the ready set; on the track you hold with nothing else open it is laid whole, with work open there a step files at once (with no before, first among the ready work, in the order laid out) and one last (last with its line, and here { after, before }) asks the user; onto a track you do not hold each step asks the user (whyElsewhere and here)
   stdin: JSON payload { "steps": [{ "name", "task", "after", "before", "last", "description", "priority", "runBy", "reviewScope", "here", "whyElsewhere" }] }
   --session <value>: your own session id
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does

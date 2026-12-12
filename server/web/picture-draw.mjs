@@ -2208,11 +2208,12 @@ export function legend(P, V, skin, opt) {
   };
   return it.map(function (e) { return { svg: e[0], words: e[1], lines: lines(e[0], e[1]) }; });
 }
-// the crumbs over the picture: a short form drops the workstream's long name (the pane, a phone)
-export function crumbs(P, V, opt) {
-  var short = opt && opt.pane, out = [];
+// the crumbs over the picture: every caller (the board, a phone, the pane) names the workstream
+export function crumbs(P, V) {
+  var out = [];
   out.push({ words: 'Overview', k: V.level === 0 ? null : 'lvl:0' });
-  if (V.level >= 1) out.push({ words: V.ws + (short ? '' : ' ' + wsShort(P, V.ws)).replace(/\s+$/, ''), k: V.level === 1 ? null : 'lvl:1' });
+  // the pane names the workstream too, its row cutting names before ids
+  if (V.level >= 1) out.push({ words: (V.ws + ' ' + wsShort(P, V.ws)).replace(/\s+$/, ''), k: V.level === 1 ? null : 'lvl:1' });
   // a track whose words are still its workstream's short name shows its id alone
   if (V.level === 2) { var tr = trackOf(P, V.tr), nm = tr ? shortName(tr) : ''; out.push({ words: V.tr + (nm && nm.toLowerCase() !== wsShort(P, V.ws).toLowerCase() ? ' ' + nm : ''), k: null }); }
   return out;

@@ -147,9 +147,14 @@ const TICKER = [
   "  seen.add(m[1]);",
   "}, 1);",
   "process.stdout.write('ready\\n');",
-  "process.stdin.on('data', () => {",
-  "  process.stdout.write('report:' + JSON.stringify({ reads, torn, missing, seen: [...seen] }) + '\\n');",
-  "  process.exit(0);",
+  "let held = '';",
+  "process.stdin.on('data', (d) => {",
+  "  held += d; const lines = held.split('\\n'); held = lines.pop();",
+  "  for (const l of lines) {",
+  "    if (l.startsWith('peek ')) { process.stdout.write('peek:' + l.slice(5) + ':' + reads + '\\n'); continue; }",
+  "    process.stdout.write('report:' + JSON.stringify({ reads, torn, missing, seen: [...seen] }) + '\\n');",
+  "    process.exit(0);",
+  "  }",
   "});",
 ].join('\n');
 
@@ -164,9 +169,16 @@ test('a child re-reading the target on a fast tick: three hundred writes, no fai
 
   /* The probe measured 827 refusals in 2000 replaces against exactly this shape, so a
      plain rename would throw well inside this loop's first hundred. */
+  /* At least 300 writes, and on until the reader has read more than 20 times while
+     they ran: a loaded CPU gives the reader fewer ticks per write (7 reads in 300
+     writes beside a second suite), so the run lasts until the overlap is seen. */
   const WRITES = 300;
   const failures = [];
-  for (let i = 1; i <= WRITES; i++) {
+  const until = Date.now() + 30000;
+  let i = 0;
+  let readsSoFar = 0;
+  while (i < WRITES || (readsSoFar <= 20 && Date.now() < until)) {
+    i += 1;
     try {
       writeAtomic(target, payload(i));
     } catch (e) {
@@ -174,22 +186,27 @@ test('a child re-reading the target on a fast tick: three hundred writes, no fai
     }
     /* a yield every so often, so the reader is really interleaved with the
        writes rather than starved by a synchronous run of them */
-    if (i % 25 === 0) await sleep(1);
+    if (i % 25 === 0) {
+      await sleep(1);
+      ticker.say('peek ' + i);
+      readsSoFar = Number(await ticker.line('peek:' + i + ':'));
+    }
   }
   assert.deepEqual(failures, [], 'every write landed');
-  assert.equal(readFileSync(target, 'utf8'), payload(WRITES), 'the final bytes are the last write');
+  assert.equal(readFileSync(target, 'utf8'), payload(i), 'the final bytes are the last write');
 
   ticker.say('report');
   const r = JSON.parse(await ticker.line('report:'));
   assert.equal(r.torn, 0, 'no read saw a mix of two writes: ' + JSON.stringify(r.seen.filter((s) => s.startsWith('TORN'))));
   assert.ok(r.reads > 20, 'the reader really was reading, ' + r.reads + ' whole reads');
-  const written = new Set(Array.from({ length: WRITES + 1 }, (_, i) => String(i)));
+  const written = new Set(Array.from({ length: i + 1 }, (_, n) => String(n)));
   const strange = r.seen.filter((s) => !written.has(s));
   assert.deepEqual(strange, [], 'every payload the reader saw is one that was written');
+  t.diagnostic(i + ' writes, ' + r.reads + ' whole reads, ' + r.missing + ' absent');
 
   await ticker.stop();
   const left = await settles(dir, ['record.md']);
-  assert.deepEqual(left, ['record.md'], 'three hundred writes leave no temp and no aside file');
+  assert.deepEqual(left, ['record.md'], 'the writes leave no temp and no aside file');
 });
 
 test('the plain path is one rename: a file nobody holds never mints an aside', async (t) => {

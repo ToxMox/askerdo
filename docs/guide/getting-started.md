@@ -47,7 +47,7 @@ Already set up on another PC in text mode? Paste that PC's `config.json` when co
 What it writes:
 
 - `~/.claude/output-styles/askerdo.md`: the reply contract, generated from your answers. AskerDo owns this file and rewrites it whole whenever your options or the plugin version change.
-- `"outputStyle": "askerdo"` in `~/.claude/settings.json`, after a backup copy is taken (`settings.json.bak`, or the next free `.bak1` when one is already there; the install line names it). Every other setting there stays as it was.
+- `"outputStyle": "AskerDo"` in `~/.claude/settings.json`, after a backup copy is taken (`settings.json.bak`, or the next free `.bak1` when one is already there; the install line names it). Every other setting there stays as it was.
 - Your options, in `config.json` in the plugin's data folder.
 
 ## 3. Pick a board

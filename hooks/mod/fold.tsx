@@ -1,7 +1,7 @@
 /* the pane's one open and shut control, a sky ring with its
  * chevron ending the row, drawn here once for every fold and expand arrow on the desktop; the
  * terminal has no Svg, so it keeps its text arrows. */
-import { deskCells } from '../../lib/mod-core.mjs'
+import { FOLD_PATH, deskCells } from '../../lib/mod-core.mjs'
 import { pressOver } from './status.tsx'
 
 /* the ring's 24 px and a cell's gap before it, in the pane's cells (3.84 at Anthropic Sans's 8.453 px, so 4) */
@@ -14,7 +14,6 @@ export const OPEN = '▾', SHUT = '▸'
 /* light then dark: the ring the badge's sky, the chevron the pane's sky; lit, the light theme's pale
    sky tint and the dark theme's grey (a sky tint read teal on near black) */
 const RING = ['#00AEEF', '#26C3FF'], CHEVRON = ['#0284c7', '#26c3ff'], LIT = ['rgba(0,174,239,0.2)', 'rgba(255,255,255,0.14)']
-const PATH = { shut: 'M10.2 7.6L14.6 12L10.2 16.4', open: 'M7.6 10.2L12 14.6L16.4 10.2' }
 
 /* shut points right, open points down: two drawings, swapped by the press's redraw */
 export function foldPicture(open: boolean, lit = false): { source: string; alt: string; width: number; height: number } {
@@ -24,7 +23,7 @@ export function foldPicture(open: boolean, lit = false): { source: string; alt: 
     /* the lit fill stays under the ring's stroke; out to the box's edge it would draw a second ring round it */
     + (lit ? '<circle cx="12" cy="12" r="10.1" class="f"/>' : '')
     + '<circle cx="12" cy="12" r="10.1" fill="none" stroke-width="1.6" class="r"/>'
-    + '<path d="' + PATH[open ? 'open' : 'shut'] + '" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="c"/></svg>'
+    + '<path d="' + FOLD_PATH[open ? 'open' : 'shut'] + '" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="c"/></svg>'
   return { source, alt: open ? 'Open: press to shut' : 'Shut: press to open', width: PX, height: PX }
 }
 

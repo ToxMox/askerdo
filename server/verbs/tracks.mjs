@@ -10,7 +10,7 @@ import { createRecord, editRecord } from './work.mjs';
 import { CLI, RUN_BY_HINT, WAKE_FORMS, inboxRefusal, offerLines, runByOf, stepAt } from '../handoff-text.mjs';
 import { holderWords } from '../web/feed.mjs';
 import { foundSummary, heldOffers, inboxOffers, isReview, offerOf, offersOfHint, placeRefusal, suggestTrack, withOffers, wordsOf } from './found.mjs';
-import { finishGate, reviewHead, trackReview } from './coverage.mjs';
+import { finishGate, reviewHead, startedOpen, trackReview } from './coverage.mjs';
 import { countsText, holdOn } from '../web/draw.mjs';
 import { BY as UPKEEP, NEXT_SESSION, enteredInbox, isNextSession, nextSessionWake, settleWakeAsk, thirdWake, todayWake, tracklessWs, unparkWhenOf, unparkWords, wakeOf, wakeState, wakeWords, whenText } from './upkeep.mjs';
 import {
@@ -21,6 +21,7 @@ import { endTask, openSteps, runsHolding } from './ending.mjs';
 import { endSessionRuns, heldWords, openRunSql, renewRuns } from './runs.mjs';
 import { APPROVED, GO_PATH, PLACEMENT_LABEL } from './placement-seam.mjs';
 import { askPlacement, draftOf, placementLacks } from './placement-ask.mjs';
+import { fileAtSettled } from './placement-answer.mjs';
 import { bypassFor } from './bypass.mjs';
 
 /* A new kind: its own key order, written by these verbs alone. */
@@ -67,7 +68,7 @@ const junctionRow = (db, side, to, at) => db.stmt('INSERT OR IGNORE INTO links (
 const leaseOf = (db, trackKey) => db.stmt('SELECT track, session, pc, since, seen FROM leases WHERE track = ?').get(trackKey);
 const leaseOfSession = (db, session) => (session ? db.stmt('SELECT track, session, pc, since, seen FROM leases WHERE session = ?').get(session) : null);
 
-/* ---- the placement rule: found work is free only at a real place on the held track ---- */
+/* ---- the placement rule: found work on the held track files at once unless sent last; elsewhere it is asked ---- */
 
 /* The user's own command (--user) is never asked. */
 export const isUserCall = (c) => /^user(?::|$)/.test(String((c && c.by) || ''));
@@ -112,17 +113,6 @@ export function nothingElseOpen(db, trackKey, skip = new Set()) {
   const closing = closingKeys(db, open);
   return !open.some((r) => !closing.has(r.key));
 }
-/* a step that waits (through `seeds`, task keys) on open work on the track with nothing there but the closing
-   review sitting after that work is the track's end: there is no order to be last in, so it files at once. */
-export function endOfTrack(db, trackKey, seeds, skip = new Set()) {
-  const open = openOn(db, trackKey).filter((r) => !skip.has(r.key));
-  const closing = closingKeys(db, open);
-  const reached = open.filter((r) => seeds.some((s) => pathBetween(db, s, r.key)));
-  const front = reached.filter((r) => !reached.some((o) => o !== r && pathBetween(db, o.key, r.key)));
-  return front.length > 0 && !open.some((o) => !reached.includes(o) && !closing.has(o.key) && front.some((f) => pathBetween(db, o.key, f.key)));
-}
-const taskKeysOf = (db, ids) => [].concat(ids ?? []).filter((a) => typeof a === 'string' && a.trim())
-  .map((a) => resolveRecord(db, a.trim(), { kinds: ['task'] })).filter(Boolean).map((e) => e.key);
 /* Before names an open task on the held track other than its closing review; a wrong id is refused by name. */
 export function realBefore(db, heldRec, before, after, strict = true) {
   const open = openOn(db, heldRec.key);
@@ -160,7 +150,8 @@ function hereOf(db, here, heldRec, skip) {
     if (e instanceof TrackRefusal) throw new TrackRefusal('here: ' + e.message);
     throw e;
   }
-  return null;
+  /* a here naming no task that waits on the work is ready now, its press filing first among the ready work */
+  return here === undefined || here === null ? null : { ...out, ready: true };
 }
 const ASKED_KEYS = ['tier', 'track', 'workstream', 'newTrack', 'unparkWhen', 'wake', 'unplaced', 'last', 'whyElsewhere', 'after', 'before', 'onto'];
 /* An asked filing: the place asked, `here` and the item registered as the placement question; nothing is created.
@@ -172,21 +163,17 @@ export function askFiling(db, f, c, item, from, skip = new Set()) {
   if (Number(asked.tier) === 2 && !asked.track && !asked.onto) asked.track = heldRec.fields.id;
   /* the answer files as a session that may hold no track by then, so a new parked track keeps the held one's workstream */
   if (asked.unparkWhen && !asked.workstream) asked.workstream = labelOf(db, heldRec.fields.workstream);
-  /* a before of the closing review alone asks that place, ready now, with the board's reason */
-  const reviewOnly = asked.track === heldRec.fields.id && !isGiven(asked.last) && isGiven(asked.before) && !isNextSession(asked.wake);
-  /* ready now only when it waits on nothing; with an after it is that after's next, before the review */
-  const reason = reviewOnly ? (isGiven(asked.after) ? '' : 'it can start now, and ') + 'only the closing review of ' + heldRec.fields.id + ' waits on it' : null;
-  const lacks = placementLacks(asked, heldRec.fields.id, item.task ? null : item.draft || {}, reason);
+  const lacks = placementLacks(asked, heldRec.fields.id, item.task ? null : item.draft || {});
   if (lacks) throw new TrackRefusal(lacks + '. Nothing was filed.');
   const here = hereOf(db, f.here, heldRec, skip);
   /* a last on the held track names the tasks it will wait on, read now */
   const moved = item.task ? resolveRecord(db, String(item.task).trim(), { kinds: ['task'] }) : null;
   const lastAt = isGiven(asked.last) && asked.track === heldRec.fields.id && !isNextSession(asked.wake) ? lastPlace(db, heldRec.key, moved ? moved.key : null) : null;
   const lastWords = lastAt ? { after: lastAt.ends.map((e) => e.id), ...(lastAt.tail ? { before: lastAt.tail.id } : {}) } : null;
-  /* a last also offers ready now */
-  const ready = lastAt ? readyBefore(db, heldRec.fields.id, moved ? moved.label : null) : null;
+  /* a last also offers ready now, unless its here press is ready now already */
+  const ready = lastAt && !(here && here.ready) ? readyBefore(db, heldRec.fields.id, moved ? moved.label : null) : null;
   return { ...askPlacement(db, { track: heldRec.fields.id, ...(item.task ? { task: item.task } : { draft: draftOf(item.draft) }), here, asked, from,
-    ...(lastWords ? { lastAt: lastWords } : {}), ...(ready ? { ready } : {}), ...(reviewOnly ? { readyAsked: true, reason } : {}) }, c), path: GO_PATH };
+    ...(lastWords ? { lastAt: lastWords } : {}), ...(ready ? { ready } : {}) }, c), path: GO_PATH };
 }
 /* The talk filing: a filing naming a placement question settled in talk, with the user's words, is let
    through once; null when none is named. Refused for any other question. */
@@ -202,9 +189,15 @@ export function talkOf(db, question, words, c) {
   if (!isUserCall(c) && !(filer && (filer === p.session || (lease && lease.track === q.front.track)))) {
     throw new TrackRefusal(q.label + ' was asked by another session on ' + labelOf(db, q.front.track) + ': only that session, or the one holding ' + labelOf(db, q.front.track) + ', files what the talk settled');
   }
+  /* the answer's own note names more work: it files once at the place that answer settled */
+  if (p.created && p.note && p.settled && !p.noteFiled) return { key: q.key, id: q.label, words: p.note, settled: true };
   if (typeof words !== 'string' || !words.trim()) throw new TrackRefusal('a filing settled in talk carries the user\'s settling words (words, or --words)');
   if (q.front.status !== 'answered') throw new TrackRefusal(q.label + ' is ' + q.front.status + ': only an answer to talk lets a filing through');
-  if (p.created) throw new TrackRefusal(q.label + ' already created ' + p.created + ': move or drop that task instead');
+  if (p.noteFiled) throw new TrackRefusal(q.label + ' already created ' + p.created + ', and the work its answer\'s note named is ' + p.noteFiled + ': move or drop those tasks instead');
+  if (p.created) {
+    throw new TrackRefusal(q.label + ' already created ' + p.created + ': move or drop that task instead. A second filing at the place it settled goes through only when the user\'s answer to '
+      + q.label + ' carries a note naming that work; else it is found work like any other');
+  }
   const chosen = (db.stmt(`SELECT json_extract(diff, '$.chosen[1]') AS pick FROM activity WHERE record = ? AND verb IN ('answer', 'amend') ORDER BY seq DESC LIMIT 1`).get(q.key) || {}).pick || null;
   const talked = ['talk', 'stale'].includes(p.outcome) || (!p.outcome && (chosen === null || chosen === 'c'));
   if (!talked) throw new TrackRefusal(q.label + ' was answered ' + (p.outcome || chosen) + ', not talk: it lets no filing through');
@@ -437,10 +430,10 @@ export function renewLease(db, input, actor) {
   return tx(db, () => {
     const c = actorOf(actor);
     const at = c.at;
-    const { runs, at: heard } = renewRuns(db, { sessionRuns: true, agentIds: input && input.agentIds }, { by: c.by, session, pc: c.pc, now: c.date });
+    const { runs, at: heard, woke } = renewRuns(db, { sessionRuns: true, agentIds: input && input.agentIds }, { by: c.by, session, pc: c.pc, now: c.date });
     const r = db.stmt('UPDATE leases SET seen = ? WHERE session = ?').run(at, session);
     const l = r.changes ? leaseOfSession(db, session) : null;
-    return { held: Boolean(l), track: l ? labelOf(db, l.track) : null, runs, at: heard };
+    return { held: Boolean(l), track: l ? labelOf(db, l.track) : null, runs, at: heard, woke };
   });
 }
 
@@ -489,6 +482,20 @@ function workstreamOf(db, ref) {
 }
 
 const endOf = (db, trackKey) => (db.stmt('SELECT max(position) AS p FROM track_items WHERE track = ?').get(trackKey).p ?? 0) + 1;
+
+/* tasks (keys, in their order) ahead of the track's first open task, so the ready set takes them first
+   while the finished work keeps its place in the track's order (the road draws it first) */
+export function putFirst(db, trackKey, keys) {
+  const mine = new Set(keys);
+  const rest = db.stmt(`SELECT ti.task, r.status FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ? ORDER BY ti.position`).all(trackKey)
+    .filter((r) => !mine.has(r.task));
+  const at = rest.findIndex((r) => !ENDED_TASK.includes(r.status || ''));
+  if (at < 0) return false;
+  const set = db.stmt('UPDATE track_items SET position = ? WHERE track = ? AND task = ?');
+  [...rest.slice(0, at).map((r) => r.task), ...keys, ...rest.slice(at).map((r) => r.task)].forEach((k, i) => set.run(i + 1, trackKey, k));
+  bumpVersion(db, trackKey);
+  return true;
+}
 
 export function putOnTrack(db, task, trackRec_, c, note) {
   const was = db.stmt('SELECT track FROM track_items WHERE task = ?').get(task.key);
@@ -658,8 +665,10 @@ function inboxOffer(db, base, wsKey, wake, why, day) {
 }
 /* next-session waits on a track: the held one at tier 2, another at tier 3 */
 /* the held track's pair for a next-session filing keeps the wake, so the offer sent as printed still waits */
-const heldNext = (id, wake) => heldOffers(id).map((o) => (isNextSession(wake) ? { ...o, wake: NEXT_SESSION } : o));
-const nextOffers = (heldRec) => [...(heldRec ? heldOffers(heldRec.fields.id).map((o) => ({ ...o, wake: NEXT_SESSION })) : []), { call: 'place', tier: 3, track: 'TR-n', wake: NEXT_SESSION }];
+/* a later session's step is asked with a reason, so its offers drop the bare one */
+const laterOffers = (id) => heldOffers(id).filter((o) => o.before || o.last).map((o) => ({ ...o, wake: NEXT_SESSION }));
+const heldNext = (id, wake) => (isNextSession(wake) ? laterOffers(id) : heldOffers(id));
+const nextOffers = (heldRec) => [...(heldRec ? laterOffers(heldRec.fields.id) : []), { call: 'place', tier: 3, track: 'TR-n', wake: NEXT_SESSION }];
 /* an offer's line sent as written still holds its <...> template, which says nothing about the work */
 const unfilled = (line) => line.split(';').some((s) => /^<[^<>]*>$/.test(s.trim()));
 const TEMPLATE_WORDS = "; the line you sent is the offer's template in angle brackets, so say it in your own words";
@@ -669,7 +678,8 @@ const fieldWords = (o) => ['tier ' + o.tier, ...['track', 'workstream', 'unparkW
   ...(o.before ? ['before ["' + o.before + '"]'] : []), ...(o.last ? ['last "' + o.last + '"'] : []), ...(o.whyElsewhere ? ['whyElsewhere "' + o.whyElsewhere + '"'] : [])].join(', ');
 const offerWords = (o) => (o.call === 'ask' ? "ask the user, since no open track here shares the work's words"
   : 'tier ' + o.tier + (o.track ? ' with track ' + o.track : '') + (o.workstream && !o.track ? ' in ' + o.workstream : '') + (o.unparkWhen ? ' with unparkWhen ' + o.unparkWhen : '')
-    + (o.wake ? ' with wake ' + o.wake : '') + (o.unplaced ? ' with unplaced' : '') + (o.before ? ' with before ' + o.before : '') + (o.last ? ' with last, a last resort' : '') + (o.whyElsewhere ? ' with the line on why the held track does not cover it' : '') + ' (' + (o.step ? "the step's fields: " + fieldWords(o) : o.flags) + ')');
+    + (o.wake ? ' with wake ' + o.wake : '') + (o.unplaced ? ' with unplaced' : '') + (o.before ? ' with before ' + o.before : '') + (o.last ? ' with last, a last resort' : '')
+    + (o.tier === 2 && !o.track && !o.wake && !o.unplaced && !o.before && !o.last ? ', ready now and first among the ready work' : '') + (o.whyElsewhere ? ' with the line on why the held track does not cover it' : '') + ' (' + (o.step ? "the step's fields: " + fieldWords(o) : o.flags) + ')');
 function ladderRefusal(cause, offers, step = false, tail = '') {
   const list = offers.map((o) => offerOf(step && o.call === 'place' ? { ...o, step: true } : o));
   return new TrackRefusal(cause + ". The board's answer: " + list.map(offerWords).join('; or ') + '.' + (tail ? ' ' + tail : ''), { offer: list[0], offers: list, ...(tail ? { path: tail } : {}) });
@@ -706,7 +716,7 @@ function answerOffers(db, f, c, heldRec, wsKey) {
   if (isGiven(f.track)) {
     const t = recordOf(db, String(f.track).trim(), 'track');
     const next = isNextSession(f.wake) ? { wake: NEXT_SESSION } : {};
-    if (heldRec && t.key === heldRec.key) return heldOffers(heldRec.fields.id).map((o) => ({ ...o, ...next }));
+    if (heldRec && t.key === heldRec.key) return heldNext(heldRec.fields.id, f.wake);
     const away = heldRec && t.fields.workstream !== heldRec.fields.workstream;
     return [{ call: 'place', tier: away ? 4 : 3, track: t.fields.id, ...(away ? { workstream: labelOf(db, t.fields.workstream) } : {}), ...next }];
   }
@@ -736,7 +746,7 @@ function inboxWays(db, heldRec, wsKey, wake, at, unplaced, day) {
 /* The ladder's place for a filing `f`(tier and its answer: track, workstream, before, after, unplaced, wake, newTrack,
    unparkWhen; name and words for the hint). `at`: via, task (an existing T-n), taskWs, unplaced (an inbox task's reason), marked (a filing
    that names its tier or is refused), free (let through: the talk filing), skip (keys nothing-else-open leaves out), laterReal (a later
-   step of the same call with a real place waits on it), chain (the T-n ids a step waits through, its earlier steps' included).
+   step of the same call with a real place waits on it).
    Null when no tier is named and none is owed; else { tier, track | inbox | park, before, after, filled, tell, whyElsewhere, ask }.
    `ask` marks a filing the board asks the user about rather than files ({ reason }). */
 export function ladderPlace(db, f, c, at = {}) {
@@ -776,18 +786,15 @@ function ladderPlaceOf(db, f, c, at = {}) {
   if (onHeld) {
     const real = realBefore(db, heldRec, f.before, f.after) || Boolean(at.laterReal);
     if (free) return { ...lad, approved: true };
-    /* a last the caller sends stays its ask of the user, at the end too */
-    if (real || nothingElseOpen(db, heldRec.key, at.skip) || (!isGiven(f.last) && endOfTrack(db, heldRec.key, taskKeysOf(db, at.chain || f.after), at.skip))) return lad;
+    /* with no real before and no last it files at once, first among the track's ready work; a last stays its ask */
+    if (!isGiven(f.last)) return real ? lad : { ...lad, first: true };
+    if (real || nothingElseOpen(db, heldRec.key, at.skip)) return lad;
     const held = switched();
     if (held) return { ...lad, approved: true, bypass: true };
     const said = typeof f.last === 'string' ? oneLineOf(f.last) : '';
     if (said && !unfilled(said)) return { ...lad, ask: { reason: said } };
-    /* a before of the closing review alone is asked of the user as that place, ready now */
-    if (!isGiven(f.last) && isGiven(f.before)) return { ...lad, ask: { reason: 'only the closing review of ' + id + ' waits on it' } };
-    /* a blank before and blank last stays refused */
-    throw ladderRefusal((isGiven(f.last) ? 'last says in one line why nothing on ' + id + ' needs the task sooner' + (said ? TEMPLATE_WORDS : '')
-        : 'A step on ' + id + ', ' + youHold(heldRec) + ', names before: the tasks on it that must not finish without this one (a step after the work at its end, which nothing there follows, needs none)')
-      + '. Only when nothing on ' + id + ' needs it sooner does it say last, with that line, and last is asked of the user with here, the real place it would otherwise take when a task there waits on it',
+    throw ladderRefusal('last says in one line why nothing on ' + id + ' needs the task sooner' + (said ? TEMPLATE_WORDS : '')
+      + '. Work that can start now names no last and files at once, ready now; last is asked of the user with here, the real place it would otherwise take when a task there waits on it',
     heldNext(id, undefined), at.via === 'leftover');
   }
   if (free) return { ...lad, approved: true, ...(line ? { whyElsewhere: line } : {}) };
@@ -1050,12 +1057,11 @@ function lastLine(db, trackKey, ask, actor, taskKey) {
   const held = c.session && !isUserCall(c) ? policedLease(db, c.session) : null;
   if (!held || held.track !== trackKey) return null;
   if (line && !unfilled(line)) return line;
-  /* with nothing else open there is no order to be last in */
-  const skip = new Set([taskKey, ...(ask.skip || [])]);
-  if (!isGiven(ask.last) && (nothingElseOpen(db, trackKey, skip) || endOfTrack(db, trackKey, [taskKey], skip))) return null;
+  /* with no last it is ready now, the closing review still after it */
+  if (!isGiven(ask.last)) return null;
   const id = labelOf(db, trackKey);
-  throw ladderRefusal((isGiven(ask.last) ? 'last says in one line why nothing on ' + id + ' needs the task sooner' + (line ? TEMPLATE_WORDS : '') : 'A step on ' + id + ', ' + youHold(held) + ', names before: the tasks on it that must not finish without this one (a step after the work at its end, which nothing there follows, needs none)')
-    + '. Only when nothing on ' + id + ' needs it sooner does it say last, with that line; last is a last resort, since a task filed last waits until the track runs out of other work',
+  throw ladderRefusal('last says in one line why nothing on ' + id + ' needs the task sooner' + (line ? TEMPLATE_WORDS : '')
+    + '. Work that can start now names no last and files at once, ready now; last is a last resort, since a task filed last waits until the track runs out of other work',
   heldNext(id, ask.nextSession ? NEXT_SESSION : undefined), ask.step);
 }
 
@@ -1083,7 +1089,9 @@ export function defaultBefore(db, trackKey, taskKey, actor, ask = {}) {
    other review waits on; a station the task comes after is never it while another is left) and the other reviews. */
 function closingOf(db, trackKey, taskKey) {
   const open = db.stmt(`SELECT ti.task AS key, r.label AS id, ${openRunSql('r.key')} AS running, r.fields FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ?
-    AND ti.task <> ? AND coalesce(r.status, '') NOT IN ('done', 'dropped') ORDER BY ti.position`).all(trackKey, taskKey || '').map((r) => ({ ...r, f: JSON.parse(r.fields) }));
+    AND ti.task <> ? AND coalesce(r.status, '') NOT IN ('done', 'dropped') ORDER BY ti.position`).all(trackKey, taskKey || '').map((r) => ({ ...r, f: JSON.parse(r.fields) }))
+    /* a review begun and handed on reads what it read at its start, as a running one does, so nothing new goes before it */
+    .map((r) => (!r.running && isReview(r.f) && startedOpen(db, r.key) ? { ...r, running: 1 } : r));
   const reviews = open.filter((r) => isReview(r.f));
   const waits = (a, b) => Boolean(a && b && pathBetween(db, a, b));
   const tails = closingKeys(db, open);
@@ -1169,13 +1177,16 @@ export function settlePlace(db, taskKey, lad, actor, opts = {}) {
   const tr = row ? loadRecord(db, row.track) : null;
   const d = !tr ? null : opts.defaulted !== undefined ? opts.defaulted : !isGiven(lad.before) && (lad.named || c.session) ? defaultBefore(db, tr.key, taskKey, actor, lad) : null;
   const filled = [...(lad.filled || []), ...(d && d.after ? ['after'] : []), ...(d && d.before ? ['before'] : [])];
+  /* ready-now work goes first among the track's ready work; a batch (`opts.later`) moves its own block in order */
+  const first = Boolean(lad.first && tr && lad.track && lad.track.key === tr.key && !(d && d.last));
+  if (first && !opts.later) putFirst(db, tr.key, [taskKey]);
   let told = null;
   if (tr && lad.tell) {
     const who = c.session ? sessionWords(db, c.session) : c.by;
     addNote(db, tr.key, { at: c.at, actor: c.by, body: task.fields.id + ' ' + oneLineOf(task.fields.name) + ' was filed here at tier ' + lad.tier + ' by ' + who + (d && d.before ? ', before ' + d.before : '') + '.' });
     told = tr.fields.id;
   }
-  const where = tr ? 'on ' + tr.fields.id + (tr.fields.status === 'parked' ? ' (parked)' : '') + (d && d.after ? ', after ' + d.after.join(', ') : '') + (d && d.before ? ', before ' + d.before + (d.before === d.closing ? ', the closing review' : '') : d && d.end ? ', an end' + (isReview(task.fields) ? ', so the closing review' : '') : '') + (lad.nextSession ? ', waiting for the next session' : '')
+  const where = tr ? 'on ' + tr.fields.id + (tr.fields.status === 'parked' ? ' (parked)' : '') + (d && d.after ? ', after ' + d.after.join(', ') : '') + (d && d.before ? ', before ' + d.before + (d.before === d.closing ? ', the closing review' : '') : d && d.end ? ', an end' + (isReview(task.fields) ? ', so the closing review' : '') : '') + (first ? ', first among the ready work' : '') + (lad.nextSession ? ', waiting for the next session' : '')
     : 'in the inbox of ' + labelOf(db, task.fields.workstream) + (task.fields.wake ? ', wakes ' + wakeWords(db, task.fields.wake) : '');
   /* a tier is the filing session's rung: one derived never overwrites a stored tier, and none is derived with no session */
   const had = isGiven(task.fields.tier) ? task.fields.tier : undefined;
@@ -1192,7 +1203,7 @@ export function settlePlace(db, taskKey, lad, actor, opts = {}) {
   const ladder = {
     ...(tier !== undefined ? { tier } : {}), ...(derive ? { derived: true } : {}), ...(why ? { whyElsewhere: why } : {}), ...(tr ? { track: tr.fields.id, ...(tr.fields.goal ? { goal: tr.fields.goal } : {}) } : { inbox: labelOf(db, task.fields.workstream) }),
     ...(d && d.after ? { after: d.after } : {}), ...(d && d.before ? { before: d.before } : {}), ...(d && d.closing ? { closing: d.closing } : {}), ...(d && d.end ? { end: true } : {}), ...(d && d.last ? { last: d.last } : {}), ...(d && d.stations && d.stations.length ? { stations: d.stations } : {}),
-    ...(filled.length ? { filled } : {}), ...(told ? { told } : {}), where,
+    ...(filled.length ? { filled } : {}), ...(told ? { told } : {}), ...(first ? { first: true } : {}), where,
   };
   /* look-alikes are for new work only: an existing task placed is not a duplicate to drop */
   if (lad.named && !lad.existing) {
@@ -1379,6 +1390,9 @@ export function capture(db, input, actor) {
     /* a capture that names its tier is placed by the ladder */
     const had = input.task ? recordOf(db, input.task, 'task') : null;
     const talk = talkOf(db, input.question, input.words, c);
+    if (talk && talk.settled) {
+      return fileAtSettled(db, talk, had ? { id: had.fields.id } : input, (at) => (had ? editRecord(db, at, actor) : capture(db, at, actor)), actor);
+    }
     /* a session holding a track names the tier of what it captures, so the board can ask */
     const skip = new Set(had ? [had.key] : []);
     const lad = ladderPlace(db, { ...input, ...(had ? { name: had.fields.name, labels: had.fields.labels } : {}) }, c,
@@ -1462,7 +1476,7 @@ export function layOut(db, input, actor) {
   return tx(db, () => {
     const c = ctx(actor);
     const track = openTrack(db, input.track);
-    const { asked, bypass } = placeLayout(db, track, steps, input, c);
+    const { asked, bypass, first } = placeLayout(db, track, steps, input, c);
     const laidFree = Boolean(input[LAID] && input[LAID].bypass);
     const out = [];
     const landed = [];
@@ -1507,6 +1521,9 @@ export function layOut(db, input, actor) {
         if (diff.filedLast) logLine(db, { at: c.at, verb: 'edit', kind: 'task', rec: headOf(task), changes: diff, by: c.by, pc: c.pc, note: 'laid out on ' + track.fields.id + ', last' });
       }));
     }
+    /* the steps that file ready now go first among the ready work, in the order laid out */
+    const ahead = out.filter((o, i) => first[i] && landed[i] && o.key);
+    if (ahead.length && putFirst(db, track.key, ahead.map((o) => o.key))) for (const o of ahead) o.first = true;
     return { track: track.fields.id, key: track.key, steps: out };
   });
 }
@@ -1520,7 +1537,7 @@ export const LAID = Symbol('laid by leftovers');
    step index; a later step that waits on an asked one is refused, since nothing is made for it.
    `bypass`: whether a switch let a step through, by step index. */
 function placeLayout(db, track, steps, input, c) {
-  const none = { asked: [], bypass: [] };
+  const none = { asked: [], bypass: [], first: [] };
   const heldRec = input[LAID] ? null : policedHeld(db, c);
   if (!heldRec) return none;
   const held = heldRec.key === track.key;
@@ -1540,20 +1557,19 @@ function placeLayout(db, track, steps, input, c) {
     real[i] = held && (lands[i] ? realBefore(db, heldRec, s.before, null, false) || steps.some((o, j) => j > i && (o.after || []).includes(i + 1) && real[j]) : waiting(keyOfStep(s)));
   }
   const tier = held ? 2 : track.fields.workstream === heldRec.fields.workstream ? 3 : 4;
-  /* a step's after chain through the earlier steps it names by number, none of them made yet */
-  const chain = [];
-  steps.forEach((s, i) => { chain[i] = (s.after || []).flatMap((a) => (typeof a === 'string' ? [a] : Number.isInteger(a) && a >= 1 && a <= i ? chain[a - 1] : [])); });
   const asked = [];
   const bypass = [];
+  const first = [];
   steps.forEach((s, i) => stepped(i, s, () => {
     for (const a of s.after || []) if (Number.isInteger(a) && asked[a - 1]) throw new TrackRefusal('after names step ' + a + ', which is asked of the user (' + asked[a - 1].id + '), so nothing is made for it yet');
     if (!lands[i]) return;
     const f = { ...s, tier, track: track.fields.id, after: (s.after || []).filter((a) => typeof a === 'string') };
-    const lad = ladderPlace(db, f, c, { via: 'layout', laterReal: real[i], chain: chain[i], ...(s.task !== undefined ? { task: s.task.trim() } : {}) });
+    const lad = ladderPlace(db, f, c, { via: 'layout', laterReal: real[i], ...(s.task !== undefined ? { task: s.task.trim() } : {}) });
     if (lad && lad.ask) asked[i] = askFiling(db, f, c, s.task !== undefined ? { task: s.task.trim() } : { draft: s }, { via: 'layout', step: i + 1 });
     else if (lad && lad.bypass) bypass[i] = true;
+    else if (lad && lad.first) first[i] = true;
   }));
-  return { asked, bypass };
+  return { asked, bypass, first };
 }
 
 /* a refusal names its step by number and name, never by an id the rollback frees */
@@ -1810,6 +1826,9 @@ export function trackView(db, input, opts) {
     const lease = leaseOf(db, s.key);
     /* ties break by the track position */
     const pos = new Map(db.stmt('SELECT task, position FROM track_items WHERE track = ?').all(s.key).map((r) => [r.task, r.position]));
+    /* its place among the tasks the total counts (dropped ones left out), for the task card's "Nth of M" */
+    const rank = new Map(db.stmt(`SELECT ti.task FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ? AND coalesce(r.status, '') <> 'dropped'
+      ORDER BY ti.position`).all(s.key).map((r, i) => [r.task, i + 1]));
     const r = trackReview(db, s.key);
     /* an open review station says so and what it reads */
     const scopeOf = new Map(db.stmt(`SELECT key, fields FROM records WHERE key IN (SELECT value FROM json_each(?))`).all(JSON.stringify(g.tasks.map((t) => t.key)))
@@ -1818,7 +1837,7 @@ export function trackView(db, input, opts) {
       const f = scopeOf.get(t.key);
       /* a review back open after it completed draws as reopened */
       const again = f && isReview(f) && !!db.stmt(`SELECT 1 FROM activity WHERE record = ? AND json_extract(line, '$.changes.status[0]') IN ('done', 'completed') LIMIT 1`).get(t.key);
-      return { ...t, position: pos.get(t.key) ?? null, ...(f && isReview(f) ? { review: true, reviewScope: f.reviewScope === 'project' ? 'project' : 'track', ...(again ? { reopened: true } : {}) } : {}) };
+      return { ...t, position: pos.get(t.key) ?? null, rank: rank.get(t.key) ?? null, ...(f && isReview(f) ? { review: true, reviewScope: f.reviewScope === 'project' ? 'project' : 'track', ...(again ? { reopened: true } : {}) } : {}) };
     });
     return {
       ...s, holder: lease ? holderOf(lease) : null, readySet: g.ready, critical: g.critical, tasks, edges: g.edges, names: g.names,
@@ -1828,6 +1847,9 @@ export function trackView(db, input, opts) {
       found: opts && opts.found === false ? null : foundSummary(db, s.key),
       /* the review readout and, apart from the open stations, the finished code tasks and the reviews, for the station map */
       review: reviewHead(r), finished: r ? [...r.finished, ...r.reviews.filter((v) => v.status === 'done')].sort((a, b) => a.position - b.position) : [],
+      /* the done review tasks, at any depth, so the bar draws them pink as Right now does */
+      reviewsDone: db.stmt(`SELECT r.fields FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ? AND json_extract(r.fields, '$.status') = 'done'`)
+        .all(s.key).filter((x) => isReview(JSON.parse(x.fields))).length,
     };
   });
 }

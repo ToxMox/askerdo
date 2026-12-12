@@ -10,6 +10,7 @@ import { labelGates } from './labels.mjs';
 import { NEWEST_FIRST, closingReviews, goalRestatedOf, isStalled, openLeaves, projectInbox, stateOf, taskWake, trackView } from './tracks.mjs';
 import { addedLine, growthLine, servesView } from './outcomes.mjs';
 import { decisionsSince } from './decisions.mjs';
+import { startedOpen } from './coverage.mjs';
 import { cardsCited } from './procedures.mjs';
 import { citedWords } from './proc-cards.mjs';
 import { loadProfiles } from './profiles.mjs';
@@ -233,7 +234,10 @@ export function checkpointOf(db, trackKey, view = trackView(db, { track: trackKe
   const work = free.filter((t) => !closing.has(t.key));
   const idle = work.filter((t) => !['running', 'unconfirmed'].includes(t.word.is));
   const from = idle.length ? idle : work;
-  const t = from.find((x) => x.review || looks.has(x.id)) || from.at(-1) || (view.tasks.every((x) => closing.has(x.key)) ? free[0] : null);
+  /* never in front of a review already started, which reads what it read at its start */
+  const begun = (x) => x.review && startedOpen(db, x.key);
+  const t = from.find((x) => (x.review && !begun(x)) || looks.has(x.id)) || from.filter((x) => !begun(x)).at(-1)
+    || (view.tasks.every((x) => closing.has(x.key)) ? free.find((x) => !begun(x)) : null);
   return t ? t.id : null;
 }
 

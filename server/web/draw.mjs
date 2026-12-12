@@ -31,6 +31,15 @@ export function wakeText(w, due) {
   if (!due) return 'wakes when ' + w.named + ' ' + on[1];
   return 'due: ' + w.named + ' ' + (w.status === 'dropped' ? 'was dropped' : on[2]);
 }
+/* words that start with a wake form name the record whose ending they wait on; the rest is a note.
+   One parse for the snooze verb, the ended-record flag and the pane's refresh */
+var WAKE_KINDS = { 'track-ends': 'track', 'task-completes': 'task', 'question-answered': 'question' };
+export function spelledWake(words) {
+  var m = /^\s*(track-ends|task-completes|question-answered)\b\s*(\S*)\s*([\s\S]*)$/i.exec(String(words == null ? '' : words));
+  if (!m) return null;
+  var form = m[1].toLowerCase();
+  return { form: form, kind: WAKE_KINDS[form], ref: m[2].replace(/[.,;:!?]+$/, ''), rest: m[3].trim() };
+}
 /* a snoozed question's wake, one wording for the pane, the tooltip, the tray and the board: each
    condition "until ...", joined with " or "; pieces mark the waking record's label so a row can link it.
    A day reached reads "due now": the board wakes it at its next read. today is YYYY-MM-DD */
@@ -48,6 +57,8 @@ export function asleepWake(snooze, today) {
     pieces.push({ text: 'until ' }, { text: record, record: true }, { text: s.wakeStatus ? ' is ' + s.wakeStatus : ' ends' });
   }
   if (s.trigger) { or(); pieces.push({ text: 'until ' + String(s.trigger).replace(/\s+/g, ' ').trim() }); }
+  // a sleeper's words naming a record that has ended (labels.mjs wordsEnded) say it never wakes by itself
+  if (s.ended) pieces.push({ text: ', but ' + s.ended + ', so nothing will wake it' });
   return { text: pieces.map(function (x) { return x.text; }).join(''), record: record, pieces: pieces };
 }
 export function lineWords(tr, D) {

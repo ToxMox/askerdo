@@ -2,7 +2,7 @@
  * track this session holds as a card, then tiles for the tracks to pick up, the ones other
  * sessions hold and the parked ones under a fold. The facts are the track tooltip's rows
  * (status.tsx factGroup); drawn from mod-core tracksView alone; index.ts owns the writes. */
-import { cardHref, cellPx, cellWidth, clampWords, statusPicture } from '../../lib/mod-core.mjs'
+import { PINK_WORDS, cardHref, cellPx, cellWidth, clampWords, statusPicture } from '../../lib/mod-core.mjs'
 import { factGroup, factPart, linkLine, linkOver, pressFace, pressOver, tileLook } from './status.tsx'
 import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 
@@ -30,10 +30,10 @@ const NARROW = 40, WIDE = 80, WIDER = 140
 /* 12 px between tiles, as between rows */
 const tileGapX = () => 12 / cellPx(), TILE_GAP_Y = 0.6
 /* a tone's theme ink, as the tooltip's */
-const INK: Record<string, any> = { sky: { color: 'suggestion' }, amber: { color: 'warning' }, dim: { dimColor: true } }
+const INK: Record<string, any> = { sky: { color: 'suggestion' }, amber: { color: 'warning' }, green: { color: 'success' }, pink: { color: PINK_WORDS }, dim: { dimColor: true } }
 /* the terminal has no pictures: a lead is a glyph in its tone */
 const TERM_LEAD: Record<string, string> = { thread: '≣', ldBlock: '!', ldAsk: '?', ldWaits: '…', ldHandoff: '→', ldDone: '✓', ldFlag: '»' }
-const STATION_GLYPH: Record<string, string> = { now: '●', left: '◐', ready: '○' }
+const STATION_GLYPH: Record<string, string> = { now: '●', left: '◐', ready: '○', revNow: '●', revReady: '○' }
 
 /* what the size guard cut: each section's tracks past a count, the station and question rows past a count */
 export type TracksTrim = { tiles?: Record<string, number>; rows?: number }
@@ -346,7 +346,8 @@ function leadOf(d: Draw, p: any, key: string): any {
   }
   if (p.kind === 'bar') return null
   const glyph = p.kind === 'station' ? STATION_GLYPH[p.state] || '○' : TERM_LEAD[p.icon] || '·'
-  return <Box key={key} flexShrink={0} width={1}><Text {...(INK[p.tone] || (p.kind === 'station' ? INK.sky : INK.dim))}>{glyph}</Text></Box>
+  const station = p.state === 'left' || p.state === 'gated' ? INK.amber : p.state === 'revNow' || p.state === 'revReady' ? INK.pink : INK.sky
+  return <Box key={key} flexShrink={0} width={1}><Text {...(INK[p.tone] || (p.kind === 'station' ? station : INK.dim))}>{glyph}</Text></Box>
 }
 
 /* The facts drawn here: the pane's own leads, and a line with a question in it as a row whose
