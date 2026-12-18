@@ -30,7 +30,8 @@ function wsOf(db, ref) {
 
 /* [[T-n, 'new' | 'started' | 'done', at]] of each workstream's tasks (on its tracks or in its
    inbox) in the last 30 days, by workstream key; one of each kind per task, its latest. One read
-   for all the workstreams asked, from their tasks' rows rather than a scan of the month per workstream. */
+   for all the workstreams asked. Keep the tasks on the outside of the join even with stale
+   statistics: otherwise SQLite can rebuild the task list for every activity row. */
 function movesOf(db, wsKeys, nowMs) {
   const from = dayOf(new Date(nowMs - MOVE_DAYS * DAY));
   const rows = db.stmt(`WITH t AS (
@@ -40,7 +41,7 @@ function movesOf(db, wsKeys, nowMs) {
       SELECT r.key, tr.label, r.workstream FROM records r LEFT JOIN track_items ti ON ti.task = r.key LEFT JOIN records tr ON tr.key = ti.track
         WHERE r.kind = 'task' AND r.workstream IN (${IN}) AND tr.workstream IS NULL)
     SELECT t.ws, a.label, a.at, a.verb, json_extract(a.line, '$.changes.status[1]') AS st, t.track
-    FROM t JOIN activity a ON a.record = t.key
+    FROM t CROSS JOIN activity a INDEXED BY activity_record ON a.record = t.key
     WHERE a.at >= ? AND a.kind = 'task' AND (a.verb = 'create' OR (a.verb = 'run' AND json_type(a.line, '$.changes.run[0]') = 'null')
       OR json_extract(a.line, '$.changes.status[1]') IN ('in_progress', 'done', 'completed'))
     ORDER BY a.seq`).all(J(wsKeys), J(wsKeys), from);

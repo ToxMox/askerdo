@@ -235,6 +235,12 @@ Type `/askerdo` in the prompt; the typeahead lists every subcommand with one lin
 
 Most `/askerdo` commands answer in the mod and start no model turn. `park` and `handoff` ask the session to write the handoff, and `resume` of a track hands its kickoff to the session as one turn. The [CLI reference](cli.md) has the verbs these commands call.
 
+### If a resume times out
+
+The board may have taken the track even if the reply never arrived. AskerDo checks the current holder without sending the request again. To check again in the same session, use `/askerdo resume TR-n --read-only` with your track number.
+
+If Claude confirms that this session holds the track, it restores the local tracking marker and shows the kickoff and any verification results. If you have only the holder check, ask the session to read the latest handoff and check the working files and commits before continuing. If another session holds the track, check with that session before taking over.
+
 ### A resumed session's name
 
 When a session's first act is `/askerdo resume TR-n` (or `/askerdo track new`, or a splinter), the mod names the session after its track, in place of the "Resume TR-n" the app would write from the command: the project first, then the track's id with the leg this session runs, then the track's name, as `shop-site · TR-12.3 Release prep`. The leg is the handoff it resumed from plus one, so the third session on a track runs leg 3. The name is set once, with the kickoff's turn: a resume later in the session, or a session you named yourself before it, keeps its name.

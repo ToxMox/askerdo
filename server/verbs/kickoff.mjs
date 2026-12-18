@@ -377,7 +377,7 @@ const NOTE_MAX = 600;
 const NOTES_MAX = 10;
 
 /* The kickoff's text. `mode`: 'show' (how to resume it), 'resumed' (this session
-   holds it now) or 'read only' (another session holds it); `holds`, a `track show` by its holder. */
+   holds it now) or 'read only' (check without taking it). `holds` means the reader holds it. */
 export function kickoffText(k, { mode = 'show', holder = null, who = '', away = null, holds = false } = {}) {
   const v = k.view;
   const h = k.handoff;
@@ -388,8 +388,10 @@ export function kickoffText(k, { mode = 'show', holder = null, who = '', away = 
       + ': do not run resume again.');
     /* the user took it on another PC than the handoff named */
     if (away) lines.push('Taken on ' + away.pc + ' although the handoff names ' + away.nextPc + ' for this leg, by the user\'s --here: tell the user which of the work here needs ' + away.nextPc + ' before starting on it.');
+  } else if (holds) {
+    lines.push('This session already holds ' + v.id + ' (' + name + '). Do not run resume again.');
   } else if (mode === 'read only') {
-    lines.push('Track ' + v.id + ' (' + name + '), read only: ' + (who || 'another session') + ' holds it.');
+    lines.push('Track ' + v.id + ' (' + name + '), read only. ' + (holder ? (who || 'Another session') + ' holds it.' : 'No session holds it.'));
   } else {
     lines.push('Resume track ' + v.id + ' (' + name + ') with /askerdo resume ' + v.id + '; a session runs `' + CLI + ' resume ' + v.id
       + ' --session <own-id>`.');

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.9.4 - 2026-12-17
+
+- In the Claude side panel, the track map's hover highlights follow the drawn map even when the System font has different spacing or the font setting cannot be read. The stop button stays square.
+- A growing board refreshes the database estimates used to load pictures, the working set and track handoffs. A slow picture cannot take the band's reserved reader. Timed-out queries keep their slots until they stop, so retries cannot pile up extra threads.
+- When a track resume loses its reply, AskerDo checks who holds the track and explains how to check the handoff without repeating the resume.
+
 ## 0.9.3 - 2026-12-11
 
 - RIGHT NOW'S KEY LINE LEADS WITH THE DONE COUNT AND LISTS ONLY THE WORK LEFT. The line under the grid is drawn into the grid's picture at 12 px and opens with "N of M done" in bold, the same count the Tracks bar and the header rail's fraction give, then a swatch and a count for each kind of work left (to review, in hand, waits on you, to go, looks, reviews to go, finish held), an empty kind left out; reviewed work and done reviews leave the line for the unfolded key. "In hand" counts what the rail's blue bead counts, a running or unconfirmed look among them, and the idle line reads "Nothing in hand." Swatches draw 7 px against the grid's 5. Measured at 12 px: a track holding every kind 494 px, a long track 345.

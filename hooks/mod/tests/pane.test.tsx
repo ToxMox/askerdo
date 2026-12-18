@@ -544,6 +544,22 @@ describe('the AskerDo pane', () => {
     await ui.unmount()
   })
 
+  /* System draws in the OS's face, which is Segoe UI only on some PCs: a Box holding a picture's room never passes the picture
+     where the cell is wider (Microsoft YaHei UI's 8.203 px), or the press lit around it sits off its mark */
+  test('under the System font a picture held in the pane never takes more room than it draws', async ($: any, on: any) => {
+    const w = world(on)
+    w.font = { font: 'system', read: true }
+    await start($, w, 'desktop')
+    const ui = await mount($, 'desktop', 'home')
+    await w.clock.settle()
+    const held = (await ui.findAll({ type: 'Box' })).flatMap((b: any) => {
+      const flow = (b.children || []).flat().filter((c: any) => c && c.type && !(c.props && c.props.position === 'absolute'))
+      return flow.length === 1 && flow[0].type === 'Svg' && b.props.minHeight > 0 ? [b.props.minWidth || 0] : []
+    })
+    expect([held.length > 0, Math.max(...held)]).toEqual([true, 0])
+    await ui.unmount()
+  })
+
   test("Home draws the held track's lines and switches to the whole workstream; a press selects, the next opens; its heading folds it, kept on this PC", HEAVY, async ($: any, on: any) => {
     /* Where we stand shut before a restart, as the store keeps it, which answers a moment late
        after the restart (registered before the world's, so it stands above that answer) */

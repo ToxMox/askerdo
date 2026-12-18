@@ -103,7 +103,7 @@ const deskCell = () => 7.8 / (paneFontOf() ? cellPx() : 8.45)
 const BAND_INSET = 0.5
 
 /* stale: the note of a read the local server served from its offline cache */
-type Run = { ok: boolean; code: number; out: string; err: string; json?: any; stale?: string; late?: boolean }
+type Run = { ok: boolean; code: number; out: string; err: string; json?: any; stale?: string; late?: boolean; routeLost?: boolean }
 
 /* Module memory only: a hot reload starts it over, and every value here can be
  * read back from the store. */
@@ -385,7 +385,7 @@ async function routePost($: any, base: string, path: string, body: any): Promise
   return { status: r.status, reply }
 }
 
-const failedRun = (why: string) => ({ exitCode: 2, stdout: '', stderr: 'AskerDo: ' + why + '; it may have run, so it was not run again\n' })
+const failedRun = (why: string) => ({ exitCode: 2, routeLost: true, stdout: '', stderr: 'AskerDo: ' + why + '; it may have run, so it was not run again\n' })
 const notRun = (why: string) => ({ exitCode: 2, stdout: '', stderr: 'AskerDo: ' + why + '; nothing was run\n' })
 
 /* With no local server answering, the mod starts it once through
@@ -467,6 +467,7 @@ async function cli($: any, args: string[], stdin?: string): Promise<Run> {
   const out = String(r.stdout || '')
   const err = String(r.stderr || '').replace(/^AskerDo: /gm, '').trim()
   const run: Run = { ok: r.exitCode === 0, code: r.exitCode, out, err, ...(r.late ? { late: true } : {}) }
+  if (r.routeLost) run.routeLost = true
   if (run.ok && args.includes('--json')) {
     try { run.json = JSON.parse(out) } catch { run.ok = false; run.err = 'the CLI answered something that is not JSON' }
     /* the offline note: `staleNote` beside a verb's own `stale` field, else `stale` */
@@ -3175,19 +3176,41 @@ async function resumeCmd($: any, parsed: any, inCommand = false, inPrompt = fals
   const sid = await sessionId($)
   const move = parsed.move === 'take over' ? ['--take-over'] : parsed.move === 'read only' ? ['--read-only']
     : parsed.move === 'splinter' ? ['--splinter', parsed.name] : parsed.here ? ['--here'] : []
+  const gen = mem.gen
+  const attach = async (held: any) => {
+    setTrack(held.track, held.key)
+    await writeMarker($, sid)
+    await liftFreeze($, sid)
+    kick($)
+    folderFlag($, held.handoffChecks)
+  }
   const r = await cli($, ['resume', track, ...move, '--session', sid, '--json'])
+  if (!r.ok && mayHaveRun(r)) {
+    /* A lost answer can leave this session holding the lease without its
+       local marker. Check ownership and the handoff without taking it again. */
+    if (sid && parsed.move !== 'splinter' && parsed.move !== 'read only') {
+      const read = await cli($, ['resume', track, '--read-only', '--session', sid, '--json'])
+      const held = read.ok && !read.stale && read.json
+      if (held?.readOnly && held.holder?.session === sid && held.key && held.track === track && mem.id === sid && mem.gen === gen) {
+        await attach(held)
+        return ['The resume reply was lost. This session holds ' + track + '. Do not repeat the resume.',
+          ...verifyLines(held.verify), held.kickoff].filter(Boolean).join('\n') + lost
+      }
+    }
+    /* The CLI checks the lease if it loses the board reply. If the local
+       route itself drops, the CLI's advice cannot reach this session. */
+    const check = parsed.move === 'splinter' ? ' Check the open tracks before creating another splinter.'
+      : ' Check /askerdo resume ' + track + ' --read-only before trying again.'
+    return 'No resume reply for ' + track + '. ' + r.err + (r.routeLost ? check : '') + lost
+  }
   if (!r.ok) return failed('Resuming ' + track, r) + lost
   /* its handoff names another PC for the next leg; nothing was taken */
   if (r.json.elsewhere) return String(r.json.next || '') + lost
   /* a held track names its holder and the user's three moves; nothing changed. The
      resume is the lease write, never a cache read, so no stale line */
   if (!r.json.acquired && !r.json.readOnly) return heldText(r.json) + lost
-  if (r.json.readOnly) return track + ', read only: this session did not take it.\n\n' + String(r.json.kickoff || '') + lost
-  setTrack(r.json.track, r.json.key)
-  await writeMarker($, sid)
-  await liftFreeze($, sid)
-  kick($)
-  folderFlag($, r.json.handoffChecks)
+  if (r.json.readOnly) return track + ', read only. This check leaves ownership unchanged.\n\n' + String(r.json.kickoff || '') + lost
+  await attach(r.json)
   await nameAtTake($, r.json).catch(() => {})
   /* the verify-first's pass or fail per repo above the kickoff; a failure never blocks */
   const verify = verifyLines(r.json.verify)
@@ -4229,20 +4252,23 @@ function handedKeys(n: any, surface: string, site: HandSite, inText = false): an
   const lone = flow.length === 1 ? picRoom(flow[0]) : null
   const held = flow.length > 1 && kids.some(picRoom) ? kids.map((c: any) => { const r = picRoom(c); return r ? { type: 'Box', props: { ...r, flexShrink: 0 }, children: [c] } : c }) : kids
   const p = n.props || {}
-  const hold = lone ? { ...(p.height === undefined && p.minHeight === undefined ? { minHeight: lone.minHeight } : {}), ...(p.width === undefined && p.minWidth === undefined ? { minWidth: lone.minWidth + padCells(p) } : {}) } : null
+  const hold = lone ? { ...(p.height === undefined && p.minHeight === undefined ? { minHeight: lone.minHeight } : {}), ...(lone.minWidth !== undefined && p.width === undefined && p.minWidth === undefined ? { minWidth: lone.minWidth + padCells(p) } : {}) } : null
   if (!hand && !(hold && Object.keys(hold).length) && held === n.children) return n
   return { ...n, props: hand ? { ...n.props, key: k + HAND } : hold ? { ...n.props, ...hold } : n.props, ...(Array.isArray(n.children) ? { children: held } : {}) }
 }
 /* the app's draw takes each loaded picture out of the old tree before it swaps, and a Box gone short above a focused
    field (or narrow, its row's words wrapping anew) pulls the window up by that much; so in the pane a Box keeps each
-   picture's room itself, in 20 px rows and the font's cells */
+   picture's height in 20 px rows. Reserve width only for a known bundled face. System can be any local font, so
+   let the picture itself size its press rather than impose a minimum in guessed cells. */
 const ROW_PX = 20
 /* a Box's own side padding, which its least width counts in */
 const padCells = (p: any): number => [p.paddingLeft, p.paddingRight].reduce((n: number, v: any) => n + (Number(v ?? p.paddingX ?? p.padding) || 0), 0)
-function picRoom(c: any): { minHeight: number; minWidth: number } | null {
+function picRoom(c: any): { minHeight: number; minWidth?: number } | null {
   if (!c || typeof c !== 'object' || c.type !== 'Svg' || !c.props) return null
   const w = Number(c.props.width), h = Number(c.props.height)
-  return w > 0 && h > 0 ? { minHeight: h / ROW_PX, minWidth: w / cellPx() } : null
+  if (!(w > 0 && h > 0)) return null
+  const font = paneFontOf()
+  return { minHeight: h / ROW_PX, ...(font && font !== 'system' ? { minWidth: w / cellPx() } : {}) }
 }
 
 /* the PC's first problem from `askerdo status`, looked at again when the route finds its

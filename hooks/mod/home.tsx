@@ -3,7 +3,7 @@
  * them on every tab; Home holds the band's calls and status row, then this project's activity as the
  * tray's console shows it, the filter widening it to every project. Drawn from the model
  * alone; index.ts owns the reads and the writes. */
-import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, ageText, TAB_FACE, cellPx, tabLabels, crumbWords, paneFontOf, crewFold, crewMark, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadMarkPicture, roadPicture, stepGridPicture, keyMeterPicture, NOW_KEY_ROW, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
+import { NOW_NARROW_PX, NOW_WIDE_PX, PANE_TABS, ageText, TAB_FACE, cellNarrow, cellPx, tabLabels, crumbWords, paneFontOf, crewFold, crewMark, cellWidth, clampWords, fillGlyph, flightWords, kindPicture, markPicture, nowPicture, pageParts, paneMeasure, paneTitle, roadMarkPicture, roadPicture, stepGridPicture, keyMeterPicture, NOW_KEY_ROW, stepMeterPicture, textMeasure, whereParts, workerMark } from '../../lib/mod-core.mjs'
 import { AGENTS_LINE, AGENT_LINE, NOW_AT, NOW_LINE, NOW_TICK, PRESS_LIT, PRESS_RIM, SKY, agentRow, factPart, linkLine, linkOver, liveClient, pressFace, pressInside, pressOver, wordLink } from './status.tsx'
 import { FOLD_CELLS, fitWords, foldHead, paneCells } from './fold.tsx'
 import { HOLD_WORDS } from '../../server/web/draw.mjs'
@@ -27,7 +27,7 @@ const TAB_REST = 'rgba(128, 128, 128, 0.22)', TAB_LIT = 'rgba(128, 128, 128, 0.3
    the desktop draws its drawn header (head, paneHeader) in place of both; the terminal keeps its text tabs */
 export function askerdoPane(els: any, tab: PaneTab, counts: TabCounts, board: string | undefined, onTab: (t: PaneTab) => void, body: any, top?: any, columns?: number, head?: any): any {
   const { Box, Button } = els
-  if (head) return <Box key="askerdo-pane" flexDirection="column" rowGap={1}>{head}{body}</Box>
+  if (head) return <Box key="askerdo-pane" flexDirection="column" rowGap={paneFontOf() === 'system' ? 0.25 : 1}>{head}{body}</Box>
   /* the words drop to icons where the row would take a second line; the board link shares the row,
      its words and the row's two-cell gap off the tabs' room */
   const cols = Number(columns) > 0 ? Number(columns) : 0
@@ -74,13 +74,21 @@ export function paneHeader(els: any, pic: any, press: (k: string) => { key: stri
     const p = press(z.k)
     return p ? zoneOver(els, z, p.go || null, p.href, pic.height, p.key, pic.width) : null
   })
-  return (
-    <Box key="pane-head" flexDirection="column" rowGap={1} flexShrink={0}>
-      <Box key="pane-head-pic" flexShrink={0} width="100%" minHeight={heldRows(pic.height * (1 + cellPx() / pic.width))}>
+  /* Reserve part of the gap below the System header for a wider face
+     (8.203 px per cell in Microsoft YaHei UI). Only the scroll reserve
+     uses this estimate. The zones follow the actual frame at any width. */
+  const system = paneFontOf() === 'system'
+  const room = heldRows(pic.height * (1 + cellPx() / pic.width))
+  const picture = (
+      <Box key="pane-head-pic" flexShrink={0} width="100%" {...(system ? {} : { minHeight: room })}>
         <Box key="pane-head-frame" width="100%" flexShrink={0}><Svg source={frame} alt="" width={svgW} /></Box>
         <Box key="pane-head-drawn" position="absolute" top={0} left={0} width="100%" height="100%"><Svg source={pic.source} alt={pic.alt} width={svgW} /></Box>
         {zones}
       </Box>
+  )
+  return (
+    <Box key="pane-head" flexDirection="column" rowGap={system && card ? 0.25 : 1} flexShrink={0}>
+      {system ? <Box key="pane-head-room" flexShrink={0} alignItems="flex-start" minHeight={room * 8.203 / cellPx()}>{picture}</Box> : picture}
       {card || null}
     </Box>
   )
@@ -409,16 +417,21 @@ export function bgRows(rows: any[], cols: number, desk: boolean): any[] {
 
 /* the desktop's stop button, a square. A Button is as wide as its label and the kit's 12 px
    padding each side (desktop-capabilities, a Button's width), so the square is a Box in the button's
-   fill holding the stop square, its press laid over it; armed it takes the primary look, stopping it dims */
+   fill holding the stop square, its press laid over it; armed it takes the primary look, stopping it dims. Its width is an empty
+   picture inside the 1 px border, so it stays square whatever the app's font makes a cell */
 const STOP_GLYPH = '■'
+const STOP_INSIDE = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"/>'
 const STOP_FILL = 'rgba(128, 128, 128, 0.34)', STOP_LIT = 'rgba(128, 128, 128, 0.48)', STOP_EDGE = 'rgba(128, 128, 128, 0)'
 function stopSquare(els: any, prefix: string, id: string, st: string, go: () => void): any {
-  const { Box, Text } = els
+  const { Box, Svg, Text } = els
   const armed = st === 'armed', live = st !== 'busy'
   return (
-    <Box key={prefix + 'stopface-' + id} borderStyle="single" borderColor={STOP_EDGE} padding={0} width={stopDesk()} height={STOP_LINES} flexShrink={0}
-      flexDirection="row" justifyContent="center" alignItems="center" backgroundColor={armed ? 'text' : STOP_FILL} {...(live && !armed ? { hover: { backgroundColor: STOP_LIT } } : {})}>
-      <Text {...(armed ? { color: 'inverseText' } : live ? {} : { dimColor: true })}>{STOP_GLYPH}</Text>
+    <Box key={prefix + 'stopface-' + id} borderStyle="single" borderColor={STOP_EDGE} padding={0} height={STOP_LINES} flexShrink={0}
+      flexDirection="row" alignItems="center" backgroundColor={armed ? 'text' : STOP_FILL} {...(live && !armed ? { hover: { backgroundColor: STOP_LIT } } : {})}>
+      <Svg source={STOP_INSIDE} alt="" width={18} height={18} />
+      <Box key={prefix + 'stopglyph-' + id} position="absolute" top={0} left={0} width="100%" height="100%" justifyContent="center" alignItems="center">
+        <Text {...(armed ? { color: 'inverseText' } : live ? {} : { dimColor: true })}>{STOP_GLYPH}</Text>
+      </Box>
       {live ? pressOver(els, prefix + 'stop-' + id, 4, go) : null}
     </Box>
   )
@@ -569,8 +582,9 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
     const tall = units.reduce((n: number, u: any) => n + u.height * u.count, 0)
     /* the Box is the picture's cells at the app's font; an Svg, past it and given no height, fills it at its own aspect.
        the frame's empty Svgs give the Box its height from sources the page has loaded, so a redraw never leaves
-       it short while a fresh source loads, which clamps the pane's scroll */
-    const frame = <Box key="graph-pic-frame" flexDirection="column" width={cells} flexShrink={0} minHeight={heldRows(tall)}>
+       it short while a fresh source loads. The scroll reserve belongs outside the picture so it can never stretch the
+       coordinate system shared by the pieces and their presses, even if the app draws a narrower font. */
+    const frame = <Box key="graph-pic-frame" flexDirection="column" width={cells} flexShrink={0}>
       {units.flatMap((u: any) => u.count
         ? Array.from({ length: u.count }, () => <Svg source={u.source} alt="" width={svgW} />)
         : [<Box key={'graph-pic-held-' + u.height} height={0} overflow="hidden"><Svg source={u.source} alt="" width={svgW} /></Box>])}
@@ -589,7 +603,9 @@ export function graphTree(els: any, gm: any, press: (a: any) => (() => void) | n
        in the whole picture, so no piece lies over another's presses */
     const zones = [ground ? zoneOver(els, { k: 'ground', x: 0, y: 0, w: p.width, h: tall }, ground, '', tall) : null,
       ...(p.zones || []).map((z: any) => zoneOver(els, z, press(z.act), z.act && z.act.href, tall))]
-    parts.push(<Box key="graph-pic" flexShrink={0} width={cells}>{[frame, ...laid, ...zones]}</Box>)
+    parts.push(<Box key="graph-pic-room" flexShrink={0} alignItems="flex-start" minHeight={heldRows(tall * cellNarrow() / cellPx())}>
+      <Box key="graph-pic" flexShrink={0} width={cells}>{[frame, ...laid, ...zones]}</Box>
+    </Box>)
     if (gm.inbox) parts.push(inboxTree(els, gm.inbox, fold && fold.inbox, desk, cols))
     if (gm.strip) parts.push(stripTree(els, gm.strip, press))
     if ((gm.legend || []).length) parts.push(legendTree(els, cols, gm.legend))

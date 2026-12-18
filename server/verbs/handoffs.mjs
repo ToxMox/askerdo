@@ -526,7 +526,7 @@ export function resumeTrack(db, input = {}, actor) {
       const k = kickoffInput(db, rec.key, h, opts);
       return {
         acquired: false, readOnly: true, track: id, key: rec.key, holder, handoff: h, workstream: k.workstream,
-        kickoff: kickoffText(k, { mode: holder && holder.session !== session ? 'read only' : 'show', holder, who }),
+        kickoff: kickoffText(k, { mode: 'read only', holder, who, holds: holder?.session === session }),
       };
     }
     if (!session) throw new TrackRefusal('resume needs the session');

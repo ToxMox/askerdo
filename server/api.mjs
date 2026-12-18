@@ -5,7 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, extname, join, relative, sep } from 'node:path';
-import { backup, check, exportTo } from './maint.mjs';
+import { backup, check, exportTo, optimizeBoard } from './maint.mjs';
 import { lastCheck, timingSummary } from './timings.mjs';
 import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, HEARD_MS, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
 import { tx } from './db.mjs';
@@ -30,6 +30,8 @@ export const GAP_MAX = 500;
 /* WAL pages are folded back after the reply, every this many writes, so no
    write pays for a checkpoint (measured on the register path). */
 export const CHECKPOINT_EVERY = 64;
+/* A growing board can go a long time between backups. */
+const OPTIMIZE_EVERY = 1024;
 const LINK_MS = 5 * 60000;
 const JOIN_MS = 10 * 60000;
 /* the board is on the LAN: the cap stops a script guessing, not a person mistyping twice */
@@ -397,9 +399,29 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
   let writes = 0;
   let closed = false;
   /* read threads on the board's file; a board in memory runs every read here */
-  const pool = readPool !== undefined ? readPool : createReadPool(typeof db.location === 'function' ? db.location() : null);
+  const file = typeof db.location === 'function' ? db.location() : null;
+  let optimizedAt = sent;
+  /* A competing writer can hold the statistics lock during startup. Retry
+     at the next checkpoint without making availability depend on it. */
+  if (file) {
+    try { optimizeBoard(db); } catch { optimizedAt -= OPTIMIZE_EVERY; }
+  }
+  const pool = readPool !== undefined ? readPool : createReadPool(file);
 
-  const checkpoint = () => { try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch {} };
+  function refreshed() {
+    optimizedAt = sent;
+    pool?.refresh?.();
+  }
+
+  function checkpoint() {
+    try {
+      if (!closed && file && sent - optimizedAt >= OPTIMIZE_EVERY) {
+        optimizeBoard(db);
+        refreshed();
+      }
+    } catch {}
+    try { db.exec('PRAGMA wal_checkpoint(PASSIVE)'); } catch {}
+  }
 
   /* New activity rows since the last push, to every stream, each once. */
   function pump() {
@@ -620,7 +642,9 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
           const dir = backupsAt();
           if (!dir) throw new HttpError(400, 'this board has no backups folder');
           const at = body.at ? new Date(body.at) : null;
-          return backup(db, dir, Number(body.keep) || undefined, at && !Number.isNaN(at.getTime()) ? at : undefined);
+          const result = backup(db, dir, Number(body.keep) || undefined, at && !Number.isNaN(at.getTime()) ? at : undefined);
+          refreshed();
+          return result;
         }
         case 'export':
           if (!body.dir && !dataDir) throw new HttpError(400, 'export needs a folder');

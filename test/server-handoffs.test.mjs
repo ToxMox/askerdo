@@ -759,3 +759,45 @@ test('the kickoff names a session as this one or a session; ids carry their name
   const waits = text.split('\n').find((l) => l.startsWith('- T-3'));
   assert.ok(waits.includes('T-4 far step on TR-5') && /3 more/.test(waits) && !waits.includes('T-7'), 'the first few named, the rest counted: ' + waits);
 });
+
+test('a resume whose reply was lost is never sent again: the holder read shows who holds the track, and the advised read-only look names the holder', async () => {
+  const { runCommand } = await import('../lib/cli-commands.mjs');
+  const lost = () => Object.assign(new Error('the board dropped the call after it was sent (no reply in 10 s): it may have run, so it was not sent again'), { status: 0, mayHaveRun: true });
+  /* the real verbs, with the reply of resumeTrack lost after it ran (land) or before */
+  const losing = (land) => {
+    const calls = [];
+    return { calls, call: async (name, input, o) => {
+      calls.push(name);
+      if (name === 'resumeTrack') {
+        if (land) await boardCall(name, input, o);
+        throw lost();
+      }
+      assert.equal(o.direct, true);
+      return boardCall(name, input, o);
+    } };
+  };
+  const cli = (session, ...argv) => runCommand({ argv, cwd: tempDir('askerdo-handoffs-'), env: { ...process.env, CLAUDE_CODE_SESSION_ID: session } });
+
+  /* the board took it late: the first read shows this session holding it */
+  const late = await line('m1');
+  await handoff(late.id, 'm1');
+  const a = losing(true);
+  await assert.rejects(pc.resumeTrackSession(late.id, { session: 'm2' }, { pc: 'pc1', call: a.call, lostChecks: [0, 0] }),
+    (e) => e.data.mayHaveRun && e.data.holder.session === 'm2' && e.message.includes('track show ' + late.id), 'landed, with the kickoff read named');
+  assert.deepEqual(a.calls, ['resumeTrack', 'trackView'], 'never sent again');
+  const mine = await cli('m2', 'resume', late.id, '--read-only');
+  assert.ok(mine.code === 0 && /read only, held by this session/.test(mine.stdout), mine.stdout + mine.stderr);
+  const show = await cli('m2', 'track', 'show', late.id);
+  assert.equal(show.code, 0, show.stderr);
+  for (const result of [mine, show]) assert.ok(!result.stdout.includes('/askerdo resume ' + late.id), 'no instruction to repeat a resume on the held track');
+
+  /* another session kept it: both reads show it, and nothing claims the take */
+  const kept = await line('m3');
+  const b = losing(false);
+  await assert.rejects(pc.resumeTrackSession(kept.id, { session: 'm4', move: 'take over' }, { pc: 'pc2', call: b.call, lostChecks: [0, 0] }),
+    (e) => e.data.mayHaveRun && e.data.holder.session === 'm3' && e.message.includes('--read-only') && /on pc1/.test(e.message), 'the holder named, the read-only look advised');
+  assert.deepEqual(b.calls, ['resumeTrack', 'trackView', 'trackView'], 'read twice, never sent again');
+  const theirs = await cli('m4', 'resume', kept.id, '--read-only');
+  assert.ok(theirs.code === 0 && /read only, held by a session on pc1/.test(theirs.stdout), theirs.stdout + theirs.stderr);
+  assert.equal((await boardCall('trackKickoff', { track: kept.id })).holder.session, 'm3');
+});

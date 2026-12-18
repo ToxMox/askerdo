@@ -97,7 +97,48 @@ test('a dear read never holds the board\'s thread, and a picture is computed onc
   } finally { await b.close(); db.close(); }
 });
 
-test('a band read never queues behind dear reads; a hung read and a thread that cannot start fall back to the board\'s thread', async () => {
+test('a board analyzed when tiny refreshes estimates at startup, during growth and at backup', async () => {
+  const { openDb } = await import('../server/db.mjs');
+  const { migrate } = await import('../server/migrate.mjs');
+  const { runVerb } = await import('../server/verbs/index.mjs');
+  const dataDir = tempDir('askerdo-store-');
+  const path = join(dataDir, 'board.db');
+  const seed = openDb(path);
+  let ws;
+  try {
+    migrate(seed);
+    ws = runVerb(seed, 'createRecord', { kind: 'workstream', name: 'Garden', description: 'd' }, { pc: 'desk' });
+    seed.exec(`ANALYZE;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1170)
+      INSERT INTO records(key, kind, fields) SELECT 'seed'||i, 'task', json_object('id','sample'||i) FROM n;`);
+  } finally { seed.close(); }
+  const db = openDb(path);
+  const estimate = (idx) => parseInt(db.prepare('SELECT stat FROM sqlite_stat1 WHERE idx=?').get(idx).stat, 10);
+  assert.equal(estimate('records_label'), 1);
+  const b = await startBoard({ db, dataDir });
+  try {
+    assert.ok(estimate('records_label') > 1000);
+    const picture = () => boardRequest('POST', '/api/v1/verbs/pictureView', { input: { workstream: ws.id } }, b);
+    const grow = (n) => db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<${n})
+      INSERT INTO activity(line) SELECT json_object('ts','2026-01-01','key','seed'||i) FROM n;`);
+    grow(1024);
+    const track = await boardRequest('POST', '/api/v1/verbs/newTrack', { input: { workstream: ws.id, name: 'Plant' } }, b);
+    await until(() => estimate('activity_record') >= 1024);
+    const kickoff = await boardRequest('POST', '/api/v1/verbs/trackKickoff', { input: { track: track.id } }, b);
+    assert.equal(kickoff.track, track.id);
+    assert.equal(b.api.pool.counts.ran, 1, 'the kickoff used a read thread');
+    grow(22000);
+    const before = await picture();
+    assert.ok(estimate('activity_record') < 2000);
+    const r = await fetch(b.url + '/admin/backup', { method: 'POST', headers: { 'x-askerdo-admin': b.api.adminSecret }, body: '{}' });
+    assert.equal(r.status, 200);
+    assert.ok(estimate('activity_record') > 20000);
+    assert.deepEqual(await picture(), before);
+    assert.equal(b.api.pool.counts.ran, 3, 'a fresh read after maintenance, with no change of activity');
+  } finally { await b.close(); db.close(); }
+});
+
+test('the band stays responsive and a timed-out read keeps its slot until the thread exits', async (t) => {
   const { createReadPool } = await import('../server/read-pool.mjs');
   const worker = new URL('./helpers/read-worker-fake.mjs', import.meta.url);
   /* both general threads held by dear reads that never answer, and two more waiting: the band
@@ -114,6 +155,17 @@ test('a band read never queues behind dear reads; a hung read and a thread that 
     await assert.rejects(pool.run('hang'), { capped: true });
     assert.equal(await pool.run('workingSet'), 'workingSet');
   } finally { await pool.close(); }
+  /* Hold exit after terminate, like a native statement that hasn't returned.
+     A retry must time out in the queue, not spawn an extra thread. */
+  const { Worker } = await import('node:worker_threads');
+  const held = createReadPool('board.db', { worker, size: 1, cap: 500 });
+  const stop = t.mock.method(Worker.prototype, 'terminate', async () => {});
+  try {
+    await assert.rejects(held.run('pictureView', { hang: true }), { capped: true });
+    assert.equal(await held.run('bandCalls'), 'bandCalls');
+    await assert.rejects(held.run('pictureView'), { capped: true });
+    assert.equal(held.counts.spawned, 2);
+  } finally { stop.mock.restore(); await held.close(); }
   /* over HTTP a capped read answers busy and never runs again on the board's thread
      (an inline run would have answered with the verb's own status) */
   const b = await startBoard({ readPool: createReadPool('board.db', { worker, cap: 300 }) });

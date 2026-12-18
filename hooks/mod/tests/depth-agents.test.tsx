@@ -402,10 +402,13 @@ describe('the agent guard', () => {
     /* each row leads with its kind's icon: a shell's and a monitor's differ */
     const icons = [await bar(pane, 'agent-line-b1'), await bar(pane, 'agent-line-m1')]
     expect([!!icons[0], !!icons[1], icons[0] !== icons[1]]).toEqual([true, true, true])
-    /* each stop button is a square, as wide as tall in the pane's px, holding one glyph; armed it
-       keeps its size in another fill and the row's line says to press again, until the arm runs out */
-    const faces = async () => (await pane.findAll({ type: 'Box' })).filter((b: any) => /-stopface-/.test(String(b.key)))
-      .map((b: any) => ({ face: /^\W$/u.test(String(b.text).trim()) && Math.round(b.props.width * 8.453) === Math.round(b.props.height * 20), fill: b.props.backgroundColor }))
+    /* each stop button is a square, as wide as tall in the pane's px whatever the app's font (its width a picture
+       inside its 1 px border, never cells), holding one glyph; armed it keeps its size in another fill and the row's line
+       says to press again, until the arm runs out */
+    const faces = async () => (await pane.findAll({ type: 'Box' })).filter((b: any) => /-stopface-/.test(String(b.key))).map((b: any) => {
+      const inside = b.children.flat().find((c: any) => c && c.type === 'Svg')
+      return { face: /^\W$/u.test(String(b.text).trim()) && b.props.width === undefined && inside.props.width + 2 === b.props.height * 20 && inside.props.width === inside.props.height, fill: b.props.backgroundColor }
+    })
     const rest = await faces()
     await pane.press({ key: 'bg-stop-b1' })
     const armed = await faces()

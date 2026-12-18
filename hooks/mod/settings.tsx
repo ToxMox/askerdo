@@ -163,7 +163,11 @@ function switchButton(d: Draw, key: string, on: boolean, words: string, press?: 
   const p = switchPicture(on, !!press)
   const face = (
     <Box key={key + '-look'} flexDirection="row" columnGap={0.6} alignItems="center">
-      <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />
+      {/* Hold the words in place when the renderer moves the switch to the next
+          tree. The press covers the whole row, including these words. */}
+      <Box minWidth={p.width / cellPx()} justifyContent="center" flexShrink={0}>
+        <Svg source={p.source} alt={p.alt} width={p.width} height={p.height} />
+      </Box>
       <Text {...(press ? {} : { dimColor: true })}>{words}</Text>
     </Box>)
   return press ? pressFace(d.els, key + '-face', face, pressOver(d.els, key, cellWidth(words) + 5, press)) : <Box key={key} flexShrink={0}>{face}</Box>

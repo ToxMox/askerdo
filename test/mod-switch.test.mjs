@@ -3,7 +3,7 @@
  * server fills. Both run in process here, as the local server runs them. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { modRunning } from '../lib/node-helpers.mjs';
 import { boardCall } from '../lib/board-call.mjs';
@@ -204,4 +204,10 @@ test('the font read: the newest record wins across a Snappy table and the log; a
   assert.equal((await read(gone)).tell, undefined);
   assert.equal((await read()).read, true);
   assert.equal((await read(gone)).tell, true);
+  /* a packaged app's folder left from an earlier install, written before the one in use, gives way to it */
+  const stale = join(home, 'local', 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude', 'Local Storage', 'leveldb');
+  mkdirSync(stale, { recursive: true });
+  writeFileSync(join(stale, '000003.ldb'), fontTable(textOf('anthropic'), 99));
+  utimesSync(join(stale, '000003.ldb'), new Date(Date.now() - 86400e3), new Date(Date.now() - 86400e3));
+  assert.equal((await read()).font, 'system');
 });

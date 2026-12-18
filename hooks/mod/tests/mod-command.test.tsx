@@ -145,10 +145,29 @@ describe('one /askerdo command answers with no model turn', () => {
     expect([w.tracks[1].session, w.tracks[0].session]).toEqual(['other-sess', 'sess-1'])
     await w.clock.settle()
     expect(w.prompts).toEqual([])
+    w.routeStatus.resume = 500
+    expect(await run($, 'resume TR-4 --take-over')).toContain('resume TR-4 --read-only')
+    expect(w.prompts).toEqual([])
+    delete w.routeStatus.resume
     /* the move the user runs takes it, and the other session hears at its next prompt */
     await run($, 'resume TR-4 --take-over')
     expect(w.last('resume').args).toContain('--take-over')
     expect(w.tracks[1].session).toBe('sess-1')
+    await w.clock.settle()
+    /* Lose the response after the board grants the lease. Repair local
+       state from the read alone, without starting another turn. */
+    const saved = w.cli, markers = w.markers().length, prompts = w.prompts.length
+    const reads: boolean[] = []
+    w.cli = (args: string[], ...rest: any[]) => {
+      const reply = saved(args, ...rest)
+      if (args[0] !== 'resume') return reply
+      const read = args.includes('--read-only')
+      reads.push(read)
+      return read ? reply : { exitCode: 2, stdout: '', stderr: 'it may have run' }
+    }
+    expect(await run($, 'resume TR-3')).toContain('Kickoff for TR-3')
+    await w.clock.settle()
+    expect([reads, w.markers().length - markers, w.prompts.length - prompts]).toEqual([[false, true], 1, 0])
   })
 
   test('handoff asks the model through a prompt of its own', async ($: any, on: any) => {

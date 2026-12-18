@@ -301,7 +301,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       const t = track(args[1])
       if (!t) return missing(args[1])
       const sess = flag('session')
-      if (args.includes('--read-only')) return json({ acquired: false, readOnly: true, track: t.id, kickoff: 'Kickoff for ' + t.id })
+      if (args.includes('--read-only')) return json({ acquired: false, readOnly: true, track: t.id, key: t.key,
+        holder: t.session ? { session: t.session } : null, kickoff: 'Kickoff for ' + t.id })
       if (flag('splinter') !== undefined) {
         const s = fresh(flag('splinter'), t.workstream, sess)
         t.state = 'parked'

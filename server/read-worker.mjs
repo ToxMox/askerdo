@@ -6,8 +6,12 @@ import { runVerb } from './verbs/index.mjs';
 import { WEB } from './paths.mjs';
 import { createWeb } from './web/index.mjs';
 
-const db = openDb(workerData.file);
-db.exec('PRAGMA query_only = ON');
+function reader() {
+  const db = openDb(workerData.file);
+  db.exec('PRAGMA query_only = ON');
+  return db;
+}
+let db = reader();
 /* the pool tells a thread that failed to start from one that stopped later */
 parentPort.postMessage({ ready: true });
 let web = null;
@@ -25,7 +29,15 @@ async function page({ href, device }) {
   return served ? out : null;
 }
 
-parentPort.on('message', async ({ id, name, input, actor, opts, href, device }) => {
+parentPort.on('message', async ({ id, name, input, actor, opts, href, device, refresh }) => {
+  /* Reopen between jobs, never in a read transaction. The page renderer and
+     prepared statements belong to the old connection. */
+  if (refresh) {
+    web?.close();
+    web = null;
+    db.close();
+    db = reader();
+  }
   const t = performance.now();
   try {
     if (href) return parentPort.postMessage({ id, page: await page({ href, device }), ms: performance.now() - t });

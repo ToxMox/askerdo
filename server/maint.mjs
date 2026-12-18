@@ -10,6 +10,13 @@ import { purgeSeals } from './verbs/override.mjs';
 
 export const KEEP = 30;
 
+/* The costly queries run on other connections, so the writer's query history
+   alone misses tables which grew after an early analysis. Include them all in
+   SQLite's bounded check. A reader already open needs to reload its plans. */
+export function optimizeBoard(db) {
+  db.exec('PRAGMA optimize=0x10002');
+}
+
 export const day = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
 const hasSeals = (db) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'seals'").get());
@@ -38,7 +45,7 @@ export function backup(db, dir, keep = KEEP, now = new Date()) {
   const file = vacuumInto(db, dir, 'askerdo-' + day(now) + '.db');
   const dated = readdirSync(dir).filter((n) => /^askerdo-\d{4}-\d{2}-\d{2}\.db$/.test(n)).sort();
   for (const n of dated.slice(0, Math.max(0, dated.length - keep))) rmSync(join(dir, n), { force: true });
-  db.exec('PRAGMA optimize');
+  optimizeBoard(db);
   return { file, kept: Math.min(dated.length, keep) };
 }
 
