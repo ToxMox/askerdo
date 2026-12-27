@@ -33,8 +33,19 @@ export const SETTINGS = Object.freeze({
     changes: 'Turns on the meter in the band and its two notes, at the handoff window and at the wrap line. Off, the session never says when to hand off.',
     example: { kind: 'pair', a: ['Off', 'No meter and no notes: the session never says when to hand off.'], b: ['On', 'At the handoff window: "The user\'s {window} percent mark: pick the handoff boundary; running work continues."'] },
   },
+  'main.strategy': {
+    kind: 'choice', values: ['handoff', 'checkpoint'], def: 'handoff', label: 'At the session marks', takes: 'depth',
+    choices: { handoff: 'Plan a handoff', checkpoint: 'Checkpoint and continue' },
+    line: 'Choose what the two reminders ask the main session to do.',
+    changes: 'Checkpoint reminders ask for a short progress note while the same session keeps working. They leave automatic compaction to the provider. You can still request a handoff.',
+    example: { kind: 'values', values: {
+      handoff: 'Find a clean stopping point, then prepare a handoff for another session.',
+      checkpoint: 'Record the goal and open work, then refresh the note at the second mark and keep going.',
+    } },
+  },
+  /* 98 at most: the wrap line above it tops out at 99 */
   'main.window': {
-    kind: 'percent', def: 30, label: 'Handoff window', takes: 'depth',
+    kind: 'percent', max: 98, def: 30, label: 'Handoff window', takes: 'depth',
     line: 'How full the context gets before the session plans its handoff.',
     changes: 'The percent of the context window where the session starts looking for a clean point to hand off. Running work continues. It sits below the wrap line.',
     example: { kind: 'at', text: 'At {value}%: on a 200k context window the session starts planning its handoff near {k200} tokens; on a 1M window, near {k1m}.' },
@@ -50,6 +61,16 @@ export const SETTINGS = Object.freeze({
     line: 'Agents get a note to hand back when their context runs deep.',
     changes: "Watches every agent's context: a hand-off note past the soft limit, an urgent one past the hard floor. Off as built.",
     example: { kind: 'pair', a: ['Off', 'Agents run to the end of their context with no note.'], b: ['On', 'Past {soft}: "CONTEXT DEPTH, past the soft limit of {soft}", and the agent hands back.'] },
+  },
+  'agent.strategy': {
+    kind: 'choice', values: ['handoff', 'compact'], def: 'handoff', label: 'When an agent runs deep', takes: 'depth',
+    choices: { handoff: 'Hand off', compact: 'Prefer auto-compaction' },
+    line: 'Choose how the guard handles a long assignment.',
+    changes: 'With the guard on, prefer compaction only when the host can verify this agent\'s own automatic limit. Otherwise the handoff marks apply. This leaves provider settings alone.',
+    example: { kind: 'values', values: {
+      handoff: 'Ask the agent to wrap up and leave a state note for a successor.',
+      compact: 'Let the same agent continue after compaction. Without a verified limit, ask for a handoff.',
+    } },
   },
   'agent.soft': {
     kind: 'tokens', def: 350000, label: 'Soft limit', takes: 'depth',
@@ -68,12 +89,6 @@ export const SETTINGS = Object.freeze({
     line: 'How often the note repeats past the soft limit.',
     changes: 'After the first note, the note comes again every this many tokens until the hard floor.',
     example: { kind: 'at', text: 'At {value}: after the first note, it comes again every {value} tokens until the hard floor.' },
-  },
-  'agent.hardDeny': {
-    kind: 'bool', def: false, label: 'Lock at the hard floor', takes: 'depth',
-    line: 'Past the hard floor, the agent may only write its state note and hand its report back.',
-    changes: "Refuses every tool past the hard floor but a write to the agent's state note and its hand-back of the report, so it has to hand back.",
-    example: { kind: 'pair', a: ['Off', 'Past the hard floor the note turns urgent; every tool still works.'], b: ['On', 'Past the hard floor every tool is refused but a write to the state note and the hand-back.'] },
   },
   /* the working rules; the built-in values are the built-in rules */
   'tests.policy': {
@@ -336,7 +351,7 @@ export const PC_SETTINGS = Object.freeze({
   boardBackups: {
     kind: 'text', def: '', max: 1024, pc: true, label: 'Board backups folder', takes: 'backups',
     line: 'Where the board on this PC keeps its daily copies.',
-    changes: 'The first session start of each day copies the board here and keeps the newest 30. Empty keeps them beside the database; a folder in OneDrive, Dropbox or on a NAS share keeps them off this PC.',
+    changes: 'The board is copied here each day, and the newest 30 copies stay. Empty keeps them beside the database; a folder in OneDrive, Dropbox or on a NAS share keeps them off this PC.',
     example: { kind: 'text', text: 'C:/Users/you/OneDrive/AskerDo backups' },
   },
   /* a Docker board configure set up on this PC gets the same daily copy */
@@ -362,6 +377,29 @@ export const PC_SETTINGS = Object.freeze({
     choices: { ask: 'not asked yet', on: 'on', off: 'off' },
     example: { kind: 'values', values: { ask: '/askerdo:configure offers it once.', on: 'A new AskerDo installs itself as a session starts; the session after that runs it.', off: 'A new AskerDo waits until you update the plugin yourself.' } },
   },
+  /* one approval per PC, which only the user gives */
+  t3Connect: {
+    kind: 'choice', values: ['off', 'on'], def: 'off', pc: true, label: 'Connect T3 threads', takes: 't3',
+    line: 'Whether a T3 thread on this PC may read T3 for the track it holds.',
+    changes: 'On lets a main T3 thread connect to the track you name and reconnect after T3 or this PC restarts, each time with read access to T3 that lasts 15 minutes and is renewed while connected. Paused work stays paused. Off ends the connections AskerDo opened. A thread still picks up the track you name and saves on it, and the panel misses what only T3 knows, such as its agents.',
+    choices: { off: 'off', on: 'on' },
+    example: { kind: 'values', values: { off: 'Asked to pick up TR-12, the thread takes it, and its panel shows no agents or context figure.', on: 'Asked to pick up TR-12, the thread connects and opens TR-12 in its panel.' } },
+  },
+  /* one yes per PC, since each PC downloads and builds for itself */
+  t3Build: {
+    kind: 'choice', values: ['off', 'on'], def: 'off', pc: true, label: 'Follow T3 updates', takes: 't3',
+    line: 'Whether this PC makes the AskerDo window for a new T3 version by itself.',
+    changes: "On lets AskerDo download T3's public source and what its build needs after T3 updated, make and check the matching window behind your other programs, and install it. T3's windows then reload once. Until it passes, the present window stays. Off ends a running build and deletes what it kept. It works on Windows and on a Mac, with the AskerDo package for T3.",
+    choices: { off: 'off', on: 'on' },
+    example: { kind: 'values', values: { off: 'T3 updates, and you keep its earlier screens until you add a newer AskerDo package.', on: 'T3 updates, and minutes later its new screens are there with AskerDo in them.' } },
+  },
+  /* a builder on the user's own server; the key travels with the address, so one line sets it */
+  t3Builder: {
+    kind: 'text', def: '', max: 1024, pattern: /^(https?:\/\/[^\s#]+#[A-Za-z0-9_-]{43})?$/, takesText: "the builder's address and its key, as the builder prints them", pc: true, label: 'T3 window builder', takes: 't3',
+    line: 'Where this PC looks for a finished AskerDo window after T3 updated.',
+    changes: 'With Follow T3 updates on, this PC asks this builder first and takes the window only when it carries the signature of the key in this line. When the builder is off or has no window for this T3, the PC makes its own. Empty asks no builder.',
+    example: { kind: 'text', text: 'http://<server>:17490#<key>, the line the builder prints as it starts.' },
+  },
 });
 /* when a saved value takes effect, by the settings' `takes` family; replyPc is a reply option with no board */
 export const TAKES_EFFECT = Object.freeze({
@@ -374,9 +412,10 @@ export const TAKES_EFFECT = Object.freeze({
   depth: 'Within seconds in every open session: each one reads the board again when a profile changes, and again before every agent it dispatches.',
   rules: 'From your next prompt in every open session, and in every agent dispatched after it.',
   join: 'Set when this PC joins a board; /askerdo:configure joins or rejoins.',
-  backups: 'The next copy: askerdo backup, or the first session start of the next day.',
+  backups: 'The next copy: askerdo backup, or the next day\'s own.',
   presses: "This session's cards at once when saved from its Settings tab; other open sessions at their next start.",
   updates: "The app's switch at once; the app looks for a new AskerDo as each session starts.",
+  t3: "Within seconds: this PC's local server reads it again when the file changes.",
   drift: 'Within seconds in every open session: Home reads the line again when a profile changes.',
   pointers: "From your next prompt in every open session, its agents' edits included: the session reads the rules in force again when a profile changes.",
   placement: 'At once, on any PC: the board reads it on each filing.',
@@ -385,6 +424,7 @@ export const TAKES_EFFECT = Object.freeze({
 });
 /* settings that are gone; a stored value is ignored, a new set refused in these words */
 export const RETIRED = Object.freeze({
+  'agent.hardDeny': 'The lock at the hard floor is retired: past the hard floor (agent.hard) the note turns urgent and every tool still works (agent.hardDeny)',
   'contract.name': 'The name setting is retired: the contract always says "the user" (contract.name)',
   'tests.fullRun': 'The full test suite setting is retired: Testing (tests.policy) says which runs a change gets (tests.fullRun)',
 });
@@ -407,7 +447,7 @@ function wordsValue(key, spec, raw) {
   if (spec.kind === 'text' || spec.kind === 'secret') {
     const t = String(raw ?? '').trim();
     if (/[\r\n]/.test(t) || t.length > spec.max || (spec.pattern && !spec.pattern.test(t))) {
-      throw refuse(key, spec, 'is one line of at most ' + spec.max + ' characters' + (spec.pattern ? ', lowercase letters, digits and hyphens' : ''), raw);
+      throw refuse(key, spec, 'is one line of at most ' + spec.max + ' characters' + (spec.takesText ? ': ' + spec.takesText : spec.pattern ? ', lowercase letters, digits and hyphens' : ''), raw);
     }
     const bad = spec.legend ? unknownTokens(t) : [];
     if (bad.length) throw refuse(key, spec, 'knows only the tokens ' + tokenList() + ', not ' + bad.join(', '), raw);
@@ -437,7 +477,8 @@ function wordsValue(key, spec, raw) {
   const m = /^(\d{1,7})(k?)$/.exec(s);
   const n = m ? Number(m[1]) * (m[2] ? 1000 : 1) : NaN;
   if (spec.kind === 'percent') {
-    if (!m || m[2] || n < 1 || n > 99) throw refuse(key, spec, 'is a whole percent from 1 to 99', raw);
+    const max = spec.max ?? 99;
+    if (!m || m[2] || n < 1 || n > max) throw refuse(key, spec, 'is a whole percent from 1 to ' + max, raw);
     return n;
   }
   if (spec.kind === 'count') {
@@ -468,7 +509,7 @@ export function checkSetting(key, value, neighbours = {}) {
 }
 
 const kindWords = (spec) => ({
-  bool: 'on or off', percent: 'a whole percent from 1 to 99', tokens: 'a token count from 1k to 2000k', count: 'a whole number from 1 to 1000', choice: 'one of ' + (spec.values || []).join(', '),
+  bool: 'on or off', percent: 'a whole percent from 1 to ' + (spec.max ?? 99), tokens: 'a token count from 1k to 2000k', count: 'a whole number from 1 to 1000', choice: 'one of ' + (spec.values || []).join(', '),
   texts: 'a list of strings', lines: 'rule lines', slugs: 'rule slugs',
 })[spec.kind] || 'one line of text';
 
@@ -613,20 +654,20 @@ export function activeAt(data, chain) {
   const out = [];
   for (let i = chain.length - 1; i >= 0; i--) {
     const sub = subAt(data, chain[i]);
-    out[i] = sub.add.filter((n) => !dropped.has(n)).sort();
+    out[i] = sub.add.filter((n) => !dropped.has(n));
     for (const n of sub.drop) dropped.add(n);
   }
   return out;
 }
 
-/* Per setting: the narrowest record whose profiles set it, else the built-in. */
+/* Per setting: the narrowest record whose profiles set it, the one added there last winning, else the built-in. */
 export function resolveChain(data, chain) {
   const active = activeAt(data, chain);
   const settings = {};
   for (const key of ALL_KEYS) {
     settings[key] = { value: SETTINGS[key].def, profile: null, record: null, level: 'built-in' };
     for (let i = chain.length - 1; i >= 0; i--) {
-      const name = active[i].find((n) => settingsOf(profileOf(data, n))[key] !== undefined);
+      const name = active[i].findLast((n) => settingsOf(profileOf(data, n))[key] !== undefined);
       if (name) {
         settings[key] = { value: settingsOf(profileOf(data, name))[key], profile: name, record: chain[i].key, level: chain[i].level };
         break;
@@ -665,13 +706,38 @@ export function heldIn(data, chain) {
   return out;
 }
 
+/* The upper limits a lower one pushes up where different profiles set the pair: the number in
+   force and the key that forces it. Stored values stay as they are. */
+export function adjustedLimits(v) {
+  const out = {};
+  const raise = (key, by, value) => { if (v[by] >= v[key] && value !== v[key]) out[key] = { value, by }; };
+  raise('main.wrap', 'main.window', Math.min(99, v['main.window'] + 1));
+  raise('agent.hard', 'agent.soft', v['agent.soft'] + 1000);
+  return out;
+}
+
 /* Flat values, for the marker and the mod. */
 export function valuesOf(eff) {
   const v = {};
-  for (const k of KEYS) v[k] = eff.settings[k].value;
-  if (v['main.window'] >= v['main.wrap']) v['main.wrap'] = Math.min(99, v['main.window'] + 1);
-  if (v['agent.soft'] >= v['agent.hard']) v['agent.hard'] = v['agent.soft'] + 1000;
+  for (const k of KEYS) v[k] = k.endsWith('.strategy') && !eff.settings[k] ? SETTINGS[k].def : eff.settings[k].value;
+  for (const [k, a] of Object.entries(adjustedLimits(v))) v[k] = a.value;
   return v;
+}
+
+/* Only the worker's own host can supply an automatic limit. Keep the legacy
+   shape for default profiles, including markers written before this choice. */
+export function agentPolicy(v) {
+  return {
+    on: v['agent.on'], soft: v['agent.soft'], hard: v['agent.hard'], remind: v['agent.remind'],
+    ...(v['agent.strategy'] === 'compact' ? { strategy: 'compact' } : {}),
+  };
+}
+
+export function mainPolicy(v) {
+  return {
+    on: v['main.on'], window: v['main.window'], wrap: v['main.wrap'],
+    ...(v['main.strategy'] === 'checkpoint' ? { strategy: 'checkpoint' } : {}),
+  };
 }
 
 /* The keys two profiles on one record both set (refused at subscribe time). */
@@ -707,8 +773,9 @@ const fmt = (key, v) => {
 export function effectiveText(eff) {
   const lines = ['Effective settings for ' + eff.record + ' (' + eff.chain.map((c) => c.key).join(' < ') + '):'];
   for (const k of ALL_KEYS) {
+    /* a board on another version may not know a setting */
     const s = eff.settings[k];
-    lines.push('  ' + k.padEnd(20) + fmt(k, s.value).padEnd(12) + (s.profile ? s.profile + ' on ' + s.record : 'built-in'));
+    if (s) lines.push('  ' + k.padEnd(20) + fmt(k, s.value).padEnd(12) + (s.profile ? s.profile + ' on ' + s.record : 'built-in'));
   }
   for (const h of eff.held || []) lines.push('  ' + h.record + ' holds ' + (h.profiles.join(', ') || 'none') + (h.drops.length ? ', drops ' + h.drops.join(', ') : '') + ': ' + h.note);
   return lines.join('\n');
@@ -721,7 +788,7 @@ const rowValue = (r) => (r.kind === 'tokens' ? Math.floor(r.value / 1000) + 'k' 
     : r.kind === 'texts' ? (Array.isArray(r.value) ? r.value.length : 0) + (r.key === 'review.ignore' ? ' globs' : r.key === 'placement.times' ? ' times' : ' rules') : String(r.value));
 const rowFrom = (r) => (r.layer === 'built-in' ? 'built in' : r.layer === 'pc' ? 'this PC'
   : (r.layer === 'default' ? 'default' : r.layer + ' ' + r.record) + (r.profile ? ' (' + r.profile + ')' : ''));
-const rowTakes = (r) => (r.values ? r.values.join(', ') : r.kind === 'bool' ? 'on, off' : r.kind === 'percent' ? '1 to 99'
+const rowTakes = (r) => (r.values ? r.values.join(', ') : r.kind === 'bool' ? 'on, off' : r.kind === 'percent' ? '1 to ' + r.max
   : r.kind === 'tokens' ? '1k to 2000k' : r.kind === 'count' ? '1 to 1000' : r.kind === 'text' ? 'one line, at most ' + r.max : r.kind === 'texts' ? 'a JSON list of strings' : '');
 
 export function settingsListText(r) {
@@ -761,7 +828,7 @@ export const BUILTIN_LINES = Object.freeze([
   { slug: 'trust-their-eyes', text: "When the user sees a visual fault your measurement calls fine, the method is wrong: get a fresh read from their words and screenshots, measure at the app's real scales, fix what they mean, and check every icon yourself before showing a picture." },
   { slug: 'every-part', text: 'Build every part of a task the user asks for: where a part needs a design call, make it with a stated pick and ask only what the user alone can decide; never recommend the cheap part now and the rest later.' },
   { slug: 'talk-before-filing', text: 'When the user reports a problem or asks for thoughts mid-arc, talk it through first: add a task only on their word, and make no unasked inline fix.' },
-  { slug: 'lay-out-first', text: "Lay a line of work out on its track before starting it. A task's worker lists its own work as steps on that task. Make a separate task only when a different worker will do the work or another task must wait for it, and record what the new task depends on. Take the next task from the ready set." },
+  { slug: 'lay-out-first', text: "Lay a line of work out on its track before starting it. Whoever does a task lists their work as steps on it. Make a separate task only when someone else will do the work or another task must wait for it, and record what the new task depends on. Take the next task from the ready set." },
   /* a loose end goes where it comes back on its own, off the track only on the user's word; an agent names its own in its final response */
   { slug: 'nothing-left-behind', for: 'session', text: "Give anything left undone (work for later, a limit you named, a check still owed, a finding left unfixed) the nearest home that comes back on its own: a task at a real place on your track, else a question that asks the user where it goes, a decision or a knowledge record, unless the user drops it. A closed task's note, handoff prose, a state doc, a scratch file or a reply is not a home." },
   /* the session places review stations by judgement; the board keeps the ledger.
@@ -933,7 +1000,7 @@ function shapeOf(key, spec, board) {
   if (spec.defaultOnly) row.defaultOnly = true;
   if (spec.kind !== 'secret') row.builtIn = spec.def;
   if (spec.kind === 'choice') Object.assign(row, { values: spec.values.slice(), choices: { ...spec.choices } });
-  if (spec.kind === 'percent') Object.assign(row, { min: 1, max: 99 });
+  if (spec.kind === 'percent') Object.assign(row, { min: 1, max: spec.max ?? 99 });
   if (spec.kind === 'tokens') Object.assign(row, { min: 1000, max: 2000000 });
   if (spec.kind === 'count') Object.assign(row, { min: 1, max: 1000 });
   if (spec.kind === 'text') row.max = spec.max;
@@ -1023,7 +1090,7 @@ export function withPcRows(rows, config, { board } = {}) {
   for (const [key, spec] of Object.entries(PC_SETTINGS)) {
     const v = config[key] === undefined ? spec.def : config[key];
     const row = { ...shapeOf(key, spec, board), value: spec.kind === 'secret' ? (v ? 'set' : 'not set') : v, layer: 'pc', record: null, profile: null };
-    if ((key === 'queue' && !board) || key === 'boardBackups' || key === 'boardContainer' || key === 'answerPresses' || key === 'pluginUpdates') Object.assign(row, { editable: true, changed: !same(v, spec.def) });
+    if ((key === 'queue' && !board) || key === 'boardBackups' || key === 'boardContainer' || key === 'answerPresses' || key === 'pluginUpdates' || key === 't3Connect' || key === 't3Build' || key === 't3Builder') Object.assign(row, { editable: true, changed: !same(v, spec.def) });
     else Object.assign(row, { editable: false, why: key === 'queue' ? "a board PC's queue is hub, set by the join" : 'set by the join', changed: false });
     out.push(row);
   }
@@ -1043,6 +1110,18 @@ function filled(example, row, valueOf) {
   return { ...e, text: f(e.text) };
 }
 
+export function timingLabel(key, strategy) {
+  if (strategy === 'checkpoint') {
+    if (key === 'main.window') return 'Checkpoint mark';
+    if (key === 'main.wrap') return 'Refresh mark';
+  }
+  return SETTINGS[key].label;
+}
+
+function rowAdjustments(rows) {
+  return adjustedLimits(Object.fromEntries(rows.filter(r => r.kind === 'percent' || r.kind === 'tokens').map(r => [r.key, r.value])));
+}
+
 /* Every setting as one row: { key, family, tab, label, line, changes, example, takes,
    kind, values and choices | min, max, builtIn, value, layer, scope, record, profile, editable,
    why, changed, overridden, places }, rule lines with slug, words and audience (and role, for one role's agents).
@@ -1051,9 +1130,25 @@ function filled(example, row, valueOf) {
 export function settingRows(data, chain, config, { board = !!data, under } = {}) {
   const rows = withPcRows(boardRows(board ? data : null, board ? chain : null, { board, under }), config, { board });
   const valueOf = (k) => (rows.find((r) => r.key === k) || { value: (SETTINGS[k] || {}).def }).value;
+  const checkpoint = valueOf('main.strategy') === 'checkpoint';
+  const adjusted = rowAdjustments(rows);
   return rows.map((r) => {
     const out = { ...r, scope: SCOPE[r.layer] };
-    if (r.example) out.example = filled(r.example, r, valueOf);
+    // Examples describe what happens at runtime. Controls retain the saved number.
+    const limit = adjusted[r.key];
+    if (r.example) out.example = filled(r.example, limit ? { ...r, value: limit.value } : r, valueOf);
+    if (checkpoint && r.key === 'main.on') Object.assign(out, {
+      line: 'Remind the session to save progress and keep working.',
+      changes: 'Controls both checkpoint reminders. Claude manages automatic compaction independently.',
+      example: { kind:'pair', a:['Off', 'No checkpoint reminders.'], b:['On', 'Record progress and refresh it at the two session marks.'] },
+    });
+    if (checkpoint && (r.key === 'main.window' || r.key === 'main.wrap')) {
+      const first = r.key === 'main.window';
+      out.label = timingLabel(r.key, 'checkpoint');
+      out.line = first ? 'When to record a short progress note.' : 'When to refresh the progress note.';
+      out.changes = 'Percentage of the reported context window. Work continues in the same session.';
+      out.example = { kind:'at', text:'At ' + (limit?.value ?? r.value) + '% the session gets a reminder to ' + (first ? 'record' : 'refresh') + ' its checkpoint.' };
+    }
     if (r.editable && !board) out.places = [{ level: 'pc', record: null, scope: SCOPE.pc, reaches: REACH.pc }];
     return out;
   });
@@ -1070,6 +1165,8 @@ export const listCopy = (board) => ['rules.add', 'rules.drop'].map((key) => ({ k
 export function tabsOf(rows, { board, place } = {}) {
   const r = (k) => rows.find((x) => x.key === k && x.kind !== 'line') || { value: (specOf(k) || {}).def };
   const lines = rows.filter((x) => x.kind === 'line');
+  const adjusted = rowAdjustments(rows);
+  const limit = key => adjusted[key]?.value ?? r(key).value;
   const mine = lines.filter((l) => l.layer !== 'built-in').length;
   const say = {
     replies() {
@@ -1078,9 +1175,13 @@ export function tabsOf(rows, { board, place } = {}) {
       const dlg = { blockers: 'opens only for blockers', free: 'opens freely', ban: 'never opens' }[r('contract.dlg').value];
       return (on === bools.length ? 'All ' + on : on + ' of ' + bools.length) + ' reply features are on, and the pop-up ' + dlg + '.';
     },
-    sessions: () => (r('main.on').value ? 'Sessions hand off at ' + r('main.window').value + '% and wrap at ' + r('main.wrap').value + '%.'
+    sessions: () => (r('main.on').value ? (r('main.strategy').value === 'checkpoint'
+      ? 'Sessions checkpoint at ' + r('main.window').value + '% and refresh at ' + limit('main.wrap') + '% while work continues.'
+      : 'Sessions hand off at ' + r('main.window').value + '% and wrap at ' + limit('main.wrap') + '%.')
       : 'The depth meter is off, so sessions never say when to hand off.'),
-    agents: () => (r('agent.on').value ? 'The agent guard is on: a hand-off note at ' + kWords(r('agent.soft').value) + ' tokens, an urgent one at ' + kWords(r('agent.hard').value)
+    agents: () => (r('agent.on').value ? (r('agent.strategy').value === 'compact'
+      ? 'Prefer auto-compaction when the agent has a verified limit. Otherwise send a hand-off note at '
+      : 'The agent guard is on: a hand-off note at ') + kWords(r('agent.soft').value) + ' tokens, an urgent one at ' + kWords(limit('agent.hard'))
       : 'The agent guard is off') + (r('dispatch.inject').value ? '; every brief carries the rules in force.' : '; briefs go out as written.'),
     tests: () => ({ few: 'Few tests, and only the runs that can catch a break', standard: 'Tests and runs as the project does',
       thorough: 'A test for every behaviour changed, and the full suite before each commit', off: 'No new tests, and runs only when asked' }[r('tests.policy').value]

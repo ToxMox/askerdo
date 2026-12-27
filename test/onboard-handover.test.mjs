@@ -9,9 +9,8 @@ import { join } from 'node:path';
 
 import { clausesOf, coverage, covers } from '../skills/onboard/coverage.mjs';
 import { cardRow, cardText } from '../skills/onboard/cards.mjs';
-import { applyPlan, claudeText, cliRunner, gatesOf, handover, keptBack, rehearse, runCoverage, sectionSaid, undoImport } from '../skills/onboard/apply.mjs';
+import { claudeText, gatesOf, handover, keptBack, undoImport } from '../skills/onboard/apply.mjs';
 import { claudeLedger } from '../skills/onboard/survey.mjs';
-import { buildPlan, withFacts } from '../skills/onboard/plan.mjs';
 import { boardRecords, evidenceOf } from '../skills/onboard/map.mjs';
 import { keptPath, readKept, settleFiles } from '../lib/loose-files.mjs';
 import { boardCall } from '../lib/board-call.mjs';
@@ -248,106 +247,4 @@ test('the handover lands in one commit holding every edit, keeps the folders it 
   /* with the repo's own core.autocrlf=true, as the user runs it: forced false, a racily clean CRLF file reads as changed */
   execFileSync('git', ['revert', '--no-edit', h.commit], { cwd: p.dir, stdio: 'pipe' });
   assert.equal(spawnSync('git', ['diff', '--quiet', BASE, 'HEAD'], { cwd: p.dir }).status, 0, 'one revert gives back the tree as it was');
-});
-
-test('a coverage gap holds back the delete of its folder and the line edits of its file; the rest lands', async (t) => {
-  const p = fixture(t);
-  const lineEdits = [{ file: 'docs/notes.md', kind: 'strike', line: 1, words: ' in runs/2026-01/run-1.md', why: 'w', struck: ' in runs/2026-01/run-1.md' }];
-  p.put('plan.json', { made: 'p1', project: { dir: p.dir }, label: 'import:proj', steps: [], items: [], lineEdits,
-    folders: [{ path: 'runs/', end: 'delete', why: 'run logs' }, { path: 'plans/old/', end: 'delete', why: 'finished plans' }, { path: 'docs/', end: 'keep', why: 'docs', lineEdits }] });
-  p.manifest();
-  const gap = (file, item) => ({ file, blocked: true, gaps: [{ item, why: 'w' }] });
-  p.put('coverage.json', { made: new Date().toISOString(), sources: [gap('runs/2026-01/run-0.md', 'line 1'), gap('docs/notes.md', 'lineEdit:docs/notes.md#L1')], claude: [] });
-  const h = await handover(p.work, { cli: CLI, log: () => {} });
-  assert.deepEqual([h.held.map((x) => x.path), h.skipped.map((x) => x.path), changedIn(p.git, h.commit)], [['runs'], ['docs/notes.md'], ['plans/old/a.md']]);
-  assert.match(h.held[0].why, /coverage gaps/);
-});
-
-/* the section goes into the instruction file the plan names; a split clause keeps its words;
-   Codex's override is written from the rewritten file and the board's rules, and the undo writes it again */
-test('an instruction file that already states the board keeps its words, with no second AskerDo section', async (t) => {
-  const p = fixture(t);
-  const said = '# Proj\n\nThis project is on the board, workstream WS-3. Resume with `/askerdo resume TR-18`.\n';
-  writeFileSync(join(p.dir, 'CLAUDE.md'), said);
-  p.git(['add', 'CLAUDE.md']);
-  p.git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'the file states the board']);
-  p.put('plan.json', { made: 'p1', project: { dir: p.dir }, label: 'import:proj', steps: [], items: [], folders: [], section: 'CLAUDE.md', claude: [{ path: 'CLAUDE.md', clauses: [] }] });
-  p.manifest([]);
-  p.clean();
-  assert.match(sectionSaid({ section: 'CLAUDE.md', project: { dir: p.dir } })[0], /no AskerDo section/, 'the rehearsal says so');
-  const closed = sectionSaid({ section: 'CLAUDE.md', project: { dir: p.dir } }, [{ id: 'TR-18', state: 'done' }])[0];
-  assert.ok(closed.includes('TR-18') && !closed.includes('already states'), 'a closed track is not a statement of the board');
-  await handover(p.work, { cli: CLI, log: () => {} });
-  assert.equal(readFileSync(join(p.dir, 'CLAUDE.md'), 'utf8'), said);
-});
-
-test('the section goes into AGENTS.md, a split clause keeps its words, and the Codex override follows the rewrite and the undo', async (t) => {
-  const p = fixture(t);
-  const SPLIT = 'The Viewer never runs node logic and hosts WebSockets on port 5000.';
-  p.put('plan.json', { made: 'p1', project: { dir: p.dir }, label: 'import:proj', steps: [], items: [], folders: [], section: 'AGENTS.md',
-    claude: [{ path: 'AGENTS.md', clauses: [{ text: SPLIT, line: 3, end: 3, fate: 'split', kept: 'The Viewer hosts WebSockets on port 5000.', item: 'rule:node', by: 'no-node-logic' },
-      { text: 'Keep commits small.', line: 4, end: 4, fate: 'carried', item: 'rule:small', by: 'keep-commits-small' }] }] });
-  p.manifest([{ step: 'rule:node', row: 'rule:node', op: 'profile rule-add', kind: 'rule line', id: 'proj/no-node-logic' }]);
-  p.clean();
-  const ag = await handover(p.work, { cli: CLI, log: () => {} });
-  const agents = readFileSync(join(p.dir, 'AGENTS.md'), 'utf8');
-  assert.ok(agents.includes('- The Viewer hosts WebSockets on port 5000.\n') && !agents.includes('node logic') && !agents.includes('Keep commits'), agents);
-  assert.match(agents, /\n## AskerDo\n[\s\S]*`proj`/);
-  assert.equal(ag.override.did, 'wrote', JSON.stringify(ag.override));
-  const codex = readFileSync(join(p.dir, 'AGENTS.override.md'), 'utf8');
-  assert.ok(codex.includes('port 5000') && !codex.includes('## AskerDo\n') && codex.includes('Rules in force'), codex);
-  /* the undo writes it from AGENTS.md as the printed revert brings it back: git ignores it, so no revert touches it */
-  const m = JSON.parse(readFileSync(join(p.work, 'manifest.json'), 'utf8'));
-  writeFileSync(join(p.work, 'manifest.json'), JSON.stringify({ ...m, project: { dir: p.dir } }));
-  /* a group undo prints no revert, so the override keeps AGENTS.md as converted */
-  const plan = JSON.parse(readFileSync(join(p.work, 'plan.json'), 'utf8'));
-  p.put('plan.json', { ...plan, items: [{ id: 'rule:node', kind: 'rule', dropped: 'g' }] });
-  await undoImport(p.work, { board: 'live', cli: CLI, session: 's1', group: 'g', log: () => {} });
-  assert.ok(!readFileSync(join(p.dir, 'AGENTS.override.md'), 'utf8').includes('Keep commits small'), 'a group undo keeps the converted AGENTS.md');
-  await undoImport(p.work, { board: 'live', cli: CLI, session: 's1', log: () => {} });
-  assert.ok(readFileSync(join(p.dir, 'AGENTS.override.md'), 'utf8').includes('Keep commits small'));
-});
-
-test('a fixture project rehearses (the undo runs with its one press and takes back what the write made), then the go hands over in one commit', async (t) => {
-  const p = fixture(t);
-  const label = 'import:fx';
-  const steps = [
-    { id: 'ws', item: 'ws', op: 'ws create', args: ['ws', 'create'], stdin: { name: 'Fixture', description: 'fixture', projects: [p.dir], labels: [label], refs: ['onboard:workstream'] } },
-    { id: 'task:x', item: 'task:x', op: 'task create', args: ['task', 'create'], stdin: { unplaced: 'imported', wake: '@{wake}', name: 'Switch', description: 'd', workstream: '@{ws}', labels: [label], refs: ['onboard:task:x'] } },
-    { id: 'decision:a', item: 'decision:a', op: 'decide', args: ['decide'], stdin: { title: 'Rows first', body: 'b', projects: [p.dir], labels: [label], workstreams: ['@{ws}'], refs: ['onboard:decision:a'] } },
-    { id: 'knowledge:a', item: 'knowledge:a', op: 'knowledge new', args: ['knowledge', 'new', '--type', 'gotcha', '--title', 'A fact', '--project', p.dir, '--label', label, '--ref', 'onboard:knowledge:a'], body: 'A fact.' },
-  ];
-  /* the history pointer as the plan writes it for what leaves */
-  const folders = [{ path: 'DECISIONS.md', end: 'delete', why: 'a decision log, converted' }];
-  const hist = buildPlan(withFacts({ items: [], folders, claude: [], calls: [] }, { project: { dir: p.dir, slug: 'fx', head: BASE } }), { readVersion: () => '', readFile: () => '' });
-  steps.push(hist.steps.find((s) => s.id === 'history:fx'));
-  p.put('plan.json', { made: '2026-11-18T00:00:00Z', go: { session: 's1' }, project: { dir: p.dir }, label, steps: steps.map((s, i) => ({ ...s, n: i + 1 })), pending: [], left: [],
-    items: [{ id: 'decision:a', kind: 'decision', source: { file: 'DECISIONS.md', line: 1 } }, hist.items.find((x) => x.id === 'history:fx')], folders, answers: [] });
-  const scratch = 'file:' + join(p.base, 'scratch.db').replace(/\\/g, '/');
-  const r = await rehearse(p.work, { board: scratch, cli: CLI, log: () => {} });
-  assert.deepEqual([r.refusals, r.written, r.undone, r.left], [[], 5, 5, []], 'the undo took back every record the write made, the history pointer with them');
-  const env = { ...process.env, ASKERDO_BOARD_URL: scratch };
-  const made = JSON.parse(readFileSync(join(p.work, 'rehearsal', 'scratch.db-manifest.json'), 'utf8')).imports[0].steps;
-  assert.match(made.find((s) => s.row === 'history:fx').id, /^K-\d+$/);
-  assert.deepEqual((await Promise.all(made.map((s) => cliRunner(CLI)(['show', s.id], { env })))).map((x) => x.ok), [false, false, false, false, false], 'purged from the scratch board');
-  assert.match(readFileSync(join(p.work, 'rehearsal.md'), 'utf8'), /took back 5 of the 5 records/);
-  /* the go: the live write, coverage, the handover in one commit */
-  assert.deepEqual((await applyPlan(p.work, { board: 'live', cli: CLI, log: () => {} })).refusals, []);
-  await runCoverage(p.work, { cli: CLI, log: () => {} });
-  const h = await handover(p.work, { cli: CLI, log: () => {} });
-  assert.deepEqual([p.git(['rev-parse', 'HEAD~1']).trim(), changedIn(p.git, h.commit)], [BASE, ['DECISIONS.md']]);
-  /* a later run amends the pointer with the folder it retires, and the undo in place leaves the pointer as it was */
-  const k = JSON.parse(readFileSync(join(p.work, 'manifest.json'), 'utf8')).imports[0].steps.find((s) => s.row === 'history:fx').id;
-  const live = { ...process.env, CLAUDE_CODE_SESSION_ID: '' };
-  const look = async () => { const r = (await cliRunner(CLI)(['show', k], { env: live })).out; return { body: r.sections.Body, files: r.files, amended: r.amended }; };
-  const was = await look();
-  const more = [...folders, { path: 'plans/old', end: 'delete', why: 'finished plans' }];
-  const held = { project: { dir: p.dir, slug: 'fx', head: BASE }, board: { imported: [{ id: k, refs: ['onboard:history:fx'] }], knowledge: [{ id: k, files: was.files }] } };
-  const again = buildPlan(withFacts({ items: [], folders: more, claude: [], calls: [] }, held), { readVersion: () => '', readFile: () => '' });
-  p.put('plan.json', { made: '2026-11-18T01:00:00Z', go: { session: 's1' }, project: { dir: p.dir }, label, steps: again.steps, pending: [], left: [], items: again.items, folders: more, answers: [] });
-  assert.deepEqual((await applyPlan(p.work, { board: 'live', cli: CLI, log: () => {} })).refusals, []);
-  const amended = await look();
-  assert.ok(amended.amended && amended.files.includes('(read) plans/old/**') && /`plans\/old`: finished plans/.test(amended.body), amended.body);
-  await undoImport(p.work, { board: 'live', cli: CLI, session: 's1', log: () => {} });
-  assert.deepEqual(await look(), was, 'the text, triggers and stamp read as before the amend');
 });

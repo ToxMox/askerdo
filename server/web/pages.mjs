@@ -1,8 +1,9 @@
 /* The board's web pages: the three views, written
    on the server as plain HTML, plus record pages, search, the open set and sign in.
    The picture alone is drawn by the page's script, which knows the box's width. */
-import { HOLD_WORDS, asleepWake, esc, farText, leftWords, mark, openSteps, parkedWords, readyWords, shortDate, stepsWords, waitingCount, wakeText } from './draw.mjs';
+import { HOLD_WORDS, asleepWake, doneWords, esc, farText, leftWords, mark, openSteps, parkedWords, readyWords, shortDate, stepsWords, waitingCount, wakeText } from './draw.mjs';
 import { shortTitle } from './data.mjs';
+import { runnerWords } from './feed.mjs';
 import { KIND_WORDS } from '../ask-shape.mjs';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -209,7 +210,7 @@ export function workstreamPage(kit, m, at = null) {
   const graph = W && W.tracks.length ? PICTURE
     : '<p class="empty">' + (g.tracks.length ? 'Every line here is finished: nothing left to draw.' : 'No tracks in this workstream yet.') + '</p>';
   return bar + '<h1>' + esc(ws.name) + '</h1>'
-    + '<p class="chain"><a class="link sky" href="/rulings?ws=' + encodeURIComponent(ws.id) + '">Rulings</a><a class="link sky" href="/activity?ws=' + encodeURIComponent(ws.id) + '">Activity</a></p>'
+    + '<p class="chain"><a class="link sky" href="/rulings?ws=' + encodeURIComponent(ws.id) + '">Rulings</a><a class="link sky" href="/activity?ws=' + encodeURIComponent(ws.id) + '">Activity</a>' + mapLink(ws.id) + '</p>'
     + '<p class="lede plede"><span class="id">' + esc(ws.id) + '</span> &middot; where we stand: '
     + (at ? 'each station a task on its line, what it waits on before it.' : 'each track a pill on the workstream line, in the order they wait on each other.')
     + ' Press one to see what it waits on and frees; ' + (at ? 'once pressed, the ↗ on its row opens its page and a second press clears it; a task listed in its folder unfolds there on a press and folds back on the next. ' :'press again to open it. ')
@@ -353,7 +354,7 @@ export function trackPage(kit, m) {
 
   return pick
     + '<div class="thead"><span class="id" style="font-size:15px">' + esc(tv.id) + '</span><h1 style="margin:0">' + esc(tv.name) + '</h1>' + stateChip(T) + (tv.hold ? '<span class="chip stalled">' + HOLD_WORDS + '</span>' : '') + '</div>'
-    + '<div class="chain"><span>' + stateLine + '</span>'
+    + '<div class="chain"><span>' + stateLine + '</span>' + mapLink(tv.id)
     + (tv.chain && tv.chain.includes(' under ') ? '<span>' + linkLabels(esc(tv.chain)) + '</span>' : '')
     + (m.record.goal && m.record.goal !== tv.name ? '<span class="dim3">' + esc(m.record.goal) + '</span>' : '')
     + '<a class="dim3" href="/ws/' + encodeURIComponent(ws.id) + '">' + esc(ws.id) + '</a></div>'
@@ -558,11 +559,10 @@ const placeHtml = (d) => (d.track === 'the inbox' ? ' <span class="dim">in ' + (
 const chipOf = (m) => (m.kind === 'task' && m.front && m.front.word ? m.front.word.is : m.status);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /* who a run's word names: its agent's job, else the session */
-const runnerWords = (w) => (w.worker === 'agent' ? 'agent ' + (w.job || 'with no job name') : 'a session');
 /* a ready task's next: to start, to continue after the run that handed on, or to settle what it finished */
 function readyNext(t) {
   const w = t.word || {};
-  if (w.next === 'settle') return 'ready to settle: ' + runnerWords(w) + ' finished' + (openSteps(t) ? ', ' + stepsWords(openSteps(t)) : '');
+  if (w.next === 'settle') return 'ready to settle: ' + doneWords(runnerWords(w), w) + (openSteps(t) ? ', ' + stepsWords(openSteps(t)) : '');
   if (w.next === 'continue') return 'ready to continue: ' + leftWords(runnerWords(w), w.how);
   return readyWords(t) === 'ready' ? 'ready to start' : readyWords(t).replace(/^ready/, 'ready to start');
 }
@@ -584,6 +584,10 @@ function standsRow(m) {
   return '<div class="r">' + mark(m.gatedBy && m.gatedBy.length ? 'gated' : 'waits') + '<span>' + (word ? word + ', ' : 'Not ready: ') + 'waits on ' + holds.join(', ') + '</span></div>';
 }
 
+function mapLink(id) {
+  return '<a class="link sky" href="/settings/map?focus=' + encodeURIComponent(id) + '">Settings map</a>';
+}
+
 export function recordPage(kit, m, found) {
   // a shaped question draws its ask under the title, so the facts leave it out
   const facts = m.facts || Object.entries(m.front || {}).filter(([k]) => !SKIP_FACTS.has(k) && !(m.shape && k === 'ask'));
@@ -595,6 +599,7 @@ export function recordPage(kit, m, found) {
       + (h.now && h.now !== found.label ? ' (now ' + esc(h.now) + ')' : '') + '</a> <span class="dim3">' + esc(h.from) + (h.to ? ' to ' + esc(h.to) : ' on') + '</span>').join(' &middot; ') + '</p>'
     : '';
   const extra = [];
+  if (found?.kind === 'task') extra.push('<div class="r">' + mapLink(found.key) + '</div>');
   if (m.track) extra.push('<div class="r">' + mark('waits') + '<span>On ' + idLink(m.track, 'id', m.trackKey) + '</span></div>');
   if (m.readiness) extra.push(standsRow(m));
   if (m.dependsOn && m.dependsOn.length) extra.push('<div class="r">' + mark('waits') + '<span>Depends on ' + m.dependsOn.map((d) => idLink(d.label, 'id', d.key) + placeHtml(d) + ' <span class="dim">' + esc(statusWords(d.status)) + '</span>').join(', ') + '</span></div>');
@@ -616,11 +621,14 @@ export function recordPage(kit, m, found) {
   const stored = m.kind === 'question' ? (m.shape ? withoutSection(questionBody(m.body), 'Why') : questionBody(m.body)) : m.body;
   const body = withoutEmpty(m.options && m.options.length ? withoutSection(stored, 'Options') : stored);
   const shaped = m.shape ? shapeSections(m.shape, at, m.refs) : '';
+  /* a placement question tells the work in short; the task whole, as a press files it, is here */
+  const draft = m.kind === 'question' && m.front && m.front.placement && m.front.placement.draft;
+  const files = draft && draft.description ? '<section class="panel"><h2>The task it files</h2>' + md(draft.description, { at }) + '</section>' : '';
   const notes = m.notes && m.notes.length ? '<section class="panel"><h2>Journal</h2><ul class="notes">' + m.notes.map((n) => '<li><div class="nh">' + esc(n.at ? dateOf(n.at) + ' ' + clock(n.at) : '') + (n.actor ? ' &middot; ' + esc(n.actor) : '') + '</div>' + md(n.body, { at: dayOf(n.at) }) + '</li>').join('') + '</ul></section>' : '';
   return '<div class="rec-h"><span class="id" style="font-size:15px">' + esc(m.label) + '</span><span class="chip">' + esc(m.kind) + '</span>' + (chipOf(m) ? '<span class="chip">' + esc(statusWords(chipOf(m))) + '</span>' : '') + '</div>'
     + '<h1>' + esc(m.title || m.label) + '</h1>' + (m.shape ? shapeHead(m.shape, at, m.refs) : '') + also
     + '<div class="tgrid"><div class="col">'
-    + (body.trim() ? '<section class="panel">' + md(body, { at }) + '</section>' : '') + shaped + optionsHtml(m) + checklist + notes + historyHtml(m.history) + '</div>'
+    + (body.trim() ? '<section class="panel">' + md(body, { at }) + '</section>' : '') + shaped + optionsHtml(m) + files + checklist + notes + historyHtml(m.history) + '</div>'
     + '<div class="col">' + (extra.length ? '<section class="panel"><div class="rows">' + extra.join('') + '</div></section>' : '') + waiting + growth + verify
     + (m.kind === 'question' ? evidenceHtml(m.front && m.front.evidence) : '')
     + (rows.length ? '<section class="panel"><h2>Fields</h2><dl class="facts">' + rows.map(([k, v]) => '<dt>' + esc(k) + '</dt><dd>' + v + '</dd>').join('') + '</dl></section>' : '')
@@ -706,7 +714,7 @@ export function needsYouPage(kit, m) {
   const rows = m.items.map((i) => '<li><div>' + needLine(i) + '</div><div class="t2 dim">' + needMeta(i) + '</div></li>').join('');
   return '<h1 class="fh" style="display:flex;align-items:center;gap:10px">' + kit.face(m.face, 24) + 'Needs you' + (m.project ? ' in ' + esc(m.project) : '') + '</h1>'
     + '<p class="lede">Everything that waits on you' + (m.project ? ' in this project' : '') + ': open questions, the blocking ones first; what live handoffs say waits on you; '
-    + 'then override requests and upkeep\'s calls, which you press on Home in the app (an override also on its card).' + (m.asleep && m.asleep.length ? ' Asleep, folded below: snoozed questions and what wakes each; they wait on no one until then.' : '')
+    + 'then override requests, which you press on Home in the app or on the card, and tracks with a review due.' + (m.asleep && m.asleep.length ? ' Asleep, folded below: snoozed questions and what wakes each; they wait on no one until then.' : '')
     + (m.project ? ' <a class="link sky" href="/needs-you">Every project</a>.' : '') + '</p>'
     + '<section class="panel">' + (rows ? '<ul class="hits">' + rows + '</ul>' : '<p class="empty">Nothing waits on you.</p>') + '</section>' + asleepFold(m);
 }

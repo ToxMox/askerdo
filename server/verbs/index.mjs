@@ -20,6 +20,7 @@ import {
 import {
   answer, drop, editQuestion, list, namesLine, peekOpenQuestions, peekSessionScope, register, show, snooze, subscribe, surface, wake,
 } from './questions.mjs';
+import { answerTold } from './answer-told.mjs';
 import { search } from './search.mjs';
 import { activity } from './activity.mjs';
 import {
@@ -30,9 +31,8 @@ import { procDrafts, procedureCards, recordRead, recordRun, scanProject, trigger
 import { decide, decisionTriggers, decisionsFor, decisionsSince } from './decisions.mjs';
 import { markRead, recordHistory } from './history.mjs';
 import { bandCalls, bandKeep, upkeepDryRun, upkeepSwitch } from './upkeep.mjs';
-import { applyPicture } from './picture.mjs';
 import { pictureOverview, pictureView } from './picture-view.mjs';
-import { overrideDecide, overrideRequest, overrideUnscrub, overrideView } from './override.mjs';
+import { overrideAside, overrideDecide, overrideRequest, overrideUnscrub, overrideView } from './override.mjs';
 import { projectsRename } from './projects.mjs';
 import { commitLink, commitMove, coverage, reviewCovers } from './coverage.mjs';
 import { conversionDrop, conversionMap, conversionPut } from './conversion.mjs';
@@ -40,6 +40,8 @@ import { deleteKnowledge, importPurge } from './purge.mjs';
 import { pcMap } from './pc-maps.mjs';
 import { taskBlock } from './task-block.mjs';
 import { rightNow } from './right-now.mjs';
+import { leasedWrite } from './leased-write.mjs';
+import { savedRecords, undoSaved } from './saved.mjs';
 
 /* A legacy brain id, { id, project, cwd } in: { key, entry } out, `entry.label` its record's label now. */
 const resolveLegacy = (db, input) => {
@@ -48,7 +50,7 @@ const resolveLegacy = (db, input) => {
 };
 
 const GROUPS = [
-  { register, answer, drop, snooze, wake, surface, subscribe, show, list, peekOpenQuestions, peekSessionScope, namesLine, editQuestion },
+  { register, answer, drop, snooze, wake, surface, subscribe, show, list, peekOpenQuestions, peekSessionScope, namesLine, editQuestion, answerTold },
   /* a session's task names its place (work.mjs fileRecord); the board's own callers use createRecord */
   { createRecord: fileRecord, editRecord, taskUpdate, closeRecord, reopenRecord, noteRecord, createKnowledge, supersedeKnowledge, readRecord, listWork, waitsOn, heldTask },
   { addEdge, removeEdge, addItem, checkItem, moveItem, strikeItem },
@@ -68,11 +70,10 @@ const GROUPS = [
   /* amend, edit while unused, the read log and the text history */
   { amendKnowledge, editKnowledge, retireKnowledge, reinstateKnowledge, read: markRead, recordHistory },
   { bandCalls, bandKeep, upkeepDryRun, upkeepSwitch },
-  { applyPicture },
   /* the redrawn workstream picture's reads */
   { pictureView, pictureOverview },
   /* the user's override of a record in use */
-  { overrideRequest, overrideDecide, overrideUnscrub, overrideView },
+  { overrideRequest, overrideDecide, overrideUnscrub, overrideAside, overrideView },
   /* a project's records onto its new shared name */
   { projectsRename },
   /* the commits a task finished with and the reviews that read them */
@@ -89,6 +90,9 @@ const GROUPS = [
   { taskBlock },
   /* Home's Right now view */
   { rightNow },
+  { leasedWrite },
+  /* what a session saved at once, and the user's undo */
+  { savedRecords, undoSaved },
   /* the placement bypass: the tray's presses, and a session's end or start */
   { bypassPress, bypassRead, bypassEnded },
 ];

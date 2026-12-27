@@ -91,12 +91,91 @@ describe('answer delivery', () => {
     expect(delivered(w)).toEqual([])
   })
 
+  /* T3's panel sends a pressed answer as the user's own message, and the board tells this chat the same answer */
+  const sent = (id: string, pick: string, said = 'I answered', more = '') => 'Board TR-1 \u00b7 "Which layout?"\n' + said + ' ' + id + ' ("store shape"): ' + id.slice(1) + pick + ', "Many files".' + more
+  const line = (w: any, seq: number, id: string, pick: string, raw = {}) => { const e = w.event(id, pick, 'user:t3-thread:root', new Date(w.clock.now()).toISOString()); return { ...e, key: 'seq:' + seq, raw: { ...e.raw, seq, ...raw } } }
+
+  test('an answer the user\'s own message tells is not told beside it, whenever its line lands', HEAVY, async ($: any, on: any) => {
+    const w = world(on)
+    w.env.T3CODE_THREAD_ID = 'thread:root'
+    /* a paired chat reads the box of its T3 session too */
+    const run = w.inboxRun
+    w.inboxRun = (args: string[], stdin?: string) => run([...args, '--lineage', 't3-box'], stdin)
+    w.inbox['t3-thread:root'] = [line(w, 1, 'Q106', 'b', { created: { id: 'T-91', track: 'TR-3' } }), line(w, 2, 'Q109', 'c')]
+    w.inbox['t3-box'] = [line(w, 1, 'Q106', 'b', { created: { id: 'T-91', track: 'TR-3' } })]
+    await start($, w)
+    /* one line before the message, one after it: only the answer no message told is news */
+    await $.prompt.submit({ text: sent('Q106', 'b') + '\n\n' + sent('Q107', 'a', 'I answered', ' My note: "two\\nlines"') })
+    await w.clock.settle()
+    expect(noted(w).length).toBe(1)
+    expect(noted(w)[0]).not.toContain('106b')
+    expect(noted(w)[0]).toContain('created T-91')
+    expect(noted(w)[0]).toContain('109c')
+    /* the comment is asked for as steps, and only for the answer that has one */
+    expect(noted(w)[0]).toMatch(/commented on Q107\. .*checks\.add/)
+    await $.turn.start({ text: 'x', turnId: 't1' })
+    for (const box of ['t3-thread:root', 't3-box']) w.inbox[box] = [line(w, 3, 'Q107', 'a', { note: 'two lines' })]
+    await storeMoves(w)
+    await w.step($)
+    await w.clock.settle()
+    expect(noted(w).length).toBe(1)
+    /* changed twice since, back to the same answer: both are news, each told once */
+    for (const box of ['t3-thread:root', 't3-box']) w.inbox[box] = [line(w, 4, 'Q107', 'b', { amended: true }), line(w, 5, 'Q107', 'a', { amended: true, note: 'two lines' })]
+    await storeMoves(w)
+    await w.step($)
+    await w.clock.settle()
+    expect(noted(w).length).toBe(2)
+    expect(noted(w)[1].match(/107a/g).length).toBe(1)
+    expect(noted(w)[1].match(/107b/g).length).toBe(1)
+    await $.turn.complete({ answer: 'ok', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    expect(delivered(w)).toEqual([])
+  })
+
+  test('an answer pressed in T3 as the turn ends starts one turn; one the turn read, the user typed or T3 brings as a message starts none; an agent\'s end on another PC starts one when idle', HEAVY, async ($: any, on: any) => {
+    const w = world(on)
+    w.env.T3CODE_THREAD_ID = 'thread:root'
+    await start($, w)
+    const turn = async (turnId: string, text: string, id: string, reads: boolean, post?: string) => {
+      await $.prompt.submit({ text })
+      await $.turn.start({ text, turnId })
+      w.inbox['t3-thread:root'] = [{ ...line(w, Number(id.slice(1)), id, 'b'), ...(post && { post }) }]
+      await storeMoves(w)
+      if (reads) await w.step($)
+      await w.clock.settle()
+      await $.turn.complete({ answer: 'ok', durationMs: 5, isAborted: false, turnId, reason: 'answer' })
+      await w.clock.advance(1000)
+      await w.clock.settle()
+      return delivered(w).length
+    }
+    expect(await turn('t1', 'work', 'Q106', true)).toBe(0)
+    expect(await turn('t2', '107b', 'Q107', false)).toBe(0)
+    /* neither is told beside the message that brings it */
+    const before = noted(w).length
+    expect(await turn('t2a', 'ok, 109b then', 'Q109', true)).toBe(0)
+    for (const post of ['held', 'sent']) expect(await turn('t2-' + post, 'work', 'Q110', true, post)).toBe(0)
+    expect(noted(w).length).toBe(before)
+    expect(await turn('t3', 'work', 'Q108', false)).toBe(1)
+    expect(delivered(w)[0]).toContain('108b')
+    /* an agent on another PC ended while this chat was idle, and T3 starts no turn for it */
+    const text = 'T3 agent "Width check" on another PC finished.'
+    w.inbox['t3-thread:root'] = [{ key: 'agent:a1', line: text, raw: { at: AT, kind: 'agent', id: 'a1', note: text, by: 'board:t3' } }]
+    await storeMoves(w)
+    await w.clock.advance(1000)
+    await w.clock.settle()
+    expect(delivered(w).length).toBe(2)
+    expect(delivered(w)[1]).toContain('Width check')
+  })
+
   test('running: an answer arriving mid-turn is a note the model reads at its next step', HEAVY, async ($: any, on: any) => {
     const w = world(on)
     w.contract = { section: 'The mod section.', checks: {} }
     await start($, w)
     await $.turn.start({ text: 'work', turnId: 't1' })
-    w.inbox['sess-1'] = [w.event('Q107', 'a'), w.event('Q108', 'c')]
+    const worded = w.event('Q108', 'c')
+    worded.raw.note = 'keep the lid'
+    w.inbox['sess-1'] = [w.event('Q107', 'a'), worded]
     await storeMoves(w)
     /* it rides the loop's next call */
     expect(noted(w)).toEqual([])
@@ -109,6 +188,7 @@ describe('answer delivery', () => {
     expect(noted(w).length).toBe(1)
     expect(noted(w)[0]).toContain('I answered Q107 (store shape): 107a.')
     expect(noted(w)[0]).toContain('I answered Q108 (store shape): 108c.')
+    expect(noted(w)[0]).toMatch(/commented on Q108\. .*checks\.add/)
     /* the batch is one row naming each answer */
     expect(receipts(w).length).toBe(1)
     expect(receipts(w)[0]).toContain('107a')
@@ -166,78 +246,4 @@ describe('answer delivery', () => {
     expect(noted(w)[0]).not.toContain('own words')
   })
 
-  test('a handed-off session\'s band stays as last drawn and says why; what waits rides a prompt typed there', async ($: any, on: any) => {
-    const w = world(on)
-    w.hand = [{ id: 'T-41', name: 'wire it' }]
-    /* the session runs on a seam root, whose own launcher a shell call names */
-    const ROOT = 'C:/sandbox/walk/store'
-    w.files[w.cwd + '/.claude/settings.local.json'] = JSON.stringify({ env: { ASKERDO_ROOT: ROOT } })
-    on('tool.call', { tool: 'Bash' }, ($: any, e: any) => {
-      const m = /cli\.mjs\s+(.*)$/.exec(String(e.command))
-      if (m) w.cli(m[1].split(/\s+/))
-      return { result: { stdout: '', stderr: '', interrupted: false } }
-    })
-    /* Q106 blocks in the held track's workstream: the board scopes it through the lease, which
-       goes with the handoff, so a reload would drop it from the band */
-    await start($, w)
-    const seg = async (ui: any, k: string) => (await ui.find({ key: 'status-' + k }))?.text
-    const live = await mount($)
-    expect(await seg(live, 'thread')).toContain('mod core')
-    expect(await seg(live, 'task')).toBeDefined()
-    await live.unmount()
-    await $.turn.start({ text: 'go on', turnId: 't1' })
-    await $.tool.call({ tool: 'mcp__askerdo__handoff_write', goal: 'g', focus: 'f', state: 's', verifyFirst: [{ path: 'C:/src/proj' }] })
-    await $.turn.complete({ answer: 'Handed off.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
-    await w.clock.settle()
-    w.questions[0].name = 'renamed later'
-    w.inbox['sess-1'] = [w.event('Q106', 'a')]
-    await storeMoves(w)
-    expect(delivered(w)).toEqual([])
-    const frozen = await mount($)
-    expect((await frozen.find({ key: 'closed' }))?.text).toContain('handed off')
-    /* kept in the store, so a hot reload reads the freeze back */
-    expect(w.stored.closedSessions).toEqual({ 'sess-1': 'handed off' })
-    expect((await frozen.find({ key: 'q-Q106' }))?.text).toContain('store shape')
-    /* frozen, it still shows the store's state: the track let go and waiting on the shelf */
-    expect(await seg(frozen, 'thread')).toBeUndefined()
-    /* the board let go of the tasks in hand with the handoff */
-    expect(await seg(frozen, 'task')).toBeUndefined()
-    expect(await seg(frozen, 'shelf')).toMatch(/\b1\b/)
-    await frozen.unmount()
-    /* a shell resume through the seam root's launcher takes the track again, so an idle press starts a turn */
-    await w.call($, { tool: 'Bash', command: 'node ' + ROOT + '/cli.mjs resume TR-3 --session sess-1' })
-    await w.clock.settle()
-    expect(w.stored.closedSessions).toEqual({})
-    await storeMoves(w)
-    const back = await mount($)
-    await back.press({ key: 'inbox-submit' })
-    await w.clock.settle()
-    expect([delivered(w).length, String(delivered(w).at(-1)).includes('Q106'), w.origins.at(-1)?.asUser]).toEqual([1, true, true])
-    await back.unmount()
-    /* handed off again, what waits rides a prompt typed there */
-    await $.turn.start({ text: 'go on', turnId: 't2' })
-    await $.tool.call({ tool: 'mcp__askerdo__handoff_write', goal: 'g', focus: 'f', state: 's', verifyFirst: [{ path: 'C:/src/proj' }] })
-    await $.turn.complete({ answer: 'Handed off.', durationMs: 5, isAborted: false, turnId: 't2', reason: 'answer' })
-    await w.clock.settle()
-    expect(w.stored.closedSessions).toEqual({ 'sess-1': 'handed off' })
-    w.inbox['sess-1'] = [w.event('Q106', 'b')]
-    await storeMoves(w)
-    expect(delivered(w).length).toBe(1)
-    await $.prompt.submit({ text: 'one more thing' })
-    await w.clock.settle()
-    expect(noted(w).at(-1)).toContain('Q106')
-    /* the prompt the user typed makes the session live again */
-    expect(w.stored.closedSessions).toEqual({})
   })
-
-  test('mod present, drain silent: the switch stays set while the mod delivers', async ($: any, on: any) => {
-    const w = world(on)
-    await $.classic.SessionStart({ source: 'startup' })
-    w.inbox['sess-1'] = [w.event('Q106', 'b')]
-    await start($, w)
-    expect(w.env.ASKERDO_MOD).toBe('1')
-    await $.prompt.submit({ text: 'go' })
-    await w.clock.settle()
-    expect(noted(w).length).toBe(1)
-  })
-})

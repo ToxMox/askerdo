@@ -22,13 +22,13 @@ export function openRunSql(task = 'key', { session = false, worker } = {}) {
     + (session ? ' AND r.session = ?' : '') + (worker ? ` AND r.worker = '${worker}'` : '') + ')';
 }
 
-const COLS ='id, worker, agent_id, job, session, pc, repo, branch, start_commit, state_note, started, heard, ended, how, report, continue_line, landed, handoff';
+const COLS ='id, worker, agent_id, job, session, lives, pc, repo, branch, start_commit, state_note, started, heard, ended, how, report, continue_line, landed, handoff';
 
 function shape(db, r) {
   const tasks = db.stmt(`SELECT k.key, k.fields FROM run_tasks rt JOIN records k ON k.key = rt.task WHERE rt.run = ? ORDER BY k.id`).all(r.id)
     .map((t) => { const f = JSON.parse(t.fields); return { id: f.id, key: t.key, name: f.name }; });
   return {
-    run: r.id, worker: r.worker, agentId: r.agent_id, job: r.job, session: r.session, pc: r.pc, repo: r.repo, branch: r.branch,
+    run: r.id, worker: r.worker, agentId: r.agent_id, job: r.job, session: r.session, lives: r.lives, pc: r.pc, repo: r.repo, branch: r.branch,
     startCommit: r.start_commit, stateNote: r.state_note, started: r.started, heard: r.heard, ended: r.ended, how: r.how,
     report: r.report, continueLine: r.continue_line, landed: r.landed, handoff: r.handoff, tasks,
   };
@@ -126,8 +126,8 @@ export function openRun(db, input = {}, actor) {
     const ended = [...others.values()].map((r) => (goesOn && r.session === goesOn
       ? closeRun(db, r, c, { how: 'taken_over', continues: goesOn }, 'the same session goes on from its earlier id')
       : closeRun(db, r, c, { how: 'taken_over' }, 'taken over by ' + (c.pc ? 'a session on ' + c.pc : 'another session'))));
-    const id = Number(db.stmt(`INSERT INTO runs (worker, agent_id, job, session, pc, repo, branch, start_commit, state_note, started, heard)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(worker, worker === 'agent' ? agentId : null, job, c.session, c.pc,
+    const id = Number(db.stmt(`INSERT INTO runs (worker, agent_id, job, session, lives, pc, repo, branch, start_commit, state_note, started, heard)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(worker, worker === 'agent' ? agentId : null, job, c.session, text(input.lives), c.pc,
       text(input.repo), text(input.branch), text(input.startCommit), text(input.stateNote), c.at, c.at).lastInsertRowid);
     const join = db.stmt('INSERT INTO run_tasks (run, task) VALUES (?, ?)');
     for (const t of serve) join.run(id, t.key);
@@ -191,6 +191,17 @@ export function endTaskRuns(db, key, ending, actor, { takeOver = false } = {}) {
 }
 
 export { HEARD_MS } from '../paths.mjs';
+
+// The T3 task tool takes one task at a time. An older or external run
+// spanning several tasks could signal progress on unrelated work.
+export function ownerTaskRuns(db, track, session) {
+  return db.stmt(`SELECT r.id AS run, rt.task AS task FROM runs r
+    JOIN run_tasks rt ON rt.run = r.id
+    JOIN track_items ti ON ti.track = ? AND ti.task = rt.task
+    WHERE r.worker = 'session' AND r.session = ? AND r.ended IS NULL
+      AND NOT EXISTS (SELECT 1 FROM run_tasks x WHERE x.run = r.id AND x.task <> rt.task)`)
+    .all(track, session);
+}
 
 const msOf = (s) => { const t = Date.parse(s || ''); return Number.isFinite(t) ? t : -Infinity; };
 

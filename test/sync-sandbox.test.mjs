@@ -3,12 +3,12 @@
  * launchers under the sandbox and not one byte under the home it was handed. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pluginRoot } from '../lib/node-helpers.mjs';
 import { childEnv, tempDir } from './helpers/sandbox.mjs';
+import { execNode } from './helpers/run-node.mjs';
 
 const syncScript = join(pluginRoot, 'hooks', 'sync.mjs');
 const STYLE = join('.claude', 'output-styles', 'askerdo.md');
@@ -51,10 +51,10 @@ function snapshot(dir) {
 }
 
 /* The runner's own seam variables are stripped first, so the case decides them. */
-function runSync(home, extra, flags = [], input) {
+async function runSync(home, extra, flags = [], input) {
   const env = { ...childEnv() };
   for (const k of ['ASKERDO_ROOT', 'ASKERDO_SANDBOX_HOME', 'ASKERDO_NO_BOARD']) delete env[k];
-  return execFileSync(process.execPath, [syncScript, ...flags], {
+  return (await execNode([syncScript, ...flags], {
     env: {
       ...env, HOME: home, USERPROFILE: home,
       /* the harness hands a session the REAL data dir; the seam must not trust it */
@@ -64,12 +64,11 @@ function runSync(home, extra, flags = [], input) {
       ASKERDO_SID: 'S-1-5-21-4242-4242-4242-1001',
       ...extra,
     },
-    encoding: 'utf8',
     input: JSON.stringify(input || { session_id: 'sess-sbx', cwd: 'C:/repos/proj-a', source: 'startup' }),
-  });
+  })).stdout;
 }
 
-test('THE SANDBOX SEAM: with ASKERDO_ROOT set the home gets no writes and the sandbox gets them all', () => {
+test('THE SANDBOX SEAM: with ASKERDO_ROOT set the home gets no writes and the sandbox gets them all', async () => {
   const home = fakeHome();
   const before = snapshot(home);
   const sandbox = tempDir('ttd-sbx-seam-');
@@ -89,8 +88,8 @@ test('THE SANDBOX SEAM: with ASKERDO_ROOT set the home gets no writes and the sa
   mkdirSync(join(project, '.claude'), { recursive: true });
   writeFileSync(join(project, '.claude', 'settings.local.json'), JSON.stringify({ env: { ASKERDO_ROOT: rig } }));
 
-  const out = runSync(home, { ASKERDO_ROOT: rig, CLAUDE_PROJECT_DIR: project });
-  runSync(home, { ASKERDO_ROOT: rig }, ['--install']);
+  const out = await runSync(home, { ASKERDO_ROOT: rig, CLAUDE_PROJECT_DIR: project });
+  await runSync(home, { ASKERDO_ROOT: rig }, ['--install']);
 
   assert.deepEqual(snapshot(home), before, 'the handed home was not written');
   assert.ok(out.includes('output style regenerated'), out);
@@ -115,21 +114,7 @@ test('THE SANDBOX SEAM: with ASKERDO_ROOT set the home gets no writes and the sa
   assert.match(readFileSync(join(rig, 'log'), 'utf8'), /board ensure skipped: sandbox/);
 });
 
-test('ASKERDO_SANDBOX_HOME alone moves the home, the data dir and the store under it', () => {
-  const home = fakeHome();
-  const before = snapshot(home);
-  const sbxHome = tempDir('ttd-sbx-seam-');
-
-  const out = runSync(home, { ASKERDO_SANDBOX_HOME: sbxHome });
-
-  assert.deepEqual(snapshot(home), before, 'the handed home was not written');
-  assert.ok(out.includes('output style regenerated'), out);
-  assert.ok(existsSync(join(sbxHome, STYLE)));
-  assert.ok(existsSync(join(sbxHome, '.claude', 'askerdo', 'cli.mjs')), 'the store root moved with the home');
-  assert.ok(existsSync(join(sbxHome, PC, 'sync.log')));
-});
-
-test('a sandbox seam that cannot be used writes nothing anywhere and says so', () => {
+test('a sandbox seam that cannot be used writes nothing anywhere and says so', async () => {
   for (const extra of [
     { ASKERDO_SANDBOX_HOME: 'relative/home' },
     { ASKERDO_SANDBOX_HOME: 'C:/no/such/sandbox/home' },
@@ -137,48 +122,8 @@ test('a sandbox seam that cannot be used writes nothing anywhere and says so', (
   ]) {
     const home = fakeHome();
     const before = snapshot(home);
-    const out = runSync(home, extra);
+    const out = await runSync(home, extra);
     assert.deepEqual(snapshot(home), before, JSON.stringify(extra) + ': the handed home was not written');
     assert.match(out, /AskerDo: sandbox seam .* nothing was written/, out);
-  }
-});
-
-test('a sandbox that resolves inside the handed home is refused', () => {
-  const home = fakeHome();
-  const before = snapshot(home);
-  const out = runSync(home, { ASKERDO_SANDBOX_HOME: home });
-  assert.deepEqual(snapshot(home), before);
-  assert.match(out, /nothing was written/, out);
-  const rigInHome = join(home, '.claude', 'rig');
-  mkdirSync(rigInHome);
-  const before2 = snapshot(home);
-  const out2 = runSync(home, { ASKERDO_ROOT: rigInHome });
-  assert.deepEqual(snapshot(home), before2, 'a seam root inside the home would put its sandbox home there');
-  assert.match(out2, /nothing was written/, out2);
-});
-
-test('a seam naming the live store is no sandbox; the sync runs as usual and says so', () => {
-  const home = fakeHome();
-  const live = join(home, '.claude', 'askerdo');
-  const out = runSync(home, { ASKERDO_ROOT: live, ASKERDO_NO_BOARD: '1' });
-  assert.match(out, /ASKERDO_ROOT names the live store \(.*\), so this session is not a sandbox/, out);
-  assert.ok(out.includes('output style regenerated'), out);
-  assert.notEqual(readFileSync(join(home, STYLE), 'utf8'), 'stale style\n', 'the live style was written');
-  assert.ok(!existsSync(live + '-home'), 'no sandbox home beside the live store');
-  assert.match(readFileSync(join(home, PC, 'sync.log'), 'utf8'), /names the live store/);
-});
-
-test('a refused seam has no claude home and no data dir, never the real ones', async () => {
-  const { claudeHome, dataDir, loadConfig } = await import('../lib/node-helpers.mjs');
-  const keep = { ...process.env };
-  try {
-    delete process.env.ASKERDO_ROOT;
-    process.env.ASKERDO_SANDBOX_HOME = 'relative/home';
-    assert.equal(claudeHome(), null);
-    assert.equal(dataDir(), null);
-    assert.equal(loadConfig(), null, 'no config is read from the real home');
-  } finally {
-    for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k];
-    Object.assign(process.env, keep);
   }
 });

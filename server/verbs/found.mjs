@@ -3,7 +3,7 @@
    only; the place itself is written by tracks.mjs placeTask. */
 import { labelOf } from '../records.mjs';
 import { loadRecord, readTx, recordOf } from './graph.mjs';
-import { CLI, inboxRefusal } from '../handoff-text.mjs';
+import { CLI } from '../handoff-text.mjs';
 import { taskWake } from './tracks.mjs';
 
 const ms = (s) => { const n = Date.parse(String(s || '')); return Number.isFinite(n) ? n : null; };
@@ -51,15 +51,16 @@ export function placeOf(db, rec, { steps = true } = {}) {
 /* The tasks made in a track's arc (since `since`, else the track's start, up to `until`):
    the ones on the track, and the ones its sessions filed anywhere, each with its place
    (`steps: false`, its track without the steps it comes before and after). */
-export function foundWork(db, trackKey, { since, until, steps = true } = {}) {
+export function foundWork(db, trackKey, { since, until, steps = true, afterSeq = null } = {}) {
   const rec = loadRecord(db, trackKey);
   /* a handoff's window opens after it; the arc opens with the track, so a task filed in its first second counts */
   const from = ms(since) ?? ms(rec.fields.created);
-  const open = ms(since) === null || ms(since) === ms(rec.fields.created);
+  /* a handoff in the track's own second still opens after itself, by its log row */
+  const open = (ms(since) === null || ms(since) === ms(rec.fields.created)) && (afterSeq === null || afterSeq === undefined);
   const to = ms(until);
-  const inside = (s) => { const t = ms(s); return t !== null && (from === null || t > from || (open && t === from)) && (to === null || t <= to); };
+  const inside = (s, key) => { const t = ms(s); return t !== null && (from === null || t > from || (t === from && (open || filedAfter(db, key, afterSeq, s)))) && (to === null || t <= to); };
   const keys = new Set(db.stmt(`SELECT r.key, json_extract(r.fields, '$.created') AS c FROM track_items ti JOIN records r ON r.key = ti.task
-    WHERE ti.track = ?`).all(trackKey).filter((r) => inside(r.c)).map((r) => r.key));
+    WHERE ti.track = ?`).all(trackKey).filter((r) => inside(r.c, r.key)).map((r) => r.key));
   const sessions = trackSessions(db, trackKey);
   if (sessions.length) {
     /* a day's slack before the string compare, so an offset never drops one; the tasks whose first
@@ -70,7 +71,7 @@ export function foundWork(db, trackKey, { since, until, steps = true } = {}) {
       WHERE a.verb = 'create' AND a.actor IN (SELECT 'session:' || value FROM json_each(?)) AND r.kind = 'task'
       AND coalesce(json_extract(r.fields, '$.created'), '') >= ?
       AND NOT EXISTS (SELECT 1 FROM activity b WHERE b.record = a.record AND b.verb = 'create' AND b.seq < a.seq)`).all(JSON.stringify(sessions), day)) {
-      if (inside(r.c)) keys.add(r.key);
+      if (inside(r.c, r.key)) keys.add(r.key);
     }
   }
   const tasks = [...keys].map((k) => loadRecord(db, k))
@@ -85,6 +86,46 @@ export function foundWork(db, trackKey, { since, until, steps = true } = {}) {
       elsewhere: of((t) => t.where.kind === 'track' && t.where.track !== id), unplaced: of((t) => t.where.kind !== 'track'),
     },
   };
+}
+
+/* Stamps hold whole seconds, so a task filed in a handoff's second sorts by the activity
+   log: it is the next leg's when its first create row comes after the handoff's. A row
+   written at another stamp, as an import's, proves nothing, so time order stands. */
+export function filedAfter(db, key, seq, stamp) {
+  if (seq === null || seq === undefined || !key) return false;
+  const first = db.stmt("SELECT seq, at FROM activity WHERE record = ? AND verb = 'create' ORDER BY seq LIMIT 1").get(key);
+  return !!first && first.seq > seq && first.at === stamp;
+}
+
+/* The same for a close: the row that set the task's current closed stamp, so a close,
+   reopen and close again counts once, in the leg of its last close. */
+export function closedAfter(db, key, seq, stamp) {
+  if (seq === null || seq === undefined || !key) return false;
+  const last = db.stmt(`SELECT seq, at FROM activity WHERE record = ? AND json_extract(diff, '$.status[1]') IN ('done', 'dropped', 'completed')
+    ORDER BY seq DESC LIMIT 1`).get(key);
+  return !!last && last.seq > seq && last.at === stamp;
+}
+
+/* The handoff's create row, only when it was written at its own stamp: a backdated
+   import keeps the window's plain time order. */
+export function handoffSeq(db, h) {
+  if (!h) return null;
+  const created = typeof h.fields === 'string' ? JSON.parse(h.fields).created : h.fields?.created;
+  return db.stmt("SELECT min(seq) AS seq FROM activity WHERE record = ? AND verb = 'create' AND kind = 'handoff' AND at = ?").get(h.key, created)?.seq ?? null;
+}
+
+const lastHandoff = (db, trackKey) => db.stmt('SELECT key, fields FROM handoffs WHERE track = ? ORDER BY id DESC LIMIT 1').get(trackKey);
+const sinceHandoff = (db, trackKey) => { const h = lastHandoff(db, trackKey); return { since: (h && JSON.parse(h.fields).created) || undefined, afterSeq: handoffSeq(db, h) }; };
+
+/* The current leg's found work for a paired view. Work placed on another track or on none is
+   only counted, so its id, name and reason never leave the board; the newest rows on this track come first. */
+export const FOUND_ROWS = 20;
+export function foundThisLeg(db, trackKey) {
+  const { since, afterSeq } = sinceHandoff(db, trackKey);
+  const f = foundWork(db, trackKey, { since, afterSeq, steps: false });
+  const here = f.tasks.filter((t) => t.where.kind === 'track' && t.where.track === f.track);
+  return { since: f.since, handoff: Boolean(since), counts: f.counts,
+    tasks: here.reverse().slice(0, FOUND_ROWS).map(({ id, name, status }) => ({ id, name, status })) };
 }
 
 /* The few counts the Tracks tab draws: unplaced first; null when the arc found nothing.
@@ -275,26 +316,15 @@ export function inboxOffers(db, rows, { held = null, wsKey = null, exclude = nul
   return withOffers(db, rows, { owed: (t) => t.due && !t.asked && (!own || !t.workstream || t.workstream.id === own), held, ownWs: wsKey, exclude });
 }
 
-export const hintWords = (s) => (s ? s.track + ' ' + flat(s.name) + ' (' + s.why + ')' : 'none (no open track shares its labels, files or words)');
-
-/* The refusal a session's filing with no place meets: both ways, and the hint as one input;
-   worded as every inbox refusal is (handoff-text.mjs inboxRefusal). */
-export const placeRefusal = (s, at = {}) => inboxRefusal({ ...at, cause: 'a session files a task with its place, judged from what the work is and what it blocks:'
-  + ' a track (TR-n: this track or another, with before or after the steps it comes before or after, the release among them)'
-  + ' or unplaced with the reason no plan reaches it and its wake',
-hint: 'The board\'s hint, one input beside that judgment: ' + hintWords(s) });
-
 /* The track found verb: its arc's tasks with their places and moves; since: "handoff" reads
    from its last handoff, as the handoff view does. */
 export function trackFound(db, input = {}) {
   return readTx(db, () => {
     const rec = recordOf(db, input.track, 'track');
     let since = typeof input.since === 'string' && input.since.trim() ? input.since.trim() : undefined;
-    if (since === 'handoff') {
-      const h = db.stmt("SELECT json_extract(fields, '$.created') AS c FROM handoffs WHERE track = ? ORDER BY id DESC LIMIT 1").get(rec.key);
-      since = h ? h.c : undefined;
-    }
-    const f = foundWork(db, rec.key, { since });
+    let afterSeq = null;
+    if (since === 'handoff') ({ since, afterSeq } = sinceHandoff(db, rec.key));
+    const f = foundWork(db, rec.key, { since, afterSeq });
     /* the open unplaced ones with their wake; the owed (due, or no reason given) with the board's call, this track as tier 2 */
     const loose = f.tasks.map((t) => {
       if (t.where.kind === 'track' || ENDED.includes(t.status)) return t;

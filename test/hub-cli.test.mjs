@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { childEnv, tempDir } from './helpers/sandbox.mjs';
 import { cliRoute, runCli } from './helpers/cli.mjs';
+import { boardCall, startBoard } from '../lib/board-call.mjs';
 
 const payload = (over = {}) => JSON.stringify({
   name: 'store shape',
@@ -63,9 +64,9 @@ test('through the local route: two folders at once each see their own, a git-rea
       assert.equal(r.body.code, 0, r.body.stderr);
       assert.ok(r.body.stdout.includes(mine) && !r.body.stdout.includes(other), r.body.stdout);
     }
-    /* a session's shell carries its engine process's mark (the mod's ASKERDO_PROC), which no command reads;
+    /* a session's shell carries the plugin's own marks, which no command reads;
        a sandbox's restart seam is the server's alone */
-    const read = await runCli(names, { env: { ...env, ASKERDO_PROC: 'mark1', ASKERDO_RESTART_DETACHED: '1' }, cwd: dirA });
+    const read = await runCli(names, { env: { ...env, ASKERDO_PROC: 'mark1', ASKERDO_BYPASS_SEEN: 'sess', ASKERDO_RESTART_DETACHED: '1' }, cwd: dirA });
     assert.ok(read.code === 0 && read.out.includes('in folder a'), read.err);
     assert.equal(route.answered.at(-1).status, 200, 'a read through the launcher runs in the server');
 
@@ -87,4 +88,25 @@ test('through the local route: two folders at once each see their own, a git-rea
     assert.ok(here.out.includes('in folder b'), here.out);
     assert.equal(route.answered.length, n);
   } finally { await route.close(); }
+});
+
+/* a chat's id is on every board page, and a Codex shell could save under one it copied */
+test('a T3 shell that names another chat saves as its own chat, and an agent never moves that chat\'s work', async () => {
+  const board = await startBoard();
+  const home = tempDir('askerdo-cli-');
+  const env = { ...childEnv(), ASKERDO_ROOT: home, ASKERDO_BOARD_URL: board.url, ASKERDO_BOARD_TOKEN: board.token };
+  const other = 't3-thread-b', act = { session: other, env, direct: true };
+  try {
+    const ws = await boardCall('createRecord', { kind: 'workstream', name: 'Sample', description: 'Local test' }, act);
+    const { key: track } = await boardCall('newTrack', { workstream: ws.id, name: 'Lane', session: other }, act);
+    const task = await boardCall('createRecord', { name: 'Work', description: 'Local test', track }, act);
+    const as = async (thread) => {
+      const r = await runCli(['note', task.id, '--session', other, '--body', 'from ' + thread], { env: { ...env, T3CODE_THREAD_ID: thread, CODEX_THREAD_ID: 'codex-1' } });
+      assert.equal(r.code, 0, r.err);
+      return board.db.prepare('SELECT actor FROM activity ORDER BY rowid DESC LIMIT 1').get().actor;
+    };
+    assert.match(await as('thread-a'), /t3-thread-a/);
+    assert.match(await as('thread:delegated-task:one'), /delegated-task:one/);
+    assert.match(await as('thread-b'), /t3-thread-b/);
+  } finally { await board.close(); board.db.close(); }
 });

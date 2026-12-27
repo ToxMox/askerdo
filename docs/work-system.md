@@ -10,7 +10,7 @@ board, the CLI, and the activity log.
 
 This file is written to be handed to ANY session, including a delegated
 one that never sees a presentation contract. The next section is the
-whole working set: an orchestrator can point a subagent at it and the
+whole working set: a main session can point a subagent at it and the
 subagent will hold the discipline without reading further.
 
 ## The short version (hand this to any session)
@@ -61,7 +61,7 @@ trying again. The rules that bind every session, without exception:
   | waiting | an edge, a gate or a wake is open | on what |
   | ready | none of the above | to start; to continue (the last run handed on, failed or was taken over); to settle (the last run finished) |
 
-  A run is one worker's go at a task. An agent's run opens when the mod
+  A run is one session's or agent's go at a task. An agent's run opens when the mod
   sees the engine answer a dispatch that names the task, and ends when
   the agent ends, with its report. The session's own run opens when it
   takes the task in hand (`--in-hand --session <own-id>`, the
@@ -191,15 +191,15 @@ looks outward from the work in hand:
 | Where it goes | The call |
 |-|-|
 | a plain defect in the work in hand with one right fix that fits this turn | none: fix it, file nothing |
-| a step on the task whose worker will do it, in hand or not | a checklist step (`task_update` `checks`, `check add`); on another open task, `moveSteps` `onto` it |
+| a step for whoever does that task, in hand or not | a checklist step (`task_update` `checks`, `check add`); on another open task, `moveSteps` `onto` it |
 | the track the session holds | `place` (`task create`) on that track with `after` what it needs and `before` the open tasks that must not finish without it, or no `before` for work that can start now: filed at once |
 | last on that track, or anywhere off it: another track, a new or parked track, another workstream or project, an inbox, a later session | the same call with the place asked for, its reason and `here`, the real place on the held track: asked of the user, nothing created until their press |
 | anything only the user can decide or do, or nothing needs it | `ask`, with `gates` when a task exists |
 
 A step is done by whoever runs its task. A step on a task that its
-worker will not do moves in the call that finds it, with `task update
+whoever does it will not do moves in the call that finds it, with `task update
 T-n --move-steps` (the `task_update` tool's `moveSteps`), one of three
-ways: onto the open task its worker will run (the track's review, its
+ways: onto the open task it belongs to (the track's review, its
 look: `{ "check": 3, "onto": "T-20" }`, struck "moved to T-20 step 4"),
 into a new task when none is open (`{ "check": 3, "runBy", ... }` with a
 filing's place fields, struck "moved to T-31"), or into a question when
@@ -243,8 +243,8 @@ next-session` of a task on the held track), an existing task moved off
 the held track, and a step moved onto a task on another track. Such a
 filing carries both places and the reason, or it is refused naming what
 is missing: the place asked for, its reason (`last`'s line, or
-`whyElsewhere`, `--why-elsewhere`, one line on why the held track's real
-place does not fit; one parked on, or woken by, the held track's own
+`whyElsewhere`, `--why-elsewhere`, one line on why that place is best
+for this work; one parked on, or woken by, the held track's own
 end, task or question adds, after a semicolon, why it cannot start
 sooner), and `here` (`--here-before`, `--here-after`), the place on
 the held track the work would otherwise take: with a `before` naming an
@@ -253,11 +253,25 @@ the closing review), ready now, so its press files the work first among
 the track's ready work; left out, the question has no
 do-it-on-this-track row.
 
+It also says what the work is, since the user judges it from the
+question alone: `problem` (what is wrong or missing, who notices it and
+what they see), `change` (what will be done), `ifDropped` (what stays
+broken if nobody does it) and, where known, `size`; on the CLI
+`--problem`, `--change`, `--if-dropped` and `--size`. The tools and the
+CLI refuse a session's asked filing without them, naming what is
+missing, unless its description already runs to a few sentences. They
+send them as labelled text in the intent, a step's description or, for
+an existing task, after the reason (`server/placement-work.mjs`), which
+any board stores and shows and this one reads back into the card.
+
 Nothing is created while the user decides. The board registers a
 question labelled `placement` in the filing's own transaction, on the
-filing session and its held track, not blocking: its gist says what was
-found, why the session asks to move it, where it would sit on the held
-track and where the session asks to put it, by task name. Its options
+filing session and its held track, not blocking. It asks whether the
+work should be done, and when. Its why gives the problem, what will be
+done, the size, where it was found and what there waits for it, then
+the session's reason as the recommendation. Each answer is worded as
+what it means for the work: when it gets done and by whom, with what
+that delays as its catch, and on drop what stays broken. Its options
 are, in order: do it on this track (created at `here`, first among the
 ready work when `here` is ready now); put it where
 asked (the session's pick, created at the place asked for, making the
@@ -568,11 +582,16 @@ and quoting the user's words; the track reads "on hold, your word" and
 no stop is refused until a decision superseding it lifts it or the track
 is taken again.
 
-An agent works its task and writes nothing on it: its own task writes
-are refused, and it reports each open step by its number (done, with
-the evidence, or not done and why). When its report arrives the mod
-attaches the task, its open steps and the settling call, and the session
-ticks the steps and closes the task.
+An agent keeps the task it was sent on current itself: it adds
+a note or a step, ticks or strikes a step and renames the task, with
+`task_update` or the CLI. The mod knows its task from the dispatch, whose
+description or first sentence leads with the id; an agent sent on no
+known task writes no note or step. It may close a task nobody is on. It
+never closes a task being worked on, its own included, and when the board
+cannot say who is on it the close is refused. Taking or releasing a task,
+moving work and every other board write stay the session's. When its
+report arrives the mod attaches the task, any steps still open and the
+settling call, and the session closes the task.
 
 AN ENDING ALSO WAKES WHAT WAITS ON IT. A
 question snoozed with `--wake-on <ref>` names the record it waits on,
@@ -838,7 +857,7 @@ the tool share one check (`lib/handoff-payload.mjs`):
   question, named in the write's result; one naming a task already on
   the track places nothing and needs none. A task's close takes the
   same steps.
-- `rulings`: rulings made in chat and not yet registered. A string is a
+- `rulings`: rulings made in a message and not yet registered. A string is a
   new ruling; each carries to every next handoff as R1, R2 until the
   writer marks it `{ "id": "R2", "registered": "Q61" }`.
 - `verifyFirst`: one entry per repo (`path`, `branch`, `worktree`,
@@ -1069,7 +1088,8 @@ A **knowledge record** (`K-n`) is a gotcha or a decision: a fact, not
 work. It is private and cross-project.
 
 - Fields: `name` (the title), `type` (`gotcha` or `decision`), `status`
-  (`active`, or `superseded` or `withdrawn`, both terminal) with
+  (`active`, or `superseded` or `withdrawn`, both terminal; only a
+  withdraw of its replacement makes a superseded one active again) with
   `supersededBy`, `scope` (`project` with `projects`, repo roots, or
   `global`), `labels`, `refs`, `files` (repo globs: an edit of a match
   points the session at the record, once), `legacy` (the old
@@ -1109,7 +1129,7 @@ rules from the track it holds, else its newest open run's task, else its project
 - `profile define <name> --set key=value` (repeatable), `--unset key`,
   `--description`; keys `main.on`, `main.window`, `main.wrap` (percent),
   `agent.on`, `agent.soft`, `agent.hard`, `agent.remind` (tokens, `350k`
-  reads as 350000), `agent.hardDeny`, and the test and dispatch rules
+  reads as 350000), and the test and dispatch rules
   (`tests.policy`, `tests.pinWording`,
   `dispatch.stateNote`, `dispatch.outputRule`, `dispatch.inject`). The
   rules block's lane size line is `agent.soft`, the guard's own soft
@@ -1283,7 +1303,7 @@ The task and track calls past the routine ones in
   with where it went and the command that moves it; the handoff, the
   kickoff and a question gating a release task (named Release..., or
   labelled `release`) show the same, so the user reviews it at each gate.
-- **A ruling the user makes in chat** is recorded the same turn: the mod's
+- **A ruling the user makes in a message** is recorded the same turn: the mod's
   `decide` tool, else `decide --session <own-id> --json < decision.json`
   (`title`, only what the user chose; `words`, theirs, quoted whole;
   `confirmed` when the user said yes to the title as worded;
@@ -1310,7 +1330,8 @@ The task and track calls past the routine ones in
   file is pointed at it, once.
 - **Override, the user's press:** `override request K-7 --kind fix|withdraw|scrub
   --reason "..." --summary "..." --session <own-id>`, only for a bug's text, a
-  ruling never made or a secret; never wording, scope or a change of mind. A
+  ruling never made or a secret; never wording, scope or a change of mind. What
+  a withdrawn ruling replaced is back in force, unless it was replaced again. A
   subagent reports to its session and never asks. Where the mod runs, ask
   with its `override_request` tool (load it first with ToolSearch, query `select:mcp__askerdo__override_request`)
   and tell the block it returns as written.

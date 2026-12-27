@@ -315,6 +315,7 @@ export function settingsPage(kit, m, st = {}) {
   const lost = st.refused && st.refused.key !== 'rules' && !m.read.rows.some((r) => r.key === st.refused.key && r.kind !== 'line');
   const top = lost ?'<div class="note no" role="alert"><b>Not saved.</b> ' + esc(st.refused.why) + '</div>' : '';
   return '<div class="settings"' + attr('data-back', back) + '><h1>Settings</h1><p class="lede">Every setting your sessions and agents read, kept on this board\'s profiles, so each PC and your phone see the same values.</p>'
+    + '<p><a class="link sky" href="/settings/map' + (m.mapFocus ? '?focus=' + encodeURIComponent(m.mapFocus) : '') + '">Explore the settings map</a></p>'
     + top + scopeHead(m) + '<div class="sgrid">' + side + '<div class="smain"><p class="sum hits" aria-live="polite"></p>' + body + '</div></div></div>';
 }
 

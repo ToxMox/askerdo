@@ -1,7 +1,7 @@
 /* The redrawn workstream picture: the approved mock's drawing
    at three zoom levels, every idea on, for
    the board page and the pane. Pure: P is picture-model.mjs's data, text widths come from the caller. */
-import { HOLD_WORDS, PANE_DARK, PANE_FONT, PANE_LIGHT, esc, leftWords, longWords as longAt, runnerOf, whenWords as whenAt, wordWords } from './draw.mjs';
+import { HOLD_WORDS, PANE_DARK, PANE_FONT, PANE_LIGHT, doneWords, esc, leftWords, longWords as longAt, runnerOf, whenWords as whenAt, wordWords } from './draw.mjs';
 
 // a track's amber flag: the user's hold before a stall
 function flagOf(t) { return t.hold ? HOLD_WORDS : t.stalled; }
@@ -1944,12 +1944,16 @@ function extentOf(s) {
   }
   return [lo, hi];
 }
+// a picture's top-level elements with their extents, read once a picture
+function laidEls(r) {
+  return r.laid || (r.laid = topEls(r.inner).map(function (s) { var e = extentOf(s); return { s: s, lo: e[0], hi: e[1], line: /^<path\b(?:"[^"]*"|'[^']*'|[^>"'])*\/>$/.test(s) }; }));
+}
 /* The picture as pieces stacked top to bottom, each within lim.px tall and lim.chars long, so the pane draws it whole.
    A seam falls only where nothing but a bare line crosses, so no box, pipe, group, block or press zone straddles one,
    and on a multiple of 4 px, whole at the app's scales; keep: seams held from the picture before a press, where they
    still fit. Each piece: { source, top, height, hits } in its own px. Null when one piece cannot hold its part */
 export function stackPicture(r, lim, keep) {
-  var els = topEls(r.inner).map(function (s) { var e = extentOf(s); return { s: s, lo: e[0], hi: e[1], line: /^<path\b(?:"[^"]*"|'[^']*'|[^>"'])*\/>$/.test(s) }; });
+  var els = laidEls(r);
   // where a seam may not fall: inside a solid element or a press zone, a px of slack each side
   var solid = els.filter(function (e) { return !e.line && e.lo <= e.hi; }).map(function (e) { return [e.lo - 1, e.hi + 1]; })
     .concat(r.hits.map(function (h) { return [h.y - 1, h.y + h.h + 1]; })).sort(function (a, b) { return a[0] - b[0]; });
@@ -1995,6 +1999,45 @@ export function stackPicture(r, lim, keep) {
     });
     return { source: svgOf(r.font, r.w, t0, h, r.pre + body), top: t0, height: h, over: over, hits: hits };
   });
+}
+/* A slice of the picture up to `tall` px high, for a drawing with no room for all of it, or null where it is near that
+   short already. at: { key, side } a press zone the slice starts at ('from'), ends before ('to') or shows a quarter down
+   ('mid'). A seam cuts no station, label or press, only lines and boxes taller than half the slice. above, below: how many
+   of the picture's own things lie past it; earlier, later: the `at` of the slice before and after */
+export function slicePicture(r, tall, at) {
+  if (r.h <= tall * 1.25) return null;
+  var els = laidEls(r);
+  var hits = r.hits.filter(function (h) { return h.h <= tall / 2; }).sort(function (a, b) { return a.y - b.y; });
+  var solid = els.filter(function (e) { return !e.line && e.lo <= e.hi && e.hi - e.lo <= tall / 2; }).map(function (e) { return [e.lo - 1, e.hi + 1]; })
+    .concat(hits.map(function (h) { return [h.y - 1, h.y + h.h + 1]; })).sort(function (a, b) { return a[0] - b[0]; });
+  var seams = [0], end = 0;
+  solid.forEach(function (b) { if (end && b[0] > end) seams.push(Math.round((end + b[0]) / 2)); end = Math.max(end, b[1]); });
+  seams.push(r.h);
+  var under = function (y) { return seams.filter(function (s) { return s <= y; }).pop() || 0; };
+  var over = function (y) { return seams.filter(function (s) { return s >= y; })[0] || 0; };
+  // the seam under the last thing above a zone, so a heading over the zone stays with it
+  var before = function (h) { return over(Math.max.apply(null, [0].concat(hits.filter(function (x) { return x.y + x.h <= h.y; }).map(function (x) { return x.y + x.h; })))); };
+  // a line owns many zones under one key, so an anchor says which of them it means
+  var same = function (k) { return hits.filter(function (h) { return h.k === k; }); };
+  var mark = function (h, side) { return { key: h.k, n: same(h.k).indexOf(h), side: side }; };
+  var hit = at && (same(at.key)[at.n || 0] || same(at.key)[0]), top = 0;
+  if (hit) top = at.side === 'to' ? over(before(hit) - tall) : at.side === 'from' ? before(hit) : under(Math.max(0, before(hit) - tall / 4));
+  top = Math.min(top, over(r.h - tall));
+  var foot = under(top + tall);
+  // one thing taller than the slice: cut through it
+  if (foot <= top) foot = Math.min(r.h, top + tall);
+  var body = els.filter(function (e) { return e.lo < foot && e.hi > top; }).map(function (e) { return e.s; }).join('');
+  var shown = r.hits.filter(function (z) { return z.y < foot && z.y + z.h > top; }).map(function (z) {
+    var y0 = Math.max(z.y, top), y1 = Math.min(z.y + z.h, foot);
+    return Object.assign({}, z, { y: n1(y0 - top), h: n1(y1 - y0) });
+  });
+  var count = function (keep) { var seen = {}; hits.forEach(function (h) { if (/^(stn|pill|ws):/.test(h.k) && keep(h)) seen[h.k] = 1; }); return Object.keys(seen).length; };
+  var next = hits.filter(function (h) { return h.y >= foot; })[0], first = hits.filter(function (h) { return h.y >= top; })[0];
+  return {
+    source: svgOf(r.font, r.w, top, foot - top, r.pre + body), top: top, height: foot - top, hits: shown,
+    above: count(function (h) { return h.y < top; }), below: count(function (h) { return h.y >= foot; }),
+    earlier: top > 0 && first ? mark(first, 'to') : null, later: next ? mark(next, 'from') : null
+  };
 }
 /* opt: { skin: 'web' | 'narrow' | 'pane', width, measure(text, px, weight), icons: { fav, quiet, block }, hover, top }.
    hits list every press zone in picture px, the later ones drawn over the earlier; a line's (line: true) lies over the stations it passes. */
@@ -2063,7 +2106,7 @@ function detailOf(P, V, key) {
     var lw = tw.since ? longWords(P, tw.since) : '', hw = tw.since ? whenWords(P, tw.since) : '';
     if (t.st === 'now') d.facts.push(['Who', whoOf() + (t.agent ? ', sent by the session' : '') + (lw ? ', running for ' + lw : '')]);
     else if (t.st === 'left') d.facts.push(['Who', whoOf() + (tw.pc ? ' on ' + tw.pc : '') + (hw ? ', not heard since ' + hw : ', not heard lately')]);
-    else if (t.st === 'ready' && tw.worker) d.facts.push(['Who', (tw.next === 'settle' ? whoOf() + ' finished' : leftWords(whoOf(), tw.how)) + at(tw.ended)]);
+    else if (t.st === 'ready' && tw.worker) d.facts.push(['Who', (tw.next === 'settle' ? doneWords(whoOf(), tw) : leftWords(whoOf(), tw.how)) + at(tw.ended)]);
     else if (t.by) d.facts.push(['Run by', t.by]);
     var w = list(t.waits).map(named).concat(list(t.cross).map(function (x) { return named(x) + onTrack(x); }));
     list(Wd.in).forEach(function (o) { if (o.task === id) w.push(o.text); });

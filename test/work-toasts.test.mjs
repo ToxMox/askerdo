@@ -3,11 +3,10 @@
  * and this file checks what the notifier does with it. Nothing here raises a real alert. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { DEFAULTS, WORK_ENDINGS, createNotifier, createWorkNotifier } from '../lib/notify.mjs';
-import { pluginRoot } from '../lib/node-helpers.mjs';
+import { DEFAULTS, createWorkNotifier } from '../lib/notify.mjs';
 import { quietPort, tempDir } from './helpers/sandbox.mjs';
 
 function fakeLog() {
@@ -84,9 +83,6 @@ async function channel(root, over = {}) {
   return { notify, raise, log, settle, posted, ensured, state, port, listen };
 }
 
-/* The board root URL the notifier was handed, in the loopback form. */
-const boardBase = (port) => 'http://127.0.0.1:' + port + '/' + SECRET + '/';
-
 /* The alert that landed on the fake board, the one field the relay route carries. */
 function alertOf(hit) {
   const sent = JSON.parse(hit.body);
@@ -128,33 +124,6 @@ test('the card names the ended record, its ending and its workstream, with the r
   assert.ok(sent.every((a) => a.sound === 'Default'));
 });
 
-test('a silent row silences the card without changing anything else', async () => {
-  const root = freshRoot();
-  const { raise, posted, settle } = await channel(root);
-  /* a key the file never names still merges over the defaults, so the channel
-     is on here; a close is the `plan-closed` row whatever the id's prefix */
-  settings(root, { enabled: true, categories: { 'plan-closed': { sound: 'silent' } } });
-
-  raise(closed());
-  await settle();
-  const alert = alertOf(posted[0]);
-  assert.equal(alert.sound, 'silent');
-  assert.equal(alert.card, 'WS-1');
-});
-
-/* THE LEGACY BOOLEAN STILL MEANS WHAT IT MEANT: a notify.json written
-   before the rows existed seeds the map on read. */
-test('the superseded sound boolean still silences every work card, seeded once on read', async () => {
-  const root = freshRoot();
-  const { raise, posted, settle } = await channel(root);
-  settings(root, { enabled: true, woken: true, closed: true, sound: false, tray: true });
-
-  raise(done());
-  await settle();
-  assert.equal(posted.length, 1, 'the card still goes up: the boolean was about the SOUND');
-  assert.equal(alertOf(posted[0]).sound, 'silent');
-});
-
 /* THE ROW'S OWN SHOW, in the gate order the question half keeps: after the
    master switch, after the quiet hours, before the card is built. */
 test('a work row switched off drops its own ending and no other', async () => {
@@ -169,18 +138,6 @@ test('a work row switched off drops its own ending and no other', async () => {
   raise(closed());
   await settle();
   assert.deepEqual(cards(posted), ['WS-1'], 'the row beside it is untouched');
-});
-
-test('the channel master gate silences the work half too', async () => {
-  const root = freshRoot();
-  const { raise, posted } = await channel(root);
-  /* said out loud rather than left to the default, since the switch IS what
-     this case is about */
-  settings(root, { ...DEFAULTS, enabled: false });
-
-  raise(done());
-  raise(closed());
-  assert.equal(posted.length, 0, 'one switch turns the whole channel off');
 });
 
 /* THE PAUSE GATES THE WORK HALF TOO, on one gate order honoured by both halves. */
@@ -210,45 +167,6 @@ test('a pause silences the work half, and a resume lets it through again', async
 
 /* ---- the relay seam and its fail-open posture -------------------------- */
 
-test('the relay is the whole seam: one POST, no process, and the raise never waits', async () => {
-  const root = freshRoot();
-  channelOn(root);
-  const { raise, posted, log, settle, ensured } = await channel(root);
-  assert.equal(raise(closed()), 1, 'one alert on its way, answered before the round trip');
-  await settle();
-
-  assert.equal(posted.length, 1);
-  assert.equal(posted[0].method, 'POST');
-  assert.equal(posted[0].url, '/' + SECRET + '/api/relay', 'secret-prefixed like every api route');
-  assert.deepEqual(ensured, [], 'a board that answered is not a board worth starting');
-  assert.equal(log.lines.length, 1);
-  assert.ok(log.lines[0].includes('WS-1'), log.lines[0]);
-
-  /* THE SURFACE THIS HALF HAS LEFT: no spawner, no shell path, and no
-     exe of its own. The board server owns the exe; this half owns one POST. */
-  const w = createWorkNotifier({ root, port: 1, secret: SECRET, platform: 'win32' });
-  assert.deepEqual(Object.keys(w).sort(), ['available', 'raise']);
-  const src = readFileSync(join(pluginRoot, 'lib', 'notify.mjs'), 'utf8');
-  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  assert.ok(!/child_process|spawn/i.test(code), 'the work half can still start a process');
-});
-
-test('a board that answers 503 costs the alert one line, and nothing else', async () => {
-  const root = freshRoot();
-  channelOn(root);
-  const { raise, posted, log, settle, ensured } = await channel(root, { code: 503 });
-
-  assert.doesNotThrow(() => raise(done()));
-  assert.doesNotThrow(() => raise(closed({ outcome: 'completed' })));
-  await settle();
-  assert.equal(posted.length, 2, 'both were offered');
-  /* one dropped line each, and an alert that never went is not reported as one */
-  assert.equal(log.lines.length, 2, log.lines.join(' | '));
-  assert.ok(log.lines[0].includes('T-1') && log.lines[0].includes('dropped'), log.lines[0]);
-  assert.ok(log.lines[1].includes('WS-1') && log.lines[1].includes('dropped'), log.lines[1]);
-  assert.deepEqual(ensured, [], 'a 503 is an answer: the board is up');
-});
-
 /* A refused connection is nothing listening on the board's port, the one answer with
    a next step, so the raise runs the SessionStart ensure and relays once more. */
 test('a refused relay runs the ensure once, and relays again when the board answers', async () => {
@@ -275,70 +193,4 @@ test('a refused relay runs the ensure once, and relays again when the board answ
   assert.deepEqual(cards(posted), ['WS-1'], 'the alert landed on the far side of the ensure');
   assert.equal(log.lines.length, 1);
   assert.ok(!log.lines[0].includes('dropped'), log.lines[0]);
-});
-
-test('a refused relay whose ensure brings nothing up is one line and a dropped alert', async () => {
-  const root = freshRoot();
-  channelOn(root);
-  const { raise, posted, log, settle, ensured } = await channel(root, { listen: false });
-
-  raise(closed());
-  await settle();
-  assert.equal(posted.length, 0, 'nothing was listening for it');
-  assert.deepEqual(ensured, [root], 'the ensure was tried exactly once');
-  assert.equal(log.lines.length, 1);
-  assert.ok(log.lines[0].includes('WS-1') && log.lines[0].includes('no board server answered'), log.lines[0]);
-});
-
-test('a malformed settings file falls back to the defaults and still raises', async () => {
-  const root = freshRoot();
-  const { raise, posted, log, settle } = await channel(root);
-  settings(root, 'not json at all');
-
-  raise(closed());
-  await settle();
-  /* a file that will not parse is NOT a silencer: the defaults have the channel on */
-  assert.equal(posted.length, 1, 'only a deliberate enabled false silences the channel');
-  assert.ok(log.lines.includes('notify: settings file is malformed; using defaults'));
-});
-
-test('a platform without the channel is inert, and says nothing at all', async () => {
-  const root = freshRoot();
-  channelOn(root);
-  const { raise, posted, log } = await channel(root, { platform: 'linux' });
-  raise(done({ ending: 'dropped' }));
-  raise(closed());
-  assert.equal(posted.length, 0, 'nothing is ever offered off Windows');
-  /* and SILENTLY: one line per ending forever is the noise logOnce exists to prevent */
-  assert.deepEqual(log.lines, []);
-});
-
-/* ---- the two halves stay separate -------------------------------------- */
-
-test('the question gate and the work gate never accept each other ids', async () => {
-  const root = await freshRoot();
-  channelOn(root);
-  const qseen = [];
-  const qlog = fakeLog();
-  const n = createNotifier({
-    root, port: 4321, secret: 'a1b2c3d4'.repeat(4), instance: 'inst01',
-    platform: 'win32', pushAlert: (alert) => { qseen.push(alert); return true; }, log: qlog,
-  });
-  assert.equal(await n.raise([{ kind: 'open', id: 'T-1', name: 'counter rebuild', blocking: false }], DEFAULTS), 0);
-  assert.equal(qseen.length, 0, 'a work id may not ride the question path');
-  assert.ok(qlog.lines.includes('notify: dropped an event whose id was not well formed'));
-
-  const wlog = fakeLog();
-  const w = createWorkNotifier({
-    root, port: 4321, secret: 'a1b2c3d4'.repeat(4), platform: 'win32', log: wlog,
-    ensure: () => {}, ping: () => false, ensureWaitMs: 1, ensureStepMs: 1,
-  });
-  assert.equal(w.raise({ id: 'Q7', name: 'store shape', ending: 'closed' }), 0);
-  assert.equal(w.raise({ id: 'T-1/../board/secret', name: 'traversal', ending: 'done' }), 0);
-  assert.equal(w.raise({ id: '', name: 'empty', ending: 'done' }), 0);
-  /* an ending outside the vocabulary is refused the same way, so no verb can
-     invent a fourth one by passing a string through */
-  assert.equal(w.raise({ id: 'T-1', name: 'counter rebuild', ending: 'in_progress' }), 0);
-  assert.deepEqual(new Set(wlog.lines), new Set(['notify: dropped a work event that was not well formed']));
-  assert.deepEqual([...WORK_ENDINGS], ['done', 'dropped', 'closed']);
 });

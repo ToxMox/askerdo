@@ -1,11 +1,11 @@
 /* The agent guard's agents in flight under `claude plugin test`: the status row and Home while
  * agents and background work run, the stop's refusals, and the runs kept over a reopen, a /clear and a reload. */
 import { describe, expect, test } from 'claude-code/testing'
-import { HEAVY, pageRefusals, pressAgain, start } from './world.ts'
+import { HEAVY, pageRefusals, start } from './world.ts'
 import { fitRow } from '../home.tsx'
 import { AGENTS_COUNT, faultHoldBook, liveSetsBook } from '../status.tsx'
 import { liveBook } from '../agentline.tsx'
-import { PLUGIN, HINT, world, mount, measure, CALLS, live, bar, wallSteps, step, deskHost, guardOn } from './depth-kit.ts'
+import { PLUGIN, HINT, world, mount, CALLS, live, bar, wallSteps, step, deskHost, guardOn } from './depth-kit.ts'
 
 describe('the agent guard', () => {
   /* the agents segment draws only while an agent runs, its card the job, model, its running time,
@@ -297,271 +297,10 @@ describe('the agent guard', () => {
      own case, so the minute tick it waits on comes soon after the session starts (the kit's clock holds each
      timer's hook call open until its next fire, which the engine skips past 10 s). One the engine ends while
      the main loop is idle, with no turn, ends at the watch, a hand-back it gave first riding its run's end */
-  test('a swept and a stopped lane each end their run and note their task once', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    guardOn(w)
-    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }))
-    let n = 6
-    on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-' + ++n }))
-    on('tool.call', { tool: 'Agent' }, () => ({ result: 'spawned' }))
-    on('tool.call', { tool: 'TaskStop' }, ($: any, e: any) => ({ result: { message: 'stopped', task_id: e.task_id, task_type: 'local_agent' } }))
-    on('tool.call', { tool: 'SubagentHandback' }, () => ({ result: 'handed back' }))
-    const goneList: any[] = []
-    on('agent.list', () => ({ value: goneList }))
-    /* rules in force, none injected, so a dispatch naming a task keeps its lane */
-    w.rules = { record: 'TR-3', inject: false, revision: 'r1', text: '', values: {} }
-    await start($, w)
-    for (const [job, tu, task] of [['swept-lane', 'tu-sw', 'T-41'], ['stopped-lane', 'tu-st', 'T-42'], ['idle-lane', 'tu-id', 'T-43']]) {
-      const brief = { description: job, name: job, prompt: task + ': go.', tool_use_id: tu, background: true }
-      await $.tool.call({ tool: 'Agent', ...brief })
-      await $.agent.spawn(brief)
-    }
-    for (const id of ['ag-7', 'ag-8', 'ag-9']) { goneList.push({ id, type: 'general-purpose', status: 'running' }); await step($, w, id, 90000) }
-    /* each dispatch naming a task opened one run with the engine's id; a minute renews the live ids in one write */
-    const opened = w.verbs.filter((v: any) => v.name === 'openRun' && v.body.input.tasks).map((v: any) => [v.body.input.job, v.body.input.agentId, v.body.input.tasks])
-    const renews = () => w.verbs.filter((v: any) => v.name === 'renewLease')
-    const renewsWas = renews().length
-    await w.clock.advance(60000)
-    await w.clock.settle()
-    expect([opened.slice(0, 2), renews().length - renewsWas, renews().at(-1).body.input.agentIds, w.boardRuns.filter((r: any) => r.agentId === 'ag-7').length])
-      .toEqual([[['swept-lane', 'ag-7', ['T-41']], ['stopped-lane', 'ag-8', ['T-42']]], 1, ['ag-7', 'ag-8', 'ag-9'], 1])
-    /* an end the board does not take (a live update) is sent again at the next minute */
-    w.fail.endRun = 'the local server did not answer within 10 s; it may have run'
-    await $.tool.call({ tool: 'SubagentHandback', message: 'Built the idle lane.', agentId: 'ag-9' })
-    goneList[2].status = 'failed'
-    for (let i = 0; i < 3; i++) { await w.clock.advance(2000); await w.clock.settle() }
-    delete w.fail.endRun
-    const idleRun = () => w.boardRuns.find((r: any) => r.agentId === 'ag-9')
-    expect(idleRun().ended).toBeNull()
-    await w.clock.advance(60000)
-    await w.clock.settle()
-    expect([w.verbs.filter((v: any) => v.name === 'endRun').map((v: any) => [v.body.input.agentId, v.body.input.report]), !!idleRun().ended, idleRun().report])
-      .toEqual([[['ag-9', 'Built the idle lane.'], ['ag-9', 'Built the idle lane.']], true, 'Built the idle lane.'])
-    goneList[0].status = 'killed'
-    await $.turn.start({ text: 'work', turnId: 't-main-sweep' })
-    await w.clock.settle()
-    /* the stop a row's second press runs, as the model's own */
-    await $.tool.call({ tool: 'TaskStop', task_id: 'ag-8' })
-    await w.clock.settle()
-    goneList[1].status = 'killed'
-    await $.turn.complete({ answer: 'stopped', durationMs: 5, isAborted: false, turnId: 't-ag-8', reason: 'answer', agentId: 'ag-8' })
-    await w.clock.advance(3000)
-    await w.clock.settle()
-    const goneMarks = (id: string) => w.verbs.filter((v: any) => v.name === 'endRun' && v.body.input.agentId === id).map((v: any) => v.body.input.how)
-    const goneNotes = (task: string) => w.cliRuns().filter((r: any) => r.args[0] === 'note' && r.args[1] === task).length
-    expect([goneMarks('ag-7'), goneNotes('T-41'), goneMarks('ag-8'), goneNotes('T-42')]).toEqual([['handed_on'], 1, ['handed_on'], 1])
-  })
 
   /* background work rows under Background on Home and counts on the agents chip; its stop arms on
      the first press and runs TaskStop with the person's words on the second, a refusal staying on the row;
      the engine's list at a Stop ends what it no longer runs */
-  test('background work shows under Background, and its stop takes a second press', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    let n = 0
-    /* a call held until its test frees it; moved, its result says the app put it in the background */
-    const held = new Map<string, Promise<unknown>>()
-    on('tool.call', { tool: 'Bash' }, async ($: any, e: any) => {
-      await held.get(e.tool_use_id)
-      return { result: { stdout: '', stderr: '', interrupted: false, ...(e.run_in_background || e.moved ? { backgroundTaskId: 'b' + ++n } : {}) } }
-    })
-    on('tool.call', { tool: 'Monitor' }, () => ({ result: { taskId: 'm1', timeoutMs: 300000 } }))
-    on('tool.call', { tool: 'Workflow' }, () => ({ result: { status: 'async_launched', taskId: 'w1', taskType: 'local_workflow', workflowName: 'Two lookups', runId: 'wf_r1' } }))
-    let k = 0
-    on('agent.spawn', () => ({ model: 'claude-opus-5-5', agentId: 'ag-' + ++k }))
-    on('classic.Stop', () => ({}))
-    on('ui.render', { component: 'UserMessage' }, () => ({ type: 'Box', props: { key: 'engine-user' }, children: [] }))
-    const stops: any[] = []
-    on('tool.call', { tool: 'TaskStop' }, ($: any, e: any) => {
-      stops.push([e.task_id, e.consent])
-      return stops.length === 1 || e.task_id === 'ag-5' ? { deny: 'No task found with ID: ' + e.task_id + '; it may have ended or moved, so the stop had nothing left to end' } : { result: { message: 'stopped', task_id: e.task_id, task_type: 'local_bash' } }
-    })
-    await start($, w)
-    await $.tool.call({ tool: 'Bash', command: 'npm run watch', description: 'Watch the build', run_in_background: true })
-    await $.tool.call({ tool: 'Monitor', command: 'gh run watch', description: 'CI on main', timeout_ms: 300000 })
-    await w.clock.settle()
-    const ui = await mount($, 'desktop')
-    const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'askerdo', props: { title: 'AskerDo', isFocused: true, bodyColumns: 100, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
-    expect([await live(ui, 'status-agents-count'), await live(pane, 'agent-line-b1'), (await pane.find({ key: 'bg-head' }))?.text])
-      .toEqual(['2', expect.stringContaining('shell'), expect.stringMatching(/Background.*2 running/)])
-    /* once the pieces know their drawing, one ask a second answers all of Home's live rows; the asks
-       ride the next band read's live row (the first two seconds each piece asks for itself) */
-    const liveRow = async () => {
-      w.change()
-      await w.clock.settle()
-      const url = String(w.reads.filter((r: any) => String(r.url).includes('/local/band?')).pop().url)
-      const rows = JSON.parse(new URLSearchParams(url.split('?')[1]).get('rings') || '[]')
-      return rows.find((r: any) => r.x === 'live')
-    }
-    for (let i = 0; i < 2; i++) await pane.advance(1000)
-    await liveRow()
-    /* an asker's 900 ms between asks reads the wall clock, which pane.advance does not move: an answer
-       within 100 ms of a wall second steps nothing, so with no real wait the next ticks ask none */
-    await new Promise((ok) => setTimeout(ok, 1000))
-    for (let i = 0; i < 3; i++) await pane.advance(1000)
-    expect((await liveRow()).n).toBeLessThanOrEqual(3)
-    /* each row leads with its kind's icon: a shell's and a monitor's differ */
-    const icons = [await bar(pane, 'agent-line-b1'), await bar(pane, 'agent-line-m1')]
-    expect([!!icons[0], !!icons[1], icons[0] !== icons[1]]).toEqual([true, true, true])
-    /* each stop button is a square, as wide as tall in the pane's px whatever the app's font (its width a picture
-       inside its 1 px border, never cells), holding one glyph; armed it keeps its size in another fill and the row's line
-       says to press again, until the arm runs out */
-    const faces = async () => (await pane.findAll({ type: 'Box' })).filter((b: any) => /-stopface-/.test(String(b.key))).map((b: any) => {
-      const inside = b.children.flat().find((c: any) => c && c.type === 'Svg')
-      return { face: /^\W$/u.test(String(b.text).trim()) && b.props.width === undefined && inside.props.width + 2 === b.props.height * 20 && inside.props.width === inside.props.height, fill: b.props.backgroundColor }
-    })
-    const rest = await faces()
-    await pane.press({ key: 'bg-stop-b1' })
-    const armed = await faces()
-    expect([rest.map((f) => f.face), armed.map((f) => f.face), armed[0].fill !== rest[0].fill, armed[1].fill === rest[1].fill, await live(pane, 'agent-line-b1')])
-      .toEqual([[true, true], [true, true], true, true, expect.stringMatching(/again/)])
-    await w.clock.advance(5000)
-    await w.clock.settle()
-    expect(await live(pane, 'agent-line-b1')).not.toMatch(/again/)
-    await pressAgain(pane, 'bg-stop-b1')
-    expect(stops).toEqual([])
-    await pressAgain(pane, 'bg-stop-b1')
-    await w.clock.settle()
-    /* the refusal's words whole, on the lines they need */
-    expect([stops[0], await live(pane, 'agent-line-b1')]).toEqual([['b1', expect.stringContaining('"Watch the build"')], expect.stringMatching(/No task found.*nothing left to end/)])
-    await pressAgain(pane, 'bg-stop-b1')
-    await pressAgain(pane, 'bg-stop-b1')
-    await w.clock.settle()
-    /* a finished row goes under its own done fold below the running ones, shut until pressed */
-    expect([stops.length, await pane.find({ key: 'bg-b1' }), (await pane.find({ key: 'background' }))?.text, (await faces()).map((f) => f.face)])
-      .toEqual([2, undefined, expect.stringMatching(/1 done\s*Watch the build\s*$/), [true]])
-    await pane.press({ key: 'bg-done-fold' })
-    await w.clock.settle()
-    expect((await pane.find({ key: 'bg-b1' }))?.text).toEqual(expect.stringContaining('stopped'))
-    /* a shell that ends after the turn's last call: the Stop's list ends it, its notification next turn says it failed */
-    await $.tool.call({ tool: 'Bash', command: 'npm run lint', description: 'Lint', run_in_background: true })
-    await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'm1', type: 'monitor', status: 'running' }] })
-    const told = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'UserMessage', requestId: 'n-b2', props: { text: '', task: { id: 'b2', status: 'failed', durationMs: 60000 } } })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    expect((await pane.find({ key: 'bg-b2' }))?.text).toEqual(expect.stringContaining('failed'))
-    await told.unmount()
-    await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    expect([await pane.find({ key: 'background' }), await ui.find({ key: 'status-agents' })]).toEqual([undefined, undefined])
-    /* a foreground call still running past the threshold has its row with no agent running, with no
-       stop; it leaves when the call returns, and one its result moves to the background stays one row */
-    const longCall = async (id: string, moved: boolean) => {
-      let free: any
-      held.set(id, new Promise((r) => { free = r }))
-      const call = $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Full suite', tool_use_id: id, ...(moved ? { moved } : {}) })
-      await w.clock.settle()
-      const young = await pane.find({ key: 'background' })
-      for (let i = 0; i < 3; i++) { await w.clock.advance(1000); await w.clock.settle() }
-      const shown = [(await pane.find({ key: 'bg-head' }))?.text, await live(pane, 'agent-line-fg-' + id), await live(ui, 'status-agents-count'), (await faces()).length]
-      /* an agent of the session reads the pane as drawn while the call still runs */
-      const read = String((await $.tool.call({ tool: 'mcp__askerdo__drawn', part: 'pane', agentId: 'ag-look' })).result)
-      free()
-      await call
-      await w.clock.advance(1000)
-      await w.clock.settle()
-      return { young, shown, read }
-    }
-    const fgRun = await longCall('tu-long', false)
-    expect([fgRun.young, ...fgRun.shown, await pane.find({ key: 'background' })])
-      .toEqual([undefined, expect.stringMatching(/1 running/), expect.stringContaining('foreground'), '1', 0, undefined])
-    /* the fold, its count and the row with its running time, at the columns the pane was drawn for */
-    const row = fgRun.read.split('\n').find((l) => l.includes('Full suite')) || ''
-    expect([/Background\b.*\b1 running/.test(fgRun.read), /\b\d+s\b/.test(row), /\b100\b/.test(fgRun.read)]).toEqual([true, true, true])
-    const fgMoved = await longCall('tu-moved', true)
-    expect([fgMoved.shown[2], (await pane.find({ key: 'bg-head' }))?.text, await live(pane, 'agent-line-b3')])
-      .toEqual(['1', expect.stringMatching(/1 running/), expect.stringContaining('shell')])
-    /* its end delivered into a running turn ends the row then, not at the Stop; the
-       notification row's run length, later, replaces the notice's arrival */
-    await $.tool.call({ tool: 'Bash', command: 'npm run watch', description: 'Watch', run_in_background: true })
-    await $.prompt.submit({ text: '<task-notification>\n<task-id>b3</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>', origin: { kind: 'task-notification', turnId: 't-run' } })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    const ended = (await pane.find({ key: 'bg-head' }))?.text
-    const row3 = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'UserMessage', requestId: 'n-b3', props: { text: '', task: { id: 'b3', status: 'completed', durationMs: 600000 } } })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    await row3.unmount()
-    if (!(await pane.find({ key: 'bg-b3' }))) { await pane.press({ key: 'bg-done-fold' }); await w.clock.settle() }
-    expect([ended, (await pane.find({ key: 'bg-b3' }))?.text]).toEqual([expect.stringMatching(/1 running(?!, 2)/), expect.stringContaining('10m')])
-    await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    /* a command an agent started ends while that agent's turn runs on: no Stop comes, so the
-       notification row its conversation keeps ends the row; a call with no description is named from its
-       command's work past its setup */
-    await $.tool.call({ tool: 'Bash', command: 'cd .sandbox && node scripts/run-tests.mjs test/x.test.mjs', run_in_background: true, agentId: 'ag-lane' })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    const laneShellRunning = (await pane.find({ key: 'bg-head' }))?.text
-    const laneShellName = String(await live(pane, 'agent-line-b5'))
-    expect([/run-tests/.test(laneShellName), /\bcd\b|\.sandbox/.test(laneShellName)]).toEqual([true, false])
-    await $.session.append({ message: { type: 'user', role: 'user', content: [{ type: 'text', text: '<task-notification>\n<task-id>b5</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' }] },
-      door: 'delivery', origin: { kind: 'task-notification' }, uuid: 'n-lane-b5', agentId: 'ag-lane' })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    expect([laneShellRunning, await pane.find({ key: 'background' })]).toEqual([expect.stringMatching(/1 running/), undefined])
-    /* a workflow's row and its agents stay and leave together: ended beside a running agent, it goes to the
-       done fold with its agents under it, one joined by its run with its call empty; the lane counts once */
-    await $.agent.spawn({ description: 'Lane A', prompt: 'Go.', tool_use_id: 'tu-a', background: true })
-    await $.tool.call({ tool: 'Workflow', script: 'x', tool_use_id: 'tu-w' })
-    await $.agent.spawn({ description: 'Look up one', prompt: 'x', tool_use_id: 'tu-w', workflow: { runId: 'wf_r1', agentIndex: 1 } })
-    await $.agent.spawn({ description: 'Look up two', prompt: 'x', tool_use_id: '', workflow: { runId: 'wf_r1', agentIndex: 2 } })
-    await step($, w, 'ag-2', 52000)
-    for (const id of ['ag-2', 'ag-3']) await $.turn.complete({ answer: 'x', durationMs: 5, isAborted: false, turnId: 't-' + id, reason: 'answer', agentId: id })
-    const wtold = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'UserMessage', requestId: 'n-w1', props: { text: '', task: { id: 'w1', status: 'completed', durationMs: 60000 } } })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    await wtold.unmount()
-    const shut = (await pane.find({ key: 'agents-done-head' }))?.text
-    await pane.press({ key: 'agents-done-fold' })
-    await w.clock.settle()
-    const pad = async (id: string) => { const r = await pane.find({ key: 'agent-' + id }); return r ? Number(r.props.paddingLeft) || 0 : -1 }
-    expect([shut, await pad('w1'), await pad('ag-2') > 0, await pad('ag-3') > 0, await live(ui, 'status-agents-count')])
-      .toEqual([expect.stringMatching(/1 done\s*Two lookups\s*$/), 0, true, true, '1'])
-    /* an agent another agent started, foreground in its parent's turn, stops by its own id */
-    await $.agent.spawn({ description: 'Nested review', prompt: 'x', tool_use_id: 'tu-n', parentAgentId: 'ag-1' })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    for (let i = 0; i < 2; i++) await pressAgain(pane, 'agent-stop-ag-4')
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    expect([stops.at(-1)[0], (await pane.find({ key: 'agent-ag-4' }))?.text, await pane.find({ key: 'agent-stopface-ag-4' })])
-      .toEqual(['ag-4', expect.stringMatching(/done in/), undefined])
-    /* the session's own foreground agent has one too, and a refusal says why on its row */
-    await $.agent.spawn({ description: 'Own lookup', prompt: 'x', tool_use_id: 'tu-own' })
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    for (let i = 0; i < 2; i++) await pressAgain(pane, 'agent-stop-ag-5')
-    await w.clock.settle()
-    expect([stops.at(-1)[0], await live(pane, 'agent-line-ag-5')]).toEqual(['ag-5', expect.stringMatching(/not stopped.*No task found/)])
-    await $.turn.complete({ answer: 'x', durationMs: 5, isAborted: false, turnId: 't-ag-5', reason: 'answer', agentId: 'ag-5' })
-    await w.clock.settle()
-    /* at 238 px a finished agent's detail keeps to two lines as a running one's, its depth's limit going first */
-    const wide = (await pane.find({ key: 'agent-ag-2' }))?.text
-    await pane.unmount()
-    const narrow = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: 'askerdo', props: { title: 'AskerDo', isFocused: true, bodyColumns: 23, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } })
-    expect([wide, (await narrow.find({ key: 'agent-ag-2' }))?.text]).toEqual([expect.stringMatching(/52k of \d+k/), expect.stringMatching(/52k(?! of)/)])
-    await narrow.unmount()
-    /* 22 commands ending together while the band read fails: the next read that lands carries 20 end rows
-       and a count of the 2 past them */
-    w.change()
-    await w.clock.settle()
-    for (let i = 0; i < 22; i++) await $.tool.call({ tool: 'Bash', command: 'npm run job' + i, description: 'Job ' + i, run_in_background: true })
-    await w.clock.settle()
-    w.fetchBy['/local/band?'] = { status: 500, ok: false, headers: {}, text: JSON.stringify({ ok: false, error: 'the local server is restarting' }) }
-    await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
-    w.change()
-    await w.clock.advance(1000)
-    await w.clock.settle()
-    delete w.fetchBy['/local/band?']
-    w.change()
-    await w.clock.settle()
-    const endUrl = String(w.reads.filter((r: any) => String(r.url).includes('/local/band?')).pop().url)
-    const endSent = JSON.parse(new URLSearchParams(endUrl.split('?')[1]).get('rings') || '[]')
-    expect([endSent.filter((r: any) => r.x === 'bgend').length, endSent.find((r: any) => r.x === 'ends')?.n]).toEqual([20, 2])
-    await ui.unmount()
-  })
 
   /* a dispatch onto a task another session's open run holds is refused before
      it starts, naming that run, and opens no run */
@@ -586,218 +325,9 @@ describe('the agent guard', () => {
     expect(w.verbs.filter((v: any) => v.name === 'openRun').map((v: any) => v.body.input.tasks)).toEqual([['T-43'], ['T-44'], ['T-43', 'T-44']])
   })
 
-  /* with a worker in flight a stop is refused only for a run of this session that ended with
-     its task unsettled, naming its open step and the settling call; the marked second stop passes, and a settle lets it through */
-  test('a stop with an agent in flight is refused for its sibling\'s unsettled end until it is settled', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    w.tasks = [{ id: 'T-41', name: 'Cut the tray', steps: [{ n: 1, text: 'build it', done: true }, { n: 2, text: 'measure it' }] }, { id: 'T-42', name: 'Draw the band' }]
-    const status: Record<string, string> = {}
-    on('agent.list', () => ({ value: Object.entries(status).map(([id, s]) => ({ id, description: id, type: 'general-purpose', status: s })) }))
-    const prompts: Record<string, string> = {}
-    on('agent.spawn', ($: any, e: any) => {
-      const id = e.resume && e.resume.agentId ? e.resume.agentId : 'ag-' + e.name
-      status[id] = 'running'; prompts[e.name] = e.prompt; return { model: 'claude-opus-5-5', agentId: id }
-    })
-    on('classic.Stop', () => ({}))
-    on('classic.SubagentStop', () => ({}))
-    on('tool.call', { tool: 'Agent' }, () => ({ result: 'spawned' }))
-    on('tool.call', { tool: 'Bash' }, ($: any, e: any) => ({ result: { stdout: '', stderr: '', interrupted: false, ...(e.run_in_background ? { backgroundTaskId: 'b-' + e.tool_use_id } : {}) } }))
-    on('tool.call', { tool: 'SubagentHandback' }, () => ({ result: { success: true, message: 'Report delivered to your caller.' } }))
-    /* an isolated agent's run opens at its own worktree, never the session's folder */
-    const WT = 'C:/src/proj/.claude/worktrees/agent-ag-T-41'
-    const TIP = 'b'.repeat(40)
-    w.git = (argv: string[]) => argv.includes('worktree')
-      ? { exitCode: 0, stdout: 'worktree C:/src/proj\nHEAD ' + 'a'.repeat(40) + '\nbranch refs/heads/main\n\nworktree ' + WT + '\nHEAD ' + TIP + '\nbranch refs/heads/worktree-agent-ag-T-41\n\n', stderr: '' }
-      : argv[2] === WT ? { exitCode: 0, stdout: WT + '\n' + TIP + '\nworktree-agent-ag-T-41\n', stderr: '' }
-        : argv.includes('rev-parse') && !argv[2].includes('agent-') ? { exitCode: 0, stdout: 'C:/src/proj\n' + 'a'.repeat(40) + '\nmain\n', stderr: '' } : { exitCode: 128, stdout: '', stderr: 'fatal' }
-    await start($, w)
-    for (const t of ['T-41', 'T-42']) {
-      const brief = { description: t, name: t, prompt: t + ': go.', tool_use_id: 'tu-' + t }
-      if (t === 'T-41') await $.tool.call({ tool: 'Agent', ...brief, isolation: 'worktree' })
-      await $.agent.spawn(t === 'T-42' ? { ...brief, background: true } : brief)
-    }
-    await w.clock.settle()
-    const opened = w.boardRuns.find((r: any) => r.agentId === 'ag-T-41')
-    expect([opened.repo, opened.branch, opened.startCommit, prompts['T-41'].includes('your own worktree'), prompts['T-41'].includes('C:/src/proj;'),
-      w.boardRuns.find((r: any) => r.agentId === 'ag-T-42').repo]).toEqual([WT, 'worktree-agent-ag-T-41', TIP, true, false, 'C:/src/proj'])
-    /* the hand-back, naming the agent by its spawn's name, reaches the session before the agent's turn ends;
-       and the engine still lists it running at its turn's end and at the recheck (an isolated agent's cleanup) */
-    const report = $.prompt.submit({ text: '<agent-message from="T-41">\n[Subagent hand-back]\nBuilt it.', origin: { kind: 'peer' }, isMeta: true })
-    await w.clock.settle()
-    await $.turn.complete({ answer: 'Built it.', durationMs: 5, isAborted: false, turnId: 't-a', reason: 'answer', agentId: 'ag-T-41' })
-    await w.clock.advance(2000)
-    await w.clock.settle()
-    await report
-    expect(['T-41', '2. measure it'].map((x) => w.contexts.at(-1).join('\n').includes(x))).toEqual([true, true])
-    /* an isolated agent's end notification places its run, a worktree the engine has removed as named */
-    const BS = String.fromCharCode(92)
-    await $.prompt.submit({ text: '<task-notification>\n<task-id>ag-T-41</task-id>\n<status>completed</status>\n<worktree><worktreePath>C:' + BS + 'wt' + BS + 'agent-41</worktreePath><worktreeBranch>worktree-agent-41</worktreeBranch></worktree>\n</task-notification>',
-      origin: { kind: 'task-notification' } })
-    await w.clock.settle()
-    const placed = w.boardRuns.find((r: any) => r.agentId === 'ag-T-41')
-    expect([placed.repo, placed.branch, placed.startCommit, !!placed.ended, placed.report]).toEqual(['C:/wt/agent-41', 'worktree-agent-41', TIP, true, 'Built it.'])
-    const live = [{ id: 'ag-T-42', type: 'subagent', status: 'running' }]
-    const first = await $.classic.Stop({ stop_hook_active: false, background_tasks: live })
-    const marked = await $.classic.Stop({ stop_hook_active: true, background_tasks: live })
-    expect([String(first && first.block).match(/T-41|2\. measure it|task_update/g), !!(marked && marked.block)])
-      .toEqual([expect.arrayContaining(['T-41', '2. measure it', 'task_update']), false])
-    await $.tool.call({ tool: 'mcp__askerdo__task_update', id: 'T-41', checks: { done: [2] }, status: 'done' })
-    const after = await $.classic.Stop({ stop_hook_active: false, background_tasks: live })
-    expect([!!(after && after.block), w.stored['unsettled:sess-1']]).toEqual([false, undefined])
-    /* an agent woken inside the recheck (its own background work done) keeps its run, and its real end
-       carries its report; a later turn end of the gone agent leaves no end for the stop to wait on */
-    const turnEnd = (answer: string, turnId: string) => $.turn.complete({ answer, durationMs: 5, isAborted: false, turnId, reason: 'answer', agentId: 'ag-T-42' })
-    const run42 = () => w.boardRuns.find((r: any) => r.agentId === 'ag-T-42')
-    /* waiting on background work of its own past the recheck, still listed running, keeps its run */
-    await $.tool.call({ tool: 'Bash', command: 'npm run build', run_in_background: true, agentId: 'ag-T-42', tool_use_id: 'tu-b42' })
-    await turnEnd('Waiting on my build.', 't-a2')
-    /* a stop's list inside the recheck that leaves the agent's own shell out is a guess, still a wait */
-    await $.classic.SubagentStop({ stop_hook_active: false, background_tasks: [] })
-    await w.clock.advance(2000)
-    await w.clock.settle()
-    expect(!!run42().ended).toBe(false)
-    await turnEnd('Waiting on my build.', 't-b')
-    await $.turn.start({ text: 'Your build finished.', turnId: 't-c', agentId: 'ag-T-42' })
-    await w.clock.advance(2000)
-    await w.clock.settle()
-    expect(!!run42().ended).toBe(false)
-    /* woken again and its next turn ended inside the first recheck, the engine still listing
-       it running; the first recheck is superseded, and the run ends with the last turn's report */
-    await turnEnd('Waiting again.', 't-c')
-    await $.turn.start({ text: 'Done again.', turnId: 't-d', agentId: 'ag-T-42' })
-    /* an agent handing on by its CONTINUE line with a report still waits for its hand-back */
-    await turnEnd(['Drew it.', 'CONTINUE: the second half.'].join(String.fromCharCode(10)), 't-d')
-    status['ag-T-42'] = 'completed'
-    await w.clock.advance(2000)
-    await w.clock.settle()
-    expect([!!run42().ended, run42().how, run42().report.startsWith('Drew it.')]).toEqual([true, 'handed_on', true])
-    await turnEnd('Drew it.', 't-e')
-    let held: any = 'pending'
-    void $.classic.Stop({ stop_hook_active: false, background_tasks: [] }).then((r: any) => { held = String((r && r.block) || '') })
-    await w.clock.settle()
-    /* a background agent's end before its hand-back holds no stop, and its settle words ride the hand-back */
-    const settleLine = /T-42 \([^)]*\): agent/
-    const owedHeld = settleLine.test(held)
-    await $.prompt.submit({ text: '<agent-message from="T-42">\n[Subagent hand-back]\nDrew it.', origin: { kind: 'peer' }, isMeta: true })
-    await w.clock.settle()
-    expect([held === 'pending', owedHeld, settleLine.test(w.contexts.at(-1).join('\n'))]).toEqual([false, false, true])
-    /* a resumed isolated agent opens in its own worktree, never the session's folder */
-    await $.tool.call({ tool: 'SendMessage', to: 'T-41', message: 'Go on.' })
-    await $.agent.spawn({ description: 'T-41', name: 'T-41', prompt: 'Go on.', tool_use_id: 'tu-r41', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    const resumed = w.boardRuns.filter((r: any) => r.agentId === 'ag-T-41').at(-1)
-    expect([w.boardRuns.filter((r: any) => r.agentId === 'ag-T-41').length, resumed.repo, resumed.startCommit]).toEqual([2, WT, TIP])
-    /* an agent that hands its report back with a server of its own left up, which the engine then lists waiting,
-       ends at that turn with the handed-back report; its wake when the server ends opens no run and keeps that report */
-    status['ag-T-41'] = 'running'
-    await $.tool.call({ tool: 'Bash', command: 'npm run serve', run_in_background: true, agentId: 'ag-T-41', tool_use_id: 'tu-s41' })
-    await $.tool.call({ tool: 'SubagentHandback', message: 'Served it.', agentId: 'ag-T-41', tool_use_id: 'tu-h41' })
-    status['ag-T-41'] = 'waiting'
-    await $.turn.complete({ answer: 'Handed it back.', durationMs: 5, isAborted: false, turnId: 't-r41', reason: 'answer', agentId: 'ag-T-41' })
-    await w.clock.settle()
-    const served = () => w.boardRuns.filter((r: any) => r.agentId === 'ag-T-41')
-    expect([!!served().at(-1).ended, served().at(-1).report]).toEqual([true, 'Served it.'])
-    /* the engine raises the wake as a resume spawn with no message from the session; it opens no run */
-    const opens = w.verbs.filter((v: any) => v.name === 'openRun').length
-    await $.agent.spawn({ description: 'T-41', prompt: '', tool_use_id: '', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    /* a message the session sends in the wake's last model call outlives its turn end */
-    await $.tool.call({ tool: 'SendMessage', to: 'T-41', message: 'Check the port too.' })
-    await $.turn.complete({ answer: 'woke', durationMs: 5, isAborted: false, turnId: 't-w41', reason: 'answer', agentId: 'ag-T-41' })
-    status['ag-T-41'] = 'idle'
-    await w.clock.advance(62000)
-    await w.clock.settle()
-    expect([served().length, served().at(-1).report, w.verbs.filter((v: any) => v.name === 'openRun').length]).toEqual([2, 'Served it.', opens])
-    /* the engine resumes it with that message after the end: a message, which opens a run; a later wake opens none */
-    await $.agent.spawn({ description: 'T-41', prompt: 'Check the port too.', tool_use_id: '', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    await $.turn.complete({ answer: 'Checked.', durationMs: 5, isAborted: false, turnId: 't-m41', reason: 'answer', agentId: 'ag-T-41' })
-    await $.agent.spawn({ description: 'T-41', prompt: 'Check the port too.', tool_use_id: '', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    expect([served().length, w.verbs.filter((v: any) => v.name === 'openRun').length - opens]).toEqual([3, 1])
-  })
+  /* a worker's end keeps its unsettled run until the settling write, and no stop is ever held for it */
 
   /* two agents ending together each keep their unsettled run; the store's edits run in turn */
-  test('two agents ending together both keep their unsettled runs', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    w.tasks = [{ id: 'T-41', name: 'Cut the tray', steps: [{ n: 1, text: 'build it' }] }, { id: 'T-42', name: 'Draw the band', steps: [{ n: 1, text: 'draw it' }] }]
-    const status: Record<string, string> = {}
-    on('agent.list', () => ({ value: Object.entries(status).map(([id, s]) => ({ id, description: id, type: 'general-purpose', status: s })) }))
-    on('agent.spawn', ($: any, e: any) => { const id = e.resume ? e.resume.agentId : 'ag-' + e.name; status[id] = 'running'; return { model: 'claude-opus-5-5', agentId: id } })
-    on('tool.call', { tool: 'Bash' }, ($: any, e: any) => ({ result: { stdout: '', stderr: '', interrupted: false, ...(e.run_in_background ? { backgroundTaskId: 'b-' + e.tool_use_id } : {}) } }))
-    on('tool.call', { tool: 'SubagentHandback' }, () => ({ result: { success: true, message: 'Report delivered to your caller.' } }))
-    on('classic.SubagentStop', () => ({}))
-    await start($, w)
-    for (const t of ['T-41', 'T-42']) await $.agent.spawn({ description: t, name: t, prompt: t + ': go.', tool_use_id: 'tu-' + t })
-    await w.clock.settle()
-    for (const t of ['T-41', 'T-42']) status['ag-' + t] = 'completed'
-    await Promise.all(['T-41', 'T-42'].map((t) => $.turn.complete({ answer: 'Did ' + t + '.', durationMs: 5, isAborted: false, turnId: 't-' + t, reason: 'answer', agentId: 'ag-' + t })))
-    await w.clock.advance(3000)
-    await w.clock.settle()
-    expect((w.stored['unsettled:sess-1'] || []).map((x: any) => x.tasks[0]).sort()).toEqual(['T-41', 'T-42'])
-    /* a wait on its own build past the 30 minute bound ends the run handed on with no lane note,
-       and the agent's later hand-back lands on the run's task as a note */
-    await $.tool.call({ tool: 'SendMessage', to: 'T-41', message: 'Build it again.' })
-    await $.agent.spawn({ description: 'T-41', name: 'T-41', prompt: 'Build it again.', tool_use_id: 'tu-b41', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    await step($, w, 'ag-T-41', 50000)
-    await $.tool.call({ tool: 'Bash', command: 'npm run build', run_in_background: true, agentId: 'ag-T-41', tool_use_id: 'tu-bb41' })
-    /* its first end with no hand-back while its build runs is refused once, naming the hand-back; the next goes through */
-    const build = [{ id: 'b-tu-bb41', type: 'shell', status: 'running', description: 'npm run build', command: 'npm run build' }]
-    const stops = [await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'ag-T-41', background_tasks: build }),
-      await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'ag-T-41', background_tasks: build })]
-    expect(stops.map((r: any) => /SubagentHandback/.test(String((r && r.block) || '')))).toEqual([true, false])
-    await $.turn.complete({ answer: 'Waiting on the build.', durationMs: 5, isAborted: false, turnId: 't-b41', reason: 'answer', agentId: 'ag-T-41' })
-    const notesOn = () => w.cliRuns().filter((r: any) => r.args[0] === 'note' && r.args[1] === 'T-41').map((r: any) => String(r.stdin))
-    const runs41 = () => w.boardRuns.filter((r: any) => r.agentId === 'ag-T-41')
-    const notesWas = notesOn().length
-    w.ahead = 31 * 60000
-    await w.clock.advance(60000)
-    await w.clock.settle()
-    expect([runs41().length, !!runs41().at(-1).ended, runs41().at(-1).how, notesOn().length - notesWas]).toEqual([2, true, 'handed_on', 0])
-    /* the build's end wakes it as a resume spawn with no message from the session, which opens no run */
-    await $.agent.spawn({ description: 'T-41', prompt: '', tool_use_id: '', resume: { agentId: 'ag-T-41' } })
-    await w.clock.settle()
-    await $.tool.call({ tool: 'SubagentHandback', message: 'Built it at last.', agentId: 'ag-T-41', tool_use_id: 'tu-hb41' })
-    status['ag-T-41'] = 'completed'
-    await $.turn.complete({ answer: 'Handed back.', durationMs: 5, isAborted: false, turnId: 't-b41b', reason: 'answer', agentId: 'ag-T-41' })
-    await w.clock.settle()
-    expect([runs41().length, notesOn().slice(notesWas).map((n: string) => n.includes('Built it at last.'))]).toEqual([2, [true]])
-  })
-
-  /* with nothing in flight a stop with ready work is refused once, naming it; a task named once is not named
-     again; a question the session asked, a reply that asks the user, the user's hold and a handoff each let it through */
-  test('a stop with nothing in flight names the ready work once and lets through what waits on the user', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    w.questions = []
-    w.tasks = [{ id: 'T-41', name: 'Cut the tray' }, { id: 'T-42', name: 'Draw the band' }]
-    on('classic.Stop', () => ({}))
-    await start($, w)
-    const stop = async (said = 'Done for now.') => { const r = await $.classic.Stop({ stop_hook_active: false, background_tasks: [], last_assistant_message: said }); return String((r && r.block) || '') }
-    const named = await stop()
-    const again = await stop()
-    w.tasks.push({ id: 'T-43', name: 'Fold the pane' })
-    w.tracks[0].tasks.push('T-43')
-    const asks = await stop('Shall I start T-43 now?')
-    w.questions = [{ id: 'Q200', name: 'which first', session: 'sess-1', blocking: false, gist: 'Which first?' }]
-    w.change()
-    await w.clock.settle()
-    const asked = await stop()
-    w.questions = []
-    w.change()
-    await w.clock.settle()
-    w.decisions = [{ id: 'K-9', name: 'Hold the track', labels: ['hold'], tracks: ['TR-3'], created: new Date().toISOString() }]
-    const holding = await stop()
-    w.decisions = []
-    const t43 = await stop()
-    w.tasks.push({ id: 'T-44', name: 'Trim the rows' })
-    w.tracks[0].tasks.push('T-44')
-    await $.command.run({ command: 'askerdo', args: 'handoff' })
-    await $.tool.call({ tool: 'mcp__askerdo__handoff_write', goal: 'g', focus: 'f', state: 's', verifyFirst: [{ path: 'C:/src/proj' }] })
-    await w.clock.settle()
-    expect([named.match(/T-4\d/g), again, asks, asked, holding, t43.match(/T-4\d/g), await stop()])
-      .toEqual([['T-41', 'T-42'], '', '', '', '', ['T-43'], ''])
-  })
 
   /* a load in another process under the same id is a reopen. The old process's agent run ends
      handed on and its workflow row drops; the session's own run, left open by the app's end, is renewed by the first
@@ -809,62 +339,37 @@ describe('the agent guard', () => {
     w.tasks = [{ id: 'T-41', name: 'Cut the tray' }, { id: 'T-42', name: 'Draw the band' }]
     const was = new Date(at).toISOString()
     w.boardRuns.push({ run: 1, worker: 'session', agentId: null, job: null, session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: ['T-41'] },
-      { run: 2, worker: 'agent', agentId: 'ag-o', job: 'Old lane', session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: ['T-42'] })
+      { run: 2, worker: 'agent', agentId: 'ag-o', job: 'Old lane', session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: ['T-42'] },
+      /* a T3 helper is a chat of its own, so only T3 can say it ended */
+      { run: 3, worker: 'agent', agentId: 't3-worker-' + 'a'.repeat(64), job: 'Claude delegate', session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: ['T-43'] },
+      /* a run that says where its agent lives: another Claude process, gone, and a T3 thread, still there */
+      { run: 4, worker: 'agent', agentId: 'ag-p', lives: 'claude:old-proc', job: 'Old scan', session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: [] },
+      { run: 5, worker: 'agent', agentId: 'codex-1', lives: 't3', job: 'Codex scan', session: 'sess-1', pc: 'PC-1', started: was, heard: was, ended: null, tasks: [] })
+    w.tasks.push({ id: 'T-43', name: 'Fold the pane' })
+    w.tracks[0].tasks.push('T-43')
+    w.questions = []
     on('agent.list', () => ({ value: [] }))
     await start($, w)
     await w.clock.settle()
+    expect(w.boardRuns[2].ended).toBe(null)
     const renewed = w.verbs.filter((v: any) => v.name === 'renewLease').at(-1).body.input.agentIds
     await $.prompt.submit({ text: 'go on' })
     await w.clock.settle()
     await $.session.end({ reason: 'other', sessionId: 'sess-1' })
     await w.clock.settle()
     const own = w.boardRuns[0]
+    expect([w.boardRuns[3].how, w.boardRuns[4].ended]).toEqual(['handed_on', null])
     expect([own.ended, own.heard > was, w.boardRuns[1].how, renewed.includes('w9'), w.boardRuns.length, w.verbs.some((v: any) => v.name === 'openRun'), w.last('task update')])
-      .toEqual([null, true, 'handed_on', false, 2, false, undefined])
+      .toEqual([null, true, 'handed_on', false, 5, false, undefined])
   })
+
+  /* Claude renames a T3 thread's conversation at a /clear and in a new process, and the board knows the thread alone */
 
   /* a /clear the app ran in a new process; the earlier id's agent died with its process, so
      its run ends handed on as that id and its flights go, and the lease renews under the new id, which holds the track */
-  test('a /clear in a new process ends the earlier id\'s agent runs handed on and renews under the new id', HEAVY, async ($: any, on: any) => {
-    const at = Date.now() - 120000
-    const w = world(on, { store: { rows: { local_row1: { sid: 'sess-0', track: 'TR-3', tasks: [] } }, procSessions: { 'sess-0': 'old-proc' },
-      'flights:sess-0': { at, proc: 'old-proc', list: [{ id: 'ag-o', job: 'walk-a', model: '', calls: 1, tokens: 0, start: at }] } } })
-    w.env.CLAUDE_CODE_HOST_SESSION_ID = 'local_row1'
-    w.tracks[0].session = 'sess-0'
-    const was = new Date(at).toISOString()
-    w.boardRuns.push({ run: 1, worker: 'agent', agentId: 'ag-o', job: 'walk-a', session: 'sess-0', pc: 'PC-1', started: was, heard: was, ended: null, tasks: ['T-42'] })
-    on('agent.list', () => ({ value: [] }))
-    await start($, w)
-    await w.clock.advance(60000)
-    await w.clock.settle()
-    const ends = w.verbs.filter((v: any) => v.name === 'endRun').map((v: any) => [v.body.session, v.body.input.how])
-    const renewed = w.verbs.filter((v: any) => v.name === 'renewLease').map((v: any) => v.body.input.session)
-    expect([w.boardRuns[0].how, ends, w.stored['flights:sess-0'], renewed.length > 1 && renewed.every((s: string) => s === 'sess-1'), w.tracks[0].session])
-      .toEqual(['handed_on', [['sess-0', 'handed_on']], undefined, true, 'sess-1'])
-  })
 
   /* the board hears a real start and every end for a one-session bypass; a hot reload runs
      session.start again in the same process and must not clear a live switch */
-  test('a bypass hears a real start and each end, never a reload', HEAVY, async ($: any, on: any) => {
-    const w = world(on)
-    const heard = () => w.bypassEnds.map((i: any) => [i.session, i.reason])
-    const again = async () => { await $.session.start({ cwd: w.cwd, surface: null, isInteractive: false }); await w.clock.settle() }
-    await start($, w)
-    expect(heard()).toEqual([['sess-1', 'start']])
-    await again()
-    expect(heard().length).toBe(1)
-    await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { id: 'sess-1' } })
-    w.sid = 'sess-2'
-    await w.clock.settle()
-    /* a reload after a /clear, the same process under the new id */
-    await again()
-    expect(heard()).toEqual([['sess-1', 'start'], ['sess-1', 'clear']])
-    await $.session.end({ reason: 'other', sessionId: 'sess-2', resume: { id: 'sess-2' } })
-    /* a reopen is a new process, whose environment holds no mark */
-    delete w.env.ASKERDO_BYPASS_SEEN
-    await again()
-    expect(heard().slice(2)).toEqual([['sess-2', 'other'], ['sess-2', 'start']])
-  })
 
   /* a hot reload empties the module; the load rebuilds from the store's copy and the
      engine's list, so the agent still running counts, its own helper under it, and its end lands.

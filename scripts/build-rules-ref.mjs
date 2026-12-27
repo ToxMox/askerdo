@@ -234,10 +234,10 @@ const CARDS = [
   {
     id: 'interactive', family: 'Devices', match: /^Interactive devices\./, title: 'Interactive widgets and forms',
     text: [
-      'Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form\'s submit arrives as an ordinary chat message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer table. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.',
+      'Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form\'s submit arrives as an ordinary message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer table. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.',
     ],
     example: [
-      'A form widget\'s submit lands in the chat as:',
+      'A form widget\'s submit arrives as:',
       '',
       '> Probe details - Render status: All rendered',
     ],

@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, pressRow, start, twiceAtMost, world } from './world.ts'
 import { GLYPHS } from '../../../lib/mod-core.mjs'
-import { PLUGIN, ASK, SURFACES, HAND, BAND, OPTIONS, CHOICE, STYLE, choice, compose, reply, checked, replyRow, engineReply, mountReply, turnEnd, RULES } from './contract-kit.ts'
+import { LINKED_HEAD } from '../../../lib/linked-chat.mjs'
+import { PLUGIN, ASK, SURFACES, HAND, BAND, OPTIONS, CHOICE, STYLE, choice, compose, checked, replyRow, engineReply, mountReply, turnEnd, RULES } from './contract-kit.ts'
 
 describe('the first telling', () => {
   /* the tool's row is collapsed in the transcript, so the card draws
@@ -144,67 +145,51 @@ describe('the first telling', () => {
   })
 
   /* a reload or a resumed transcript has no memory of the ask */
-  test('the card and the reply it draws under are kept in the store', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w)
-    await $.turn.start({ text: 'work', turnId: 't7' })
-    const r = await w.call($, { tool: ASK, tool_use_id: 'tu-7', ...choice() })
-    expect(r.result).toContain('Registered Q512')
-    await replyRow($, 'msg-7')
-    await turnEnd($, 't7')
-    await w.clock.settle()
-    const kept = w.stored.told
-    expect(kept['tu-7'].id).toBe('Q512')
-    /* the kind payload is what the store keeps */
-    expect([kept['tu-7'].kind, kept['tu-7'].because]).toEqual(['choice', 'two writers at once'])
-    expect(w.stored.toldAt['msg-7']).toEqual(['tu-7'])
-  })
 
-  test('a reply the store holds from before a reload draws the card, its answer included', async ($: any, on: any) => {
-    /* answered five minutes after it was asked, two hours ago: the card keeps the age it settled with */
-    const asked = Date.now() - 2 * 3600e3
-    const q = { id: 'Q77', name: 'port pick', gist: 'Which port?', blocking: true, crux: 'Two services clash.',
-      options: OPTIONS, pick: 'a', answered: '77a', created: new Date(asked).toISOString(), frozen: { at: asked + 5 * 60e3, here: { pc: '', track: '' } } }
-    const w = world(on, { store: { told: { 'tu-old': q }, toldAt: { 'msg-old': ['tu-old'] } } })
+  /* ANSWERLINES: the note is the board's, read for the cards drawn and kept in memory alone */
+  const ANSWERED = 'msg-noted'
+  const noted = (id: string, answer: string, more: any = {}) => ({ id, name: 'store shape', status: 'answered', options: OPTIONS, answer, ...more })
+  const oldCard = (id: string, answered: string, more: any = {}) => ({ id, name: 'store shape', ask: 'One file or many?', options: OPTIONS, pick: 'b', answered, ...more })
+  const shows = (w: any) => w.cliRuns().filter((r: any) => r.args[0] === 'show').length
+  const said = async (ui: any, id: string) => (await ui.find({ key: 'qsaid-' + id }))?.text
+
+  test('an answered card shows its saved note after a reload, then a correction and a removed note, with nothing new stored', { timeoutMs: 15000 }, async ($: any, on: any) => {
+    const w = world(on, { store: { told: { 'tu-n': oldCard('Q77', '77b') }, toldAt: { [ANSWERED]: ['tu-n'] } } })
+    w.answered.push(noted('Q77', '77b, many files. Why: Keep both until it lands.\n\nThen drop the old one.'))
     engineReply(on)
-    for (const surface of SURFACES) {
-      const ui = await mountReply($, surface, 'msg-old')
-      expect((await ui.find({ key: 'qmeta-Q77' }))?.text).toContain('port pick')
-      expect((await ui.find({ key: 'qmeta-Q77' }))?.text).toMatch(/\b5m\b/)
-      expect((await ui.find({ key: 'qcrux-Q77' }))?.text).toContain('Two services clash.')
-      expect((await ui.find({ key: 'qdone-Q77' }))?.text).toContain('77a')
-      /* answered, a desktop checks the answer's badge and dims the rest, no answer press;
-         the terminal keeps its letters, each a plain press */
-      const chip = async (tok: string) => (await ui.find({ key: 'ochip-' + tok }))!.children
-      if (surface === 'desktop') {
-        const alts = [(await chip('77a'))[0].props.alt, (await chip('77b'))[0].props.alt]
-        expect([/your answer/.test(alts[0]), /not picked/.test(alts[1])]).toEqual([true, true])
-        /* answered is green at a glance: the frame and the chosen tile, not the pick's sky */
-        const frame = (await ui.find({ key: 'qcard-Q77' }))!.props.borderColor
-        const tiles = await Promise.all(['77a', '77b'].map(async (t) => (await ui.find({ key: 'opt-' + t }))!.props.borderColor === frame))
-        expect([!!frame && frame !== '#00AEEF', tiles]).toEqual([true, [true, false]])
-        /* an answered card's ring redraws under its other key on each press, as an open card's */
-        const rings = async () => (await ui.findAll({ type: 'Button' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith('unfold-77b'))
-        await ui.press({ key: 'unfold-77b' })
-        expect([await rings(), !!(await ui.find({ key: 'slot-77b-headline' }))]).toEqual([['unfold-77b~'], true])
-        await ui.press({ key: 'unfold-77b~' })
-        expect([await rings(), !!(await ui.find({ key: 'slot-77b-headline' }))]).toEqual([['unfold-77b'], false])
-        /* a second press before the redraw (a double click) neither shuts it again nor puts the key out of step */
-        await Promise.all([ui.press({ key: 'unfold-77b' }), ui.press({ key: 'unfold-77b' })])
-        expect([await rings(), !!(await ui.find({ key: 'slot-77b-headline' }))]).toEqual([['unfold-77b~'], true])
-        await ui.press({ key: 'unfold-77b~' })
-        expect([await rings(), !!(await ui.find({ key: 'slot-77b-headline' }))]).toEqual([['unfold-77b'], false])
-      } else expect((await chip('77a'))[0].props.plain).toBe(true)
-      expect(await ui.find({ key: 'pick-77a' })).toBeUndefined()
-      /* a press on another option says the answer that stands and records nothing */
-      await ui.press({ key: 'stand-77b' })
-      expect([w.toasts.at(-1).includes('77a'), w.cliRuns().some((r: any) => r.args[0] === 'answer')]).toEqual([true, false])
+    await start($, w)
+    const ui = await mountReply($, 'desktop', ANSWERED)
+    await w.clock.advance(1500)
+    await w.clock.settle()
+    /* a second paragraph is part of the note */
+    expect(await said(ui, 'Q77')).toBe('Your note: Keep both until it lands.\n\nThen drop the old one.')
+    const reads = shows(w)
+    await ui.unmount()
+    const again = await mountReply($, 'terminal', ANSWERED)
+    await w.clock.settle()
+    expect([await said(again, 'Q77'), shows(w)]).toEqual(['Your note: Keep both until it lands.\n\nThen drop the old one.', reads])
+    const correct = async (answer: string) => {
+      w.answered[0].answer = answer
+      w.marker += '+'
+      await w.clock.advance(15000)
+      await w.clock.settle()
+      return [(await again.find({ key: 'qdone-Q77' }))?.text, await said(again, 'Q77')]
     }
+    const earlier = '\n\nEarlier answer, given 2026-12-01T10:00:00-05:00 and replaced by the answer above on 2026-12-02T10:00:00-05:00: 77b, many files. Why: Keep both.'
+    expect(await correct('77a, one file. Why: One is enough.' + earlier)).toEqual(['Answered 77a', 'Your note: One is enough.'])
+    expect(await correct('77a, one file.' + earlier)).toEqual(['Answered 77a', undefined])
+    expect(await correct('Neither: ask me again in May.' + earlier)).toEqual(['Answered Q77', 'Your answer: Neither: ask me again in May.'])
+    expect(await correct('77b, many files. Why: Back to both.' + earlier)).toEqual(['Answered 77b', 'Your note: Back to both.'])
+    /* the corrected token rides the field the record already had */
+    expect([w.stored.told['tu-n'].answered, JSON.stringify(w.stored).includes('Back to both')]).toEqual(['77b', false])
+    /* drawn on the card alone: no turn, no transcript row */
+    expect(w.told.some((m: any) => /Back to both/.test(JSON.stringify(m)))).toBe(false)
   })
 
   /* the stored reply carries the whole question; the desktop draws it once, on the card */
   test('on the desktop the reply draws without the question\'s block under its card; the stored reply and the terminal keep it, and a reply without the block draws whole', async ($: any, on: any) => {
     const w = world(on)
+    w.env.CLAUDE_CODE_HOST_SESSION_ID = 'local_row1'
     on('ui.render', { component: 'AssistantMessage' }, ($: any, e: any) => ({ type: 'Box', props: { key: 'engine-reply' },
       children: [{ type: 'Text', props: {}, children: [e.props.text] }] }))
     await start($, w)
@@ -237,11 +222,32 @@ describe('the first telling', () => {
     expect((await drawn('terminal', 'msg-9', full)).text).toBe(full)
     /* a reply whose block is not found: the card beside the text, whole */
     await $.turn.start({ text: 'work', turnId: 't10' })
-    await w.call($, { tool: ASK, tool_use_id: 'tu-10', ...choice() })
+    const cut = [] as string[]
+    for (const tu of ['tu-10', 'tu-10b']) cut.push(String((await w.call($, { tool: ASK, tool_use_id: tu, ...choice() })).result).split('exactly, once:\n\n')[1])
     await replyRow($, 'msg-10', 'Pick 513a or 513b, on the card.')
     await turnEnd($, 't10')
     await w.clock.settle()
     expect((await drawn('desktop', 'msg_10-t0', 'Pick 513a or 513b, on the card.')).text).toBe('Pick 513a or 513b, on the card.')
+    /* asked in a turn the user's message cut, the open question's card moves to the first later reply that
+       carries its block, not to one that only names it, and stays there; one answered since moves with it */
+    w.answered.push({ id: 'Q514', name: 'store shape', status: 'answered', options: OPTIONS, answer: '514b, many files.' })
+    const names = '\u2753 Q513 (store shape) still waits.'
+    const later = ['Back to your point.', '', HAND + ' **Needs you:**', '', ...cut].join('\n')
+    const cardsUnder = async (id: string, text: string) => {
+      const ui = await mountReply($, 'desktop', id, text)
+      const r = { text: String((await ui.find({ key: 'engine-reply' }))?.text), has: [!!(await ui.find({ key: 'qhead-Q513' })), !!(await ui.find({ key: 'qhead-Q514' }))] }
+      await ui.unmount()
+      return r
+    }
+    for (const [turn, row, text] of [['t10b', 'msg-10b', names], ['t10c', 'msg-10c', later], ['t10d', 'msg-10d', later + '\nAgain.']]) {
+      await $.turn.start({ text: 'and this', turnId: turn })
+      await replyRow($, row, text)
+      await turnEnd($, turn)
+      await w.clock.settle()
+    }
+    const under = [await cardsUnder('msg_10-t0', 'Pick 513a or 513b, on the card.'), await cardsUnder('msg_10b-t0', names), await cardsUnder('msg_10c-t0', later), await cardsUnder('msg_10d-t0', later + '\nAgain.')]
+    expect(under.map((u) => u.has)).toEqual([[false, false], [false, false], [true, true], [false, false]])
+    expect([under[2].text.includes('513a'), under[2].text.includes('514a')]).toEqual([false, false])
     /* an override request's block hides the same way under its slim card, on the desktop only;
        the press named for its act (Fix here) decides it as the user's act through the band's press path */
     await $.turn.start({ text: 'work', turnId: 't11' })
@@ -284,57 +290,30 @@ describe('the first telling', () => {
       expect(foot.split('\n').filter((l) => ids.some((id) => l.includes(id))).length).toBe(1)
       await two.unmount()
     }
-  })
-
-  test('a reply with no ask in its turn keeps the engine\'s own drawing', async ($: any, on: any) => {
-    const w = world(on)
-    engineReply(on)
+    /* the app restarted the session under a new id between the cut turn and the reply: the card moves all the same */
+    await $.turn.start({ text: 'work', turnId: 't14' })
+    const cutText = String((await w.call($, { tool: ASK, tool_use_id: 'tu-14', ...choice() })).result)
+    await replyRow($, 'msg-14', 'Asked, on the card.')
+    await turnEnd($, 't14')
+    await $.session.end({ reason: 'other', sessionId: 'sess-1' })
+    w.sid = 'sess-2'
     await start($, w)
-    await $.turn.start({ text: 'work', turnId: 't8' })
-    await replyRow($, 'msg-x')
-    const ui = await mountReply($, 'desktop', 'msg-x')
-    expect(await ui.find({ key: 'askerdo-reply' })).toBeUndefined()
-    expect(await ui.find({ key: 'engine-reply' })).toBeDefined()
+    await $.turn.start({ text: 'and this', turnId: 't15' })
+    const again = HAND + ' **Needs you:**\n\n' + cutText.split('exactly, once:\n\n')[1]
+    await replyRow($, 'msg-15', again)
+    await w.clock.settle()
+    const moved = await mountReply($, 'desktop', 'msg_15-t0', again)
+    expect(!!(await moved.find({ key: 'qhead-' + /Registered (Q\d+)/.exec(cutText)![1] }))).toBe(true)
+    await moved.unmount()
   })
 
   /* the card never draws under the status line and then jumps */
-  test('the card draws once, under the later reply that carries its block, never the asking row; a turn whose replies never carry it draws it under its last reply once it ends', async ($: any, on: any) => {
-    const w = world(on)
-    engineReply(on)
-    await start($, w)
-    const card = async (id: string, text: string) => {
-      const ui = await mountReply($, 'terminal', id, text)
-      const r = !!(await ui.find({ key: 'qhead-Q512' })) || !!(await ui.find({ key: 'qhead-Q513' }))
-      await ui.unmount()
-      return r
-    }
-    await $.turn.start({ text: 'work', turnId: 't12' })
-    await replyRow($, 'msg-ask', 'Asking about the store.')
-    const asked = await w.call($, { tool: ASK, tool_use_id: 'tu-12', ...choice() })
-    await w.clock.settle()
-    expect(await card('msg-ask', 'Asking about the store.')).toBe(false)
-    const told = 'Here it is.\n\n' + String(asked.result).split('exactly, once:\n\n')[1]
-    await replyRow($, 'msg-told', told)
-    await replyRow($, 'msg-after', 'Carrying on.')
-    await turnEnd($, 't12')
-    await w.clock.settle()
-    expect([await card('msg-ask', 'Asking about the store.'), await card('msg-told', told), await card('msg-after', 'Carrying on.')]).toEqual([false, true, false])
-    /* no reply carries the block: nothing mid-turn, then the turn's last reply */
-    await $.turn.start({ text: 'work', turnId: 't13' })
-    await w.call($, { tool: ASK, tool_use_id: 'tu-13', ...choice({ name: 'port pick', pick: 'a' }) })
-    await replyRow($, 'msg-plain', 'Over to you.')
-    await w.clock.settle()
-    expect(await card('msg-plain', 'Over to you.')).toBe(false)
-    await turnEnd($, 't13')
-    await w.clock.settle()
-    expect(await card('msg-plain', 'Over to you.')).toBe(true)
   })
-})
 
 describe('the mod section', () => {
   test('with saved options the section rides an engaged session\'s prompt whatever the surfaces read, the session\'s one per-surface section beside it', async ($: any, on: any) => {
     const w = checked(on)
-    w.contract.surfaces = { desktop: 'desktop rules', terminal: 'terminal rules' }
+    w.contract.surfaces = { desktop: 'desktop rules', terminal: '- **Meters and trees draw whole.** Trees work here.\nterminal rules' }
     await start($, w)
     const side = (r: any) => r.sections.filter((s: any) => s.id === PLUGIN + ':surface').map((s: any) => s.text.split('\n').pop())
     for (const surface of SURFACES) {
@@ -358,20 +337,47 @@ describe('the mod section', () => {
     }
   })
 
-  /* the style is asked once, at a session's first request, before it engages */
-  test('the engine\'s per-step style reminder is left out, and a session not engaged gets its surface section with the style\'s two cut, or keeps them with none', async ($: any, on: any) => {
+  test('a T3 chat, engaged or not, gets the T3 section, and a question it registers is saved', async ($: any, on: any) => {
     const w = checked(on)
-    on('prompt.attachment', ($: any, e: any) => ({ text: e.text }))
-    w.tracks[0].session = undefined
     w.contract.surfaces = { desktop: 'desktop rules', terminal: 'terminal rules' }
+    w.contract.t3 = { surface: 't3 screen', thread: 'thread tools', worker: 'assigned' }
+    w.tracks[0].session = undefined
+    w.questions = [{ ...w.questions[0], id: 'Q600', status: 'open', labels: ['placement'], options: OPTIONS }]
+    on('prompt.attachment', ($: any, e: any) => ({ text: e.text }))
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }))
+    for (const [thread, band] of [['', undefined], ['thread:root', 'thread tools'], ['thread:delegated-task:sample', 'assigned']] as any[]) {
+      w.env.T3CODE_THREAD_ID = thread
+      await start($, w)
+      const r = await compose($, ['terminal'])
+      const text = (id: string) => r.sections.find((s: any) => s.id === PLUGIN + ':' + id)?.text.split('\n').pop()
+      expect([text('band'), text('surface')]).toEqual([band, thread ? 't3 screen' : 'terminal rules'])
+      const style = (await $.prompt.attachment({ type: 'output_style_instructions', text: 'HTML tags never render, they print literally.\n\n' + STYLE, origin: { kind: 'engine' } })).text
+      expect(style.includes('print literally')).toBe(!thread)
+      const shell = async (c: string) => String((await w.call($, { tool: 'Bash', command: 'node ~/.claude/askerdo/cli.mjs ' + c })).deny)
+      const register = await shell('register --json < q.json')
+      expect(/registered/.test(register)).toBe(!thread)
+      const said = [await shell('answer Q600 --pick b'), await shell('task create --name x --user s1'), await shell('override decide 3 allow --user s1')]
+      expect(said.map((x) => /refused/.test(x))).toEqual([true, true, true])
+    }
+    /* a chat another computer's chat sent here is a worker from its first prompt on */
+    w.env.T3CODE_THREAD_ID = 'mcp:launch:sample'
     await start($, w)
-    const engine = { kind: 'engine' }
-    const out = (await $.prompt.attachment({ type: 'output_style_instructions', text: STYLE, origin: engine })).text
-    expect([out.includes('Rule one.'), out.includes('### On the'), out.includes('a line')]).toEqual([true, false, false])
-    const ids = (await compose($, ['desktop'])).sections.map((s: any) => s.id)
-    expect([ids.includes(PLUGIN + ':surface'), ids.includes(PLUGIN + ':band')]).toEqual([true, false])
-    expect((await $.prompt.attachment({ type: 'output_style', text: 'askerdo output style is active.', origin: engine })).text).toBeNull()
+    const role = async () => (await compose($, ['terminal'])).sections.find((x: any) => x.id === PLUGIN + ':band')?.text.split('\n').pop()
+    const before = await role()
+    await $.prompt.submit({ text: 'T-1: worker.\n' + LINKED_HEAD })
+    expect([before === 'assigned', await role()]).toEqual([false, 'assigned'])
+    /* a project left out: no section, no style, in T3 alone */
+    w.leftOut = true
+    for (const thread of ['thread:root', '']) {
+      w.env.T3CODE_THREAD_ID = thread
+      await start($, w)
+      const own = (await compose($, ['terminal'])).sections.some((s: any) => s.id.startsWith(PLUGIN + ':'))
+      const style = (await $.prompt.attachment({ type: 'output_style_instructions', text: 'Generated by the AskerDo plugin.\n\n' + STYLE, origin: { kind: 'engine' } })).text
+      expect([own, !!style]).toEqual([!thread, !thread])
+    }
   })
+
+  /* the style is asked once, at a session's first request, before it engages */
 
   /* every session gets the rules; the mod's section only once it is engaged */
   test('a session not engaged composes the rules block and no mod section; once engaged, both', async ($: any, on: any) => {

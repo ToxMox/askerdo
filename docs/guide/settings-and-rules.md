@@ -1,6 +1,6 @@
 # Settings and rules
 
-Settings shape how Claude replies to you, when a session hands off, how agents are guarded and what working rules every session and agent follows. This page says what each setting does, where its value comes from, and the three places to change one: the Settings tab, the board's settings page and the `settings` verb.
+Settings shape how Claude replies to you, when a session hands off, how agents are guarded and what working rules every session and agent follows. This page says what each setting does, where its value comes from, and the three places to change one: the Settings tab, the board's settings pages and the `settings` verb.
 
 ## Where a value comes from
 
@@ -60,7 +60,6 @@ On a board these are set at the default layer only.
 |`agent.soft`|Soft limit|350k tokens|Past this, an agent finishes its step and hands back|
 |`agent.hard`|Hard floor|450k tokens|Past this, the note turns urgent|
 |`agent.remind`|Reminder step|25k tokens|How often the note repeats past the soft limit|
-|`agent.hardDeny`|Lock at the hard floor|off|Past the hard floor, the agent may only write its state note and hand its report back|
 |`dispatch.inject`|Rules ride every brief|on|The rules in force go with every agent you dispatch|
 |`dispatch.stateNote`|State notes|on|Each agent keeps a note of what is done and what is next|
 |`dispatch.outputRule`|Short reports|on|Each agent's final report stays under 2000 characters|
@@ -105,12 +104,21 @@ The board links each commit to the task it belongs to, and a review task (labell
 |`boardContainer`|Docker board container, for a Docker board on this PC|empty: none|
 |`answerPresses`|Answer presses: `confirm` or `once`|`confirm`|
 |`pluginUpdates`|Plugin auto-update: `ask`, `on` or `off`|`ask`|
+|`t3Connect`|Connect T3 threads: `off` or `on`|`off`|
+|`t3Build`|Follow T3 updates: `off` or `on`|`off`|
+|`t3Builder`|T3 window builder: its address and key|empty: none|
 
-`boardBackups` is where the first session start of each day copies a board this PC hosts, keeping the newest 30. Empty means `~/.claude/askerdo/board-host/backups/`, beside the database; a folder in OneDrive, Dropbox or on a NAS share keeps the copies off this PC. It takes a full folder path, creates the folder, and refuses one this PC cannot write (`Board backups folder must be a folder this PC can write, and <folder> is not (<why>)`), writing nothing. `settings unset boardBackups` goes back to the folder beside the database. Copies the board makes before a schema change stay beside the database whatever this says, so a board whose folder is offline still starts. A PC whose board runs elsewhere makes no copies: the board's host keeps its own ([Backups, export and the integrity check](board-setup.md#backups-export-and-the-integrity-check)).
+`boardBackups` is where a board this PC hosts is copied each day, keeping the newest 30. Empty means `~/.claude/askerdo/board-host/backups/`, beside the database; a folder in OneDrive, Dropbox or on a NAS share keeps the copies off this PC. It takes a full folder path, creates the folder, and refuses one this PC cannot write (`Board backups folder must be a folder this PC can write, and <folder> is not (<why>)`), writing nothing. `settings unset boardBackups` goes back to the folder beside the database. Copies the board makes before a schema change stay beside the database whatever this says, so a board whose folder is offline still starts. A PC whose board runs elsewhere makes no copies: the board's host keeps its own ([Backups, export and the integrity check](board-setup.md#backups-export-and-the-integrity-check)).
 
 `answerPresses` says what pressing an option on a question card or an answer chip on the band does. At `confirm`, the press opens a strip under the option (on the band, under the question's row) with the note field, **Answer now**, **Queue answer** and **Cancel**; a queued answer stays on this PC, off the board, until **Send** records and delivers every queued answer together ([Queued answers](daily-use.md#queued-answers)). At `once`, the press records the answer straight away and the asking session hears it. `askerdo settings set answerPresses once` writes this PC's `config.json`, board or not; the Settings tab's **This PC** sub-tab sets it too.
 
 `pluginUpdates` is this PC's answer to configure's offer of the Claude app's auto-update for AskerDo, and `ask` means configure has not asked yet. `on` and `off` also set the app's own switch, the one `/plugin` shows under Marketplaces: `autoUpdate` on the AskerDo marketplace's entry in `~/.claude/plugins/known_marketplaces.json`, and on its `extraKnownMarketplaces` entry in `~/.claude/settings.json` when that file has one, every other key kept. When the app knows no AskerDo marketplace (a plugin loaded with `--plugin-dir`), the set is refused and saves nothing. `settings unset pluginUpdates` goes back to `ask` and leaves the switch as it is. At each session start a switch the app no longer holds (a marketplace remove and add drops it) is set back to the saved `on`, and an on or off set in `/plugin` becomes the saved answer. `askerdo status` reports the switch on or off, and neither is a problem.
+
+`t3Connect` is your approval, on this PC alone, for AskerDo to read a T3 thread through T3 when you ask the thread to pick up a track, also after a restart ([Give a T3 thread a track](t3.md#give-a-t3-thread-a-track)). While it is `off`, a thread still picks up the track you name and saves on it, and the panel misses what only T3 knows, such as its agents. Setting it back to `off` stops the reading and keeps the list of threads for the next `on`. It applies on Windows and on a Mac, and the list shows it once T3 is on this PC.
+
+`t3Build` is your yes, on this PC alone, for AskerDo to download T3's public source and the packages its build needs after T3 updated, and to make, check and install the matching window. T3's windows reload once when it is in, and until then the present window stays. `off` ends a running build and deletes what it kept. It needs the [AskerDo package for T3](t3.md), on Windows or on a Mac.
+
+`t3Builder` names a builder on your own server that makes these windows for all your PCs. It is one line, the address and the key the builder signs with, as the builder prints it when it starts. After T3 updated, this PC takes the finished window from there and refuses one that key did not sign. When the builder is off or has none, the PC makes its own, so nothing depends on it. It does nothing while `t3Build` is `off`, and `settings unset t3Builder` asks no builder.
 
 `boardContainer` names a Docker board on this PC; configure sets it to `askerdo` when it starts one. The first session start of each day then runs the board's own backup inside that container, into its backups volume, keeping the newest 30. A day Docker or the container is not running goes without a copy, with a line in the log. It takes a container name; `settings unset boardContainer` stops the copies.
 
@@ -127,7 +135,7 @@ A rule line is a slug, the rule in plain words (at most 400 characters), and who
 To see exactly what a session or agent gets for a record:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs profile show-effective TR-12 --rules
+node "$HOME/.claude/askerdo/cli.mjs" profile show-effective TR-12 --rules
 ```
 
 ## When a change takes effect
@@ -142,7 +150,7 @@ node ~/.claude/askerdo/cli.mjs profile show-effective TR-12 --rules
 |Band colour|Within seconds on the pane header of every open session it reaches, a session's own at once.|
 |Session name|The next session whose first act resumes or starts a track; a session already named keeps its name.|
 |Board link and token|When this PC joins a board.|
-|Board backups folder|The next copy: `askerdo backup`, or the first session start of the next day.|
+|Board backups folder|The next copy: `askerdo backup`, or the next day's own.|
 |Docker board container|The first session start of the next day.|
 
 ## Changing a setting
@@ -166,17 +174,27 @@ On a board, the same settings are a web page at `/settings` on your board, after
 
 A phone signs in by QR code: on a board, the Settings tab's **This PC** sub-tab has **Sign in a phone**, whose **Show a sign-in code** draws a single-use link to the board's web views for the phone's camera, and `askerdo login --qr` prints the same code in the terminal. The link signs in one phone, once, within five minutes. It goes by an address a phone on the same network opens: the board's own address, or for a board this PC reaches on loopback or by a bare PC name (which phones do not resolve), this PC's network address the board answers on, or the address that name resolves to. With no such address the card says so and draws no code.
 
+### The settings map
+
+The map shows where a setting comes from and what a change would reach. On the board's settings page, choose **Explore the settings map**. Search by name or label, or press any neighbour to bring it to the centre. The back arrow retraces your steps.
+
+- **Where a value comes from.** Each control names its source. **Set here** means this place sets it, and **Reset** makes it follow the wider setting again. **Built-in default** means nothing sets it.
+- **A workstream in several projects.** **Preview in project** shows what applies in each one. Changing the preview changes no setting.
+- **Raised limits.** When a Handoff window or Soft limit reaches the line above it, the control keeps the number you set and shows the limit in force beside it.
+
+To change something, pick a value or **Reset**. A review shows the result, the places it reaches and how many keep their own value. Nothing is saved until you confirm. When the value belongs to a shared profile, the review says who else it changes, and the button reads **Confirm shared change**. If someone changed the same settings meanwhile, reload the map and look again.
+
 ### The settings verb
 
 ```sh
-node ~/.claude/askerdo/cli.mjs settings
-node ~/.claude/askerdo/cli.mjs settings set main.window 25
-node ~/.claude/askerdo/cli.mjs settings set contract.forecast off
-node ~/.claude/askerdo/cli.mjs settings set tests.policy thorough TR-12 --at track
-node ~/.claude/askerdo/cli.mjs settings unset main.window
-node ~/.claude/askerdo/cli.mjs settings rule add no-force-push --text "Never force-push." --for agents
-node ~/.claude/askerdo/cli.mjs settings rule add audit-ground --text "Read every account record before you judge one." --for agents:audit
-node ~/.claude/askerdo/cli.mjs settings rule drop lay-out-first
+node "$HOME/.claude/askerdo/cli.mjs" settings
+node "$HOME/.claude/askerdo/cli.mjs" settings set main.window 25
+node "$HOME/.claude/askerdo/cli.mjs" settings set contract.forecast off
+node "$HOME/.claude/askerdo/cli.mjs" settings set tests.policy thorough TR-12 --at track
+node "$HOME/.claude/askerdo/cli.mjs" settings unset main.window
+node "$HOME/.claude/askerdo/cli.mjs" settings rule add no-force-push --text "Never force-push." --for agents
+node "$HOME/.claude/askerdo/cli.mjs" settings rule add audit-ground --text "Read every account record before you judge one." --for agents:audit
+node "$HOME/.claude/askerdo/cli.mjs" settings rule drop lay-out-first
 ```
 
 - `settings set` writes into the profile that sets the value now, or your default profile when it is built in. `--at` picks a layer instead, with the record after the value: the profile held there that sets it, else the one held there, else a new one named `settings-<record>`.
@@ -193,20 +211,20 @@ In text mode there is no `~/.claude/askerdo/cli.mjs`: change a setting in the Se
 The `profile` verbs work on named profiles directly:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs profile define quick-merge --set tests.policy=few --set main.window=25
-node ~/.claude/askerdo/cli.mjs profile add WS-16 quick-merge
-node ~/.claude/askerdo/cli.mjs profile rule-add quick-merge small-commits --text "Commit at each green checkpoint."
-node ~/.claude/askerdo/cli.mjs profile rule-drop quick-merge lay-out-first
-node ~/.claude/askerdo/cli.mjs profile rule-rename quick-merge small-commits --to green-commits
-node ~/.claude/askerdo/cli.mjs profile rule-undo quick-merge 812
-node ~/.claude/askerdo/cli.mjs profile show-effective TR-12
-node ~/.claude/askerdo/cli.mjs profile list --rules
-node ~/.claude/askerdo/cli.mjs profile remove WS-16 quick-merge
+node "$HOME/.claude/askerdo/cli.mjs" profile define quick-merge --set tests.policy=few --set main.window=25
+node "$HOME/.claude/askerdo/cli.mjs" profile add WS-16 quick-merge
+node "$HOME/.claude/askerdo/cli.mjs" profile rule-add quick-merge small-commits --text "Commit at each green checkpoint."
+node "$HOME/.claude/askerdo/cli.mjs" profile rule-drop quick-merge lay-out-first
+node "$HOME/.claude/askerdo/cli.mjs" profile rule-rename quick-merge small-commits --to green-commits
+node "$HOME/.claude/askerdo/cli.mjs" profile rule-undo quick-merge 812
+node "$HOME/.claude/askerdo/cli.mjs" profile show-effective TR-12
+node "$HOME/.claude/askerdo/cli.mjs" profile list --rules
+node "$HOME/.claude/askerdo/cli.mjs" profile remove WS-16 quick-merge
 ```
 
 A profile name is lowercase letters, digits and dashes, at most 40. `profile show-effective` prints each setting in force for a record with the profile and record it came from, and which records along the way hold or drop a profile.
 
-`profile rule-add` on a slug the profile already holds replaces that line and prints the words it replaced; when the new words share none of the old line's, it refuses as a likely wrong slug until `--replace` says so. `profile list --rules` shows each slug with its words. `profile rule-rename` moves a line to a new slug with its words, audience and ruling. A line from a ruling changes only with a newer ruling, except that the session that made a change puts it back with `profile rule-undo <profile> <n>`, the history number the change printed; another session's change stays locked.
+`profile rule-add` on a slug the profile already holds replaces that line and prints the words it replaced; `profile rule-undo` puts them back. When two profiles held on one record set the same setting, the one added or changed last wins, and the command says which one it wins over. `profile list --rules` shows each slug with its words. `profile rule-rename` moves a line to a new slug with its words, audience and ruling. A line from a ruling changes only with a newer ruling, except that the session that made a change puts it back with `profile rule-undo <profile> <n>`, the history number the change printed; another session's change stays locked.
 
 ## Related
 

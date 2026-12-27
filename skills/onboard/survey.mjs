@@ -489,10 +489,10 @@ export function claudeLedger(ctx, file = 'CLAUDE.md') {
 /* ---- the board read ---- */
 
 /* A read with no session in its env, so a bulk show marks nothing read; okExit names a non-zero exit that still
-   carries the report (proc scan --check exits 1 on a card's errors). */
+   carries the report (proc scan --check exits 1 on a card's errors). A test may pass a function in place of the CLI's path. */
 export function cliJson(cli, args, env, { okExit = [] } = {}) {
   const { CLAUDE_CODE_SESSION_ID, ...bare } = env || process.env;
-  const r = spawnSync(process.execPath, [cli, ...args, '--json'], { encoding: 'utf8', windowsHide: true, env: bare, maxBuffer: 64 << 20 });
+  const r = typeof cli === 'function' ? cli([...args, '--json'], bare) : spawnSync(process.execPath, [cli, ...args, '--json'], { encoding: 'utf8', windowsHide: true, env: bare, maxBuffer: 64 << 20 });
   if (r.status !== 0 && !(okExit.includes(r.status) && String(r.stdout || '').trim())) return { error: oneLine(r.stderr || r.stdout || 'exit ' + r.status) };
   try { return { value: JSON.parse(r.stdout) }; } catch { return { error: 'not JSON: ' + clip(r.stdout, 120) }; }
 }

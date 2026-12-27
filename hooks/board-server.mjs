@@ -2,24 +2,27 @@
 /* The AskerDo local server: the tray's stream and alerts off the board's cache,
    the file openers, the notifications page and the links to the board's pages, on
    the permanent identity URL, loopback bound and secret prefixed. */
+import { spawn } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, watch } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { dataDir, envSeam, loadConfig, pluginRoot, pluginVersion, seamRootProblem, storeRoot } from '../lib/node-helpers.mjs';
+import { dataDir, envSeam, loadConfig, pluginRoot, pluginVersion, sandboxHome, seamRootProblem, storeRoot } from '../lib/node-helpers.mjs';
 import { renderRefView } from '../lib/viewer-page.mjs';
+import { questionTarget } from '../lib/question-target.mjs';
 import {
   ALERT_FILES_MAX, alertCard, alertFrame, alertGate, alertPlace, masterGate, validateAlert,
   CATEGORY_KEYS, categoryOf, createNotifier, createWorkNotifier, questionAlert, workAlert,
-  EDITOR_KEYS, EDITOR_MAX, loadSettings, PAUSE_TOKENS,
+  EDITOR_KEYS, EDITOR_MAX, loadSettings, macAlertsMuted, PAUSE_TOKENS,
   pauseLabel, pauseUntil, saveSettings, SOUNDS,
 } from '../lib/notify.mjs';
 import { renderNotify, sampleAlert, sampleShape } from '../lib/notify-page.mjs';
 import { changeDestinations, checkAway, createDestinations, destinationsView, readAway, readDestinations } from '../lib/destinations.mjs';
 import { renderAddPc } from '../lib/add-pc-page.mjs';
+import { noBoardYet } from '../lib/launcher.mjs';
 import { atWords } from '../server/web/feed.mjs';
-import { OPEN_KINDS, checkTemplate, openFrame } from '../lib/open-in.mjs';
+import { OPEN_KINDS, checkTemplate, openFrame, openOnMac } from '../lib/open-in.mjs';
 import { rebasePath, sharedName } from '../lib/project-id.mjs';
 import { folderHere, mapFile, readMap } from '../lib/project-map.mjs';
 import {
@@ -32,12 +35,23 @@ import { isFullStamp, stampNow } from '../lib/stamps.mjs';
 import { isKey } from '../lib/record-ids.mjs';
 import { answerToken } from '../lib/answer-token.mjs';
 import { bypassTray } from '../lib/bypass-words.mjs';
-import { BoardCallError, boardCall, boardJoinCode, boardLoginLink, boardToken, boardUrl as boardServerUrl, joinLine, loginUrl, reachableUrl, useSavedOptions } from '../lib/board-call.mjs';
-import { boardIdentity, boardUrl, codeFresh, ensureRoot, isLiveRoot, mergeUnderway, probe } from '../lib/board-ensure.mjs';
-import { HOST_ONLY, codeLoads, hostedHere, readHost, restartLocalServer, superviseHost } from '../lib/board-host.mjs';
+import { BoardCallError, boardCall, boardJoinCode, boardLoginLink, boardToken, boardUrl as boardServerUrl, checkoutJoinLine, joinLine, loginUrl, reachableUrl, useSavedOptions } from '../lib/board-call.mjs';
+import { accountHome, boardIdentity, boardUrl, codeFresh, ensureRoot, isLiveRoot, mergeUnderway, probe } from '../lib/board-ensure.mjs';
+import { codeLoads, hostOnly, hostedHere, readHost, restartLocalServer, superviseHost } from '../lib/board-host.mjs';
 import { WEB } from '../server/paths.mjs';
 import { BoardOffline, createLocalBoard } from '../lib/local-board.mjs';
-import { handleCli, handleLocal, localTimings, loopRan } from '../lib/local-route.mjs';
+import { handleCli, handleLocal, handleT3, localTimings, loopRan } from '../lib/local-route.mjs';
+import { createT3Connector, localEnvironment } from '../lib/t3-connector.mjs';
+import { hasT3, isMachineName, machinesHere, machineStamp, ownMachine, t3Home } from '../lib/t3-machines.mjs';
+import { ownerOf } from '../lib/t3-owner.mjs';
+import { callerIn, ownEnv, settle } from '../lib/t3-owner-move.mjs';
+import { followedHere, startUpdateWatch } from '../lib/t3-update.mjs';
+import { handleT3Project } from '../lib/t3-project.mjs';
+import { handleT3Tool, landedHandoff } from '../lib/t3-tools.mjs';
+import { createRulesDoor } from '../lib/t3-rules.mjs';
+import { createLater } from '../lib/t3-later.mjs';
+import { t3Dir as t3DirOf, threadsDir } from '../lib/t3-posts.mjs';
+import { createPanelKeys, createThreads, handlePanel, PANEL } from '../lib/t3-thread.mjs';
 import { appendLog, writeAtomic } from '../lib/store-io.mjs';
 
 /* A whitelist map rather than a directory read: there is no path to traverse
@@ -135,6 +149,22 @@ let localTiming = () => {};
 const rigClock = rigClockArg();
 /* the board this PC hosts, this server's child while it runs */
 let hostBoard = null;
+/* the T3 chats this PC keeps connected to their tracks, each helper a child of this server */
+let t3Chats = null;
+let t3Threads = null;
+let t3Later = null;
+let t3Rules = null;
+let t3On = false;
+/* the panel's own key, renewed while this runs; the server's secret also opens the command line */
+const panelKeys = createPanelKeys({ save: ({ key, until }) => {
+  /* the server that takes over has its own file by now */
+  if (stopping || !t3On) return false;
+  try {
+    mkdirSync(t3Dir(), { recursive: true, mode: 0o700 });
+    writeAtomic(join(t3Dir(), 'panel.json'), JSON.stringify({ v: PANEL, port, key, until, pid: process.pid }) + '\n');
+    return true;
+  } catch (e) { appendLog(root, 'board: panel.json not written: ' + e.message); return false; }
+} });
 
 if (process.argv.includes('--check-load')) checkLoad();
 else main();
@@ -299,8 +329,16 @@ function announce() {
   startChannel();
   boardReady(board);
   followHost();
+  t3Threads = threadsHere();
+  t3Later = laterHere();
+  t3Chats = t3Connector();
+  t3Chats.start();
+  t3Later.start();
+  followT3();
   configTimer = setInterval(followConfig, WATCH_MS);
   if (configTimer.unref) configTimer.unref();
+  setTimeout(copyBoard, COPY_FIRST_MS).unref();
+  setInterval(copyBoard, COPY_MS).unref();
   watchLag();
 }
 
@@ -318,6 +356,14 @@ function watchLag() {
   if (lagTimer.unref) lagTimer.unref();
 }
 
+/* T3's files here, and the note a panel in this PC's T3 finds this server by */
+const t3Dir = () => t3DirOf(root);
+function threadsHere() {
+  return createThreads({ later: () => t3Later, board: () => localBoard, dir: threadsDir(root), own: () => machinesHere(t3Home()),
+    box: async (owner, line) => localBoard.box(owner, line), follows: () => followedHere(root), taken: (thread) => void t3Chats.joined(thread),
+    reader: (thread) => t3Chats?.state(thread), health: (body) => t3Chats.request({ op: 'health', ...body }), log: (s) => appendLog(root, s) });
+}
+
 /* local.json, the file the launcher and boardCall find the local route by, board or none. */
 function boardReady(board) {
   try {
@@ -331,10 +377,12 @@ function boardReady(board) {
 let boardOn = { url: '', token: '' };
 let restarting = null;
 function followConfig() {
+  followT3();
   followHost();
   followPeers();
   if (stopping || restarting) return;
   readConfig();
+  if (t3Chats) t3Chats.follow();
   const url = savedUrl();
   const token = savedToken();
   const trim = (u) => String(u || '').replace(/\/+$/, '');
@@ -394,6 +442,16 @@ const savedText = (envName, key) => {
 const savedUrl = () => savedText('ASKERDO_BOARD_URL', 'boardUrl');
 const savedToken = () => savedText('ASKERDO_BOARD_TOKEN', 'boardToken');
 
+/* T3 found here, at the start or once it is installed: the notes its panel and its hooks find this server by, and the watch for its updates */
+function followT3() {
+  if (!t3On && hasT3()) {
+    t3On = true;
+    t3Rules = t3RulesDoor();
+    startUpdateWatch(root);
+  }
+  if (t3On) panelKeys.renew();
+}
+
 /* a board set up here while this runs (board here) starts within one tick */
 function followHost() {
   /* a board moved away (board move) leaves its supervisor idle; a later board here gets a new one */
@@ -402,6 +460,47 @@ function followHost() {
   hostBoard = superviseHost(root, { log: (s) => appendLog(root, s) });
   hostBoard.start().catch((e) => appendLog(root, 'board host: ' + ((e && e.message) || e)));
 }
+
+/* the day's copy of a board here, on a day no Claude session starts to make it */
+const COPY_FIRST_MS = 60000, COPY_MS = 30 * 60000;
+async function copyBoard() {
+  if (stopping || !hostBoard?.running()) return;
+  try {
+    const { dailyBackup } = await import('../lib/board-backup.mjs');
+    await dailyBackup(root, { cfg: { boardBackups: saved.raw?.boardBackups } });
+  } catch (e) { appendLog(root, 'board backup: ' + e.message); }
+}
+
+/* Only the live store reaches the T3 on this PC. Any other runs the stand-in helper
+   and T3 runtime file ASKERDO_T3_STAND_IN names, or nothing. */
+function t3Connector() {
+  let stand = {};
+  if (!isLiveRoot(root, homedir, accountHome)) {
+    let named = null;
+    try { named = JSON.parse(readFileSync(envSeam('T3_STAND_IN'), 'utf8')); } catch {}
+    stand = {
+      environment: async () => { if (!named) throw new Error('no T3 for this store'); return localEnvironment(named.runtime); },
+      select: async () => named.helper, installed: () => '', inspect: async () => (named && named.problems) || [], times: named ? named.times : undefined,
+    };
+  }
+  return createT3Connector({
+    file: join(root, 'board', 't3-chats.json'), log: (s) => appendLog(root, s),
+    approved: () => { readConfig(); return Boolean(saved.raw && saved.raw.t3Connect === 'on'); },
+    board: (verb, input, actor) => boardCall(verb, input, { direct: true, ...actor }), enter: enterThread, whereIs: (thread, environment) => t3Threads.whereIs(thread, environment), later: () => t3Later, ...stand,
+  });
+}
+
+/* what waits for a thread's agents to finish: its handoff or its change of track */
+const laterHere = () => createLater({ file: join(root, 'board', 't3-later.json'), log: (s) => appendLog(root, s),
+  running: async (thread) => {
+    const { agentsOf } = await import('../lib/t3-switch.mjs');
+    const jobs = await agentsOf((verb, input) => boardCall(verb, input, { direct: true }), ownerOf(thread));
+    if (jobs.length) return jobs;
+    return t3Chats.unread(thread, t3Threads.readAt(thread)) ? null : t3Threads.agents(thread);
+  },
+  /* a press in the panel lands as that press */
+  carry: { handoff: (thread, wish, jobs) => counted(() => (wish.press ? t3Threads.landed(thread, wish.press) : landedHandoff(thread, wish, jobs, threadHost()))),
+    track: (thread, wish) => counted(() => (wish.press ? t3Threads.landed(thread, wish.press) : t3Chats.landed(thread, wish))) } });
 
 const localBase = () => 'http://127.0.0.1:' + port + '/' + secret + '/';
 const localFile = () => join(root, 'board', 'local.json');
@@ -504,7 +603,7 @@ async function codeSettled() {
   heldWhy = heldSince = '';
   changedFiles.clear();
   /* only the live store's server restarts itself, or a scratch one told to: a sandbox or test one just refuses */
-  if (restartAsked || stopping || !(isLiveRoot(root, homedir) || envSeam('RESTART_DETACHED'))) return;
+  if (restartAsked || stopping || !(isLiveRoot(root, homedir, accountHome) || envSeam('RESTART_DETACHED'))) return;
   askRestart();
 }
 
@@ -528,11 +627,36 @@ async function counted(work) {
   try { return await work(); } finally { inFlight--; }
 }
 
+/* every Codex and Antigravity thread's hook asks here for the rules it has not been told */
+function t3RulesDoor() {
+  /* the hooks of a home ask the server of its own store, never one that runs on a scratch store beside it */
+  const home = (sandboxHome() || isLiveRoot(root, homedir)) && t3Home();
+  return home && createRulesDoor({ home, port, log: (s) => appendLog(root, s),
+    call: (verb, input, session) => boardCall(verb, input, { direct: true, session }),
+    /* moves with every change on the board, so an unchanged one is not asked again */
+    stamp: () => { const s = localBoard?.status(); return s?.online ? s.seq + ' ' + s.profilesAt : undefined; } });
+}
+async function t3Request(body) {
+  if (body && body.op === 'facts') return t3Threads ? t3Threads.heard(body) : {};
+  return t3Chats.request(body);
+}
+
+/* A T3 thread acts under its one name (docs/t3/one-owner.md): its first call here brings along what it held before. */
+async function enterThread(thread, native) {
+  const self = callerIn({ T3CODE_THREAD_ID: thread, CLAUDE_CODE_SESSION_ID: native });
+  if (self) await settle(self, { root, data: dataDir(), call: (verb, input, session) => boardCall(verb, input, { direct: true, session }), log: (s) => appendLog(root, s) });
+}
+
 /* every caller's CLI command runs here; a refusal sends it back to run in
    the caller's own process. */
 function cliRoute(req, res) {
   return counted(() => handleCli(req, res, {
-    run: async (call) => (await cliCommands()).runCommand(call),
+    run: async (call) => {
+      const { runCommand } = await cliCommands();
+      const out = await runCommand(call);
+      if (out && out.code === 0) t3Chats?.ran(call.argv, ownEnv(call.env));
+      return out;
+    },
     refuse: async (b) => {
       const cli = await cliCommands();
       return vouch(b.env, staleRefusal() || (b.version !== version() ? cli.routeRefusal(b, { root, own: process.env, version: version() })
@@ -541,6 +665,18 @@ function cliRoute(req, res) {
     timing: localTiming,
   }));
 }
+
+/* what a thread's tool call runs on: the CLI and the board, in this process */
+const threadHost = () => ({
+  run: async (call) => {
+    const out = await (await cliCommands()).runCommand(call);
+    if (out && out.code === 0) t3Chats?.ran(call.argv, call.env);
+    return out;
+  },
+  verb: async (name, input, session) => (localBoard.isRead(name) ? (await localBoard.read(name, input)).result : localBoard.call(name, { input, session })),
+  version: version(),
+  later: t3Later,
+});
 
 /* a caller the refusal found on this server's data dir reads the board URL and token
    from the saved copy (one stat to see the file is unchanged), not the file */
@@ -667,7 +803,7 @@ const DEST_ALERTS = Object.freeze({ handoff: 'handoff', 'needs-you': 'needs-you'
 
 /* The popup's card as a destination's frame: the names joined, never the loopback link. */
 function destFrame(a) {
-  return { kind: a.kind, title: a.title, blocking: a.blocking === true, place: alertPlace(a.whereNames || {}), pick: a.pick || '' };
+  return { kind: a.kind, title: a.title, blocking: a.blocking === true, place: alertPlace(a.whereNames || {}, a.title), pick: a.pick || '' };
 }
 
 /* the record's page on the board, which buildMessage keeps only when another device can reach it */
@@ -967,8 +1103,22 @@ const refused = (reason, logged) => ({ reason, logged: logged === true });
 async function pushAlert(alert) {
   const frame = await alertWire(alert);
   if (!frame) return refused('the alert carried no title', true);
+  if (frame.question && ['question', 'blocker'].includes(frame.kind)) {
+    const owner = await popupOwner(frame.question, true);
+    // The popup carries no conversation identifier. Resolve it again on click.
+    if (owner) frame.t3 = owner.provider;
+    if (owner?.title) frame.t3Title = owner.title;
+  }
   const via = await relayTray(frame);
   return typeof via === 'string' ? true : via;
+}
+
+async function popupOwner(id, forPopup = false) {
+  const cache = localBoard;
+  const session = cache?.questionOwner(id);
+  if (!session) return;
+  const result = await questionTarget(t3Dir(), boardOn.url, session, id, forPopup);
+  if (cache === localBoard && cache.questionOwner(id) === session) return result;
 }
 
 /* 'popup' when the tray took it, else the refusal. A tray that never announced
@@ -1341,15 +1491,18 @@ function handle(req, res) {
   } catch {
     return notFound(res);
   }
+  if (pathname === '/t3-rules' && t3Rules) return counted(() => t3Rules.handle(req, res, localTiming));
+  if (t3Threads && pathname.startsWith('/t3/')) return counted(() => handlePanel(t3Threads, req, res, { op: pathname.slice(4), keys: panelKeys, timing: localTiming }));
   const base = '/' + secret;
   if (pathname !== base && !pathname.startsWith(base + '/')) return notFound(res);
   const rest = pathname === base ? '' : pathname.slice(base.length + 1);
 
   /* the tray's links open the board's web pages, signed in */
   const web = req.method === 'GET' ? webPage(rest, req.url) : null;
+  if (web === REFUSED) return sendText(res, 400, 'AskerDo: the map takes one focus, a track, workstream or task id such as TR-1.\n');
   if (web) return toWeb(res, web);
   if (req.method === 'GET' && (rest === '' || rest === 'needs-you' || /^[qwr]\//.test(rest) || /^override\/\d+$/.test(rest))) {
-    return sendText(res, 200, 'AskerDo: this PC is not on a board yet: join it with a code from join-code on a PC on the board (/askerdo:configure, the join-a-pc card).\n');
+    return sendText(res, 200, 'AskerDo: ' + noBoardYet() + '.\n');
   }
   /* Keyed on a RECORD OR QUESTION id plus a LIST POSITION and never on a path
      (docs/file-refs-spec.md section 6). Three shapes and no fourth, the method
@@ -1367,6 +1520,10 @@ function handle(req, res) {
   }
   /* THE EVENT STREAM: the tray's state and the activity lines. */
   if (req.method === 'GET' && rest === 'api/events') return events(req, res);
+  if (req.method === 'POST' && /^api\/question-target\/Q[1-9][0-9]{0,8}$/.test(rest) && !req.headers.origin) {
+    return popupOwner(rest.split('/')[2]).then(target => target ? sendJson(res, 200, target) : notFound(res),
+      () => notFound(res));
+  }
   /* THE ACTIVITY LOG'S PAGES: the live rows arrive on the stream above,
      and this is how a reader gets the older ones (kept for a tray console). */
   if (req.method === 'GET' && rest === 'api/activity') return activityApi(req, res);
@@ -1393,10 +1550,16 @@ function handle(req, res) {
   /* the mod's and the CLI's one route to the board's cache */
   if (rest === 'local/cli') return cliRoute(req, res);
   if (rest === 'local/mod') return modRoute(req, res);
+  /* not counted, so a stop never waits out a chat still connecting */
+  if (rest === 'local/t3' && t3Chats) return handleT3({ request: t3Request }, req, res, localTiming);
+  /* a T3 chat's project tools ask about their folder, board or none */
+  if (rest === 'local/t3-project') return counted(() => handleT3Project(localBoard, req, res, localTiming));
   /* a write arriving once the stop began would stretch the drain past the ensure's wait */
   if (rest.startsWith('local/') && req.method !== 'GET' && stopping) return sendJson(res, 503, { ok: false, error: 'this local server is stopping; nothing was run' });
-  if (rest.startsWith('local/') && req.method !== 'GET') return counted(() => handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming));
-  if (rest.startsWith('local/')) return handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming);
+  /* a Codex or Antigravity thread's board tools */
+  if (rest === 'local/t3-tool') return counted(() => handleT3Tool(threadHost(), req, res, localTiming));
+  if (rest.startsWith('local/') && req.method !== 'GET') return counted(() => handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming, enterThread));
+  if (rest.startsWith('local/')) return handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming, enterThread);
   if (req.method === 'POST' && rest === 'ping') {
     noteAway(req);
     return ping(res);
@@ -1492,7 +1655,8 @@ function redirect(res, to) {
 }
 
 /* the board's page a tray link names (the root the overview, q/, w/ and r/ a
-   record by label or key, needs-you the open set, override/n a request), or null with no board server set. */
+   record by label or key, needs-you the open set, override/n a request, settings/map the map),
+   REFUSED for a map focus it will not forward, or null with no board server set. */
 function webPage(rest, rawUrl) {
   if (!/^https?:/i.test(savedUrl())) return null;
   if (rest === '') return WEB.root();
@@ -1505,10 +1669,22 @@ function webPage(rest, rawUrl) {
     return repo || !project ? WEB.needsYou(repo) : '/needs-you?project=' + encodeURIComponent(project);
   }
   if (/^override\/\d+$/.test(rest)) return WEB.override(rest.slice('override/'.length));
+  if (rest === 'settings/map') return mapPage(rawUrl);
   if (!/^[qwr]\/./.test(rest)) return null;
   let id = rest.slice(2);
   try { id = decodeURIComponent(id); } catch {}
   return WEB.record(String(id).trim().slice(0, 40));
+}
+
+/* The board map's static page; only `focus` rides on, and only as one canonical id,
+   so the hop forwards nothing a caller wrote but that label. */
+const REFUSED = Symbol('refused');
+const MAP_FOCUS = /^(?:T|TR|WS)-[1-9][0-9]{0,8}$/;
+function mapPage(rawUrl) {
+  let all = null;
+  try { all = new URL(rawUrl, 'http://127.0.0.1').searchParams.getAll('focus'); } catch { return REFUSED; }
+  if (!all.length) return '/settings/map';
+  return all.length === 1 && MAP_FOCUS.test(all[0]) ? '/settings/map?focus=' + all[0] : REFUSED;
 }
 
 /* Through a single-use login link, so the browser lands signed in; with the link
@@ -1784,21 +1960,23 @@ const PEERS_OFF_MS = 30 * 60000;
 const savedDir = () => (saved.file ? dirname(saved.file) : dataDir());
 const mapStamp = () => {
   const dir = savedDir();
-  try { const st = dir && statSync(mapFile(dir), { throwIfNoEntry: false }); return st ? String(st.mtimeMs) : ''; } catch { return ''; }
+  const machine = machineStamp(t3Home());
+  try { const st = dir && statSync(mapFile(dir), { throwIfNoEntry: false }); return (st ? String(st.mtimeMs) : '') + ' ' + machine; } catch { return ' ' + machine; }
 };
 
 function syncPeers() {
   if (!localBoard) return Promise.resolve();
   if (peers.busy) return peers.busy;
   const mine = peers;
-  const map = readMap(savedDir());
+  /* first, so the board's cap on entries never drops it */
+  const map = { ...ownMachine(t3Home()), ...readMap(savedDir()) };
   const text = JSON.stringify(map);
   mine.stamp = mapStamp();
   mine.at = Date.now();
   mine.busy = localBoard.call('pcMap', text === mine.sent ? {} : { input: { map } }).then((out) => {
     mine.sent = text;
     mine.places = (out && Array.isArray(out.maps) ? out.maps : []).flatMap((m) => Object.entries((m && m.map) || {})
-      .filter(([repo, dir]) => repo && typeof dir === 'string').map(([repo, dir]) => ({ dir, repo })));
+      .filter(([repo, dir]) => repo && !isMachineName(repo) && typeof dir === 'string').map(([repo, dir]) => ({ dir, repo })));
   }, (e) => {
     /* an older board has no such verb: asked again only after a long while */
     if (e && e.status === 404) {
@@ -1869,6 +2047,7 @@ function fileRef(res, rawId, rawIndex, raw) {
            KIND to. No template and no program name rides to the page, because
            nothing is minted in the browser. */
         openUrl: '/' + secret + '/f/' + hit.rec.id + '/' + hit.index + '/open',
+        mac: process.platform === 'darwin',
       }));
     },
     (e) => {
@@ -1984,9 +2163,10 @@ const FOLDER_REFUSED = Object.freeze(['reveal', 'project']);
 const TOUCH_KINDS = Object.freeze(['open', 'openwith', 'editor', 'reveal']);
 
 /* WHICH PATH EACH KIND ACTS ON. A reveal opens the parent folder (the system folder handler, no selection), and the three folder gestures act on
-   the folder itself. A drive root reveals to itself, harmlessly. */
+   the folder itself. A drive root reveals to itself, harmlessly. Finder selects the
+   file itself, so a Mac's reveal keeps it. */
 function openTarget(kind, target, isDir) {
-  if (kind === 'reveal') return { path: dirname(target), isDir: true };
+  if (kind === 'reveal' && process.platform !== 'darwin') return { path: dirname(target), isDir: true };
   if (kind === 'project' || kind === 'terminal' || kind === 'claude') {
     return { path: isDir ? target : dirname(target), isDir: true };
   }
@@ -2060,9 +2240,9 @@ async function openResolved(res, kind, rawId, rawIndex) {
      fit what is there: the record and the ref are both real, so this is a
      409 in the api's own register rather than a 404 */
   if (built.error) return sendJson(res, 409, { error: built.error });
-  const sent = await pushOpen(built);
+  const sent = process.platform === 'darwin' ? await openOnMac(built, spawn) : await pushOpen(built);
   if (sent !== true) return sendJson(res, 503, { error: sent.reason });
-  /* 200 means the frame was WRITTEN to the tray and nothing more, the
+  /* 200 means the frame was WRITTEN to the tray (or a Mac's open ran) and nothing more, the
      same promise the spawn's 200 made about a dispatched process. */
   /* a FILE's four controls alone: a folder ref writes nothing, so
      the recent lists carry files by construction */
@@ -2234,6 +2414,7 @@ function notifyPage(res) {
     testUrl: '/' + secret + '/api/notify/test',
     destinationsUrl: '/' + secret + '/api/notify/destinations',
     destinationTestUrl: '/' + secret + '/api/notify/destinations/test',
+    mac: process.platform === 'darwin',
     version: version(),
   }));
 }
@@ -2256,10 +2437,10 @@ function joinCodeApi(res) {
   if (!/^https?:/i.test(url)) {
     return sendJson(res, 409, { error: 'this PC is not on a board, so it has no join code to give: mint one on a PC that is' });
   }
-  if (hostedHere(root, url)) return sendJson(res, 409, { error: HOST_ONLY });
+  if (hostedHere(root, url)) return sendJson(res, 409, { error: hostOnly() });
   return boardJoinCode(undefined, { url, token: boardToken() }).then(async (r) => {
     const board = await reachableUrl(url);
-    sendJson(res, 200, { code: r.code, expires: r.expires, until: atWords(r.expires, Date.now()), board, line: joinLine(board, r) });
+    sendJson(res, 200, { code: r.code, expires: r.expires, until: atWords(r.expires, Date.now()), board, line: joinLine(board, r), checkoutLine: checkoutJoinLine(board, r) });
   }, (e) => sendJson(res, e && e.status >= 400 && e.status < 500 ? e.status : 502, { error: (e && e.message) || String(e) }));
 }
 
@@ -2289,7 +2470,9 @@ function notifyBody(s) {
 }
 
 function notifyGet(res) {
-  return sendJson(res, 200, notifyBody(loadSettings(root)));
+  const body = notifyBody(loadSettings(root));
+  if (process.platform !== 'darwin') return sendJson(res, 200, body);
+  return macAlertsMuted().then((alertsMuted) => sendJson(res, 200, { ...body, alertsMuted }));
 }
 
 /* THE KEY A PAGE IS REFUSED BY NAME, rather than ignored: a stale page learns
@@ -2567,10 +2750,13 @@ function shutdown(why, { log = true } = {}) {
      route, because SIGINT and SIGTERM reach this without going through it */
   endStreams();
   if (log) appendLog(root, 'board: shutting down (' + why + ')');
-  /* a call already running finishes first: its writes go through the boards stopped below */
+  /* a call already running finishes first: its writes go through the boards stopped below; a T3
+     helper gets the same moment to revoke its grant, and finishes by itself past it */
+  let helpers = Boolean(t3Chats);
+  if (t3Chats) Promise.allSettled([t3Chats.stop(), t3Later.stop()]).finally(() => { helpers = false; });
   const until = Date.now() + DRAIN_MS;
   const close = () => {
-    if (inFlight > 0 && Date.now() < until) return void setTimeout(close, 25);
+    if ((inFlight > 0 || helpers) && Date.now() < until) return void setTimeout(close, 25);
     if (localBoard) localBoard.stop();
     if (hostBoard) hostBoard.stop();
     if (server.closeAllConnections) server.closeAllConnections();

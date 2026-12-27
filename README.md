@@ -1,10 +1,10 @@
 # AskerDo
 
-**A Claude mod and plugin that gives every reply a shape you take in at a glance, and puts every question and every piece of work on one board you answer from anywhere.**
+**A Claude mod and plugin that gives every reply a shape you take in at a glance, and puts every question and every piece of work on one board all your computers share.**
 
 <table>
 <tr>
-<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on Right now: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card on its task"></td>
+<td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on In hand: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card, led by the name of its task, with T-577 and the start of its description under it"></td>
 <td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options side by side, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
 </tr>
 <tr>
@@ -13,18 +13,18 @@
 </tr>
 </table>
 
-AskerDo runs inside the Claude desktop app and Claude Code. Its board runs on your one PC, or on a server that every PC you use shares.
+AskerDo runs inside the Claude desktop app and Claude Code, and [in T3 Code on Windows and on a Mac](#in-t3-code). Its board runs on your one PC, or on a server that every PC you use shares.
 
 ## A mod, not only a plugin
 
 A plugin adds skills, hooks and an output style. A mod changes the app itself, and AskerDo is both: most of what you see of it is drawn into the Claude desktop app's own window:
 
-- **The Needs you band** above the prompt box: each open question with its answer chips, answers waiting and answers queued; the calls only you can close (a held track gone quiet, a review due, an override) wait on Home in the AskerDo pane, and the status row's amber chip names what to fix when AskerDo on this PC needs it.
+- **The Needs you band** above the prompt box: each open question with its answer chips, answers waiting and answers queued; the calls only you can close (a review due, an override) wait on Home in the AskerDo pane, and the status row's amber chip names what to fix when AskerDo on this PC needs it.
 - **The status row** on the band's last line: the context and usage rings, the session's project, the agents running and their depth, the agent guard, the track and task this session holds, and the shelf.
 - **Session names**: a session whose first act resumes a track is named for it in the app's session list, the project first, then the track's id with its leg and the track's name (`shop-site · TR-12.3 Release prep`); the **Session name** setting takes your own pattern of tokens, with a legend and this session's name under the field.
 - **Question cards** under the reply that asked, answered with one press, with the reply's Needs you footer drawn under the last card.
 - **The AskerDo pane** beside the conversation, with **Home**, **Activity**, **Questions**, **Tracks**, **Settings** and **Guide** tabs under a drawn header: the project, its branch and folder, the held track and task, the band's rings and guard and the board link, on the **Band colour** you set or the AskerDo mark's gradient.
-- **Right now** on Home: a row for each worker, this session and each agent, with its task and current step, its context, how long it has run and its last call; a worker waiting on you shows amber with its question and an Answer press, and a press unfolds the row into the task's card.
+- **In hand** on Home: one row for each task in hand, with its current step, its progress and who works on it. A task that waits on you shows its question in amber with an Answer press. A press unfolds the row into the task's card.
 - **The picture** on Home: the held track's stations with what waits on what, its critical path, the session and its agents on it and what changed since your last look. Drawn a task a row, as a narrow pane draws it, each task wears a folder; a press closes it round the tasks it links to far off, each with a ↗ that opens it on the board, and lights what the task waits on and frees. The picture zooms out to the workstream's tracks and to every workstream.
 - **Links everywhere**: every track, task, question and decision name the pane and the band's hover cards draw opens its page on the board.
 - **The `/askerdo` command**, which answers in the app itself, most of it without starting a model turn.
@@ -47,27 +47,27 @@ Claude Code in a terminal gets the same band, status row and `/askerdo` command,
 
 The AskerDo mark on the status row shows what waits elsewhere; hover it for the list, under the session's project and folder.
 
-![The mark's hover card: one question from elsewhere on this PC, the project folder and the AskerDo version](docs/img/readme/hover-mark.png)
+![The mark's hover card: the project and its folder, one question from elsewhere on this PC, and the AskerDo version](docs/img/readme/hover-mark.png)
 
 **Tracks and handoffs.** Work is laid out as tracks of tasks with what each depends on. A session holds one track, and when its context runs deep it writes a handoff on the board; the next session resumes from it with one command and starts from the kickoff: where it stands, what is ready, what is in flight.
 
-![A new session after /askerdo resume TR-1: the kickoff with the track, its focus, where it stands and its tasks to settle, to continue and ready to start, and the status row naming the held track](docs/img/readme/kickoff.png)
+![A new session after /askerdo resume TR-1: the kickoff with the track, its focus, where it stands and its tasks to settle, to continue and ready to start, and the status row naming the project and the held track](docs/img/readme/kickoff.png)
 
 The track on the status row opens its card: progress, what is ready next, the longest chain, the question holding it and the last handoff.
 
-![The track's hover card: 4 of 6 done, the task ready next, the longest chain, a blocking question and the last handoff](docs/img/readme/hover-track.png)
+![The track's hover card: the track's goal, 4 of 6 done, the task ready to start, the longest chain, a blocking question and the last handoff](docs/img/readme/hover-track.png)
 
 **Reviews on the board.** Each commit is linked to the task it finished, and a review task records the code tasks it read. Once a track's unreviewed code tasks reach the review size (5 by default), the Tracks tab, the kickoff and the handoff say a review is due. The picture on Home and the board draws each review station as a diamond, and a pressed track's strip says "Review due"; the track's board page lists what the last finished review covered. A commit after a done review counts as unreviewed work for the next review, and the done review stays done. At the full review depth, a track finishes only once a review has read its code.
 
-**Tray popups.** On Windows, a tray icon shows whether anything is blocking and pops up a card when a question arrives, so a question reaches you while the app is in the background.
+**Alerts.** On Windows, a tray icon shows whether anything is blocking. An alert pops up beside it when a question arrives, so the question reaches you while the app is in the background. The color and the corner say what kind it is: **!** when work is stopped, **?** when something asks, a check when it is finished. On a Mac, [AskerDo for T3](#t3-code) puts the same icon in the menu bar. Its alerts follow the Mac's alert volume.
 
-![A tray popup: a blocking question, its name, the project and track, the session's pick and an Answer button](docs/img/readme/tray-popup.png)
+<img src="docs/img/readme/tray-popup.png" width="404" alt="Three AskerDo alerts, each a speech bubble in its own color: a green one with a check for finished work, a blue one with a question mark for a thread that waits for permission, and a larger amber one with an exclamation mark for a question that stops work, with the suggested answer and the presses Answer in T3, Board and 2 files">
 
 **The AskerDo pane.** A pane beside the conversation has one drawn header that carries the project, the held track and its task and the band's figures, and under it a dock of six tabs, Home, Activity, Questions, Tracks, Settings and Guide, each an icon over its name (a narrow pane keeps the icons alone); the Guide tab lists these docs, each opening on GitHub at the version you run. `/askerdo` drives it all.
 
-![The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on Right now: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card on its task](docs/guide/img/pane-home.png)
+![The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on In hand: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card, led by the name of its task, with T-577 and the start of its description under it](docs/guide/img/pane-home.png)
 
-Home holds the calls only you can close, the agents this session has running, and where the held track stands (Right now, a row for each worker on its task, or the track drawn as lines of its tasks). The Activity tab lists the project's changes, newest first.
+Home holds the calls only you can close, the agents this session has running, and where the held track stands (In hand, a row for each task in hand, or the track drawn as lines of its tasks). The Activity tab lists the project's changes, newest first.
 
 ## In motion
 
@@ -86,6 +86,16 @@ The same request in two sessions: plan a `--units` flag for a small command line
 Configure sets up the board with you, so everything above is there from the first session. Where a board cannot run (a Node older than 24 on a PC that would host it) or you decline one, AskerDo falls back to text mode: the reply contract, with open questions kept as files in each project ([what text mode lacks](docs/guide/getting-started.md#text-mode-when-there-is-no-board)). The [reply rules page](docs/guide/reply-rules.md) explains every rule of the reply shape with an example.
 
 ## Install
+
+AskerDo comes in two parts. Install the one for the app you use:
+
+|You use|Install|
+|-|-|
+|The Claude desktop app or Claude Code|[The plugin](#the-plugin)|
+|T3 Code Nightly, on Windows or a Mac|[AskerDo for T3](#t3-code), one file to download|
+|Both|Both. They share one board. Claude threads in T3 use the plugin too|
+
+### The plugin
 
 Two routes, both through the same install and the same configure skill:
 
@@ -113,6 +123,23 @@ Configure asks for your options, installs the output style, then asks which boar
 
 Requires Node.js on the plain `PATH` (any recent LTS: the hooks, skills and CLI run with `node`; a board on this PC needs Node 24 there, while a Docker board brings its own) and Claude Code 2.0.37 or newer, the release that added the `keep-coding-instructions` field this plugin's output style sets. On 2.1.91 and newer the style is picked by the `outputStyle` setting, which configure writes for you. The band above the prompt, the AskerDo pane and the `/askerdo` command come from the plugin's mod, measured on Claude Code 2.1.299 and later; an older release was not measured, so expect only the output style, the skills and the hooks there.
 
+### T3 Code
+
+1. Install T3 Code Nightly from [t3.codes](https://t3.codes) and open it once.
+2. Download the file for your computer from the [releases page](https://github.com/ToxMox/askerdo/releases). Its name starts with `AskerDo-for-T3-<version>`:
+
+   |Your computer|The name ends in|
+   |-|-|
+   |Windows x64|`.exe`|
+   |Mac with an Intel chip|`-mac-intel.zip`|
+   |Mac with Apple silicon (M1 or later)|`-mac-apple-silicon.zip`. **Never tried on such a Mac yet**|
+
+   A Mac needs macOS 13.5 or later. **About This Mac** in the Apple menu names its chip.
+3. Run it. On a Mac, open the `.zip`, then **Install AskerDo for T3**. It offers to make a board, lists every file it would change and waits for your answer.
+4. Turn on the panel in T3 once, as the setup tells you, and start a new thread.
+
+[Install AskerDo in T3](docs/t3/install.md) has each step in full. The Windows file is signed. The Mac files are signed with a Developer ID and checked by Apple. AskerDo for T3 brings its own Node. It was tried on Windows 11 and on one Intel Mac.
+
 ## Read next
 
 |Page|For|
@@ -122,6 +149,8 @@ Requires Node.js on the plain `PATH` (any recent LTS: the hooks, skills and CLI 
 |[Concepts](docs/guide/concepts.md)|Questions, workstreams, tracks, handoffs, review coverage, profiles, knowledge, decisions, procedures|
 |[Set up a board](docs/guide/board-setup.md)|A board on this PC, with backups and restore, or a board in Docker; moving between them|
 |[Add a PC](docs/guide/add-a-pc.md)|Join another PC with a code; what each platform gets|
+|[Use one project in Claude Code and T3](docs/guide/t3.md)|Set up both apps, give a T3 thread a track and move it between them|
+|[Install AskerDo in T3](docs/t3/install.md)|Which file to download, and how to set up, update and remove AskerDo in T3 Code, on Windows and on a Mac|
 |[Onboard a project](docs/guide/onboarding.md)|Convert a project's old workflow onto the board (rules, work in flight, rulings, facts, routines); its old folders leave the tree on your go|
 |[Doctor a project](docs/guide/doctor.md)|Check a project already on the board and fix what drifted|
 |[Settings and rules](docs/guide/settings-and-rules.md)|Reply settings, profiles and rule lines|
@@ -131,9 +160,26 @@ Requires Node.js on the plain `PATH` (any recent LTS: the hooks, skills and CLI 
 
 The [docs index](docs/README.md) also lists the reference Claude reads and the build history.
 
+## In T3 Code
+
+In T3 Code Nightly, on Windows and on a Mac, AskerDo adds a panel beside the thread and puts question cards in it, for Claude, Codex and Antigravity threads alike. It uses the same board, so a question asked in T3 can be answered in Claude Code, and a track moves between the two.
+
+- **The panel** opens with the AskerDo mark in a thread's header: what the thread works on, its open questions, the project's tracks and what changed.
+- **Questions** come as cards you answer with one press, or by typing the token.
+- **Tracks** start with a sentence, such as "Pick up TR-12", and stay with the thread through a restart, a compaction or another provider.
+- **Without T3** nothing of this runs or shows.
+
+One file sets it up, updates it, goes back a version and removes it. Download it from the [releases page](https://github.com/ToxMox/askerdo/releases): [which file to take](#t3-code).
+
+**When T3 updates itself,** the panel keeps working with the T3 screens it was made for. With the [`t3Build` setting](docs/t3/auto-build.md) on, your computer then makes the matching window by itself, which takes minutes. A [builder](docs/t3/builder.md) on a server of yours can make it for all your PCs.
+
+[Use one project in Claude Code and T3](docs/guide/t3.md) shows how to work with it.
+
 ## Changing a setting
 
-Every option lives in the Settings tab of the AskerDo pane (`/askerdo pane`, then Settings): each setting with what it does, an example, where its value comes from, and a chip to choose where a board user sets it. On a PC on a board, in a terminal, `node ~/.claude/askerdo/cli.mjs settings` lists the same rows and `settings set <key> <value>` changes one (`settings unset <key>` puts it back): `contract.<option>` for a contract option, `on` or `off` for a toggle, a JSON list for `contract.custom`. In text mode there is no launcher, so use the Settings tab (where `queue` switches between `text` and `off`), and a write lands in `config.json`; for a board user a contract option lands on their profile on the board first, and a refused or unreachable board writes nothing. Each write regenerates the output style on the spot; it never touches `settings.json`, which stays the configure skill's job. A refused value says why in the setting's own words and writes nothing.
+On the signed-in web board, choose **Settings** then **Explore the settings map**. Search for a project, workstream, track or task to see where each setting comes from. Review who else a shared change affects before saving. See [The settings map](docs/guide/settings-and-rules.md#the-settings-map).
+
+Every option lives in the Settings tab of the AskerDo pane (`/askerdo pane`, then Settings): each setting with what it does, an example, where its value comes from, and a chip to choose where a board user sets it. On a PC on a board, in a terminal, `node "$HOME/.claude/askerdo/cli.mjs" settings` lists the same rows and `settings set <key> <value>` changes one (`settings unset <key>` puts it back): `contract.<option>` for a contract option, `on` or `off` for a toggle, a JSON list for `contract.custom`. In text mode there is no launcher, so use the Settings tab (where `queue` switches between `text` and `off`), and a write lands in `config.json`; for a board user a contract option lands on their profile on the board first, and a refused or unreachable board writes nothing. Each write regenerates the output style on the spot; it never touches `settings.json`, which stays the configure skill's job. A refused value says why in the setting's own words and writes nothing.
 
 ## Task placement
 
@@ -166,10 +212,11 @@ Under each road a move lands at the place named, another session's running task 
 |`~/.claude/settings.json.bak` (then `.bak1`, ...)|copy taken before that key is written, which normally happens once|
 |`<data>/config.json`|your saved options, custom rules included|
 |`.claude/questions/<session-id>/` (in each project)|the session's question queue in text queue mode: one markdown file per registered question plus its index. Untracked working state the model never stages; add `.claude/questions/` to your repo's ignore rules if the git-status noise bothers you|
-|`AGENTS.override.md` (in a project that keeps an `AGENTS.md`)|on a board PC, for Codex, which reads it in place of `AGENTS.md` while Claude Code never reads it: `AGENTS.md`'s text, then the rules in force on the board for the project's agents each procedure card that binds the project (what sets it off and the file holding its steps), and each decision governing the project's files or commands ("When editing `src/gen/**`: ..."), within the project instruction budget Codex reads (`project_doc_max_bytes`, 32 KiB unless the project's or the user's Codex config sets it). What does not fit goes to `AGENTS.override.rest.md` beside it, which the override names with a count of what it holds. Each Claude session start in a repo with an `AGENTS.md` at its top rewrites it when that changed, so an `AGENTS.md` edit reaches Codex at the next Claude session there, and its lines in the repo's `.git/info/exclude` keep both files out of git; outside git it is not written. AskerDo never creates an `AGENTS.md`, and an `AGENTS.override.md` it did not write is left alone|
+|`AGENTS.override.md` (in a project that keeps an `AGENTS.md`)|on a board PC, for Codex, which reads it in place of `AGENTS.md` while Claude Code never reads it: `AGENTS.md`'s text, then the rules in force on the board for the project's agents each procedure card that binds the project (what sets it off and the file holding its steps), and each decision governing the project's files or commands ("When editing `src/gen/**`: ..."), within the project instruction budget Codex reads (`project_doc_max_bytes`, 32 KiB unless the project's or the user's Codex config sets it). What does not fit goes to `AGENTS.override.rest.md` beside it, which the override names with a count of what it holds. When a Claude session starts in a Git repo with an `AGENTS.md` at its top, AskerDo refreshes changed instructions unless T3 says another agent started the thread. The repo's `.git/info/exclude` keeps both files out of Git. Use `askerdo codex refresh` to refresh them explicitly. AskerDo never creates an `AGENTS.md`, and an `AGENTS.override.md` it did not write is left alone|
 |`~/.claude/askerdo/`|a board PC's folder, outside every repo: the CLI launcher, the local server's state, the answer inboxes and the log ([what each holds](docs/guide/architecture.md#files-on-disk))|
 |`~/.claude/askerdo/board/notify.json`|this PC's notification settings and its notification destinations, keys included, readable by you alone and never sent to the board; `destinations-state.json` and `destinations-sent.json` beside it hold each destination's last failure and the sends a settled question takes back ([notification destinations](docs/guide/troubleshooting.md#notification-destinations))|
 |`~/.claude/askerdo/board-host/`|on a PC that hosts its board: the board's database, its daily copies (unless the `boardBackups` setting names another folder), `host.json` and `board.log` ([a board on this PC](docs/guide/board-setup.md#a-board-on-this-pc))|
+|`~/.askerdo/t3/`|only on a PC with T3 Code: the address and key T3's panel and hooks reach this PC's local server by, renewed while it runs, and what the panel last showed of each thread. The T3 package changes more, after you agree to its list ([what it changes](docs/t3/install.md#what-it-changes))|
 |`<data>/handoffs/`, `<data>/kept/`|the loose-file, worktree and branch lists of each handoff written on this PC and the dispositions kept per repo; they stay on this PC, and the board holds only each repo's pass-or-fail summary|
 |`<data>/queued-answers.json`|answers you queued on a question card until **Send**, by session; they stay on this PC|
 |`<data>/onboard/<project>/`|the onboard and doctor work folder: `facts.json`, the doctor's `checkup.json`, `proposal.json`, `plan.json`, the rehearsal report and `manifest.json`, which the undo reads; it stays on this PC|
@@ -188,6 +235,8 @@ The chat apps read nothing from disk, so the plugin also generates a companion t
 ## Uninstall
 
 `claude plugin uninstall askerdo@askerdo`, then delete `~/.claude/output-styles/askerdo.md` and remove the `"outputStyle"` line from `~/.claude/settings.json`; the plugin never edits your settings on the way out, and Claude Code falls back to its default style once that line is gone. An uninstall never touches `~/.claude/askerdo/`: your saved options and board join in `pc/` stay for a later reinstall, and a board on this PC under `board-host/` stays too. Your questions are yours, so delete that directory by hand if you want no trace.
+
+AskerDo for T3 has a removal of its own: [Remove it](docs/t3/install.md#remove-it).
 
 ## Development
 

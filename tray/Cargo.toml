@@ -1,6 +1,6 @@
 [package]
 name = "askerdo-tray"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -10,6 +10,27 @@ build = "build.rs"
 [[bin]]
 name = "askerdo-tray"
 path = "src/main.rs"
+
+# A separate foreground console for the T3 frontend. The normal tray
+# build and its board-owned process do not include this entry point.
+[[bin]]
+name = "askerdo-t3"
+path = "src/t3/main.rs"
+required-features = ["t3-controller"]
+
+[features]
+t3-controller = [
+  "windows-sys/Win32_NetworkManagement_IpHelper",
+  "windows-sys/Win32_Networking_WinSock",
+  "windows-sys/Win32_Security_Cryptography",
+  "windows-sys/Win32_Security_Cryptography_Catalog",
+  "windows-sys/Win32_Security_Cryptography_Sip",
+  "windows-sys/Win32_Security_WinTrust",
+  "windows-sys/Win32_Storage_FileSystem",
+  "windows-sys/Win32_System_JobObjects",
+  "windows-sys/Win32_System_IO",
+  "windows-sys/Win32_System_Pipes",
+]
 
 [dependencies]
 # The stream payloads and the alert frame. serde_json alone, read through
@@ -24,17 +45,20 @@ serde_json = "1.0.151"
 # the registry, the DPI metrics, ShellExecuteW and the AUMID call. windows-sys
 # rather than windows for this half because it is declarations only, so it
 # costs no codegen and no COM machinery.
-[dependencies.windows-sys]
+[target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61.2"
 features = [
   "Win32_Foundation",
-  # The popup: rounded corners on Windows 11, and its sound alias.
+  # The user's own locale, for the painter's text.
+  "Win32_Globalization",
+  # The activity window's see-through corners, and the popup's sound alias.
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_System_Com",
   "Win32_System_Console",
   "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
   "Win32_System_Registry",
   # The session lock for the away report: its notifications and its flags.
   "Win32_System_RemoteDesktop",
@@ -53,18 +77,93 @@ features = [
 
 # The Start Menu shortcut that carries the AUMID (shortcut.rs). IShellLink,
 # its property store and IPersistFile are COM, which is why this half is the
-# windows crate rather than windows-sys.
-[dependencies.windows]
+# windows crate rather than windows-sys. The painter's Direct2D and DirectWrite
+# (windows/paint.rs) are COM as well.
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.62.2"
 default-features = false
 features = [
   "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",
   "Win32_UI_Shell",
   "Win32_UI_Shell_PropertiesSystem",
 ]
+
+# The points and matrices Direct2D's calls take, already in the windows crate's graph.
+[target.'cfg(windows)'.dependencies.windows-numerics]
+version = "0.3.1"
+default-features = false
+
+# The Mac side (docs/t3/mac.md): AppKit's status item, panel, menu and search
+# field, Core Graphics and Core Text for the painter, Security for a signature
+# check, libc for the process and port calls. Declarations over the system's own
+# frameworks, each cut to the headers named here; no Windows build sees them.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.192"
+objc2 = "0.6.5"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3.2"
+default-features = false
+features = [
+  "std",
+  "NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary",
+  "NSDistributedNotificationCenter", "NSGeometry", "NSNotification", "NSObject", "NSProcessInfo",
+  "NSRunLoop", "NSString", "NSThread", "NSTimer", "NSURL", "NSUserDefaults",
+  "objc2-core-foundation",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = [
+  "std",
+  "NSActionCell", "NSAnimation", "NSAnimationContext", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent",
+  "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem",
+  "NSPanel", "NSResponder",
+  "NSRunningApplication", "NSScreen", "NSSearchField", "NSSearchFieldCell", "NSSound", "NSStatusBar", "NSStatusBarButton",
+  "NSStatusItem", "NSText", "NSTextField", "NSTextFieldCell", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace",
+  "objc2-core-foundation", "objc2-core-graphics",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+version = "0.3.2"
+default-features = false
+features = [
+  "std",
+  "CFArray", "CFAttributedString", "CFBase", "CFCGTypes", "CFData", "CFDate", "CFDictionary", "CFError",
+  "CFNumber", "CFString", "CFURL",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-graphics]
+version = "0.3.2"
+default-features = false
+features = [
+  "std",
+  "CGAffineTransform", "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGDataProvider",
+  "CGEventSource", "CGEventTypes", "CGFont", "CGGradient", "CGImage", "CGPath", "CGSession",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-text]
+version = "0.3.2"
+default-features = false
+features = [
+  "std",
+  "CTFont", "CTFontDescriptor", "CTFontTraits", "CTFrame", "CTFramesetter", "CTLine", "CTParagraphStyle",
+  "CTRun", "CTStringAttributes", "CTTypesetter", "objc2-core-graphics",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-security]
+version = "0.3.2"
+default-features = false
+features = ["std", "CSCommon", "SecBase", "SecCode", "SecRequirement", "SecStaticCode"]
 
 [build-dependencies]
 # The version resource and the exe icon. default-features off drops the toml

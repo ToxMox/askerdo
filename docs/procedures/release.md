@@ -48,7 +48,7 @@ git log -1 --format=%H --grep="^release: "
 git diff --stat <sha>..HEAD -- tray/src
 ```
 
-If the diff prints nothing, skip to step 5. Otherwise edit `tray/Cargo.toml`: set the package `version` to `<x.y.z>`, then rebuild the committed exe and its notices (dev-side only, with the toolchain pinned in `tray/rust-toolchain.toml`):
+If the diff prints nothing, skip to step 5. Otherwise edit `tray/Cargo.toml`: set the package `version` to `<x.y.z>`, and the same in `tray/Cargo.lock` under `name = "askerdo-tray"`, since the build changes no lock file. Then rebuild the committed exe and its notices (dev-side only, with the toolchain pinned in `tray/rust-toolchain.toml`):
 
 ```sh
 node scripts/build-tray.mjs
@@ -61,6 +61,8 @@ Whenever the release would ship an unsigned `assets/askerdo-tray.exe`: step 3 re
 ```sh
 pwsh -NoProfile -Command "(Get-AuthenticodeSignature assets/askerdo-tray.exe).Status"
 ```
+
+The T3 installers are signed as they are made (`docs/t3/packaging.md`).
 
 ### 5. Date the changelog
 
@@ -98,6 +100,7 @@ git log -1 --format=%s
 - expect: `node scripts/run-tests.mjs` exits 0.
 - expect: `node scripts/build.mjs --check` exits 0 (`server/version.json` says `<x.y.z>`, `docs/guide/reply-rules.md` matches the contract builder, and `docs/guide/cli.md` matches the CLI's help).
 - expect: `node scripts/check-tray-signed.mjs` exits 0 (the committed tray exe carries a Valid signature), before anything is pushed. Step 4 already read the signature before the commit, so a refusal here means the release commit lacks the signed bytes: commit them before the push.
+- expect: `node scripts/check-t3-signed.mjs <file>` exits 0 for a T3 package that ships with the release: the installer and both connector programs in it are Valid and from AskerDo's publisher.
 - expect: `claude plugin validate .` reports no error.
 - expect: `node scripts/run-tests.mjs --plugin` exits 0: it runs `plugin test .` on the desktop app's own `claude.exe` by path (the engine the mod runs on; the `claude` on PATH only when it is the same version; no pinned build) and takes its turn beside any other checkout's node run (the run-tests procedure, step 5).
 - expect: the last commit's subject is `release: <x.y.z>`.
@@ -117,6 +120,8 @@ git log -1 --format=%s
 - `tray/rust-toolchain.toml`: the pinned toolchain the exe is built with.
 - `scripts/build-tray.mjs`: rebuilds `assets/askerdo-tray.exe` and its notices.
 - `scripts/check-tray-signed.mjs`: refuses an unsigned or uncommitted tray exe.
+- `integration/t3/install/pack.mjs`: makes the T3 package, signed with `--sign`.
+- `scripts/check-t3-signed.mjs`: refuses a T3 package with an unsigned installer or connector.
 - `scripts/run-tests.mjs`: the suite, run with the seam unset and a throwaway home.
 - `server/paths.mjs`: `PROTOCOL`, the board protocol a release moves when what a PC sends or the board accepts changes.
 - `assets/askerdo-tray.exe`: the committed tray binary.

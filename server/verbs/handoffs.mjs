@@ -3,21 +3,23 @@
    and lets the session's lease go, so the track reads waiting (or parked);
    resuming takes the lease back and marks it resumed. The board keeps only each
    repo's verify-first summary: the loose-file, worktree and branch lists stay on the PC. */
+import { createHash } from 'node:crypto';
 import { tx, readTx } from '../db.mjs';
-import { actorOf, clockOf, isFullStamp, kebab, logVerb, mintKey, pcOfCall, putHandoff, unguardHeadings } from '../records.mjs';
+import { actorOf, clockOf, getMeta, isFullStamp, kebab, logVerb, mintKey, pcOfCall, putHandoff, setMeta, stampDay, unguardHeadings } from '../records.mjs';
 import { TrackRefusal, addEdge, loadRecord, recordOf, trackGraph } from './graph.mjs';
 import { editRecord } from './work.mjs';
-import { resolveRecord } from './labels.mjs';
+import { resolveLabel, resolveRecord } from './labels.mjs';
 import {
   CHAIN_NO, LAID, NEWEST_FIRST, acquireLease, chainOf, holderPlain, isStalled, layOut, noHandoff, openLeaves, parkTrack, projectInbox, quietSince, releaseLease, splinter, stateOf, takeOver, unparkOf, MOVES,
 } from './tracks.mjs';
 import { CLI, UNTAKEN_MAX, ageText, checkpointOf, goalNote, growthLines, kickoffInput, kickoffText, mentions, untakenTracks, workstreamHead } from './kickoff.mjs';
-import { foundWork, inboxOffers } from './found.mjs';
+import { closedAfter, filedAfter, foundWork, handoffSeq, inboxOffers } from './found.mjs';
 import { reviewHead, trackReview, widens } from './coverage.mjs';
 import { handKeys, letGoHand, noteRecord, restateGoal } from './work.mjs';
-import { applyOps, cutLines, opsProblems, reviewStep, staleToolsLine, stateProblems, waitingOf, whereProblems } from '../handoff-text.mjs';
+import { applyOps, cutLines, opsProblems, reviewStep, staleToolsLine, stateProblems, waitingOf, whereProblems, withoutStep } from '../handoff-text.mjs';
 import { layLeftovers } from './leftovers.mjs';
 import { workersOf } from './runs.mjs';
+import { unparkWhenOf } from './upkeep.mjs';
 import { boardVersion } from '../version.mjs';
 import { legAfter } from '../session-name.mjs';
 
@@ -36,7 +38,7 @@ export const HANDOFF_KEYS = Object.freeze(['id', 'key', 'track', 'pc', 'status',
   'depthAtHandoff', 'growth', 'chain', 'parkReason', 'nextPc', 'resumedBy', 'resumed', 'supersededBy', 'created', 'updated', 'goal', 'goalWas']);
 /* the summary a repo carries on the board; files and snapshots are refused */
 /* remote: the repo's shared name, so a PC that holds it at another path finds it */
-const VERIFY_KEYS = ['path', 'remote', 'branch', 'worktree', 'commit', 'ok', 'problems'];
+const VERIFY_KEYS = ['path', 'remote', 'branch', 'worktree', 'commit', 'ok', 'problems', 'editSnapshot'];
 
 /* blank lines and the end trimmed, never a line's leading space: the PC's heading guard is one */
 const NL = String.fromCharCode(10);
@@ -68,6 +70,11 @@ function checkVerify(list) {
     if (!text(e.path)) throw new TrackRefusal(at + '.path is required: the repo directory');
     const out = { path: e.path.trim() };
     for (const k of ['remote', 'branch', 'worktree', 'commit']) if (text(e[k])) out[k] = e[k].trim();
+    if (e.editSnapshot !== undefined) {
+      if (typeof e.editSnapshot !== 'string' || !/^[a-f0-9]{32}$/.test(e.editSnapshot))
+        throw new TrackRefusal(at + '.editSnapshot must identify the local snapshot');
+      out.editSnapshot = e.editSnapshot;
+    }
     out.ok = e.ok !== false;
     if (Array.isArray(e.problems) && e.problems.length) out.problems = e.problems.map((p) => String(p).replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 10);
     return out;
@@ -90,53 +97,67 @@ function repoHalf(g) {
 }
 
 /* The track's tasks created and closed since the previous handoff (else the
-   track's start) up to this one, the added ones as keys in created order. */
-function taskGrowth(db, trackKey, since, until) {
+   track's start) up to this one, the added ones as keys in created order. The
+   first leg takes the track's own second; a later one takes the tasks filed after
+   the previous handoff in its second. */
+function taskGrowth(db, trackKey, since, until, prev) {
   const t0 = Date.parse(since || '');
   const t1 = Date.parse(until || '');
-  const inside = (s) => {
+  const firstLeg = !prev;
+  const afterSeq = handoffSeq(db, prev);
+  const inside = (s, key, after = filedAfter) => {
     const t = Date.parse(s || '');
-    return Number.isFinite(t) && (!Number.isFinite(t0) || t > t0) && (!Number.isFinite(t1) || t <= t1);
+    return Number.isFinite(t) && (!Number.isFinite(t0) || t > t0 || (t === t0 && (firstLeg || after(db, key, afterSeq, s))))
+      && (!Number.isFinite(t1) || t <= t1);
   };
   const rows = db.stmt(`SELECT r.key, r.id, json_extract(r.fields, '$.created') AS created, json_extract(r.fields, '$.closed') AS closed
     FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ?`).all(trackKey);
-  const added = rows.filter((r) => inside(r.created)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created) || a.id - b.id);
+  const added = rows.filter((r) => inside(r.created, r.key)).sort((a, b) => Date.parse(a.created) - Date.parse(b.created) || a.id - b.id);
   /* the tasks the track's sessions filed off this track, so the handoff says where they went */
   const here = new Set(rows.map((r) => r.key));
-  const found = foundWork(db, trackKey, { since: since || undefined, until: until || undefined }).tasks.filter((t) => !here.has(t.key)).map((t) => t.key);
-  return { tasksAdded: added.length, tasksClosed: rows.filter((r) => inside(r.closed)).length, added: added.map((r) => r.key).join(' ') || undefined,
+  const found = foundWork(db, trackKey, { since: since || undefined, until: until || undefined, afterSeq }).tasks.filter((t) => !here.has(t.key)).map((t) => t.key);
+  return { tasksAdded: added.length, tasksClosed: rows.filter((r) => inside(r.closed, r.key, closedAfter)).length, added: added.map((r) => r.key).join(' ') || undefined,
     found: found.join(' ') || undefined };
 }
 
 /* The payload as the PC's check left it; refusals name the field. */
 /* the keys a current caller sends; an older session's renamed key is refused, never dropped */
-const WRITE_KEYS = ['track', 'focus', 'state', 'whereWeWere', 'rulings', 'waitingOnUser', 'verify', 'depth', 'session', 'pc', 'status', 'parkReason', 'created', 'growth', 'leftovers', 'taskNotes', 'nextPc', 'goal', 'nextTrack'];
+const WRITE_KEYS = ['track', 'focus', 'state', 'whereWeWere', 'rulings', 'waitingOnUser', 'verify', 'depth', 'session', 'pc', 'status', 'parkReason', 'created', 'growth', 'leftovers', 'taskNotes', 'nextPc', 'goal', 'nextTrack', 'unparkWhen'];
 
 /* the board never learns the caller's version, so a name a release stopped
    sending is what says the caller is older: name, first release without it */
 const RETIRED_KEYS = {};
 
-function checkPayload(input) {
+/* The write's plain fields. Only a missing focus or state refuses; any other wrong one is left out and named. */
+function checkPayload(raw) {
+  const input = { ...raw };
   const e = [];
+  const left = [];
+  const drop = (k, why) => { delete input[k]; left.push(why); };
   const odd = Object.keys(input).filter((k) => !WRITE_KEYS.includes(k));
   const before = odd.map((k) => RETIRED_KEYS[k]).find(Boolean);
-  if (odd.length) e.push(odd.map((k) => 'unknown field "' + k + '"').join('; ') + '; ' + staleToolsLine(boardVersion(), before));
-  if (!text(input.focus) || /[\r\n]/.test(input.focus)) e.push('focus is one line');
+  if (odd.length) left.push(odd.map((k) => 'unknown field "' + k + '"').join('; ') + '; ' + staleToolsLine(boardVersion(), before));
+  if (!text(input.focus)) e.push('focus is one line');
+  else input.focus = flatWait(input.focus);
   if (!text(input.state)) e.push('state is required');
-  if (input.whereWeWere !== undefined && input.whereWeWere !== null && input.whereWeWere !== '' && !text(input.whereWeWere)) e.push('whereWeWere is text');
-  const waiting = input.waitingOnUser === undefined ? [] : input.waitingOnUser;
+  if (input.whereWeWere !== undefined && input.whereWeWere !== null && input.whereWeWere !== '' && !text(input.whereWeWere)) drop('whereWeWere', 'whereWeWere is text');
   const dropOf = (w) => (w && typeof w === 'object' && !Array.isArray(w) && Object.keys(w).length === 1 ? w.drop : undefined);
-  if (!Array.isArray(waiting) || !waiting.every((w) => oneLine(w) || oneLine(dropOf(w)))) e.push('waitingOnUser is a list of lines of at most ' + LINE_MAX + ', or { drop: a carried line }');
-  const status = input.status === undefined ? 'waiting' : input.status;
-  if (!LIVE.includes(status)) e.push('a new handoff is waiting or parked');
-  if (status === 'parked' && !text(input.parkReason)) e.push('a parked handoff needs a parkReason');
-  if (status === 'waiting' && input.parkReason) e.push('parkReason belongs to a parked handoff');
-  if (input.created !== undefined && !isFullStamp(input.created)) e.push('created is a full local stamp');
-  if (input.taskNotes !== undefined && !(Array.isArray(input.taskNotes) && input.taskNotes.every(taskNoteOk))) e.push(TASK_NOTES);
-  if (input.goal !== undefined && input.goal !== null && (!text(input.goal) || input.goal.trim().length > GOAL_MAX)) e.push('goal is what the track is doing now, text of at most ' + GOAL_MAX + ' characters');
-  if (input.nextTrack !== undefined && input.nextTrack !== null && !(text(input.nextTrack) && /^TR-\d+$/i.test(input.nextTrack.trim()))) e.push('nextTrack is the TR-n id of the track the next session should take');
+  const given = Array.isArray(input.waitingOnUser) ? input.waitingOnUser : [];
+  const waiting = given.filter((w) => oneLine(w) || oneLine(dropOf(w)));
+  if (waiting.length < given.length || (input.waitingOnUser !== undefined && !Array.isArray(input.waitingOnUser))) left.push('waitingOnUser is a list of lines of at most ' + LINE_MAX + ', or { drop: a carried line }');
+  const status = LIVE.includes(input.status) ? input.status : 'waiting';
+  if (input.status !== undefined && input.status !== status) left.push('a new handoff is waiting or parked, so this one is waiting');
+  if (status === 'parked' && !text(input.parkReason)) input.parkReason = String(input.focus);
+  if (status === 'waiting' && input.parkReason) left.push('parkReason belongs to a parked handoff');
+  if (input.unparkWhen && status !== 'parked') drop('unparkWhen', 'unparkWhen belongs to a parked handoff');
+  if (input.created !== undefined && !isFullStamp(input.created)) drop('created', 'created is a full local stamp');
+  const notes = Array.isArray(input.taskNotes) ? input.taskNotes.filter(taskNoteOk) : [];
+  if (input.taskNotes !== undefined && (!Array.isArray(input.taskNotes) || notes.length < input.taskNotes.length)) left.push(TASK_NOTES);
+  input.taskNotes = notes;
+  if (input.goal !== undefined && input.goal !== null && (!text(input.goal) || input.goal.trim().length > GOAL_MAX)) drop('goal', 'goal is what the track is doing now, text of at most ' + GOAL_MAX + ' characters');
+  if (input.nextTrack !== undefined && input.nextTrack !== null && !(text(input.nextTrack) && /^TR-\d+$/i.test(input.nextTrack.trim()))) drop('nextTrack', 'nextTrack is the TR-n id of the track the next session should take');
   if (e.length) throw new TrackRefusal('handoff write: ' + e.join('; '));
-  return { status, waiting: waiting.filter((w) => typeof w === 'string').map((w) => w.trim()), drops: waiting.filter((w) => typeof w !== 'string').map((w) => w.drop.trim()) };
+  return { input, left, status, waiting: waiting.filter((w) => typeof w === 'string').map((w) => w.trim()), drops: waiting.filter((w) => typeof w !== 'string').map((w) => w.drop.trim()) };
 }
 
 /* a task in hand gets its note (and a new description or intent) in the handoff's own call */
@@ -165,34 +186,36 @@ function settledWait(db, w) {
   /* a label is reused once its old holder rests, so read the holder it names today */
   return ids.length > 0 && ids.every((id) => ['answered', 'dropped'].includes((resolveRecord(db, id, { kinds: ['question'] }) || { fields: {} }).fields.status));
 }
-function carryWaits(db, prev, given, drops) {
+function carryWaits(db, prev, given, drops, left) {
   const was = prev ? waitingOf(prev.fields).map(flatWait) : [];
   const gone = drops.map(flatWait);
   const stray = gone.filter((d) => !was.includes(d));
   if (stray.length) {
-    throw new TrackRefusal('waitingOnUser: ' + stray.map((d) => '"' + d + '"').join(', ') + (stray.length === 1 ? ' is' : ' are') + ' not a wait the latest handoff carries'
+    left.push('waitingOnUser: ' + stray.map((d) => '"' + d + '"').join(', ') + (stray.length === 1 ? ' is' : ' are') + ' not a wait the latest handoff carries'
       + (was.length ? '; its waits: ' + was.map((w) => '"' + w + '"').join(', ') : '; it carries none'));
   }
-  const left = was.filter((w) => !gone.includes(w));
-  const settled = left.filter((w) => settledWait(db, w));
-  const kept = left.filter((w) => !settled.includes(w));
+  const still = was.filter((w) => !gone.includes(w));
+  const settled = still.filter((w) => settledWait(db, w));
+  const kept = still.filter((w) => !settled.includes(w));
   const fresh = given.map(flatWait).filter((w, i, all) => !kept.includes(w) && all.indexOf(w) === i);
   return { waiting: [...kept, ...fresh], carried: kept.filter((w) => !given.map(flatWait).includes(w)), settled };
 }
 
 /* the latest handoff's unregistered rulings carry into the next until the
    writer marks each registered; a new one takes the next R number. */
-function carryRulings(chain, given) {
+function carryRulings(chain, given, left) {
   const read = (h) => (h.fields.rulings || []).map(parseRuling).filter(Boolean);
   let top = chain.flatMap(read).reduce((n, r) => Math.max(n, Number(r.id.slice(1))), 0);
   const prev = chain.length ? read(chain[chain.length - 1]).filter((r) => !r.registered) : [];
   const list = Array.isArray(given) ? given : [];
-  const norm = list.map((g) => (typeof g === 'string' ? { text: g.trim() } : g && typeof g === 'object' ? g : null));
-  if (norm.some((g) => !g || (!text(g.id) && !text(g.text)))) throw new TrackRefusal('rulings: a string, or { id, registered }, or { text, registered }');
+  const all = list.map((g) => (typeof g === 'string' ? { text: g.trim() } : g && typeof g === 'object' ? g : null));
+  const norm = all.filter((g) => g && (text(g.id) || text(g.text)));
+  if (norm.length < all.length) left.push('rulings: a string, or { id, registered }, or { text, registered }');
   const marks = new Map(norm.filter((g) => g.id).map((g) => [g.id.trim(), text(g.registered) ? g.registered.trim() : '']));
   for (const [id, reg] of marks) {
-    if (!prev.some((r) => r.id === id)) throw new TrackRefusal('rulings: ' + id + ' is not an unregistered ruling of the latest handoff');
-    if (!reg) throw new TrackRefusal('rulings: ' + id + ' needs where it was registered');
+    if (prev.some((r) => r.id === id) && reg) continue;
+    left.push('rulings: ' + id + (reg ? ' is not an unregistered ruling of the latest handoff' : ' needs where it was registered'));
+    marks.delete(id);
   }
   const out = prev.map((r) => (marks.has(r.id) ? { ...r, registered: marks.get(r.id) } : r));
   for (const g of norm.filter((x) => !x.id)) {
@@ -302,7 +325,7 @@ function widenReview(db, id, rest, actor) {
 }
 
 /* writeHandoff(db, { track, focus, state, whereWeWere, rulings, waitingOnUser,
-   verify, depth, session, pc, status, parkReason, created, leftovers }, actor). */
+   verify, depth, session, pc, status, parkReason, unparkWhen, created, leftovers }, actor). */
 export function writeHandoff(db, input = {}, actor) {
   try {
     return writeOn(db, input, actor);
@@ -312,8 +335,41 @@ export function writeHandoff(db, input = {}, actor) {
   }
 }
 
-function writeOn(db, input, actor) {
-  const { status, waiting: given, drops } = checkPayload(input || {});
+/* One part of a write in a savepoint of its own: refused, it is undone and named, and the handoff still lands. */
+function attempt(db, left, what, fn) {
+  db.exec('SAVEPOINT handoff_part');
+  try {
+    const out = fn();
+    db.exec('RELEASE handoff_part');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK TO handoff_part');
+    db.exec('RELEASE handoff_part');
+    if (!isRefusal(e)) throw e;
+    left.push((what ? what + ': ' : '') + e.message);
+    return null;
+  }
+}
+
+/* The leftovers laid out. A step refused for its place goes on this track with the rest, so no work is lost; refused again, it is left out. */
+const PLACED = ['tier', 'last', 'here', 'before', 'track', 'newTrack', 'unparkWhen', 'unplaced', 'wake', 'workstream', 'whyElsewhere'];
+function layAll(db, left, home, steps, actor) {
+  for (let rest = steps; rest.length;) {
+    const why = [];
+    const lay = attempt(db, why, '', () => layLeftovers(db, home, rest, actor));
+    if (lay) return lay;
+    const n = Number((/^leftovers step (\d+)/.exec(why[0]) || [])[1]);
+    const step = rest[n - 1];
+    const placed = step && PLACED.some((k) => step[k] !== undefined);
+    left.push((placed ? 'laid out on ' + home.track.fields.id + ' instead: ' : '') + why[0]);
+    if (!step) return null;
+    rest = placed ? rest.map((s) => (s === step ? Object.fromEntries(Object.entries(s).filter(([k]) => !PLACED.includes(k))) : s)) : withoutStep(rest, n - 1);
+  }
+  return null;
+}
+
+function writeOn(db, raw, actor) {
+  const { input, left, status, waiting: given, drops } = checkPayload(raw || {});
   const verify = checkVerify(input.verify);
   const repoGrowth = repoHalf(input.growth);
   return tx(db, () => {
@@ -322,16 +378,29 @@ function writeOn(db, input, actor) {
     if (CLOSED.includes(rec.fields.status)) throw new TrackRefusal(rec.fields.id + ' is ' + rec.fields.status + '; a closed track takes no handoff');
     const session = (text(input.session) && input.session.trim()) || c.session || '';
     const pc = pcOfCall(input, c) || '';
-    const nextPc = input.nextPc === undefined || input.nextPc === null || input.nextPc === '' ? undefined : knownPc(db, input.nextPc, pc);
+    const nextPc = input.nextPc === undefined || input.nextPc === null || input.nextPc === '' ? undefined : attempt(db, left, '', () => knownPc(db, input.nextPc, pc)) || undefined;
     /* the track the next session should take, whose resume command the close hands over instead */
-    const nextRec = text(input.nextTrack) ? nextTrackOf(db, input.nextTrack, rec) : null;
+    const nextRec = text(input.nextTrack) ? attempt(db, left, '', () => nextTrackOf(db, input.nextTrack, rec)) : null;
+    /* the event that opens a parked track again, checked before anything is laid */
+    let unparkWhen = attempt(db, left, '', () => unparkWhenOf(db, input.unparkWhen, 'unparkWhen')) || undefined;
+    if (unparkWhen?.on === rec.key) {
+      left.push('unparkWhen cannot wait for the end of the track being parked');
+      unparkWhen = undefined;
+    }
     /* the steps left go on the track before the handoff lands; the state carries the thinking */
-    const none = input.leftovers === undefined || input.leftovers === null || (Array.isArray(input.leftovers) && !input.leftovers.length);
+    const none = !Array.isArray(input.leftovers) || !input.leftovers.length;
+    if (none && input.leftovers && !Array.isArray(input.leftovers)) left.push('leftovers is a list of steps');
     const chain = chainRows(db, rec.key);
+    const held = db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(rec.key);
+    /* sent again after its reply was lost: it lands once, and its steps are not laid a second time */
+    const last = chain.at(-1), slot = 'handoff.sent.' + rec.key;
+    const sent = createHash('sha256').update(JSON.stringify([session, { ...raw, created: undefined, depth: undefined, growth: undefined }])).digest('hex');
+    if (session && last && held?.session !== session && (held || LIVE.includes(last.fields.status)) && getMeta(db, slot) === last.key + ':' + sent)
+      return { ...toldHandoff(db, rec, last, { c, nextRec, nextPc }), superseded: [], released: true, already: true };
     const m = chain.reduce((top, h) => Math.max(top, ending(h)), 0) + 1;
-    const lay = none ? null : layLeftovers(db, { track: rec, workstream: rec.fields.workstream, why: 'work for later, laid out by the handoff on ' + rec.fields.id, session, via: 'handoff' }, input.leftovers, actor);
+    const lay = none ? null : layAll(db, left, { track: rec, workstream: rec.fields.workstream, why: 'work for later, laid out by the handoff on ' + rec.fields.id, session, via: 'handoff' }, input.leftovers, actor);
     const laid = lay ? lay.steps : null;
-    const rulings = carryRulings(chain, input.rulings);
+    const rulings = carryRulings(chain, input.rulings, left);
     const d = input.depth && typeof input.depth === 'object' ? input.depth : null;
     const depth = d && (Number.isFinite(d.tokens) || Number.isFinite(d.percent))
       ? { ...(Number.isFinite(d.tokens) ? { tokens: Math.round(d.tokens) } : {}), ...(Number.isFinite(d.percent) ? { percent: Math.round(d.percent) } : {}) } : undefined;
@@ -339,10 +408,10 @@ function writeOn(db, input, actor) {
     const focus = input.focus.trim();
     const created = input.created || c.at;
     const prev = chain.length ? chain[chain.length - 1] : null;
-    const { waiting, carried, settled } = carryWaits(db, prev, given, drops);
-    const growth = { since: prev ? prev.key : undefined, ...taskGrowth(db, rec.key, prev ? prev.fields.created : rec.fields.created, created), ...repoGrowth };
+    const { waiting, carried, settled } = carryWaits(db, prev, given, drops, left);
+    const growth = { since: prev ? prev.key : undefined, ...taskGrowth(db, rec.key, prev ? prev.fields.created : rec.fields.created, created, prev), ...repoGrowth };
     /* the handoff carries the session's tasks in hand, read from the board; each lets go for the resume */
-    for (const t of input.taskNotes || []) noteRecord(db, { id: t.id.trim(), text: t.note, description: t.description, intent: t.intent }, actor);
+    for (const t of input.taskNotes) attempt(db, left, 'the note on ' + t.id.trim(), () => noteRecord(db, { id: t.id.trim(), text: t.note, description: t.description, intent: t.intent }, actor));
     const mineSince = session ? (db.stmt('SELECT since FROM leases WHERE track = ? AND session = ?').get(rec.key, session) || {}).since : null;
     const silent = session ? silentInHand(db, session, mineSince) : [];
     const hand = session ? letGoHand(db, session, actor, 'handed off at ' + rec.fields.id + '.' + m, key) : [];
@@ -363,6 +432,7 @@ function writeOn(db, input, actor) {
       }),
     };
     save(db, h);
+    setMeta(db, slot, key + ':' + sent);
     line(db, c, 'create', h, { status: [null, status], focus: [null, focus], track: [null, rec.key] });
     const superseded = [];
     for (const old of chain) {
@@ -374,40 +444,48 @@ function writeOn(db, input, actor) {
       superseded.push(old.fields.id);
     }
     /* the lease goes with the handoff, so the track reads waiting, or parked */
-    const held = db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(rec.key);
     const mine = held && session && held.session === session;
     let warning;
-    let junction;
+    let parked;
     if (held && !mine) {
       warning = rec.fields.id + ' is held by ' + holderPlain(db, rec.key, held, { now: c.date.getTime(), pc: c.pc }) + ', not this session; this handoff still landed'
-        + (superseded.length ? ' and replaced ' + superseded.join(', ') : '') + '. Tell the user if that session is still working on it.';
-    } else if (status === 'parked') junction = parkTrack(db, { track: rec.key, reason: h.fields.parkReason, session }, actor).junction;
+        + (superseded.length ? ' and replaced ' + superseded.join(', ') : '') + '. Tell the user if that session is still working on it.'
+        + (unparkWhen ? ' The track is not parked, so unparkWhen is not set.' : '');
+    } else if (status === 'parked') parked = parkTrack(db, { track: rec.key, reason: h.fields.parkReason, session, unparkWhen }, actor);
     else if (mine) releaseLease(db, { session, track: rec.key, reason: 'handed off at ' + h.fields.id }, actor);
     /* after the write the session holds no track to file a due review on, so the write lays it */
     const reviewLaid = held && !mine ? null : layReview(db, rec, session, actor);
-    const after = loadRecord(db, rec.key);
-    const shown = handoffPayload(db, h);
-    const ws = after.fields.workstream ? loadRecord(db, after.fields.workstream) : null;
-    /* the inbox the kickoff listed; each due item owed here carries the board's call, printed once */
-    const inbox = inboxOffers(db, projectInbox(db, after.fields.workstream, c.day), { held: rec.key, wsKey: after.fields.workstream });
     return {
-      ...shown, superseded, released: Boolean(mine), ...(runs.length ? { runs } : {}), trackState: stateOf(db, after), ...(carried.length ? { carriedWaits: carried } : {}), ...(settled.length ? { settledWaits: settled } : {}),
-      growthLines: growthLines(db, shown.growth, { held: rec.key, day: c.day, inbox, calledAt: 'under the inbox\'s Place each line' }),
+      ...toldHandoff(db, rec, h, { c, nextRec, nextPc }), superseded, released: Boolean(mine), ...(left.length ? { leftOut: left } : {}), ...(runs.length ? { runs } : {}), ...(carried.length ? { carriedWaits: carried } : {}), ...(settled.length ? { settledWaits: settled } : {}),
       ...(laid ? { laidOut: laid, steps: laid.map((t) => (t.asked && !t.id ? { step: t.step, asked: t.asked } : { step: t.step, id: t.id })) } : {}), ...(lay && lay.parked.length ? { parkedTracks: lay.parked } : {}),
-      /* read after the leftovers are laid, so the reply confirms or wires each */
-      leaves: openLeaves(db, rec.key),
-      /* the review readout, worded by the PC (reviewLine) */
-      review: reviewHead(trackReview(db, rec.key)), checkpoint: checkpointOf(db, rec.key), ...(reviewLaid ? { reviewLaid } : {}),
-      workstream: workstreamHead(ws),
-      inbox,
-      /* the workstream's tracks with ready work no session holds, for the reply to name */
-      untaken: untakenTracks(db, after.fields.workstream, rec.key, null, c.date.getTime()),
-      resume: '/askerdo resume ' + (nextRec || rec).fields.id,
-      ...(nextRec ? { nextTrack: { id: nextRec.fields.id, name: nextRec.fields.name } } : {}),
-      next: 'Hand the user this line in a copy block' + (nextPc && !nextRec ? ', to run on ' + nextPc : '') + ': /askerdo resume ' + (nextRec || rec).fields.id,
-      ...(warning ? { warning } : {}), ...(junction && junction.track ? { junction } : {}),
+      ...(reviewLaid ? { reviewLaid } : {}),
+      ...(warning ? { warning } : {}), ...(parked?.junction?.track ? { junction: parked.junction } : {}),
+      ...(parked?.unparkWhen ? { unparkWhen: parked.unparkWhen, unpark: parked.unpark } : {}),
     };
   });
+}
+
+/* What a write's reply tells of a handoff that landed, read after its steps are laid. */
+function toldHandoff(db, rec, h, { c, nextRec, nextPc }) {
+  const after = loadRecord(db, rec.key), wsKey = after.fields.workstream;
+  const shown = handoffPayload(db, h);
+  /* the inbox the kickoff listed; each due item owed here carries the board's call, printed once */
+  const inbox = inboxOffers(db, projectInbox(db, wsKey, c.day), { held: rec.key, wsKey });
+  return {
+    ...shown, trackState: stateOf(db, after),
+    growthLines: growthLines(db, shown.growth, { held: rec.key, day: c.day, inbox, calledAt: 'under the inbox\'s Place each line' }),
+    /* read after the leftovers are laid, so the reply confirms or wires each */
+    leaves: openLeaves(db, rec.key),
+    /* the review readout, worded by the PC (reviewLine) */
+    review: reviewHead(trackReview(db, rec.key)), checkpoint: checkpointOf(db, rec.key),
+    workstream: workstreamHead(wsKey ? loadRecord(db, wsKey) : null),
+    inbox,
+    /* the workstream's tracks with ready work no session holds, for the reply to name */
+    untaken: untakenTracks(db, wsKey, rec.key, null, c.date.getTime()),
+    resume: '/askerdo resume ' + (nextRec || rec).fields.id,
+    ...(nextRec ? { nextTrack: { id: nextRec.fields.id, name: nextRec.fields.name } } : {}),
+    next: 'Hand the user this line in a copy block' + (nextPc && !nextRec ? ', to run on ' + nextPc : '') + ': /askerdo resume ' + (nextRec || rec).fields.id,
+  };
 }
 
 /* a patch's refusals lead with this, as a write's lead with REFUSED */
@@ -449,6 +527,7 @@ function updateOn(db, input, actor) {
     const c = actorOf(actor);
     const ref = String(input.id ?? '').trim();
     let named = null;
+    let applied;
     if (HANDOFF_ID.test(ref)) {
       const e = resolveRecord(db, ref, { kinds: ['handoff'] });
       if (!e) throw new TrackRefusal('no handoff ' + ref);
@@ -460,7 +539,8 @@ function updateOn(db, input, actor) {
     const chain = chainRows(db, rec.key);
     const h = chain.length ? chain[chain.length - 1] : null;
     if (!h) throw new TrackRefusal(id + ' has no handoff yet; write one with handoff write ' + id);
-    if (named && named !== h.key) throw new TrackRefusal(ref.toUpperCase() + ' is not the last handoff of ' + id + '; only ' + h.fields.id + ' is patched');
+    /* only the last handoff is read, so a correction naming an older one goes there */
+    if (named && named !== h.key) applied = ref.toUpperCase() + ' is not the last handoff of ' + id + ', so the change went to ' + h.fields.id;
     if (!LIVE.includes(h.fields.status)) throw noLongerLive(db, rec, h, c);
     const pc = pcOfCall(input, c) || '';
     if (h.fields.pc && pc && pc !== h.fields.pc && ops.some((o) => o.op === 'verifyFirst')) {
@@ -482,7 +562,7 @@ function updateOn(db, input, actor) {
     h.fields = ordered({ ...h.fields, focus: p.focus, nextPc, waitingOnUser: p.waitingOnUser, updated: c.at });
     save(db, h);
     line(db, c, 'edit', h, Object.fromEntries(Object.entries(p.changes).map(([k, v]) => [k, [null, v]])));
-    return { ...handoffPayload(db, h), changed: p.changes, trackState: stateOf(db, loadRecord(db, rec.key)) };
+    return { ...handoffPayload(db, h), changed: p.changes, trackState: stateOf(db, loadRecord(db, rec.key)), ...(applied ? { applied } : {}) };
   });
 }
 
@@ -530,7 +610,6 @@ export function resumeTrack(db, input = {}, actor) {
       };
     }
     if (!session) throw new TrackRefusal('resume needs the session');
-    if (CLOSED.includes(rec.fields.status)) throw new TrackRefusal(id + ' is ' + rec.fields.status + '; a closed track takes no session');
     const heldByOther = holder && holder.session !== session;
     /* a handoff that names the PC its next leg runs on is taken elsewhere only once the user says so */
     const named = !move && !heldByOther ? liveOf(db, rec.key) : null;
@@ -553,6 +632,9 @@ export function resumeTrack(db, input = {}, actor) {
       };
     }
     let from = null;
+    let reopened;
+    /* the track this session held until now, which waits with no handoff */
+    let left;
     if (heldByOther) {
       if (move !== 'take over') {
         return { acquired: false, track: id, key: rec.key, holder, pc, moves: MOVES.slice(), chain: chainOf(db, rec.key).text, next: holderText(id, who) + '. ' + movesNext(id) };
@@ -560,9 +642,12 @@ export function resumeTrack(db, input = {}, actor) {
       const took = takeOver(db, { track: rec.key, session, pc, reason: input.reason, ...(text(input.continues) ? { continues: input.continues.trim() } : {}) }, actor);
       /* the same session going on after a /clear is no take from another, so no one is told */
       if (!took.continued) from = took.from;
+      left = took.released;
     } else {
       const a = acquireLease(db, { track: rec.key, session, pc }, actor);
       if (!a.acquired) throw new TrackRefusal(holderText(id, holderPlain(db, rec.key, a.holder, { now: nowMs, pc })));
+      reopened = a.reopened;
+      left = a.released;
     }
     /* the handoff ended its tasks' runs, so they read to continue; nothing comes back in hand */
     const live = liveOf(db, rec.key);
@@ -575,13 +660,18 @@ export function resumeTrack(db, input = {}, actor) {
     const h = live ? handoffPayload(db, live) : null;
     const k = kickoffInput(db, rec.key, h, opts);
     const after = loadRecord(db, rec.key);
+    const next = [
+      reopened && id + ' was ' + reopened + ' and is open again; tell the user so.',
+      from && id + ' was taken from ' + holderPlain(db, rec.key, from, { now: nowMs, pc }) + '; that session hears so at its next prompt.',
+      left && left + ', held here until now, waits with no handoff. Tell the user, and put where it stands on it with `note` when that is not on the board yet.',
+    ].filter(Boolean);
     return {
       /* the track's name and the leg this session runs, for the session's name in the app's list */
       acquired: true, track: id, key: rec.key, name: after.fields.name || '', leg: legAfter(h ? h.id : k.lastHandoff && k.lastHandoff.id),
       session, pc, ...(from ? { takenOverFrom: from } : {}), handoff: h,
       noHandoff: !h, state: stateOf(db, after), chain: k.view.chain, answersSince: k.answers, workstream: k.workstream,
       kickoff: kickoffText(k, { mode: 'resumed', away: away ? { pc, nextPc: away } : null }),
-      ...(from ? { next: id + ' was taken from ' + holderPlain(db, rec.key, from, { now: nowMs, pc }) + '; that session hears so at its next prompt.' } : {}),
+      ...(reopened ? { reopened } : {}), ...(left ? { left } : {}), ...(next.length ? { next: next.join(' ') } : {}),
     };
   });
 }
@@ -608,6 +698,7 @@ export function trackHandoffs(db, input = {}) {
     const rec = recordOf(db, input.track, 'track');
     return {
       track: rec.fields.id, key: rec.key,
+      editSnapshots: true,
       handoffs: chainRows(db, rec.key).map((h) => ({
         id: h.fields.id, key: h.key, status: h.fields.status, focus: h.fields.focus, created: h.fields.created, pc: h.fields.pc || null,
         fromSession: h.fields.fromSession || null, ...(h.fields.parkReason ? { parkReason: h.fields.parkReason } : {}),
@@ -642,14 +733,65 @@ export function resumeCutoff(db, input = {}) {
   });
 }
 
-/* One handoff by TR-n.m (that track's own, or none) or by key. */
-export function readHandoff(db, input = {}) {
+/* What each task number in a handoff meant when its text was written, since a label is
+   reused 44 days after its task closes. Keys and names go only to a caller that asks; a task off the track gets no name. */
+function taskRefs(db, h, today) {
+  const memo = new Map();
+  const heldOn = (said, day) => {
+    const id = said + ' ' + day;
+    if (!day) return null;
+    if (!memo.has(id)) {
+      // Between retirement and reuse a note can still refer to the closed task.
+      // Never choose a holder that first acquired the number after the note.
+      const exact = resolveLabel(db, said, { at: day }).record;
+      memo.set(id, exact ?? resolveLabel(db, said, { today }).earlier
+        .findLast(row => row.from <= day && row.to && row.to <= day));
+    }
+    return memo.get(id);
+  };
+  const last = (said) => { const r = resolveLabel(db, said, { today }); return r.live || r.earlier.at(-1) || null; };
+  const ref = (said, key) => {
+    const rec = loadRecord(db, key);
+    const here = !!db.stmt('SELECT 1 FROM track_items WHERE track = ? AND task = ?').get(h.track, key);
+    const holder = last(said);
+    return { said, key, here, ...(here ? { name: rec.fields.name || '' } : {}), ...(holder && holder.key !== key ? { reused: true } : {}) };
+  };
+  const born = stampDay(h.fields.created);
+  const edits = db.stmt("SELECT at, line FROM activity WHERE record = ? AND verb = 'edit' ORDER BY seq").all(h.key)
+    .map((r) => ({ day: stampDay(r.at), changes: JSON.parse(r.line).changes || {} }));
+  const daysOf = (field) => [born, ...edits.filter((e) => Object.hasOwn(e.changes, field)).map((e) => e.day)];
+  /* a wait or a ruling carries over, so it dates from the first handoff that says it */
+  const chain = chainRows(db, h.track);
+  const firstSaid = (lines, l) => stampDay((chain.find((x) => lines(x).includes(l)) || h).fields.created);
+  const rulings = (x) => (x.fields.rulings || []).map(parseRuling).filter(Boolean).map((r) => r.text);
+  const waits = (x) => waitingOf(x.fields);
+  const read = (parts) => {
+    const said = new Map();
+    for (const [words, days] of parts) for (const id of String(words || '').match(/\bT-[1-9]\d{0,14}\b/g) || []) {
+      if (!said.has(id)) said.set(id, new Set());
+      for (const day of days) { const r = heldOn(id, day); if (r && r.kind === 'task') said.get(id).add(r.key); }
+    }
+    return [...said].filter(([, keys]) => keys.size).map(([id, keys]) => (keys.size > 1 ? { said: id, unclear: true } : ref(id, [...keys][0])));
+  };
+  return {
+    hand: (h.fields.inHand || []).map((key) => [key, loadRecord(db, key)]).filter(([, r]) => r).map(([key, r]) => ref(r.fields.id, key)),
+    /* a focus is replaced whole, so its last write alone dates it */
+    next: read([[h.fields.focus, daysOf('focus').slice(-1)]]),
+    text: read([[h.state, daysOf('state')], [h.where_we_were, daysOf('whereWeWere')], [h.fields.parkReason, [born]],
+      ...waits(h).map((l) => [l, [firstSaid(waits, l)]]), ...rulings(h).map((l) => [l, [firstSaid(rulings, l)]])]),
+  };
+}
+
+/* One handoff by TR-n.m (that track's own, or none) or by key. `taskRefs: true` adds
+   what its task numbers meant, for a caller that compares keys and shows none. */
+export function readHandoff(db, input = {}, actor) {
   const ref = typeof input === 'string' ? input : input.id;
   return readTx(db, () => {
     const e = resolveRecord(db, String(ref ?? '').trim(), { kinds: ['handoff'] });
     if (!e) throw new TrackRefusal('no handoff ' + String(ref ?? '(none given)'));
-    const h = handoffPayload(db, rowOf(db.stmt(ROW + ' WHERE key = ?').get(e.key)));
-    return { ...h, growthLines: growthLines(db, h.growth) };
+    const row = rowOf(db.stmt(ROW + ' WHERE key = ?').get(e.key));
+    const h = handoffPayload(db, row);
+    return { ...h, growthLines: growthLines(db, h.growth), ...(input && input.taskRefs === true ? { taskRefs: taskRefs(db, row, actorOf(actor).day) } : {}) };
   });
 }
 

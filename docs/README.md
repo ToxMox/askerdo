@@ -11,6 +11,8 @@ This folder holds two kinds of document: the guide, written for people, and the 
 |[Concepts](guide/concepts.md)|Questions, workstreams, tracks, handoffs, the depth meter, profiles, knowledge, decisions, procedures|
 |[Set up a board](guide/board-setup.md)|Running the board server: Docker, ports, the data volume, tokens, backups, upgrades|
 |[Add a PC](guide/add-a-pc.md)|Joining a PC with a code, what each platform gets, the tray|
+|[Use one project in Claude Code and T3](guide/t3.md)|Set up both apps, give a T3 thread a track and move it between them|
+|[Install AskerDo in T3](t3/install.md)|Which file to download, and how to set up, update and remove AskerDo in T3 Code, on Windows and on a Mac|
 |[Onboard a project](guide/onboarding.md)|Converting a project's old workflow onto the board (rules, work in flight, rulings, facts, routines), its old folders leaving the tree on your go, and the undo|
 |[Doctor a project](guide/doctor.md)|Checking a project already on the board and fixing what drifted|
 |[Reply rules](guide/reply-rules.md)|Every rule of the reply contract, with an example of each|
@@ -36,4 +38,4 @@ These files are part of the product: a session, a skill or the code reads them a
 |[../skills/](../skills/) `*/SKILL.md`|Claude Code, when a skill runs (`/askerdo:configure`, `/askerdo:onboard`, `/askerdo:doctor`, `/askerdo:measure`, `/askerdo:chat-preferences`)|
 |[../templates/handoff/](../templates/handoff/)|`askerdo ws create --handoff` copies it into a new workstream's handoff folder; a track's kickoff reads that folder's `rules.md` and `map.md`|
 
-For contributors: [file-refs-spec.md](file-refs-spec.md) is the settled spec of file chips, the viewer and open-in, cited by the code that builds them.
+For contributors: [file-refs-spec.md](file-refs-spec.md) is the settled spec of file chips, the viewer and open-in, cited by the code that builds them. [t3/README.md](t3/README.md) is how the T3 integration is built, packaged and tested.

@@ -2,14 +2,16 @@
    rules from the old store, each write one synchronous transaction holding
    its activity rows. No files, inbox lines or board URLs: the API and the PC
    side own those. */
+import { createHash } from 'node:crypto';
 import { tx } from '../db.mjs';
 import { WEB } from '../paths.mjs';
+import { trackPlacement } from '../track-action.mjs';
 import {
-  DAY_RE, KEY_ORDERS, addNote, byOf, changesOf, clockOf, dayOf, guardHeadings, isFullStamp, isKey, kebab, labelOf, logVerb,
-  mintKey, pcOfCall, putNotes, putRecord, snoozeFlat, stampNow, unguardHeadings,
+  DAY_RE, KEY_ORDERS, addNote, byOf, changesOf, clockOf, dayOf, getMeta, guardHeadings, isFullStamp, isKey, kebab, labelOf, logVerb,
+  mintKey, pcOfCall, putNotes, putRecord, setMeta, snoozeFlat, stampNow, unguardHeadings,
 } from '../records.mjs';
 import { longAsk } from '../ask-text.mjs';
-import { LOOK_ANSWERS, checkShape, gistOf, storedShape } from '../ask-shape.mjs';
+import { LOOK_ANSWERS, checkShape, gistOf, goWords, storedShape } from '../ask-shape.mjs';
 import { ENDED, UsageError, canonLabel, pickLabel, refsFor, resolveRecord, shownFront, strList } from './labels.mjs';
 import { noteRead } from './history.mjs';
 import { onEnding, unparkWhenOf } from './upkeep.mjs';
@@ -38,10 +40,10 @@ const actingAs = (actor, input) => actor || { session: input && input.session, u
 
 const sessionOfBy = (by) => (typeof by === 'string' && by.startsWith('session:') ? by.slice(8) : null);
 
-function log(db, actor, { at, verb, kind = 'question', front, changes, note }) {
+function log(db, actor, { at, verb, kind = 'question', front, changes, note, for: quiet }) {
   return logVerb(db, {
     ts: at, verb, kind, id: front.id || '', key: front.key, name: front.name || '',
-    changes: changes || {}, by: byOf(actor), pc: actor && actor.pc, note,
+    changes: changes || {}, by: byOf(actor), pc: actor && actor.pc, note, for: quiet,
   });
 }
 
@@ -57,7 +59,7 @@ const listOf = (front, key) => (Array.isArray(front[key]) ? front[key].slice() :
 
 export const KEY_ORDER = KEY_ORDERS.question;
 const FRONT_LISTS = ['subscribers', 'evidence', 'gates', 'revisits', 'cites', 'labels', 'refs', 'labelHistory'];
-const SNOOZE_KEYS = ['until', 'trigger', 'wakeOn', 'wakeStatus'];
+const SNOOZE_KEYS = ['until', 'trigger', 'wakeOn', 'wakeStatus', 'next'];
 
 /* Known keys first, an empty list or value left out as today's writer leaves it
    out, then any key this build does not know, in the order it came. */
@@ -207,7 +209,58 @@ export function answeredPick(q) {
   return hit ? String(hit.type).toLowerCase() : null;
 }
 
-const isEarlierAnswer = (p) => /^Earlier answer, given /.test(String(p ?? ''));
+/* A replaced answer's line. A note ending in a newline leaves one before it. */
+const EARLIER = /^\n?Earlier answer, given /;
+const REPLACED = /^\n?Earlier answer, given (\S+) and replaced by the answer above on (\S+): /;
+const oneSpaced = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+
+/* An answer section as the answer that stands and the paragraphs kept below it. A person can write the
+   words of a replaced answer's line, so `rows` decide: the question's answer and amend rows ({ verb, at,
+   note }, oldest first). An amend keeps one paragraph, so they count the history from its end. */
+export function splitAnswer({ answer: text, answered, updated }, rows = []) {
+  const paras = String(text ?? '').split('\n\n');
+  const cut = (i) => ({ stands: paras.slice(0, i).join('\n\n').trim(), kept: paras.slice(i) });
+  const own = rows.slice(Math.max(0, rows.findLastIndex((r) => r.verb === 'answer')));
+  const last = own.at(-1);
+  if (last && last.verb === 'answer') return cut(paras.length);
+  const lines = paras.flatMap((p, i) => (i && EARLIER.test(p) ? [i] : []));
+  const stamps = (i) => (REPLACED.exec(paras[i]) || []).slice(1);
+  if (!last) {
+    /* an import with no rows: the first line inside the record's own stamps */
+    const at = lines.find((i) => Date.parse(stamps(i)[0]) >= Date.parse(answered) && Date.parse(stamps(i)[1]) <= Date.parse(updated));
+    return cut(at ?? paras.length);
+  }
+  const upTo = (i) => oneSpaced(paras.slice(0, i).join(' '));
+  const from = (i) => oneSpaced(paras.slice(i).join(' '));
+  const amends = own.filter((r) => r.verb === 'amend');
+  const first = paras.length - amends.length;
+  /* stamps alone could be the user's quote, so each paragraph must also read as its row's note */
+  if (own.length > amends.length && first > 0 && isNote(upTo(first), last)
+    && amends.every((r, k) => { const i = paras.length - 1 - k; return stamps(i)[1] === r.at && isNote(oneSpaced(paras[i]).replace(REPLACED, ''), own[k]); })) return cut(first);
+  /* A board before this rule could leave a replaced answer in several paragraphs, or, where it opened in a
+     line's words, with no line. A whole note says where the answer ends; past a cut one, the line whose
+     text is the row before it does, else the first line, so an answer may come short, never with a replaced one. */
+  const ends = [...lines, ...(last.note && !noteOf(last).cut ? [paras.length] : [])].filter((i) => isNote(upTo(i), last));
+  const prev = own.at(-2);
+  const known = noteOf(last).cut ? ends.find((i) => (stamps(i)[1] === last.at && (!prev || opensAs(from(i).replace(REPLACED, ''), prev)))
+    || (prev && prev.note && from(i).startsWith(noteOf(prev).head))) : undefined;
+  return cut(known ?? ends[0] ?? lines[0] ?? paras.length);
+}
+
+/* A row's note as the log keeps it: cut at 200 characters, and without the pick's words an answer opens with. */
+function noteOf({ note }) {
+  const said = oneSpaced(note);
+  const cut = said.length >= 199 && said.endsWith('...');
+  return { cut, head: cut ? said.slice(0, -3) : said };
+}
+const opensAs = (text, row) => { const { head } = noteOf(row); return text.startsWith(head) || text.includes('. Why: ' + head); };
+function isNote(text, row) {
+  const { cut, head } = noteOf(row);
+  return !head || (cut ? opensAs(text, row) : text === head || text.endsWith('. Why: ' + head));
+}
+
+/* When a kept paragraph's answer was replaced. */
+export const replacedOn = (p) => (REPLACED.exec(String(p ?? '')) || [])[2];
 
 /* ---- labels, keys and references ---- */
 
@@ -279,8 +332,10 @@ function answerOf(db, key) {
 }
 
 function withSections(db, rec) {
-  const answer = answerOf(db, rec.key);
-  return { ...rec, front: rec.fields, ...questionSections(rec.body, answer) };
+  const { gist, sections } = questionSections(rec.body, '');
+  /* set whole: a heading line in the user's words is the answer's, never the next section */
+  sections.Answer = answerOf(db, rec.key).trim();
+  return { ...rec, front: rec.fields, gist, sections };
 }
 
 /* `answer`, when given, replaces the Answer section, split as the import splits it. */
@@ -300,6 +355,12 @@ function loadQuestion(db, id, d) {
   if (!e) throw new UsageError('unknown question id: ' + label);
   return withSections(db, readRec(db, e.key));
 }
+
+export const answerRows = (db, key) => db.stmt(`SELECT seq, at, verb, json_extract(line, '$.note') AS note FROM activity
+  WHERE record = ? AND kind = 'question' AND verb IN ('answer', 'amend') ORDER BY seq`).all(key);
+
+/* The answer that stands in a shown question, none of the ones it replaced. */
+export const standingAnswer = (db, q) => splitAnswer(q, answerRows(db, q.key)).stands;
 
 /* A read-compare-write caller hands in the version it saw. */
 const movedSince = (rec, version) => version !== undefined && version !== null && Number(version) !== rec.version;
@@ -323,11 +384,20 @@ function subscribersOf(db, front) {
   const add = (s) => { if (typeof s === 'string' && s && !out.includes(s)) out.push(s); };
   listOf(front, 'subscribers').forEach(add);
   add(front.session);
-  add(ownerOf(db, front));
+  // A placement settles the asker's filing. Taking the track does not subscribe its next holder.
+  if (!isPlacement(front)) add(ownerOf(db, front));
   if (isKey(front.key)) {
     for (const r of db.stmt("SELECT actor FROM activity WHERE record = ? AND verb IN ('surface', 'subscribe') ORDER BY seq").all(front.key)) add(sessionOfBy(r.actor));
   }
   return out;
+}
+
+/* The subscriber there only as the track's holder now, for an inbox telling a row by its holder then. */
+function holderOnly(db, front) {
+  const held = !isPlacement(front) && front.track ? ownerOf(db, front) : null;
+  if (!held || held === front.session || listOf(front, 'subscribers').includes(held)) return null;
+  const own = isKey(front.key) && db.stmt("SELECT 1 FROM activity WHERE record = ? AND verb IN ('surface', 'subscribe') AND actor = ?").get(front.key, 'session:' + held);
+  return own ? null : held;
 }
 
 function reversalFields(f, sections) {
@@ -341,9 +411,11 @@ function reversalFields(f, sections) {
 
 function payloadOf(db, q) {
   const f = shownFront(db, q.front);
+  const holderSubscriber = holderOnly(db, q.front);
   return {
     ...f,
     subscribers: subscribersOf(db, q.front),
+    ...(holderSubscriber ? { holderSubscriber } : {}),
     ...reversalFields(f, q.sections),
     gist: q.gist,
     options: parseOptions(q.sections['Options']),
@@ -446,9 +518,11 @@ function validatePayload(raw, strict, gated) {
   p.revisits = questionList(raw.revisits, 'revisits');
   p.cites = questionList(raw.cites, 'cites');
   p.reversal = (optStr('reversal') || '').trim();
+  /* nothing said to have changed since, so the ruling is mentioned and stands */
   if (p.revisits.length && !p.reversal) {
-    throw new UsageError('revisits needs a reversal: what changed since the ruling, in short lines;'
-      + ' the hub quotes the ruling and the costs it turned down');
+    p.mentions = p.revisits;
+    p.cites = [...new Set([...p.cites, ...p.revisits])];
+    p.revisits = [];
   }
   if (p.reversal && !p.revisits.length) throw new UsageError('a reversal names the ruling it reopens in revisits');
   p.project = optStr('project') || dir.replace(/\\/g, '/').split('/').filter(Boolean).pop() || p.projectRepo.split('/').filter(Boolean).pop();
@@ -559,12 +633,10 @@ function boardLine(p, line) {
 
 const GO_LINE = /^\*\*Go:\*\* .*(?:\r?\n|$)/gm;
 const NO_GO_ON_LOOK = "a look's question cannot carry a go: asking it ends the session's run on the look, so the go would free nothing";
-const goWords = (letter, tasks) => '**Go:** answering ' + letter + ' lets the session working ' + tasks.join(' or ')
-  + ' file and move work across tracks with no further question until ' + (tasks.length > 1 ? 'that task' : tasks[0]) + ' closes.';
 /* the board's own line, so the model cannot leave it out or word it */
 const withGoLine = (text, letter, tasks) => [String(text).replace(GO_LINE, '').trimEnd(), goWords(letter, tasks)].join('\n');
 
-export const goAnswersIt = (id) => id + ' carries a go that frees a session from placement questions, so only the user answers it: by pressing its card or the band, or typing its token in chat';
+export const goAnswersIt = (id) => id + ' carries a go that frees a session from placement questions, so only the user answers it: by pressing its card or the band, or typing its token in a message';
 
 /* the row that made the go stand: the answer, or an amend coming back to it (a note-only amend gives nothing) */
 const goGiven = (db, key, letter) => db.stmt(`SELECT max(seq) AS s FROM activity WHERE record = ? AND verb IN ('answer', 'amend')
@@ -643,21 +715,22 @@ function inPath(text, at, len) {
 }
 
 /* The first answered question a strict payload names by label and does not list. */
-function unlistedRuling(db, p, d) {
+function unlistedRulings(db, p, d) {
   const listed = new Set([...p.revisits, ...p.cites]);
   const texts = [p.ask, p.crux, p.gist, p.stakes];
   for (const o of p.options) texts.push(o.option, o.getsYou, o.costsYou, ...OPTION_SLOTS.map(([k]) => o[k]));
   const seen = new Set();
+  const out = [];
   for (const t of texts) {
     const text = String(t || '');
     for (const m of text.matchAll(/\bQ\d+\b/g)) {
       if (seen.has(m[0]) || inPath(text, m.index, m[0].length)) continue;
       seen.add(m[0]);
       const e = resolve(db, m[0], ['question'], d);
-      if (e && e.front.status === 'answered' && !listed.has(e.key)) return m[0];
+      if (e && e.front.status === 'answered' && !listed.has(e.key)) out.push(e);
     }
   }
-  return null;
+  return out;
 }
 
 /* Revisits must name rulings (answered questions); both lists store keys. */
@@ -674,14 +747,10 @@ function rulingChecks(db, p, strict, d) {
   });
   p.revisits = [...new Set(rulings.map((q) => q.key))];
   p.cites = [...new Set(p.cites.map((c) => entry(c, 'cites').key))];
-  if (strict) {
-    const named = unlistedRuling(db, p, d);
-    if (named) {
-      throw new UsageError(named + ' is answered, a ruling: list it in cites when this question only mentions it,'
-        + " or in revisits with a reversal when this question reopens it; an old queue's question is named by its title instead");
-    }
-  }
-  return { rulings };
+  /* an answered question the text names is linked as a mention, whether or not it was listed */
+  const named = strict ? unlistedRulings(db, p, d).map((e) => { p.cites.push(e.key); return e.label; }) : [];
+  const linked = [...named, ...(p.mentions || [])];
+  return { rulings, linked: linked.length ? linked.join(', ') + ' linked as a mention: that ruling stands, and a question that reopens one names it in revisits with a reversal saying what changed' : '' };
 }
 
 /* ---- inherited scope ---- */
@@ -727,7 +796,7 @@ export function inboxOf(db, p, at, d, actor) {
 /* Fills the track and workstream the payload left out: the track the session
    holds (when its workstream fits and the payload's track is not null), then the workstream from the track, its
    tasks in hand, the tasks its agents run (its open agent runs), the subscribed
-   workstreams; several workstreams refuse, none files in the project inbox. */
+   workstreams; of several the one it took work in last, none files in the project inbox. */
 function inheritScope(db, p, at, d, actor) {
   const notes = [];
   const held = heldTrack(db, p.session);
@@ -760,12 +829,10 @@ function inheritScope(db, p, at, d, actor) {
     used.push(st);
     if (cands.size === 1) break;
   }
-  if (cands && cands.size > 1) {
-    throw new UsageError('this session spans ' + [...cands].map((w) => labelOf(db, w)).sort().join(', ') + ' ('
-      + used.map((st) => st.from).join('; ') + '); name one with "workstream" in the register payload');
-  }
   if (cands) {
-    const ws = [...cands][0];
+    const last = cands.size < 2 ? null : db.stmt(`SELECT r.workstream AS ws FROM runs u JOIN run_tasks rt ON rt.run = u.id JOIN records r ON r.key = rt.task
+      WHERE u.session = ? AND r.workstream IN (SELECT value FROM json_each(?)) ORDER BY u.started DESC, u.id DESC LIMIT 1`).get(p.session, JSON.stringify([...cands]));
+    const ws = last ? last.ws : [...cands].pop();
     p.workstream = ws;
     notes.push(labelOf(db, ws) + ' (from ' + used.map((st) => st.from).join(' and ') + ')');
     return notes;
@@ -784,6 +851,11 @@ export function register(db, payload, actor, opts = {}) {
   const who = actor || { session: p.session };
   return tx(db, () => {
     const d = today(opts);
+    /* asked again after its reply was lost: while it is open, the user sees it once */
+    const slot = p.session ? 'question.sent.' + p.session : null, sent = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const [asked, before] = ((slot && getMeta(db, slot)) || '').split(':');
+    const again = before === sent ? readRec(db, asked) : null;
+    if (again?.fields.status === 'open') return { ...toldQuestion(db, again.fields), already: true };
     if (p.workstream) p.workstream = refFor(db, p.workstream, 'workstream', d);
     if (p.track) p.track = refFor(db, p.track, 'track', d);
     p.gates = [...new Set(p.gates.map((g) => refFor(db, g, 'task', d)))];
@@ -791,7 +863,7 @@ export function register(db, payload, actor, opts = {}) {
     if (p.goOption && p.kind) boardLine(p, goWords(p.goOption, p.gates.map((g) => labelOf(db, g))));
     else if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, p.gates.map((g) => labelOf(db, g)));
     const at = stamp(opts);
-    const { rulings } = rulingChecks(db, p, strict, d);
+    const { rulings, linked } = rulingChecks(db, p, strict, d);
     const forced = rulings.length > 0 && !p.blocking;
     if (rulings.length) p.blocking = true;
     const inherited = opts.inherit ? inheritScope(db, p, at, d, who) : [];
@@ -818,10 +890,12 @@ export function register(db, payload, actor, opts = {}) {
     p.reverses = rulings.map(reversesBlock).join('\n\n');
     putRecord(db, { key, kind: 'question', slug: kebab(p.name, 'question'), fields: front, body: renderBody(front, p) });
     log(db, who, { at, verb: 'create', front, changes: changesOf({}, front) });
+    if (slot) setMeta(db, slot, key + ':' + sent);
     /* a look ends in its question, so the asking session's run on it ends (a run outranks a gate in the word) */
     const looks = p.gates.filter(isLook(db));
     if (looks.length) endSessionRuns(db, { session: p.session, tasks: looks, note: 'the look asked the user ' + id + ', which gates it' }, { ...(typeof who === 'object' ? who : { by: who }), now: clockNow(opts) });
     const warnings = inherited.map((t) => id + ' filed under ' + t);
+    if (linked) warnings.push(linked);
     if (forced) warnings.push(id + ' reverses a ruling, so it is stored blocking');
     /* a look that gates no look task ends no run, so the session is told */
     if (p.kind === 'look' && !looks.length) warnings.push(id + ' is a look and gates no task labelled look, so registering it ended no run: a look question gates its look task');
@@ -830,18 +904,25 @@ export function register(db, payload, actor, opts = {}) {
     const pw = pickWarning(id, p);
     if (pw) warnings.push(pw);
     warnings.push(...headlineWarnings(id, p));
-    const shown = shownFront(db, { workstream: p.workstream, track: p.track, gates: p.gates, revisits: p.revisits, cites: p.cites });
     return {
-      id, key, name: p.name, ask: p.ask,
-      ...(p.kind ? boardOf(p.shape) : {}),
-      ...(p.workstream ? { workstream: shown.workstream } : {}),
-      ...(p.track ? { track: shown.track } : {}),
-      ...(p.gates.length ? { gates: shown.gates } : {}),
-      ...(p.revisits.length ? { revisits: shown.revisits, reverses: parseReverses(p.reverses) } : {}),
-      ...(p.cites.length ? { cites: shown.cites } : {}),
+      ...toldQuestion(db, front, p),
       ...(warnings.length ? { warnings } : {}),
     };
   });
+}
+
+/* What asking tells of the question; `p` is the payload it was just made from. */
+function toldQuestion(db, f, p) {
+  const shown = shownFront(db, { workstream: f.workstream, track: f.track, gates: listOf(f, 'gates'), revisits: listOf(f, 'revisits'), cites: listOf(f, 'cites') });
+  return {
+    id: f.id, key: f.key, name: f.name, ask: f.ask,
+    ...(f.kind ? boardOf(f.shape) : {}),
+    ...(f.workstream ? { workstream: shown.workstream } : {}),
+    ...(f.track ? { track: shown.track } : {}),
+    ...(shown.gates.length ? { gates: shown.gates } : {}),
+    ...(shown.revisits.length ? { revisits: shown.revisits, reverses: parseReverses(p ? p.reverses : questionSections(readRec(db, f.key).body, '').sections['Reverses']) } : p?.mentions ? { revisits: [] } : {}),
+    ...(shown.cites.length ? { cites: shown.cites } : {}),
+  };
 }
 
 /* the board's own lines the mod adds to the first telling's block */
@@ -897,6 +978,23 @@ function noteGated(db, front, words, at, actor, d) {
 
 const WAKE_ENDINGS = { workstream: ENDED.workstream, task: ENDED.task, track: ENDED.track, question: ENDED.question };
 
+function wokenBy(db, key, phrase, actor, at) {
+  const rec = readRec(db, key);
+  const was = snapFront(rec.fields);
+  rec.fields.status = 'open';
+  delete rec.fields.snooze;
+  rec.fields.wokeBy = phrase;
+  saveQ(db, rec);
+  log(db, actor, { at, verb: 'wake', front: rec.fields, changes: changesOf(was, rec.fields), note: 'woken by ' + phrase });
+  return rec.fields.id;
+}
+
+/* A question put off until its track changes hands wakes when a session other than the holder of then takes it. */
+export function wakeNext(db, track, session, ctx) {
+  for (const r of db.stmt(`SELECT key FROM records WHERE kind = 'question' AND status = 'snoozed'
+    AND json_extract(fields, '$.track') = ? AND json_extract(fields, '$.snooze.next') != ?`).all(track.key, session)) wokenBy(db, r.key, track.id + ' taken', { by: ctx.by, pc: ctx.pc }, ctx.at);
+}
+
 /* any ending wakes the questions snoozed on it, one level
    deep, in the ending's own transaction, after the ending's own row. Every
    ending calls this one: answer and drop here, the work and track endings.
@@ -906,17 +1004,8 @@ export function wakeLinked(db, ended, ending, ctx) {
   const actor = { by: ctx.by, pc: ctx.pc };
   const phrase = ended.id + ' ' + ending;
   const ref = isKey(ended.key) ? ended.key : String(ended.id || '');
-  const woke = [];
-  for (const r of db.stmt("SELECT key FROM records WHERE kind = 'question' AND status = 'snoozed' AND json_extract(fields, '$.snooze.wakeOn') = ?").all(ref)) {
-    const rec = readRec(db, r.key);
-    const was = snapFront(rec.fields);
-    rec.fields.status = 'open';
-    delete rec.fields.snooze;
-    rec.fields.wokeBy = phrase;
-    saveQ(db, rec);
-    log(db, actor, { at, verb: 'wake', front: rec.fields, changes: changesOf(was, rec.fields), note: 'woken by ' + phrase });
-    woke.push(rec.fields.id);
-  }
+  const woke = db.stmt("SELECT key FROM records WHERE kind = 'question' AND status = 'snoozed' AND json_extract(fields, '$.snooze.wakeOn') = ?").all(ref)
+    .map((r) => wokenBy(db, r.key, phrase, actor, at));
   /* the same ending unparks the lines and closes the tasks waiting on it */
   onEnding(db, ended, ending, ctx);
   return woke;
@@ -950,14 +1039,13 @@ export function answer(db, input = {}, actor, opts = {}) {
       }
       const chosen = resolvePick(q.front.id, pick, options);
       const line = answerLine(q.front.id, chosen, note, options);
-      const paras = answerParas(q.sections['Answer']);
-      let cut = paras.findIndex(isEarlierAnswer);
-      if (cut < 0) cut = paras.length;
-      const current = paras.slice(0, cut).join(' ').trim();
-      const kept = paras.slice(cut);
+      const rows = answerRows(db, q.key);
+      const split = splitAnswer({ ...q.front, answer: q.sections['Answer'] }, rows);
+      const current = answerParas(split.stands).join(' ');
+      const kept = split.kept.map((p) => p.trim()).filter(Boolean);
       if (answerParas(line).join(' ').trim() === current) return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', amended: false, owner };
       const at = stamp(opts);
-      const gaveAt = (kept.length ? q.front.updated || q.front.answered : q.front.answered) || at;
+      const gaveAt = rows.at(-1)?.at || (kept.length ? q.front.updated || q.front.answered : q.front.answered) || at;
       const was = snapFront(q.front);
       const wasChosen = recordedPick(q.front.id, current, options);
       q.front.updated = at;
@@ -965,15 +1053,14 @@ export function answer(db, input = {}, actor, opts = {}) {
       saveQ(db, q, (current ? [line, earlierAnswer(gaveAt, at, current), ...kept] : [line, ...kept]).join('\n\n'));
       const changes = { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) };
       if (wasChosen || chosen) changes.chosen = [wasChosen, chosen || null];
-      log(db, who, { at, verb: 'amend', front: q.front, changes, note });
+      /* a leased correction names the asker it keeps quiet; only the board's own caller sets opts */
+      log(db, who, { at, verb: 'amend', front: q.front, changes, note, for: opts.quiet });
       return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', amended: true, owner, ...placedOf(placed) };
     }
     /* a pressed answer run again with the pick it stored stands, named; another pick still refuses */
     if (q.front.status === 'answered' && pick) {
       const chosen = resolvePick(q.front.id, pick, options);
-      const paras = answerParas(q.sections['Answer']);
-      const cut = paras.findIndex(isEarlierAnswer);
-      const current = paras.slice(0, cut < 0 ? paras.length : cut).join(' ').trim();
+      const current = answerParas(standingAnswer(db, { ...q.front, key: q.key, answer: q.sections['Answer'] })).join(' ');
       const same = chosen && recordedPick(q.front.id, current, options) === chosen
         && (!note || answerParas(answerLine(q.front.id, chosen, note, options)).join(' ').trim() === current);
       if (same) return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', pick: answerToken(q.front.id, chosen), already: true, owner };
@@ -992,7 +1079,8 @@ export function answer(db, input = {}, actor, opts = {}) {
     saveQ(db, q, line);
     const changes = { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) };
     if (chosen) changes.chosen = [null, chosen];
-    log(db, who, { at, verb: 'answer', front: q.front, changes, note });
+    /* a leased panel answer names the asker it keeps quiet, as a correction does */
+    log(db, who, { at, verb: 'answer', front: q.front, changes, note, for: opts.quiet });
     wakeLinked(db, q.front, 'answered', { at, by: byOf(who), pc: who && who.pc });
     noteGated(db, q.front, q.front.id + ' (' + q.front.name + ') was answered'
       + (chosen ? ': ' + answerToken(q.front.id, chosen) : '') + (note ? (chosen ? '. ' : ': ') + note : '.'), at, who, d);
@@ -1093,7 +1181,8 @@ function snoozeOf(db, q, w, d) {
   return { ...(w.until !== undefined ? { until: w.until } : {}), ...(w.trigger !== undefined ? { trigger: String(w.trigger).trim() } : {}), ...(link || {}) };
 }
 
-/* snooze(db, { id, until, trigger, wakeOn }, actor): the three conditions combine. */
+/* snooze(db, { id, until, trigger, wakeOn, next }, actor): the conditions combine. `next`, beside its words,
+   waits for another session to take the question's track. */
 export function snooze(db, input = {}, actor, opts = {}) {
   const w = wakeInput(input);
   if (!w) throw new UsageError('snooze needs at least one of --until, --trigger or --wake-on');
@@ -1103,6 +1192,7 @@ export function snooze(db, input = {}, actor, opts = {}) {
     const q = loadQuestion(db, input.id, d);
     if (q.front.status !== 'open' && q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is ' + q.front.status + '; only open questions snooze');
     const snoozed = snoozeOf(db, q, w, d);
+    if (input.next && q.front.track) snoozed.next = db.stmt('SELECT session FROM leases WHERE track = ?').get(q.front.track)?.session ?? '';
     const was = snapFront(q.front);
     q.front.status = 'snoozed';
     q.front.snooze = snoozed;
@@ -1266,7 +1356,9 @@ export function list(db, filters = {}, actor, opts = {}) {
     if (wantTrack !== undefined && raw.track !== wantTrack) continue;
     if (!inProject(scope, raw.projectDir, raw.projectRepo)) continue;
     if (filters.blocking && raw.blocking !== true) continue;
-    if (filters.session && !subscribersOf(db, raw).includes(filters.session)) continue;
+    // A holder sees open placements. Only the asker can wake a sleeping placement.
+    if (filters.session && !subscribersOf(db, raw).includes(filters.session) &&
+        !(isPlacement(raw) && raw.status === 'open' && ownerOf(db, raw) === filters.session)) continue;
     const e = withSections(db, { ...r, fields: raw });
     const f = shownFront(db, raw);
     out.push({
@@ -1274,6 +1366,7 @@ export function list(db, filters = {}, actor, opts = {}) {
       ...(f.projectRepo ? { projectRepo: f.projectRepo } : {}),
       status: f.status, blocking: f.blocking === true, topic: f.topic,
       created: f.created, asked: f.asked, snooze: f.snooze, gist: e.gist,
+      ...(f.wokeBy ? { wokeBy: f.wokeBy } : {}),
       ...(f.ask ? { ask: f.ask } : {}),
       ...(f.crux ? { crux: f.crux } : {}),
       ...(f.kind ? { kind: f.kind, shape: f.shape || {} } : {}),
@@ -1285,7 +1378,11 @@ export function list(db, filters = {}, actor, opts = {}) {
       ...(f.track ? { track: f.track } : {}),
       ...(f.pc ? { pc: f.pc } : {}),
       ...(listOf(f, 'gates').length ? { gates: listOf(f, 'gates') } : {}),
+      ...(f.goOption && { goOption:f.goOption }),
       ...(listOf(f, 'labels').length ? { labels: listOf(f, 'labels') } : {}),
+      ...(filters.session && f.placement && trackPlacement(f, f.track, filters.session) && { trackPlacement: true }),
+      /* whether the named chat asked it, for a panel that may keep that chat quiet */
+      ...(filters.askedBy && f.session === filters.askedBy && { askedByChat: true }),
       ...(listOf(f, 'refs').length ? { refs: listOf(f, 'refs') } : {}),
       ...reversalFields(f, e.sections),
       version: r.version,
@@ -1458,7 +1555,8 @@ function reword(db, q, raw, at, d, warnings) {
   }
   if (p.goOption && p.kind) boardLine(p, goWords(p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g))));
   else if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g)));
-  const { rulings } = rulingChecks(db, p, true, d);
+  const { rulings, linked } = rulingChecks(db, p, true, d);
+  if (linked) warnings.push(linked);
   if (rulings.length && !p.blocking) warnings.push(f.id + ' reverses a ruling, so it is stored blocking');
   if (rulings.length) p.blocking = true;
   /* a ruling's quote is frozen at registration: the same rulings keep it */

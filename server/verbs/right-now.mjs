@@ -7,7 +7,7 @@ import { labelGates, resolveRecord } from './labels.mjs';
 import { itemsOf, keyOf, loadRecord, wordsOf } from './graph.mjs';
 import { shownSectionsOf } from './work.mjs';
 import { isReview } from './found.mjs';
-import { workOf } from './placement-ask.mjs';
+import { workSummary } from '../placement-work.mjs';
 import { trackReview } from './coverage.mjs';
 
 const ENDED_QUESTION = ['answered', 'dropped'];
@@ -17,10 +17,10 @@ const labelsOf = (f) => (Array.isArray(f.labels) ? f.labels.map((l) => String(l)
 /* the first open question that gates the task, by a link or by a label */
 function openGate(db, key) {
   const byLabel = labelGates(db, [key]).map((x) => x.from);
-  const q = db.stmt(`SELECT q.label, q.title FROM records q WHERE q.kind = 'question' AND coalesce(q.status, '') NOT IN (${ENDED_QUESTION.map(() => '?').join(', ')})
+  const q = db.stmt(`SELECT q.label, q.title, json_extract(q.fields, '$.ask') AS ask FROM records q WHERE q.kind = 'question' AND coalesce(q.status, '') NOT IN (${ENDED_QUESTION.map(() => '?').join(', ')})
     AND (EXISTS (SELECT 1 FROM links l WHERE l."from" = q.key AND l.type = 'gates' AND l."to" = ?) OR q.key IN (SELECT value FROM json_each(?)))
     ORDER BY q.id LIMIT 1`).get(...ENDED_QUESTION, key, JSON.stringify(byLabel));
-  return q ? { id: q.label, name: q.title } : null;
+  return q ? { id: q.label, name: q.title, ...(q.ask && { ask: q.ask }) } : null;
 }
 
 function cardOf(db, key, word) {
@@ -33,7 +33,7 @@ function cardOf(db, key, word) {
   const c = db.stmt('SELECT sha, at, agent_job, repo FROM commits WHERE task = ? ORDER BY at DESC LIMIT 1').get(key);
   return {
     id: f.id, key, name: f.name, status: f.status || 'open', is: (word && word.is) || null,
-    summary: workOf({ intent: secs.Intent, description: secs.Description }, f.name),
+    summary: workSummary({ intent: secs.Intent, description: secs.Description }, f.name),
     description: (secs.Description || '').trim(), steps: itemsOf(db, key), gate: openGate(db, key), runs,
     commit: c ? { sha: c.sha, at: c.at, job: c.agent_job || '', repo: c.repo } : null,
   };
@@ -57,7 +57,7 @@ export function rightNow(db, input = {}, actor, opts) {
       const open = new Set(rv ? rv.uncovered.map((t) => t.id) : []);
       /* a finish held for a review, the track bar's padlock */
       locked = !!(rv && rv.locked && !rv.planned);
-      road = rows.filter((r) => r.f.status !== 'dropped').map((r) => ({ id: r.f.id, name: r.f.name, is: (words.get(r.key) || {}).is || r.f.status || 'open',
+      road = rows.filter((r) => r.f.status !== 'dropped').map((r) => ({ id: r.f.id, key: r.key, name: r.f.name, is: (words.get(r.key) || {}).is || r.f.status || 'open',
         ...(isReview(r.f) ? { review: true } : {}), ...(labelsOf(r.f).includes('look') ? { look: true } : {}), ...(open.has(r.f.id) ? { unreviewed: true } : {}) }));
     }
     const keys = new Set(session ? db.stmt(`SELECT DISTINCT rt.task FROM run_tasks rt JOIN runs r ON r.id = rt.run WHERE r.ended IS NULL AND r.session = ? ORDER BY rt.task`)

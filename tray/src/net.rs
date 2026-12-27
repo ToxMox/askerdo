@@ -32,6 +32,7 @@ use serde_json::Value;
 
 use crate::http::{self, Pull};
 use crate::sse;
+use crate::sys::open_link;
 use crate::url;
 use crate::{
     App, Asleep, Bypass, BypassOn, BypassSession, BypassTime, Card, Dot, EXIT_GONE, EXIT_INSTANCE,
@@ -802,6 +803,49 @@ fn press_words(body: &str) -> String {
         .join(" ")
 }
 
+// Only the two identifiers come from the local relay. Windows registers
+// t3code for desktop links. The in-chat t3-thread scheme is different.
+fn thread_link(value: &Value) -> Option<String> {
+    let part = |name: &str| {
+        let s = value.get(name)?.as_str()?;
+        if s.is_empty() || s.len() > 1024 ||
+            !s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b':')) {
+            return None;
+        }
+        Some(s.replace(':', "%3A"))
+    };
+    Some(format!("t3code://threads/{}/{}", part("environmentId")?, part("threadId")?))
+}
+
+fn question_link(app: &Arc<App>, question: &str) -> Option<String> {
+    let raw = format!("{}api/question-target/{question}", app.args.board);
+    let target = url::parse(&raw)?;
+    let headers = [("User-Agent", agent(app))];
+    let mut resp = http::send(http::Request {
+        method: "POST",
+        url: &target,
+        headers: &headers,
+        body: Some(b""),
+        connect_timeout: CONNECT_TIMEOUT,
+        io_timeout: Duration::from_secs(2),
+    }).ok()?;
+    if resp.status != 200 { return None; }
+    thread_link(&serde_json::from_slice(&resp.drain(4096)).ok()?)
+}
+
+pub fn open_question_owner(app: Arc<App>, question: String, card: String) {
+    std::thread::spawn(move || {
+        open_owner_or_card(question_link(&app, &question), &card, open_link);
+    });
+}
+
+fn open_owner_or_card(link: Option<String>, card: &str, mut open: impl FnMut(&str) -> bool) {
+    if let Some(link) = link && open(&link) {
+        return;
+    }
+    open(card);
+}
+
 /* THE RECENT FILES MENU'S CLICK, net::pause's exact shape.
  * TWO HOPS ON PURPOSE: the exe asks the board to open the ref by record id and
  * index, so it never holds a path it was not handed on a frame. */
@@ -944,7 +988,8 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicI32};
 
     use super::{
-        Event, OPEN_BODY, Ping, event_of, ping_answer, state_frame, well_formed, well_formed_ref,
+        Event, OPEN_BODY, Ping, Value, event_of, open_owner_or_card, ping_answer, state_frame,
+        thread_link, well_formed, well_formed_ref,
     };
     use crate::journal::Journal;
     use crate::{App, Card, Dot, Face};
@@ -1098,6 +1143,29 @@ mod tests {
         let (_, _, _, paused, label) = face(&app);
         assert_eq!(paused, "");
         assert_eq!(label, "");
+    }
+
+    #[test]
+    fn a_question_opens_the_owner_or_falls_back_to_its_board_card() {
+        let mut target = serde_json::json!({"environmentId":"env-1", "threadId":"mcp:1"});
+        let link = "t3code://threads/env-1/mcp%3A1";
+        let board = "http://127.0.0.1:4321/s/r/Q1";
+        for (owner, result, expected) in [
+            (thread_link(&target), true, vec![link]),
+            (thread_link(&target), false, vec![link, board]),
+            (None, true, vec![board]),
+        ] {
+            let mut launches = Vec::new();
+            open_owner_or_card(owner, board, |url| {
+                launches.push(url.to_owned());
+                result
+            });
+            assert_eq!(launches, expected);
+        }
+        for bad in ["", "../outside", "other?send=1", "x%2Fy", "a#b"] {
+            target["threadId"] = Value::from(bad);
+            assert!(thread_link(&target).is_none());
+        }
     }
 
     /* a well-formed key rides beside the label; any other is dropped to '' */

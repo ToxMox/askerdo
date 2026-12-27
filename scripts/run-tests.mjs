@@ -3,32 +3,49 @@
  * fails the run when the tests left anything in that home. The full output goes
  * to a log file; the console gets each failing test and the counts.
  *
- * Usage: node scripts/run-tests.mjs [--verbose] [test files...]
- *        node scripts/run-tests.mjs [--verbose] --plugin [plugin test files...]
+ * A test file that passed while nothing it reads has changed since is skipped, a pass in another worktree
+ * counting too (scripts/passed.mjs); --all runs those as well.
+ *
+ * Usage: node scripts/run-tests.mjs [--verbose] [--all] [test files...]
+ *        node scripts/run-tests.mjs [--verbose] [--all] --plugin [plugin test files...]
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, globSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { contentOf, passes, pluginReads, readsOf, recordName, touched } from './passed.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /* the suite's own seams (test/helpers/sandbox.mjs SEAM_VARS), the board and data dir a
    spawned CLI honours over the throwaway home, and the nested runner's context, which
    turns a child node --test into a silent subtest stream */
-const DROP = ['ASKERDO_ROOT', 'ASKERDO_SANDBOX_HOME', 'ASKERDO_MOD', 'CLAUDE_CODE_SESSION_ID',
+const DROP = ['ASKERDO_ROOT', 'ASKERDO_SANDBOX_HOME', 'ASKERDO_MOD', 'CLAUDE_CODE_SESSION_ID', 'T3CODE_THREAD_ID',
   'ASKERDO_BOARD_URL', 'ASKERDO_BOARD_TOKEN', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_CONFIG_DIR', 'NODE_TEST_CONTEXT'];
+/* what the session or thread that starts the run puts in its environment: no test is about it, and it would
+   make each session's runs differ */
+const SESSION = /^(CLAUDE|T3CODE_|MCP_|AI_AGENT$|ASKERDO_(PROC|BYPASS_SEEN)$)/i;
+/* what one of Windows' shells, or an agent's tool for it, adds and the other does not */
+const FROM_SHELL = /^(SHELL|SHLVL|MSYSTEM|EXEPATH|PLINK_PROTOCOL|PROMPT|TERM|NO_COLOR|GCM_INTERACTIVE|GIT_ASKPASS|GIT_TERMINAL_PROMPT|PWD|OLDPWD|_)$/i;
 /* claude.exe writes its own state file into HOME on every run */
 const PLUGIN_LEAVES = ['.claude.json'];
-const LOGS = join(resolve(tmpdir()), 'askerdo-test-logs');
+/* `git config askerdo.scratch <folder>` keeps what tests make in one folder, for every worktree; else TEMP */
+const BASE = scratchBase();
+const LOGS = join(BASE, 'askerdo-test-logs');
+const PASSES = join(BASE, 'askerdo-test-passes');
 const LOG_DAYS = 7;
+/* a node run: which files share a process, and the longest first */
+const SUITE = join(REPO, 'scripts', 'whole-suite.mjs');
+const READS = join(REPO, 'scripts', 'reads.cjs');
 /* the lines of one failure's message and of its stack the console shows */
 const MESSAGE_LINES = 20;
 const STACK_LINES = 3;
 /* the PC's queue of runs, shared by every checkout; a runner sets TURN_ENV for its
    child, so a runner a test spawns runs inside its parent's turn */
-const TURNS = join(resolve(tmpdir()), 'askerdo-test-turns');
+const TURNS = join(BASE, 'askerdo-test-turns');
 const TURN_ENV = 'ASKERDO_RUN_TESTS_TURN';
+/* the list test/helpers/sandbox.mjs writes each sandbox it mints to */
+const SANDBOXES_ENV = 'ASKERDO_RUN_TESTS_SANDBOXES';
 const BEAT_MS = 10000;
 const STALE_MS = 60000;
 
@@ -73,6 +90,28 @@ export async function takeTurn(kind, { full = false, dir = TURNS, pid = process.
     await sleep(pollMs);
   }
 }
+
+/* The folders of runs that were killed before they removed them. A run takes its turn before it
+   makes its folder, so one no live turn is older than has no run left. Links inside go as links. */
+export function clearStopped({ base = BASE, dir = TURNS } = {}) {
+  const live = readdirSync(dir).map((n) => /^(\d+)-(\d+)-(?:node|plugin)$/.exec(n)).filter((m) => m && alive(Number(m[2]))).map((m) => Number(m[1]));
+  const cleared = [];
+  for (const name of readdirSync(base)) {
+    if (!/^askerdo-run-[A-Za-z0-9]{6}$/.test(name)) continue;
+    const path = join(base, name);
+    try {
+      const st = lstatSync(path);
+      if (!st.isDirectory() || live.some((t) => t <= st.mtimeMs)) continue;
+      rmSync(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      cleared.push(name);
+    } catch { /* a process still holds it: the next run tries again */ }
+  }
+  return cleared;
+}
+
+/* every test file here; node's own search would start the helpers under test/ too */
+export const testFiles = (root = REPO) => globSync('**/*.test.mjs', { cwd: root, exclude: (f) => f === 'node_modules' || f.startsWith('.') })
+  .map((f) => join(root, f)).sort();
 
 const vparts = (v) => v.split('.').map((n) => parseInt(n, 10) || 0);
 const vcmp = (a, b) => {
@@ -199,6 +238,27 @@ function pruneLogs() {
   }
 }
 
+function scratchBase() {
+  const set = spawnSync('git', ['config', '--get', 'askerdo.scratch'], { cwd: dirname(fileURLToPath(import.meta.url)), encoding: 'utf8', windowsHide: true });
+  const dir = String(set.stdout ?? '').trim();
+  return dir && existsSync(dir) ? resolve(dir) : resolve(tmpdir());
+}
+
+/* The run's own sandboxes that its tests could not remove: Windows refuses a file a
+   test process holds open until it dies. Only listed paths directly under `temp` go. */
+function dropSandboxes(list, temp) {
+  let dirs = [];
+  try { dirs = readFileSync(list, 'utf8').split('\n').filter(Boolean); } catch { return; }
+  let removed = 0;
+  for (const dir of dirs) {
+    if (dirname(resolve(dir)) !== temp || !/-[A-Za-z0-9]{6}$/.test(basename(dir)) || !existsSync(dir)) continue;
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); removed++; }
+    catch { say('could not remove ' + dir + ': a process still holds it, remove it by hand'); }
+  }
+  rmSync(list, { force: true });
+  if (removed) say('removed ' + removed + (removed === 1 ? ' sandbox' : ' sandboxes') + ' still open when the tests ended');
+}
+
 function run(cmd, args, env, shell, log, verbose) {
   return new Promise((done) => {
     let out = '';
@@ -296,7 +356,8 @@ async function runPluginFiles(engine, files, env, log, verbose) {
 async function main(argv) {
   const plugin = argv.includes('--plugin');
   const verbose = argv.includes('--verbose');
-  const files = argv.filter((a) => a !== '--plugin' && a !== '--verbose');
+  const all = argv.includes('--all');
+  const files = argv.filter((a) => !['--plugin', '--verbose', '--all'].includes(a));
   if (plugin && files.length) {
     const bad = notPluginFiles(files);
     if (bad.length) { say('--plugin takes only plugin test files (*.test.ts or *.test.tsx in this repo): ' + bad.join(', ')); return 2; }
@@ -305,6 +366,26 @@ async function main(argv) {
   if (plugin) {
     engine = pickEngine();
     if (engine.why) { say('no engine: ' + engine.why); return 2; }
+  }
+
+  /* the child's environment, but for what is made for this run alone */
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (DROP.includes(k) || SESSION.test(k) || (process.platform === 'win32' && FROM_SHELL.test(k))) delete env[k];
+  if (process.platform === 'win32') {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+    if (key) env[key] = realGitFirst(env[key]);
+  }
+  /* a file's name in the store, the same in every worktree; the plugin set is one, engine and all */
+  const store = passes(PASSES), set = plugin && 'plugin set';
+  let now = contentOf(REPO, env);
+  let toRun = plugin ? files : (files.length ? files.map((f) => resolve(f)) : testFiles());
+  if (now && !all) {
+    const before = plugin ? 1 : toRun.length;
+    const old = plugin ? store.had(now, set, engine.label) : 0;
+    if (!plugin) toRun = toRun.filter((f) => !store.had(now, relFile(f)));
+    const skipped = plugin ? Number(old) : before - toRun.length;
+    if (skipped) say('skipped ' + (plugin ? 'the plugin tests' : skipped + ' of ' + before + (before === 1 ? ' test file' : ' test files')) + ', passed before with all they read as it is now; --all runs them');
+    if (skipped === before) { say((plugin ? 'plugin' : 'node') + ' tests: 0 pass, 0 fail, exit 0'); return 0; }
   }
 
   let release = () => {};
@@ -325,15 +406,21 @@ async function main(argv) {
     if (waited) say('waited ' + Math.round((Date.now() - began) / 1000) + ' s');
     process.once('exit', release);
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { release(); process.exit(130); });
+    const cleared = clearStopped();
+    if (cleared.length) say('removed ' + cleared.length + (cleared.length === 1 ? ' folder' : ' folders') + ' of stopped runs: ' + cleared.join(', '));
   }
 
-  const home = mkdtempSync(join(resolve(tmpdir()), 'askerdo-test-home-'));
-  const env = { ...process.env, HOME: home, USERPROFILE: home, [TURN_ENV]: String(process.pid) };
-  for (const k of DROP) delete env[k];
-  if (process.platform === 'win32') {
-    const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
-    if (key) env[key] = realGitFirst(env[key]);
-  }
+  /* macOS hands out TMPDIR under /var, a link to /private/var, which the product's redirection
+     guards refuse: the tests get the real path */
+  const mac = process.platform === 'darwin';
+  const temp = mac ? realpathSync(BASE) : BASE;
+  /* everything a run makes in TEMP sits in one folder, removed whole at its end */
+  const work = mkdtempSync(join(temp, 'askerdo-run-'));
+  const home = join(work, 'home');
+  mkdirSync(home);
+  Object.assign(env, { HOME: home, USERPROFILE: home, TMP: work, TEMP: work, TMPDIR: work, [TURN_ENV]: String(process.pid),
+    /* `askerdo status` fetches this copy's own remote: no test waits on the network */
+    GIT_ALLOW_PROTOCOL: 'file' });
   say('home ' + home);
   mkdirSync(LOGS, { recursive: true });
   pruneLogs();
@@ -342,8 +429,10 @@ async function main(argv) {
   const logFile = join(LOGS, (plugin ? 'plugin-' : 'node-') + stamp + '-' + process.pid + '.log');
   const failFile = logFile.replace(/\.log$/, '.fails');
   const log = createWriteStream(logFile);
+  env[SANDBOXES_ENV] = logFile.replace(/\.log$/, '.dirs');
   say('log ' + logFile);
 
+  const reads = join(work, 'reads'), passFile = join(work, 'passed.json'), began = Date.now();
   let r;
   if (plugin) {
     say('engine ' + engine.label);
@@ -351,17 +440,39 @@ async function main(argv) {
     r = files.length ? await runPluginFiles(engine, files, env, log, verbose)
       : await run(engine.exe, ['plugin', 'test', '.'], env, engine.shell, log, verbose);
   } else {
-    r = await run(process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
-      '--test-reporter=' + import.meta.url, '--test-reporter-destination=' + failFile,
-      ...files.map((f) => resolve(f))], env, false, log, verbose);
+    mkdirSync(reads);
+    writeFileSync(join(work, 'files.json'), JSON.stringify(toRun));
+    r = await run(process.execPath, [SUITE, join(work, 'files.json'), failFile, join(LOGS, 'node-times.json'), passFile], {
+      ...env, ASKERDO_READS_DIR: reads, NODE_OPTIONS: ('--require "' + READS.replace(/\\/g, '/') + '" ' + (env.NODE_OPTIONS || '')).trim(),
+    }, false, log, verbose);
   }
-  release();
   await new Promise((ok) => log.end(ok));
 
   const allowed = plugin ? PLUGIN_LEAVES : [];
-  const left = readdirSync(home).filter((n) => !allowed.includes(n));
+  /* Windows makes a web cache and empty folders of its own under AppData: no test wrote those */
+  const appData = join(home, 'AppData');
+  const cache = join(appData, 'Local', 'Microsoft', 'Windows', 'INetCache');
+  const wrote = (path) => path !== cache
+    && (!path.startsWith(appData) || !statSync(path).isDirectory() || readdirSync(path).some((n) => wrote(join(path, n))));
+  const left = readdirSync(home).filter((n) => !allowed.includes(n) && wrote(join(home, n)));
+  if (now && !left.length) {
+    now = contentOf(REPO, { ...env, NODE_OPTIONS: undefined });
+    let passed = [];
+    if (plugin) passed = r.code === 0 && !files.length ? [[set, { lines: pluginReads(REPO, now), why: '' }, engine.label]] : [];
+    else try { passed = JSON.parse(readFileSync(passFile, 'utf8')).map((f) => [relFile(f), readsOf(join(reads, recordName(f)))]); } catch { /* the run was cut short */ }
+    for (const [name, { lines, why }, extra] of passed) {
+      const moved = why ? '' : touched(REPO, now, lines, began);
+      if (!why && !moved) store.keep(now, name, lines, extra);
+      else appendFileSync(logFile, 'run-tests: ' + name + ' runs again next time: ' + (why || moved + ' changed during the run') + '\n');
+    }
+    store.trim();
+  }
   rmSync(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
   if (existsSync(home)) say('could not remove ' + home + ': remove it by hand');
+  dropSandboxes(env[SANDBOXES_ENV], work);
+  try { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  catch { say('could not remove ' + work + ': a process still holds it'); }
+  release();
 
   const failed = plugin ? pluginFailures(r.out) : nodeFailures(failFile);
   rmSync(failFile, { force: true });
@@ -372,7 +483,7 @@ async function main(argv) {
   const c = counts(r.out);
   say((plugin ? 'plugin tests' : 'node tests') + ': ' + (c.pass ?? '?') + ' pass, ' + (c.fail ?? '?') + ' fail, exit ' + r.code);
   if (r.code !== 0 && !failed.length) say('the run failed with no failing test named: read the log');
-  if (left.length) say('the tests left files in the throwaway home: ' + left.join(', '));
+  if (left.length) say('the tests left files in the throwaway home, so no pass is kept: ' + left.join(', '));
   if (r.code === 0 && !left.length) say('to record the run: askerdo proc ran run-tests clean');
   return r.code !== 0 ? r.code : left.length ? 1 : 0;
 }

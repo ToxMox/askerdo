@@ -16,16 +16,16 @@ import { bypassFor } from './bypass.mjs';
 import { TrackRefusal, addItem, itemsOf, loadRecord, readiness, settleChecks, shownWorkers } from './graph.mjs';
 import { decisionsFor } from './decisions.mjs';
 import { addHistory, historyRef, inUseRefusal, noteRead, usedBy } from './history.mjs';
-import { closeChanges, editClose, isNextSession, wakeOf, wakeWords } from './upkeep.mjs';
+import { closeChanges, editClose, isNextSession, wakeOf, wakeOrDefault, wakeWords } from './upkeep.mjs';
 import { RUN_BY_HINT, copiedFrom, routedTo, runByOf } from '../handoff-text.mjs';
 import { holderWords } from '../web/feed.mjs';
-import { askFiling, inboxLacks, ladderPlace, landPlace, landedTier, openTrack, ownTrackLacks, placeCreated, placeTask, policedHeld, settlePlace, settleTalk, talkOf, waitNextSession } from './tracks.mjs';
+import { UNTIL_WAKE, askFiling, ladderPlace, landPlace, landedTier, namesNoPlace, openTrack, placeCreated, placeTask, policedHeld, settlePlace, settleTalk, talkOf, waitNextSession } from './tracks.mjs';
 import { layLeftovers, leaveOnClose } from './leftovers.mjs';
-import { placeRefusal, suggestTrack } from './found.mjs';
+import { suggestTrack } from './found.mjs';
 import { afterTask, reviewScopeOf } from './coverage.mjs';
 import { isReview } from './found.mjs';
 import { blockOf } from './task-block.mjs';
-import { SETTLED, afterEnding, gateEnding } from './ending.mjs';
+import { SETTLED, afterEnding, openSteps } from './ending.mjs';
 import { HEARD_MS, closeHeldRefusal, endSessionRuns, endTaskRuns, openRun, openRunsOn, othersRuns, withWorkers } from './runs.mjs';
 
 export { UsageError };
@@ -70,8 +70,9 @@ export const isImportFact = (front) => Boolean(front) && front.type !== 'decisio
 /* why a withdrawn record ended: a ruling never made, or a fact whose import was undone */
 export const withdrawnWhy = (front) => (front && front.type !== 'decision' ? 'its import was undone' : 'never ruled');
 
-/* In progress is read from an open run, never set; a status word naming it gets the call that starts one. */
+/* In progress is read from an open run: a session that sets the word starts its own, and one with no session is told how. */
 const IN_PROGRESS = 'in_progress';
+const begun = (input, actor) => (input && input.status === IN_PROGRESS && actorOf(actor).session ? { ...input, status: undefined, inHand: true } : input || {});
 function statusWord(kind, word, flag) {
   if (kind === 'task' && word === IN_PROGRESS) {
     throw new UsageError(flag + ' takes no in_progress: a task reads in progress while a run is open on it. Start one by taking it in hand with your session'
@@ -277,7 +278,7 @@ function editOutcomes(db, e, front, c, changed, warnings) {
   changed.push('outcomes');
 }
 
-/* --serves / --clear-serves, and a move into another workstream, which has to say what the task serves there. */
+/* --serves / --clear-serves, and a move into another workstream, which clears what the task served in the old one. */
 function editServes(db, front, before, c, changed) {
   const naming = c.serves !== undefined || c.clearServes;
   const moved = String(before.workstream || '') !== String(front.workstream || '');
@@ -288,9 +289,9 @@ function editServes(db, front, before, c, changed) {
     if (!held.length) return;
     const was = wsOfTask(db, before.workstream);
     if (was && ws && was.key === ws.key) return;
-    throw new UsageError(front.id + ' serves ' + held.join(', ') + (was ? ' of ' + was.id : '') + '; moving it '
-      + (ws ? 'to ' + ws.id : 'out of its workstream') + ' needs --serves'
-      + (ws && Object.keys(outcomeMap(ws)).length ? ' (' + ws.id + "'s outcomes: " + outcomesText(ws) + ')' : '') + ' or --clear-serves');
+    delete front.serves;
+    changed.push('serves');
+    return;
   }
   const next = c.clearServes ? [] : c.serves;
   checkServes(next, ws, front.id);
@@ -388,17 +389,15 @@ export function createRecord(db, input = {}, actor) {
   const ctx = actorOf(actor);
   return tx(db, () => {
     const line = trackRef ? openTrack(db, trackRef.trim()) : null;
-    if (p.workstream) p.workstream = refTo(db, p.workstream, 'workstream', ctx.day);
-    if (line && p.workstream && p.workstream !== line.fields.workstream) {
-      throw new UsageError(line.fields.id + ' is in another workstream than the one this task names');
-    }
+    /* a task's workstream is its track's */
     if (line) p.workstream = line.fields.workstream;
+    else if (p.workstream) p.workstream = refTo(db, p.workstream, 'workstream', ctx.day);
     p.refs = refsFor(db, p.refs, ctx.day);
     const ws = kind === 'task' ? wsOfTask(db, p.workstream) : null;
     if (kind === 'task') checkServes(p.serves, ws, '');
-    /* an inbox task carries its wake; the filing verb (fileRecord) refuses one with none */
+    /* an inbox task carries its wake; the filing verb (fileRecord) fills one left out */
     const why = unplaced === undefined ? undefined : unplaced.replace(/\s+/g, ' ').trim();
-    const woke = wakeOf(db, wake, ctx.day, null, 'create', undefined, kind === 'task' ? p.workstream : null);
+    const woke = wakeOf(db, wake, ctx.day);
     const key = mintKey(db);
     const id = pickLabel(db, kind, ctx.day);
     const created = p.created || ctx.at;
@@ -433,9 +432,9 @@ export function createRecord(db, input = {}, actor) {
   });
 }
 
-/* the board's createRecord verb (server/verbs/index.mjs). A session's task names its
-   place, a track or unplaced with a reason, else it is refused with both ways; the board's
-   hint of the best-fitting track rides the refusal and the result, never applied for it. */
+/* the board's createRecord verb (server/verbs/index.mjs). A session's task that names no
+   place lands ready now on the track it holds, else in its workstream's inbox; the board's
+   hint of the best-fitting track rides the result, never applied for it. */
 export function fileRecord(db, input = {}, actor) {
   const kind = input && input.kind !== undefined ? String(input.kind) : 'task';
   if (kind !== 'task') return createRecord(db, input, actor);
@@ -447,27 +446,24 @@ export function fileRecord(db, input = {}, actor) {
     const talk = talkOf(db, question, words, c);
     if (talk && talk.settled) return fileAtSettled(db, talk, input, (at) => fileRecord(db, at, actor), actor);
     /* a session's filing names its tier and is placed by the ladder; a task filed ended has no place */
-    const lad = ended ? null : ladderPlace(db, input, c, { via: 'create', marked: Boolean(policedHeld(db, c)) && !input[APPROVED], free: Boolean(talk) });
+    const lad = ended ? null : ladderPlace(db, input, c, { via: 'create', marked: (Boolean(policedHeld(db, c)) || namesNoPlace(input)) && !input[APPROVED], free: Boolean(talk) });
     /* last or off the held track is asked of the user, and nothing is created */
-    if (lad && lad.ask) return { asked: askFiling(db, input, c, { draft: input }, { via: 'place' }) };
+    if (lad && lad.ask) return { asked: askFiling(db, { ...input, tier: lad.tier }, c, { draft: input }, { via: 'place' }) };
     if (lad) {
-      const { track, before, after, unplaced, wake, ...base } = rest;
+      const { track: _track, before: _before, after: _after, unplaced: _why2, wake: _wake, ...base } = rest;
+      const { before, after } = lad;
       const ws = lad.inbox ? lad.inbox.ws : lad.park ? lad.park.ws : null;
-      if (lad.inbox) wakeOf(db, lad.inbox.wake, c.day, null, 'create', undefined, lad.inbox.ws);
       const r = createRecord(db, lad.track ? { ...base, track: lad.track.fields.id, before, after }
-        : { ...base, workstream: labelOf(db, ws), ...(lad.inbox ? { unplaced: lad.inbox.unplaced || 'filed at tier ' + lad.tier + ' into the inbox of ' + labelOf(db, ws) + ' until its wake', wake: lad.inbox.wake } : {}) }, actor);
+        : { ...base, workstream: labelOf(db, ws), ...(lad.inbox ? { unplaced: lad.inbox.unplaced || UNTIL_WAKE, wake: lad.inbox.wake } : {}) }, actor);
       const parked = lad.park ? landPlace(db, r.key, lad, actor) : null;
       if (talk) settleTalk(db, talk, r.key, c);
       return { ...r, ...(parked ? { track: parked.track, parked: true, ...(parked.unpark ? { unpark: parked.unpark } : {}) } : {}), ...settlePlace(db, r.key, lad, actor) };
     }
     const ws = said(input.workstream) ? resolveRecord(db, input.workstream.trim(), { day: c.day }) : null;
     const hint = suggestTrack(db, { ...input, workstream: ws && ws.kind === 'workstream' ? ws.key : null }, c.session);
-    const at = { via: 'create', workstream: ws && ws.kind === 'workstream' ? ws.label : null };
-    if (c.session && !said(input.track) && !said(input.unplaced)) throw new UsageError(placeRefusal(hint, at));
-    /* every inbox filing names its wake, whoever files it; a task filed ended is none */
-    const no = said(input.track) || ended ? null : inboxLacks(input.unplaced, input.wake, at) || ownTrackLacks(db, input.wake, c.session, at);
-    if (no) throw new UsageError(no);
-    const r = createRecord(db, rest, actor);
+    /* every inbox task has its wake, a default one when its filing names none */
+    const inbox = said(input.track) || ended ? {} : { unplaced: said(input.unplaced) ? input.unplaced : UNTIL_WAKE, wake: wakeOrDefault(db, ws && ws.key, input.wake, c.day) };
+    const r = createRecord(db, { ...rest, ...inbox }, actor);
     if (talk) settleTalk(db, talk, r.key, c);
     const out = hint && hint.track !== r.track ? { ...r, suggested: hint } : r;
     return ended ? out : { ...out, ...settlePlace(db, r.key, { tier: landedTier(db, r.key, c.session), approved: Boolean(input[APPROVED] || talk) }, actor) };
@@ -514,9 +510,10 @@ function applyEdit(k, front, c) {
    holds several, each started when taken. A run another session has open on the task (in
    hand or its agent's) moves only by a take-over, which that session hears from the run's
    end line. Gives back the note the take's line carries. */
+/* Gives back what a task taken before it was ready still waits on, for the taker to hear. */
 function settleHand(db, e, front, c, ctx, changed) {
-  const ended = TERMINAL.task.includes(front.status);
-  if (c.inHand && ended) throw new UsageError(front.id + ' is ' + front.status + '; an ended task is never in hand');
+  let waited;
+  if (c.inHand && TERMINAL.task.includes(front.status)) throw new UsageError(front.id + ' closes in this call, so it is not taken in hand too');
   const open = openRunsOn(db, e.key);
   const mine = open.find((r) => r.worker === 'session' && r.session === ctx.session);
   if (c.inHand && !mine) {
@@ -527,10 +524,10 @@ function settleHand(db, e, front, c, ctx, changed) {
     if (front.status === 'open' && !open.length) {
       const r = readiness(db, e.key);
       const reason = typeof c.reason === 'string' ? c.reason.trim() : '';
-      if (!r.ready && !reason) {
-        throw new UsageError(front.id + ' is not ready (' + r.held + '): give a reason to take it in hand anyway, or remove the edge that is wrong');
+      if (!r.ready) {
+        waited = r.held;
+        notes.push('taken in hand before ready (' + r.held + ')' + (reason ? ': ' + reason : ''));
       }
-      if (!r.ready) notes.push('taken in hand before ready: ' + reason);
     }
     openRun(db, { tasks: [e.key], worker: 'session', takeOver: c.takeOver === true, continues: c.continues, note: notes.join('; ') || undefined }, asActor(ctx));
     changed.push('inHand');
@@ -539,6 +536,7 @@ function settleHand(db, e, front, c, ctx, changed) {
     endSessionRuns(db, { tasks: [e.key] }, asActor(ctx));
     changed.push('inHand');
   }
+  return waited;
 }
 
 /* A verb's read actor back as an actor for a writer, its session `session` when named. */
@@ -602,20 +600,13 @@ function movedTexts(e, c) {
   return { body, moved };
 }
 
-/* a task's intent and description rewrite in place until its work
-   starts; after that a note carrying the new text amends them, the note its why. */
-function editTexts(db, e, k, c) {
+/* a task's intent and description rewrite in place, the old text kept in the history;
+   a note carrying the new text says why as well. */
+function editTexts(e, k, c) {
   if (c.intent === undefined && c.description === undefined) return null;
   if (k.kind !== 'task') throw new UsageError("only a task's intent and description are rewritten by edit");
   const { body, moved } = movedTexts(e, c);
-  if (!moved.length) return null;
-  const why = startedBy(db, e);
-  if (why) {
-    const flags = moved.map((m) => '--' + m.field + ' "..."').join(' ');
-    throw new UsageError(e.front.id + ' has started (' + why + '), so the rewrite is an amend with its why:\n'
-      + 'note ' + e.front.id + ' ' + flags + ' --body "why the work changed" (task_update and the note tool take the same fields).');
-  }
-  return { body, moved };
+  return moved.length ? { body, moved } : null;
 }
 
 const fieldNamed = (c) => ['name', 'status', 'priority', 'workstream', 'handoff', 'serves', 'projectRepos', 'runBy', 'reviewScope', 'intent', 'description'].some((key) => c[key] !== undefined)
@@ -626,7 +617,8 @@ const fieldNamed = (c) => ['name', 'status', 'priority', 'workstream', 'handoff'
    `input` is { id, kind?, version?, ...today's change flags }; track (with before
    and after) or unplaced moves a task to the place its filer judged. A close
    carries its leftovers, filed with it in one transaction (leftovers.mjs). */
-export function editRecord(db, input = {}, actor) {
+export function editRecord(db, raw = {}, actor) {
+  const input = begun(raw, actor);
   const { track, before, after, unplaced, wake, leftovers, tier, ladder: _ladder, whyMark: _mark, newTrack, unparkWhen, whyElsewhere, last, here, question, words, ...rest } = input || {};
   const place = { track, before, after, unplaced, wake };
   /* a move to a new home (not an edge on the track it holds) names its tier */
@@ -648,14 +640,19 @@ export function editRecord(db, input = {}, actor) {
     const inbox = !db.stmt('SELECT 1 FROM track_items WHERE task = ?').get(e.key);
     const again = inbox && wake !== undefined && [track, tier, newTrack, unparkWhen, rest.workstream].every((v) => v === undefined);
     const base = () => out || { id: e.front.id, kind: 'task', name: e.front.name };
-    const versionNow = () => db.stmt('SELECT version FROM records WHERE key = ?').get(e.key).version;
+    const versionNow = () => versionOf(db, e.key);
+    /* the call's own leftovers, then the open steps the close filed */
+    const leave = () => {
+      const list = [...(leaving ? leaveOnClose(db, e.key, leftovers, actor) : []), ...((out && out.leftovers) || [])];
+      return list.length ? list : null;
+    };
     const talk = talkOf(db, question, words, c);
     const free = Boolean(input[APPROVED]) || Boolean(talk);
     const f = { ...place, tier, newTrack, unparkWhen, whyElsewhere, last, here, workstream: rest.workstream, ...(input[APPROVED] ? { [APPROVED]: input[APPROVED] } : {}) };
     /* a moved task asked of the user stays where it is; the close and its leftovers still land */
-    const askMove = () => {
-      const asked = askFiling(db, f, c, { task: e.front.id }, { via: 'place', task: e.front.id }, new Set([e.key]));
-      const left = leaving ? leaveOnClose(db, e.key, leftovers, actor) : null;
+    const askMove = (tierAsked) => {
+      const asked = askFiling(db, { ...f, tier: tierAsked }, c, { task: e.front.id }, { via: 'place', task: e.front.id }, new Set([e.key]));
+      const left = leave();
       return { ...base(), changed: out ? out.changed : [], asked, ...(left ? { leftovers: left, steps: stepsOf(left) } : {}), version: versionNow() };
     };
     /* a next-session wake alone sets the wait on the track the task is on, no filing; on the held track a later session is asked */
@@ -663,20 +660,20 @@ export function editRecord(db, input = {}, actor) {
       const heldRec = free ? null : policedHeld(db, c);
       const onHeld = heldRec && db.stmt('SELECT 1 FROM track_items WHERE track = ? AND task = ?').get(heldRec.key, e.key);
       const sw = onHeld ? bypassFor(db, c, heldRec) : null;
-      if (onHeld && !sw) return askMove();
+      if (onHeld && !sw) return askMove(tier);
       const placed = waitNextSession(db, e.key, actor);
-      const left = leaving ? leaveOnClose(db, e.key, leftovers, actor) : null;
+      const left = leave();
       return { ...base(), changed: [...(out ? out.changed : []), 'wake'], placed, ...(left ? { leftovers: left, steps: stepsOf(left) } : {}), version: versionNow() };
     }
     const moves = moving && !again;
     const lad = moves ? ladderPlace(db, { ...f, name: e.front.name, labels: e.front.labels }, c,
       { via: 'edit', task: e.front.id, taskWs: e.front.workstream, unplaced: inbox ? e.front.unplaced : undefined, marked: Boolean(policedHeld(db, c)) && !input[APPROVED], free, skip: new Set([e.key]) }) : null;
-    if (lad && lad.ask) return askMove();
+    if (lad && lad.ask) return askMove(lad.tier);
     const placed = lad ? landPlace(db, e.key, lad, actor) : placing ? placeTask(db, e.key, place, actor) : null;
     const settled = moves && placed && !placed.asked ? settlePlace(db, e.key, lad || { tier: landedTier(db, e.key, c.session), approved: free }, actor) : null;
     if (talk && placed && !placed.asked) settleTalk(db, talk, e.key, c);
-    const left = leaving ? leaveOnClose(db, e.key, leftovers, actor) : null;
-    const version = db.stmt('SELECT version FROM records WHERE key = ?').get(e.key).version;
+    const left = leave();
+    const version = versionNow();
     /* a third wake stores nothing; the user is asked instead */
     return { ...(out || { id: e.front.id, kind: 'task', name: e.front.name }), changed: [...(out ? out.changed : []), ...(placed && !placed.asked ? ['place'] : [])],
       ...(placed ? { placed } : {}), ...(settled || {}), ...(left ? { leftovers: left, steps: stepsOf(left) } : {}), version };
@@ -686,15 +683,32 @@ export function editRecord(db, input = {}, actor) {
 /* A bulk call's steps, each filed (id) or asked (the question register returned), by their number from 1. */
 export const stepsOf = (list) => list.map((t, i) => (t.asked && !t.id ? { step: i + 1, asked: t.asked } : { step: i + 1, id: t.id }));
 
+const versionOf = (db, key) => db.stmt('SELECT version FROM records WHERE key = ?').get(key).version;
+
+/* A done task's steps the close did not settle, filed as one task that names them, ready now, and struck where they were.
+   They stay on the closing task's own track, which is no new place to ask the user about. */
+function fileOpenSteps(db, key, settled, actor) {
+  const open = openSteps(db, key, settled);
+  if (!open.length) return null;
+  const { fields: f } = loadRecord(db, key);
+  const row = db.stmt('SELECT track FROM track_items WHERE task = ?').get(key);
+  const heldRec = policedHeld(db, actorOf(actor));
+  const at = row && heldRec && heldRec.key !== row.track ? { track: labelOf(db, row.track), [APPROVED]: f.id } : {};
+  const step = { name: open.length === 1 ? open[0].text : 'Open steps of ' + f.id + ': ' + f.name, priority: f.priority, ...at,
+    description: open.map((s) => stepShort(f.id, s.n, s.text)).join('\n') };
+  const left = leaveOnClose(db, key, [step], actor);
+  settleChecks(db, key, { strike: open.map((s) => ({ step: s.n, why: leftWhy(left[0]) })) }, actor);
+  return left;
+}
+
 function editFields(db, input, actor) {
-  const c = { ...input };
+  const c = { ...begun(input, actor) };
   const ctx = actorOf(actor);
   if (c.kind !== undefined && !WORK_KINDS[c.kind]) throw new UsageError(refusal[c.kind] || 'unknown record kind: ' + c.kind);
   if (c.kind === 'knowledge') throw new UsageError(refusal.knowledge);
   for (const key of ['ordinal', 'plan', 'clearPlan']) {
     if (c[key] !== undefined) throw new UsageError('a task has no ' + key.replace('clearPlan', 'plan') + ' on the board: its track and place are the track verbs');
   }
-  if (c.landed) throw new UsageError('a task carries no landed mark: a look task ends by asking the user one question gating it (register with gates), and its session closes it once the answer is right');
   if (c.name !== undefined) {
     if (typeof c.name !== 'string' || !c.name.trim()) throw new UsageError('--name needs a non-empty value');
     c.name = c.name.trim();
@@ -730,8 +744,16 @@ function editFields(db, input, actor) {
   if (!fieldNamed(c)) throw new UsageError('edit needs at least one field flag');
 
   return tx(db, () => {
-    const e = target(db, c.id, c.kind ? [c.kind] : ['workstream', 'task'], ctx.day, 'edit');
+    let e = target(db, c.id, c.kind ? [c.kind] : ['workstream', 'task'], ctx.day, 'edit');
     const k = WORK_KINDS[e.kind];
+    /* taking an ended task in hand opens it again first, since an ended task takes no run */
+    const reopened = c.inHand && c.status === undefined && k.kind === 'task' && TERMINAL.task.includes(e.front.status) ? e.front.status : null;
+    if (reopened) {
+      checkVersion(e, c);
+      delete c.version;
+      editFields(db, { id: c.id, status: 'open' }, actor);
+      e = target(db, c.id, ['task'], ctx.day, 'edit');
+    }
     if (c.status !== undefined) {
       if (k.kind !== 'task') throw new UsageError('a ' + k.kind + ' changes state through ' + k.verb + ' close and reopen, not --status');
       if (!k.statuses.includes(statusWord(k.kind, c.status, '--status'))) throw new UsageError('status must be one of ' + k.statuses.join(', '));
@@ -750,10 +772,8 @@ function editFields(db, input, actor) {
     if ((c.runBy !== undefined || c.clearRunBy) && k.kind !== 'task') throw new UsageError('only a task is run by someone');
     if (c.reviewScope !== undefined && k.kind !== 'task') throw new UsageError('only a review task has a review scope');
     checkVersion(e, c);
-    const texts = editTexts(db, e, k, c);
-    /* the one close (ending.mjs): refused, writing nothing, while a step stays open */
+    const texts = editTexts(e, k, c);
     if (k.kind === 'task' && TERMINAL.task.includes(c.status) && !TERMINAL.task.includes(e.front.status)) {
-      gateEnding(db, e.key, e.front.id, c[SETTLED]);
       /* another session's open run moves only by a take-over, a close's too */
       const held = ctx.session ? othersRuns(db, e.key, ctx.session) : [];
       if (held.length && !c.takeOver) throw closeHeldRefusal(db, e.front.id, held, ctx);
@@ -767,17 +787,18 @@ function editFields(db, input, actor) {
     if (front.reviewScope === 'project' && !isReview(front)) throw new UsageError(front.id + ' has a project review scope, so it keeps the label review (--review-scope track clears the scope)');
     if (texts) changed.push(...texts.moved.map((m) => m.field));
     const warnings = [];
+    let waited;
     if (k.kind === 'workstream') editOutcomes(db, e, front, c, changed, warnings);
     if (k.kind === 'task') {
       editServes(db, front, before, c, changed);
-      settleHand(db, e, front, c, ctx, changed);
+      waited = settleHand(db, e, front, c, ctx, changed);
     }
     editClose(db, e, front, c, changed, ctx);
     if (!changed.length) return { id: front.id, kind: k.kind, name: front.name, changed: [], version: e.version };
     /* taking and letting go answer in their own words */
     const hand = changed.includes('inHand') ? (c.inHand ? 'taken' : 'let go') : null;
     /* the hand is the run's, written with its own line: the record itself moves only for the rest */
-    if (changed.every((x) => x === 'inHand')) return { id: front.id, kind: k.kind, name: front.name, changed, hand, version: e.version };
+    if (changed.every((x) => x === 'inHand')) return { id: front.id, kind: k.kind, name: front.name, changed: [...(reopened ? ['status'] : []), ...changed], hand, ...(waited ? { waited } : {}), version: e.version };
     if (changed.includes('status')) endingStamps(db, k.kind, front, before, ctx);
     front.updated = ctx.at;
     const fields = orderFront(k, front);
@@ -795,32 +816,35 @@ function editFields(db, input, actor) {
     if (ending) endTaskRuns(db, e.key, ending, asActor(ctx), { takeOver: c.takeOver === true });
     /* the shared check, a review's default covers */
     const covers = ending ? afterEnding(db, e.key, fields, ending, ctx, actor) : null;
-    return { id: fields.id, kind: k.kind, name: fields.name, changed, ...(hand ? { hand } : {}), ...(covers ? { covers } : {}), version: e.version + 1, ...(warnings.length ? { warnings } : {}) };
+    const left = ending === 'done' ? fileOpenSteps(db, e.key, c[SETTLED], actor) : null;
+    return { id: fields.id, kind: k.kind, name: fields.name, changed, ...(hand ? { hand } : {}), ...(waited ? { waited } : {}), ...(covers ? { covers } : {}), ...(left ? { leftovers: left, steps: stepsOf(left) } : {}), version: versionOf(db, e.key), ...(warnings.length ? { warnings } : {}) };
   });
 }
 
 /* task update: the field edit, the steps and the note in one transaction, so a
    refusal part way through leaves nothing written. An agent's run opens at its dispatch. */
-export function taskUpdate(db, input = {}, actor) {
+export function taskUpdate(db, raw = {}, actor) {
+  const input = begun(raw, actor);
   const { id, reason, status, note, name, priority, addLabel, removeLabel, leftovers, description, intent, wake } = input || {};
   if (status !== undefined) statusWord('task', status, '--status');
-  if ((description !== undefined || intent !== undefined) && note === undefined) throw new UsageError('a new description or intent rides --note: why the work changed');
+  /* new text rides the note as its why; with no note it is an edit in place */
+  const texts = note === undefined ? { ...(description !== undefined ? { description } : {}), ...(intent !== undefined ? { intent } : {}) } : {};
   /* a new title with a note is an amend like the description, the note its why */
   const retitle = note !== undefined && name !== undefined ? name : undefined;
   const edit = { name: retitle === undefined ? name : undefined, priority, inHand: input.inHand === true, letGo: input.letGo === true, takeOver: input.takeOver === true && (input.inHand === true || status !== undefined), addLabel, removeLabel, reason,
     ...(input.takeOver === true && input.inHand === true && typeof input.continues === 'string' && input.continues.trim() ? { continues: input.continues.trim() } : {}),
-    ...(status !== undefined ? { status } : {}), ...(leftovers !== undefined ? { leftovers } : {}), ...(wake !== undefined ? { wake } : {}) };
+    ...texts, ...(status !== undefined ? { status } : {}), ...(leftovers !== undefined ? { leftovers } : {}), ...(wake !== undefined ? { wake } : {}) };
   const editing = edit.name !== undefined || priority !== undefined || edit.inHand || edit.letGo || edit.status !== undefined
-    || Boolean(addLabel?.length) || Boolean(removeLabel?.length) || leftovers !== undefined || wake !== undefined;
+    || Boolean(addLabel?.length) || Boolean(removeLabel?.length) || leftovers !== undefined || wake !== undefined || Object.keys(texts).length > 0;
   const { checks, moveSteps: moves } = input || {};
-  if (moves !== undefined && leftovers !== undefined) throw new UsageError('moveSteps and leftovers go in two calls: move the steps first, then close with its leftovers');
   if (!editing && note === undefined && checks === undefined && moves === undefined) throw new UsageError('task update needs --status, --priority, --name, --in-hand, --let-go, --wake, a label, a check, a step to move or --note');
-  if (wake !== undefined && leftovers !== undefined) throw new UsageError('a wake keeps the task open, so it and a close go in two calls');
   return tx(db, () => {
     const out = {};
     const woke = wake === undefined ? null : wakeTarget(db, id, wake, actor);
     if (checks !== undefined) out.checks = settleChecks(db, id, checks, actor);
     if (moves !== undefined) Object.assign(out, moveSteps(db, id, moves, actor));
+    /* a wake sent with a close is set first, since a closed task takes none */
+    if (woke && TERMINAL.task.includes(edit.status)) { editRecord(db, { id, kind: 'task', wake }, actor); delete edit.wake; }
     const left = stepsLeft(db, id, edit.leftovers, actor);
     /* the steps its leftovers file count as settled at the close; they are struck once filed */
     if (left) { edit.leftovers = left.steps; edit[SETTLED] = left.taken; }
@@ -829,6 +853,7 @@ export function taskUpdate(db, input = {}, actor) {
     /* the reply names the checklist's change, so an edit that changed nothing else never reads unchanged */
     if (out.edit && out.checks && out.checks.did) out.edit.checklist = out.checks.did;
     if (out.edit && out.edit.hand) out.hand = out.edit.hand;
+    if (out.edit && out.edit.waited) out.waited = out.edit.waited;
     if (out.edit && out.edit.leftovers) Object.assign(out, { leftovers: out.edit.leftovers, steps: out.edit.steps });
     if (left && left.taken.length && out.leftovers) {
       const strike = left.taken.map((n, i) => ({ step: n, why: leftWhy(out.leftovers[left.at[i]]) }));
@@ -1047,8 +1072,9 @@ export function reopenRecord(db, input = {}, actor, opts) {
 
 /* `input` is { id, text, name?, description?, intent?, goal? }. A workstream with no Journal gets
    one with its first note. A new title, description or intent (a task) or goal (a track) is an
-   amend: the text replaced in place, the old kept in the history with the note as its why. */
-export function noteRecord(db, input = {}, actor) {
+   amend: the text replaced in place, the old kept in the history with the note as its why.
+   opts.reviewed, set only inside the server, keeps the note on the one record the user saw named. */
+export function noteRecord(db, input = {}, actor, opts) {
   const ctx = actorOf(actor);
   const body = String(input.text ?? '').trim();
   if (!body) throw new UsageError('note needs its body text on stdin');
@@ -1060,24 +1086,31 @@ export function noteRecord(db, input = {}, actor) {
   }
   return tx(db, () => {
     const raw = String(input.id ?? '').trim();
-    const e = resolveRecord(db, raw, { day: ctx.day });
+    const asked = resolveRecord(db, raw, { day: ctx.day });
+    /* a question's notes rows hold its answer text, so a remark on one goes to the decision that answers it, else the task it gates */
+    const e = asked && asked.kind === 'question' ? homeOfQuestion(db, asked) : asked;
+    if (!e && asked) throw new UsageError(raw + ' is a question no decision answers and no task waits on, and its notes hold its answer: put the remark on the task or track it is about');
     if (!e || e.kind === 'profile' || e.kind === 'handoff') throw new UsageError('unknown record id: ' + raw);
-    /* a question's notes rows hold its answer text */
-    if (e.kind === 'question') throw new UsageError(raw + ' is a question, whose notes hold its answer; note takes WS-n, T-n, TR-n or K-n. '
-      + 'A remark about ' + raw + ' goes on the decision that answers it (note K-n) or the task it gates (note T-n)');
     const named = Object.keys(rewrite);
     const fits = (TEXT_FIELDS[e.kind] || []).map(([f]) => f).concat(e.kind === 'task' ? ['name'] : []);
     const stray = named.filter((f) => !fits.includes(f));
     if (stray.length) throw new UsageError('a note rewrites a task\'s title, description and intent, or a track\'s goal; ' + raw + ' takes no ' + stray.join(', '));
-    const text = guardHeadings(body);
+    const text = guardHeadings((e === asked ? '' : 'On ' + asked.label + ': ') + body);
     const { fields, moved } = journalWrite(db, e, text, body, rewrite, named, ctx);
-    const routed = routeNote(db, fields.id, text, ctx);
-    const out = { id: fields.id, kind: e.kind, name: fields.name, note: ctx.at + ': ' + text, ...routed };
+    const routed = opts?.reviewed === true ? {} : routeNote(db, fields.id, text, ctx);
+    const out = { id: fields.id, kind: e.kind, name: fields.name, note: ctx.at + ': ' + text, at: ctx.at, ...routed };
     if (moved.length) return { ...out, amended: moved.map((m) => m.field) };
     /* the text a note that names a scope change may rewrite, so the caller can offer it prefilled */
     const lead = (TEXT_FIELDS[e.kind] || [])[0];
     return lead ? { ...out, current: { field: lead[0], text: shownSectionsOf(e.body)[lead[1]] ?? '' } } : out;
   });
+}
+
+/* Where a remark on a question is read: the newest decision answering it, else the first task it gates. */
+function homeOfQuestion(db, q) {
+  const k = db.stmt("SELECT key FROM records WHERE kind = 'knowledge' AND json_extract(fields, '$.question') = ? ORDER BY json_extract(fields, '$.created') DESC LIMIT 1").get(q.key);
+  const key = k ? k.key : listOf(q.front, 'gates')[0];
+  return key ? resolveRecord(db, key) : null;
 }
 
 /* A handoff's goal through a note's amend, the note its why; the old text when it changed, else null. */
@@ -1226,24 +1259,45 @@ export function mintKnowledge(db, p, ctx) {
     const held = db.stmt("SELECT label FROM records WHERE kind = 'knowledge' AND json_extract(fields, '$.legacy') = ?").get(p.legacy);
     if (held) throw new UsageError(p.legacy + ' is already ' + held.label);
   }
+  const key = mintKey(db);
+  const id = pickLabel(db, 'knowledge', ctx.day);
+  const fields = orderFront(WORK_KINDS.knowledge, {
+    ...knowledgeSaid(db, p, ctx), id, key,
+    created: p.created || ctx.at, updated: ctx.at, labelHistory: [historyItem({ label: id, from: ctx.day })],
+  });
+  putRecord(db, { key, kind: 'knowledge', slug: kebab(p.title, 'knowledge'), fields, body: knowledgeBody(p) });
+  return { fields, line: { verb: 'create', kind: 'knowledge', front: fields, changes: changesOf({}, fields) } };
+}
+
+const knowledgeBody = (p) => workBody('knowledge', { description: p.title, body: p.body });
+
+/* What a payload says, as its record keeps it: no id and no stamp. */
+function knowledgeSaid(db, p, ctx) {
   /* a link names a record that exists, stored as its key; an empty one is left out, so old fronts read unchanged */
   const links = (list, kind) => {
     const keys = [...new Set((list || []).map((t) => refTo(db, t, kind, ctx.day)))];
     return keys.length ? keys : undefined;
   };
-  const key = mintKey(db);
-  const id = pickLabel(db, 'knowledge', ctx.day);
-  const fields = orderFront(WORK_KINDS.knowledge, {
-    id, key, name: p.title, type: p.type, status: 'active', scope: p.scope, projectRepos: p.projectRepos,
+  return {
+    name: p.title, type: p.type, status: 'active', scope: p.scope, projectRepos: p.projectRepos,
     labels: p.labels, refs: refsFor(db, p.refs, ctx.day),
     workstreams: links(p.workstreams, 'workstream'), tracks: links(p.tracks, 'track'), tasks: links(p.tasks, 'task'),
     question: p.question ? refTo(db, p.question, 'question', ctx.day) : undefined, words: p.words,
     files: p.files && p.files.length ? p.files : undefined, commands: p.commands && p.commands.length ? p.commands : undefined,
     legacy: p.legacy, source: p.source,
-    created: p.created || ctx.at, updated: ctx.at, labelHistory: [historyItem({ label: id, from: ctx.day })],
-  });
-  putRecord(db, { key, kind: 'knowledge', slug: kebab(p.title, 'knowledge'), fields, body: workBody('knowledge', { description: p.title, body: p.body }) });
-  return { fields, line: { verb: 'create', kind: 'knowledge', front: fields, changes: changesOf({}, fields) } };
+  };
+}
+
+/* The front this session already saved with exactly these words and links, still in force: a save sent
+   again after its reply was lost is kept once. Null for one said differently. */
+export function savedAlready(db, p, ctx) {
+  if (!ctx.session || p.legacy) return null;
+  const said = (f) => JSON.stringify(orderFront(WORK_KINDS.knowledge, { ...f, id: undefined, key: undefined, created: undefined, updated: undefined, labelHistory: undefined, confirmed: undefined }));
+  const want = said(knowledgeSaid(db, p, ctx));
+  const row = db.stmt(`SELECT r.fields, r.body FROM activity a JOIN records r ON r.key = a.record
+    WHERE a.verb = 'create' AND a.actor = ? AND a.kind = 'knowledge' AND r.status = 'active' ORDER BY a.seq DESC LIMIT 20`).all('session:' + ctx.session)
+    .map((r) => ({ f: JSON.parse(r.fields), body: r.body })).find((r) => said(r.f) === want && r.body === knowledgeBody(p));
+  return row ? row.f : null;
 }
 
 export function createKnowledge(db, input = {}, actor) {
@@ -1262,9 +1316,10 @@ export function createKnowledge(db, input = {}, actor) {
         if (ws.label && !p.labels.includes(ws.label)) p.labels.push(ws.label);
       }
     }
-    const m = mintKnowledge(db, p, ctx);
-    writeLine(db, ctx, m.line);
-    return { id: m.fields.id, key: m.fields.key, kind: 'knowledge', name: m.fields.name, legacy: m.fields.legacy || '' };
+    const again = savedAlready(db, p, ctx);
+    const m = again ? { fields: again } : mintKnowledge(db, p, ctx);
+    if (!again) writeLine(db, ctx, m.line);
+    return { id: m.fields.id, key: m.fields.key, kind: 'knowledge', name: m.fields.name, legacy: m.fields.legacy || '', ...(again ? { already: true } : {}) };
   });
 }
 
@@ -1382,8 +1437,8 @@ export function amendedStampFor(db, key, text, stamp) {
   return row ? row.at : stamp;
 }
 
-/* knowledge edit: name and body rewritten in place only while no other session
-   has used the record; the old text goes to the history either way. Its refs, projects
+/* knowledge edit: name and body rewritten in place, the old text kept in the history; a ruling others
+   have used changes by a newer one alone, and a fact they used is stamped as amended. Its refs, projects
    and files change at any time: they alter no text a reader relied on. */
 export function editKnowledge(db, input = {}, actor) {
   const ctx = actorOf(actor);
@@ -1416,10 +1471,10 @@ export function editKnowledge(db, input = {}, actor) {
       const stamp = amendedStampFor(db, e.key, text, front.amended);
       if (stamp) front.amended = stamp; else delete front.amended;
     }
-    if (moved.length) {
-      const why = usedBy(db, e);
-      if (why) throw new UsageError(inUseRefusal(front.id, why));
-    }
+    const used = moved.length ? usedBy(db, e) : null;
+    if (used && front.type === 'decision') throw new UsageError(inUseRefusal(front.id, used));
+    /* others acted on the old words, so the rewrite is stamped as an amend is */
+    if (used) front.amended = ctx.at;
     const listed = lists.length ? applyEdit(WORK_KINDS.knowledge, front, {
       addRef: input.addRef && refsFor(db, [].concat(input.addRef), ctx.day),
       removeRef: input.removeRef && [].concat(input.removeRef).concat(refsFor(db, [].concat(input.removeRef), ctx.day)),
@@ -1436,18 +1491,17 @@ export function editKnowledge(db, input = {}, actor) {
     const ids = moved.map((m) => addHistory(db, ctx, { key: e.key, field: m.field, old: m.old, next: m.next, why: 'edited in place' }));
     const changes = { ...changesOf(before, fields), ...Object.fromEntries(moved.map((m) => [m.field, 'edited'])), history: historyRef(ids) };
     writeLine(db, ctx, { verb: 'edit', kind: 'knowledge', front: fields, changes });
-    return { id: fields.id, kind: 'knowledge', name: fields.name, changed: [...moved.map((m) => m.field), ...listed, ...(confirmedNow ? ['confirmed'] : [])], history: ids, version: e.version + 1 };
+    return { id: fields.id, kind: 'knowledge', name: fields.name, changed: [...moved.map((m) => m.field), ...listed, ...(confirmedNow ? ['confirmed'] : [])], history: ids, ...(used ? { used } : {}), version: e.version + 1 };
   });
 }
 
 /* ---- the plain retire and its return ---- */
 
-/* A fact that stops being true ends with a reason and no replacement, and comes back by
+/* A fact that stops being true ends with its reason, when one is given, and no replacement, and comes back by
    reinstate; nothing is lost either way, so a session needs no press (the rule holds). */
 function retireOrBack(db, input, actor, verb) {
   const ctx = actorOf(actor);
   const reason = String(input.reason ?? '').replace(/\s+/g, ' ').trim();
-  if (!reason) throw new UsageError('knowledge ' + verb + ' needs --reason: ' + (verb === 'retire' ? 'why the record stopped being true' : 'why it holds again'));
   return tx(db, () => {
     const e = knowledgeTarget(db, input.id, ctx.day, verb);
     checkVersion(e, input);
@@ -1467,7 +1521,7 @@ function retireOrBack(db, input, actor, verb) {
     front.updated = ctx.at;
     const fields = orderFront(WORK_KINDS.knowledge, front);
     save(db, e, fields);
-    const why = (verb === 'retire' ? 'retired: ' : 'reinstated: ') + reason;
+    const why = (verb === 'retire' ? 'retired' : 'reinstated') + (reason ? ': ' + reason : '');
     const h = addHistory(db, ctx, { key: e.key, field: 'status', old: before.status, next: front.status, why });
     writeLine(db, ctx, { verb: 'edit', kind: 'knowledge', front: fields, changes: { ...changesOf(before, fields), history: historyRef([h]) }, note: why });
     return { id: fields.id, kind: 'knowledge', name: fields.name, status: fields.status, ...(fields.id !== before.id ? { was: before.id } : {}), history: h, version: e.version + 1 };

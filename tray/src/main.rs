@@ -1,6 +1,6 @@
-/* AskerDo's tray: one native executable that owns the Windows tray icon,
- * its tooltip, its menu and its alert popup, with no script host resident
- * beside it.
+/* AskerDo's tray: one native executable that owns the Windows tray icon or the
+ * Mac's menu bar item, its tooltip, its menu and its alert popup, with no script
+ * host resident beside it.
  *
  * It is a CLIENT of the board server and nothing else: it writes no record,
  * reads no store, and holds no state the server does not hand it. The wire
@@ -9,13 +9,13 @@
  * below comes from there.
  *
  * The shape, in three threads:
- *   - THIS thread becomes the message loop (tray.rs). It owns the window, the
- *     notify icon, the menu and every HICON. Nothing else touches them.
+ *   - THIS thread becomes the system's own loop (sys::Window). It owns the icon,
+ *     the menu and every window. Nothing else touches them.
  *   - one NETWORK thread (net.rs) holds the events stream, falls back to the
  *     ping when the stream is down, and hands each alert to the popup.
  *   - one STDIN thread, because the control channel is a blocking pipe read
  *     that cannot sit on a message loop and must not become a poll.
- * State crosses on a Mutex plus a PostMessage, so the message loop never
+ * State crosses on a Mutex plus a post (sys::post), so the message loop never
  * blocks on the network and the network never touches a window handle other
  * than to post to it.
  */
@@ -26,16 +26,19 @@ mod away;
 mod console;
 mod console_view;
 mod http;
-mod icon;
 mod journal;
 mod net;
 mod open;
 mod opener;
+#[cfg_attr(not(windows), allow(dead_code))] // the corner by the app's toasts is Windows' own
 mod popup;
-mod registry;
-mod serve;
-mod shortcut;
+#[cfg_attr(not(windows), allow(dead_code))] // a Mac sizes its fonts in points
+mod scene;
 mod sse;
+/* what each system answers in its own way */
+#[cfg_attr(windows, path = "windows/mod.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
+mod sys;
 mod tray;
 mod url;
 
@@ -46,21 +49,12 @@ use std::sync::{Arc, Mutex};
 
 use journal::Journal;
 
-/* The identity the tray's windows wear and the Start Menu shortcut carries, so
-   the shell takes the two for one app. */
-pub const AUMID: &str = "ToxMox.AskerDo";
-/* The app's mark: the package's app.ico, the same drawing build.rs embeds as
-   the exe's own resource icon, committed beside the exe in assets/. The Start
-   Menu shortcut wears it. */
-pub const ICON_FILE: &str = "app.ico";
-/* The Start Menu shortcut's file name, which is the name Start shows. */
-pub const DISPLAY_NAME: &str = "AskerDo";
-
 /* The exit codes the protocol pins. 1 is deliberately unused: a panic is the
    only thing that should ever produce it, and panic = "abort" makes even that
    loud rather than quiet. */
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_ARGS: i32 = 2;
+#[cfg_attr(not(windows), allow(dead_code))] // the Start Menu flags are Windows' own
 pub const EXIT_REGISTER: i32 = 3;
 pub const EXIT_INSTANCE: i32 = 4;
 /* The tray could not be shown: the window class, the window or the shell's
@@ -266,48 +260,11 @@ pub struct Args {
     pub add_pc: Option<String>,
 }
 
-/* The AppUserModelId key older releases wrote: its only reader was the
-   notification platform, so a start removes it when present. A failure is one
-   line and never an exit. */
-fn drop_the_toast_key(mut line: impl FnMut(&str)) {
-    match registry::remove() {
-        Ok(true) => line(&format!("removed the notification key {AUMID}")),
-        Ok(false) => {}
-        Err(e) => line(&format!("notification key removal failed: {e}")),
-    }
-}
-
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
 
-    /* The two hand-and-test flags, before anything else: they touch the Start
-       Menu and the registry and exit, and they show a window of no kind. */
-    if argv.iter().any(|a| a == "--unregister") {
-        attach_console();
-        let mut code = EXIT_OK;
-        if let Err(e) = registry::remove() {
-            say(&format!("notification key removal failed: {e}"));
-            code = EXIT_REGISTER;
-        }
-        if let Err(e) = shortcut::uninstall() {
-            say(&format!("shortcut removal failed: {e}"));
-            code = EXIT_REGISTER;
-        }
-        std::process::exit(code);
-    }
-    if argv.iter().any(|a| a == "--register") {
-        attach_console();
-        let mut code = EXIT_OK;
-        drop_the_toast_key(say);
-        /* strict where the resident start is not: a person running --register
-           is asking whether the shortcut is whole */
-        if let Err(e) = shortcut::install() {
-            say(&format!("shortcut failed: {e}"));
-            code = EXIT_REGISTER;
-        }
-        if code == EXIT_OK {
-            say("registered");
-        }
+    /* the modes only one system has, each before parse_args */
+    if let Some(code) = sys::mode(&argv) {
         std::process::exit(code);
     }
 
@@ -322,31 +279,19 @@ fn main() {
         std::process::exit(EXIT_OK);
     }
 
-    /* THE SCHEDULED TASK'S ACTION. The board is launched by a
-       per-user scheduled task rather than by the session that noticed it was
-       down, so it lands outside every Claude job; this exe is the task's
-       action because a GUI-subsystem image gets no console and a task whose
-       action is node.exe shows a real window. It creates the server, closes
-       both handles and exits: no icon, no stream, no registry, no shortcut,
-       nothing written anywhere. A mode of its own before parse_args, exactly
-       as --open is. */
-    if serve::requested(&argv) {
-        let code = serve::run(&Journal::open(serve::log_path(&argv)), &argv);
-        std::process::exit(code);
-    }
-
     let args = match parse_args(&argv) {
         Ok(a) => a,
         Err(e) => {
-            attach_console();
+            sys::attach_console();
             say(&format!("askerdo-tray: {e}"));
             say("usage: askerdo-tray --board <url> --events <url> --ping <url>");
             say("       --instance <id> --dot waiting|quiet|blocking --blocking <n>");
             say("       --version <x.y.z> [--settings <url>] [--lab <url>] [--notify <url>] [--add-pc <url>]");
             say("       [--no-icon] [--log <path>]");
-            say("       askerdo-tray --register | --unregister");
             say("       askerdo-tray --open [--log <path>]");
-            say("       askerdo-tray --serve --root <store root> [--node <node.exe>] [--log <path>]");
+            for mode in sys::MODES {
+                say(&format!("       {mode}"));
+            }
             std::process::exit(EXIT_ARGS);
         }
     };
@@ -385,25 +330,7 @@ fn main() {
         app.args.icon
     ));
 
-    /* Before any icon exists: the process wears the identity, and the key
-       older releases left behind goes. */
-    tray::set_app_id(AUMID);
-    drop_the_toast_key(|line| app.journal.line(line));
-
-    /* The Start Menu shortcut, on a thread of its OWN and never in the start
-       sequence: writing the link the FIRST time took 21 seconds (measured
-       2026-09-08), far past the 500 ms the server gives the exe to attach, and
-       a missing shortcut costs Start its entry and nothing else. Every later
-       start finds the link already right and costs one file read. */
-    let scribe = app.clone();
-    if shortcut::from_other_store(open::store_root().as_deref()) {
-        scribe.journal.line("shortcut left alone: this copy runs from another store");
-    } else {
-        std::thread::spawn(move || match shortcut::install() {
-            Ok(()) => scribe.journal.line("shortcut ok"),
-            Err(e) => scribe.journal.line(&format!("shortcut failed: {e}")),
-        });
-    }
+    sys::before_the_icon(&app);
 
     /* Step 3: the icon, before the network, so a server that is slow to
        answer still leaves a tray the moment the process is up. A failure here
@@ -411,7 +338,7 @@ fn main() {
        know which half failed. Under `--no-icon` the window is still created
        and only the shell's icon slot is left alone, so the message loop, the
        quit path and the popup are the same code on both sides of the switch. */
-    let win = match tray::Window::create(app.clone()) {
+    let win = match sys::Window::create(app.clone()) {
         Ok(w) => w,
         Err(e) => {
             app.journal.line(&format!("tray icon failed: {e}"));
@@ -455,9 +382,14 @@ fn main() {
         .ok();
 
     win.run();
+    leave(&app);
+}
+
+/* The one way out of a resident run, once the icon is down. */
+pub fn leave(app: &App) -> ! {
     app.stop.store(true, Ordering::SeqCst);
-    /* THE EXIT WAITS FOR NOTHING. The icon was already taken down in
-       WM_TRAY_QUIT, which is what ended the loop above, so the only thing a
+    /* THE EXIT WAITS FOR NOTHING. The icon was already taken down
+       when the quit was heard, so the only thing a
        join would buy is tidiness; what it COSTS is up to ten seconds, because
        the network thread can be inside ping()'s 5 s connect plus 5 s read with
        no stop check in the middle, while the server that sent `stop` waits
@@ -560,7 +492,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 /* A DIRECTORY OF THIS TEST RUN'S OWN, under the OS temp dir. The removals and
    the root resolution are probed there and never against the real Start Menu,
    the real registry or the real home. */
-#[cfg(test)]
+#[cfg(all(test, windows))]
 pub fn scratch(tag: &str) -> PathBuf {
     use std::sync::atomic::AtomicU32;
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -572,22 +504,10 @@ pub fn scratch(tag: &str) -> PathBuf {
     path
 }
 
-fn say(line: &str) {
+pub fn say(line: &str) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
-}
-
-/* A windows-subsystem binary owns no console, so the two hand flags borrow
-   the one that launched them. A redirected stdout (every test, and the
-   server) already works without this; a person typing the flag at a prompt
-   would otherwise see nothing at all. */
-fn attach_console() {
-    unsafe {
-        windows_sys::Win32::System::Console::AttachConsole(
-            windows_sys::Win32::System::Console::ATTACH_PARENT_PROCESS,
-        );
-    }
 }
 
 #[cfg(test)]
@@ -736,7 +656,7 @@ mod tests {
             .is_none());
     }
 
-    /* NO PROCESS IS SPAWNED ANYWHERE IN THIS CRATE BUT opener.rs: an unflagged
+    /* NO PROCESS IS SPAWNED ANYWHERE IN THIS CRATE BUT windows/opener.rs: an unflagged
        std::process::Command from a console-less image is the popup window the
        design refuses. The needle is assembled so this file is not its own hit. */
     #[test]
@@ -745,14 +665,15 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut seen = 0;
         let mut opener = String::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        let folders = [dir.clone(), dir.join("windows"), dir.join("mac")];
+        for entry in folders.iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
             seen += 1;
-            if path.file_name().and_then(|n| n.to_str()) == Some("opener.rs") {
+            if path.ends_with("windows/opener.rs") {
                 opener = text;
                 continue;
             }

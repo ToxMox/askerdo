@@ -2,7 +2,7 @@
    track. kickoffInput gathers it from the database; kickoffText is pure. The
    task list always comes from the tables: a handoff adds the thinking and
    never retells the list. */
-import { clockOf, dayOf, labelOf, stampNow, unguardHeadings } from '../records.mjs';
+import { clockOf, dayOf, isKey, labelOf, stampNow, unguardHeadings } from '../records.mjs';
 import { ENDED_TASK, loadRecord, pathBetween, trackGraph } from './graph.mjs';
 import { inboxOffers, pastWords, placeOf, whereWords, withOffers } from './found.mjs';
 import { noteRead } from './history.mjs';
@@ -14,6 +14,8 @@ import { startedOpen } from './coverage.mjs';
 import { cardsCited } from './procedures.mjs';
 import { citedWords } from './proc-cards.mjs';
 import { loadProfiles } from './profiles.mjs';
+import { isPlacement } from './placement-answer.mjs';
+import { answerRows, replacedOn, splitAnswer } from './questions.mjs';
 import { ageText, atWords, whoWords } from '../web/feed.mjs';
 import { namedList, shortName, viewNameOf } from '../web/graph.mjs';
 import { CLI, dueLine, inboxLines, leavesLine, offerLines, reviewLine, waitingOf } from '../handoff-text.mjs';
@@ -23,10 +25,19 @@ export { CLI, ageText, inboxLines };
 const one = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 const ms = (s) => { const n = Date.parse(String(s || '')); return Number.isFinite(n) ? n : null; };
 
-/* the transcript path is measured; it lives on the machine that ran the session. */
-export const previousLine = (sid) => 'Previous session: ' + sid + '. Its transcript is ~/.claude/projects/<its project folder>/' + sid
-  + '.jsonl on the machine it ran on (`ls ~/.claude/projects/*/' + sid + '.jsonl` finds it); read only its last turns,'
-  + ' and only when this handoff leaves something unclear.';
+export function previousLine(sid) {
+  /* A T3 thread's owner id (lib/t3-owner.mjs, which a board server ships without) names no transcript.
+     The hash form it had before names no thread either. */
+  if (/^t3-/.test(sid)) {
+    const thread = /^t3-[a-f0-9]{64}$/.test(sid) ? '' : sid.slice(3);
+    return 'The previous session ran in T3' + (thread ? ', in thread ' + thread : '') + '. Continue from this handoff and the current track. '
+      + 'If something is unclear, check the last turns of that session.';
+  }
+  /* the transcript path is measured on the machine that ran the session. */
+  return 'Previous session: ' + sid + '. Its transcript is ~/.claude/projects/<its project folder>/' + sid
+    + '.jsonl on the machine it ran on (`ls ~/.claude/projects/*/' + sid + '.jsonl` finds it); read only its last turns,'
+    + ' and only when this handoff leaves something unclear.';
+}
 
 /* An item that names question Qn (Q-n too), as a word. */
 export const mentions = (text, id) => {
@@ -132,12 +143,12 @@ function foundGrowth(db, tasks, { held = null, day, inbox = null, calledAt = 'un
   return out;
 }
 
-/* The track's questions (a question belongs to its track) and those gating one of its tasks;
+/* The track's open questions (a question belongs to its track) and those gating one of its tasks;
    one that names no track at all stays with its workstream. */
-function questionsOf(db, trackKey, wsKey, where) {
+function questionsOf(db, trackKey, wsKey) {
   const tasks = db.stmt('SELECT task FROM track_items WHERE track = ?').all(trackKey).map((r) => r.task);
   const old = JSON.stringify(labelGates(db, tasks).map((x) => x.from));
-  return db.stmt(`SELECT q.key, q.label, q.title, q.fields, q.status FROM records q WHERE q.kind = 'question' AND ${where}
+  return db.stmt(`SELECT q.key, q.label, q.title, q.fields, q.status FROM records q WHERE q.kind = 'question' AND q.status = 'open'
     AND (coalesce(json_extract(q.fields, '$.track'), q.track) = ?
       OR (coalesce(json_extract(q.fields, '$.track'), q.track, '') = '' AND q.workstream = ?)
       OR EXISTS (SELECT 1 FROM links l JOIN track_items ti ON ti.track = ? WHERE l."from" = q.key AND l.type = 'gates' AND l."to" = ti.task)
@@ -145,21 +156,84 @@ function questionsOf(db, trackKey, wsKey, where) {
     ORDER BY q.id`).all(trackKey, wsKey || '', trackKey, old).map((r) => ({ ...r, fields: JSON.parse(r.fields) }));
 }
 
-/* Questions answered since `since`: the track's, and the ones the handoff's session asked. */
-function answersSince(db, trackKey, wsKey, since, session) {
-  const t = ms(since);
-  if (t === null) return [];
-  const rows = questionsOf(db, trackKey, wsKey, "q.status = 'answered'");
-  if (session) {
-    for (const r of db.stmt(`SELECT key, label, title, fields, status FROM records WHERE kind = 'question' AND status = 'answered'
-        AND json_extract(fields, '$.session') = ?`).all(session)) {
-      if (!rows.some((x) => x.key === r.key)) rows.push({ ...r, fields: JSON.parse(r.fields) });
+/* The handoff's activity cutoff when written at its own stamp: its lease release if that
+   followed in the same stamp, else its create row. Backdated or activity-less imports return null. */
+function handoffBoundarySeq(db, trackKey, h, t) {
+  if (!h || !h.key) return null;
+  const created = db.stmt("SELECT seq, at FROM activity WHERE record = ? AND verb = 'create' AND kind = 'handoff' ORDER BY seq LIMIT 1").get(h.key);
+  if (!created || ms(created.at) !== t) return null;
+  if (h.fromSession) {
+    const next = db.stmt(`SELECT seq, at, diff FROM activity WHERE record = ? AND seq > ?
+      AND json_extract(diff, '$.session') IS NOT NULL ORDER BY seq LIMIT 1`).get(trackKey, created.seq);
+    if (next && ms(next.at) === t) {
+      const change = JSON.parse(next.diff).session;
+      if (Array.isArray(change) && change[0] === h.fromSession && change[1] === null) return next.seq;
     }
   }
-  return rows.filter((r) => (ms(r.fields.answered) ?? -Infinity) >= t).map((r) => {
-    const note = db.stmt('SELECT body FROM notes WHERE record = ? ORDER BY position LIMIT 1').get(r.key);
-    return { id: r.label, name: r.title, answer: note ? unguardHeadings(note.body) : '' };
-  });
+  return created.seq;
+}
+
+function answerNotes(db, key) {
+  return db.stmt('SELECT body FROM notes WHERE record = ? ORDER BY position').all(key).map((n) => unguardHeadings(n.body));
+}
+
+/* The question's newest answer or amend row, or null when its stamp disagrees with the record's:
+   an answer writes `answered`, and an amend writes `updated`, which later edits only move on. */
+function answerEvent(r, ev) {
+  const time = ev ? ms(ev.at) : null;
+  if (time === null) return null;
+  const answered = ms(r.fields.answered);
+  const updated = ms(r.fields.updated);
+  const fits = ev.verb === 'answer' ? time === answered : time >= (answered ?? -Infinity) && (updated === null || time <= updated);
+  return fits ? { ...ev, time } : null;
+}
+
+/* Questions answered or amended since handoff `h`, in the order that happened: the track's, and the ones
+   the handoff's session asked. The activity log decides when; the record's stamps stand in where it cannot.
+   a placement answer settles its asker's filing, so only the asker's own pickup lists it. */
+function answersSince(db, trackKey, wsKey, h, reader) {
+  const t = ms(h && h.created);
+  if (t === null) return [];
+  const session = h.fromSession;
+  const hSeq = handoffBoundarySeq(db, trackKey, h, t);
+  /* only a question touched since can qualify, so the older ones are never read further */
+  const from = Math.floor(t / 1000);
+  const rows = db.stmt(`SELECT id, key, label, title, fields, track, workstream FROM records WHERE kind = 'question' AND status = 'answered'
+    AND (unixepoch(json_extract(fields, '$.answered')) >= ? OR unixepoch(json_extract(fields, '$.updated')) >= ?
+      OR key IN (SELECT record FROM activity WHERE seq > ? AND +kind = 'question' AND +verb IN ('answer', 'amend')))`)
+    .all(from, from, hSeq ?? Number.MAX_SAFE_INTEGER);
+  let tasks = null;
+  let labelled = null;
+  const gatesTrack = (key) => {
+    const to = db.stmt('SELECT "to" FROM links WHERE "from" = ? AND type = \'gates\'').all(key).map((l) => l.to);
+    if (!to.length) return false;
+    tasks ??= new Set(db.stmt('SELECT task FROM track_items WHERE track = ?').all(trackKey).map((x) => x.task));
+    if (to.some((k) => tasks.has(k))) return true;
+    if (to.every(isKey)) return false;
+    labelled ??= new Set(labelGates(db, [...tasks]).map((x) => x.from));
+    return labelled.has(key);
+  };
+  const out = [];
+  for (const row of rows) {
+    const r = { ...row, fields: JSON.parse(row.fields) };
+    if (isPlacement(r.fields) && (!reader || r.fields.session !== reader)) continue;
+    const history = answerRows(db, r.key);
+    const ev = answerEvent(r, history.at(-1));
+    if (ev && !(hSeq !== null ? ev.seq > hSeq : ev.time >= t)) continue;
+    /* its own track's, unless it was answered elsewhere and moved here after */
+    const on = r.fields.track ?? r.track;
+    const own = on ? on === trackKey : Boolean(wsKey) && r.workstream === wsKey;
+    const moved = () => ev && db.stmt("SELECT 1 FROM activity WHERE record = ? AND seq > ? AND json_extract(diff, '$.track[0]') IS NOT NULL LIMIT 1").get(r.key, ev.seq);
+    if (!(session && r.fields.session === session) && !(own && !moved()) && !gatesTrack(r.key)) continue;
+    const { stands, kept } = splitAnswer({ ...r.fields, answer: answerNotes(db, r.key).join('\n\n') }, ev ? history : []);
+    const time = ev ? ev.time : ms(replacedOn(kept[0]) ?? r.fields.answered);
+    if (!ev && (time === null || time < t || (time === t && hSeq !== null))) continue;
+    out.push({ time, seq: ev ? ev.seq : -1, row: r.id, item: { id: r.label, name: r.title, answer: stands } });
+  }
+  /* the log's own order holds even where the clock stepped back; a row it lacks sits by its stamp */
+  let last = -Infinity;
+  for (const x of out.filter((x) => x.seq >= 0).sort((a, b) => a.seq - b.seq)) last = x.time = Math.max(last, x.time);
+  return out.sort((a, b) => a.time - b.time || a.seq - b.seq || a.row - b.row).map((x) => x.item);
 }
 
 /* the workstream's other open tracks with ready work and no session, each with its
@@ -176,7 +250,7 @@ export function untakenTracks(db, wsKey, trackKey, keep = null, nowMs = Date.now
     const g = trackGraph(db, r.key, nowMs);
     const ready = g.ready.length;
     if (!ready) continue;
-    if (questionsOf(db, r.key, null, "q.status = 'open'").some((q) => q.fields.blocking === true || q.fields.blocking === 'true')) continue;
+    if (questionsOf(db, r.key, null).some((q) => q.fields.blocking === true || q.fields.blocking === 'true')) continue;
     const ref = (Array.isArray(t.fields.refs) ? t.fields.refs : []).map((x) => String(labelOf(db, x))).find((l) => /^(K-\d+|Q-?\d+)$/i.test(l));
     const ruled = ref ? null : db.stmt(`SELECT label FROM records WHERE kind = 'knowledge'
       AND EXISTS (SELECT 1 FROM json_each(coalesce(json_extract(fields, '$.tracks'), '[]')) WHERE value = ?) ORDER BY id LIMIT 1`).get(r.key);
@@ -260,9 +334,9 @@ export function kickoffInput(db, trackKey, h, opts) {
       if (isStalled(db, t, st, nowMs)) stalls.push({ id: t.fields.id, name: t.fields.name, state: st, parkReason: t.fields.parkReason || null });
     }
   }
-  const waits = questionsOf(db, trackKey, wsKey, "q.status = 'open'")
+  const waits = questionsOf(db, trackKey, wsKey)
     .map((q) => ({ id: q.label, name: q.title, blocking: q.fields.blocking === true || q.fields.blocking === 'true' }));
-  const answers = h ? answersSince(db, trackKey, wsKey, h.created, h.fromSession) : [];
+  const answers = h ? answersSince(db, trackKey, wsKey, h, reader) : [];
   const last = h ? null : db.stmt('SELECT label, status, fields FROM handoffs WHERE track = ? ORDER BY ' + NEWEST_FIRST + ' LIMIT 1').get(trackKey);
   /* a resumed handoff's waits stay until the next handoff drops them, so the held track still shows them */
   const carried = h ? waitingOf(h) : last && last.status === 'resumed' ? waitingOf(JSON.parse(last.fields)) : [];
@@ -502,7 +576,7 @@ export function kickoffText(k, { mode = 'show', holder = null, who = '', away = 
   const open = h ? (h.rulings || []).filter((r) => !r.registered) : [];
   if (open.length) {
     /* one stop at the end, whatever punctuation a ruling's own text ends with */
-    lines.push('Rulings made in chat, not yet registered (' + open.length + '): ' + open.map((r) => r.id + ': ' + one(r.text).replace(/[\s.;:,!?]+$/, '')).join('; ')
+    lines.push('Rulings not yet registered (' + open.length + '): ' + open.map((r) => r.id + ': ' + one(r.text).replace(/[\s.;:,!?]+$/, '')).join('; ')
       + '. Record each with decide (the decide tool, or `' + CLI + ' decide --session <own-id>` with its JSON on stdin), then mark it in the next handoff as { id, registered: <its K-n> }.');
   }
   const ws = k.workstream;

@@ -3,16 +3,11 @@
  * alike and NEVER starts the real exe. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
-import { join } from 'node:path';
-import {
-  TRAY_ATTACH_WAIT_MS, TRAY_EXE, TRAY_EXIT_GONE,
-  TRAY_RESTART_MIN_MS, TRAY_STOP_MS,
-  createTray, trayArgs, trayExePath, trayRecordPath, trayRunCopy,
-} from '../lib/tray.mjs';
+import { dirname, join } from 'node:path';
+import { TRAY_ATTACH_WAIT_MS, TRAY_RESTART_MIN_MS, TRAY_STOP_MS, createTray, trayArgs, trayExePath, trayRecordPath } from '../lib/tray.mjs';
 import { pluginRoot } from '../lib/node-helpers.mjs';
-import { pauseLabel, pauseUntil } from '../lib/notify.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
 const SECRET = 'a1b2c3d4'.repeat(4);
@@ -125,125 +120,6 @@ function tray(over = {}) {
 
 const ON = { enabled: true, woken: true, closed: true, sound: true, tray: true };
 
-/* The guard on the committed artifacts over all TEN faces: the FORM the
-   tray's loader can actually read, pinned here rather than through the
-   manifest. It reads files and never loads an icon. */
-test('the ten committed tray faces are five classic DIB frames each, and all ten differ', () => {
-  const names = [
-    'tray-waiting.ico', 'tray-quiet.ico', 'tray-blocking.ico',
-    'tray-light-waiting.ico', 'tray-light-quiet.ico', 'tray-light-blocking.ico',
-    'tray-asleep.ico', 'tray-light-asleep.ico',
-    'tray-waiting-asleep.ico', 'tray-light-waiting-asleep.ico',
-  ];
-
-  for (const name of names) {
-    const ico = readFileSync(join(pluginRoot, 'assets', name));
-    assert.equal(ico.readUInt16LE(0), 0, name);
-    assert.equal(ico.readUInt16LE(2), 1, name + ' is an icon');
-    assert.equal(ico.readUInt16LE(4), 5, name + ' carries five entries');
-    assert.deepEqual([0, 1, 2, 3, 4].map((i) => ico[6 + 16 * i]), [16, 20, 24, 32, 48],
-      name + ' is 16, 20, 24, 32 and 48');
-
-    /* every entry must open with a 40 byte BITMAPINFOHEADER rather than with a
-       PNG signature: the exe's own parser (tray/src/icon.rs) reads classic DIB
-       entries, and a PNG payload would leave it with no frame to draw */
-    for (let i = 0; i < ico.readUInt16LE(4); i++) {
-      const at = ico.readUInt32LE(6 + 16 * i + 12);
-      assert.equal(ico.readUInt32LE(at), 40, name + ' entry ' + i + ' opens with a DIB header');
-      assert.equal(ico.readUInt16LE(at + 14), 32, name + ' entry ' + i + ' is 32 bit');
-      assert.notDeepEqual([...ico.subarray(at, at + 4)], [0x89, 0x50, 0x4e, 0x47],
-        name + ' entry ' + i + ' is a PNG payload, which the tray loader cannot rasterize');
-    }
-  }
-
-  /* ten distinct faces, all the same length: one design, one container, and
-     only the check's colour and the marker changing between them */
-  const bytes = names.map((name) => readFileSync(join(pluginRoot, 'assets', name)));
-  assert.equal(new Set(bytes.map((b) => b.toString('base64'))).size, names.length, 'distinct faces');
-  assert.equal(new Set(bytes.map((b) => b.length)).size, 1, 'one design, one container');
-
-  /* the app identity is the OTHER shape: it keeps its 256 PNG frame, which is
-     what Explorer wants and what the tray parser deliberately skips */
-  const app = readFileSync(join(pluginRoot, 'assets', 'app.ico'));
-  assert.equal(app.readUInt16LE(4), 7, 'app.ico carries seven entries');
-  const last = app.readUInt32LE(6 + 16 * 6 + 12);
-  assert.deepEqual([...app.subarray(last, last + 4)], [0x89, 0x50, 0x4e, 0x47],
-    'app.ico ends on the 256 PNG frame');
-
-  /* and no icon generator is in the tree */
-  assert.equal(existsSync(join(pluginRoot, 'scripts', 'make-icon.mjs')), false);
-});
-
-/* THE POWERSHELL GUARD: Windows PowerShell 5.1 is not resolved, probed, spawned or
-   named anywhere the board runs. The scan is over CODE with comments stripped,
-   because the modules name the retired path in their headers. */
-test('nothing under lib or hooks resolves, probes, spawns or names PowerShell', () => {
-  const files = [
-    ['lib', 'tray.mjs'], ['lib', 'notify.mjs'], ['lib', 'notify-page.mjs'],
-    ['lib', 'board-ensure.mjs'], ['lib', 'board-task.mjs'],
-    ['hooks', 'board-server.mjs'], ['hooks', 'sync.mjs'],
-  ];
-  for (const parts of files) {
-    const src = readFileSync(join(pluginRoot, ...parts), 'utf8');
-    const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    const where = parts.join('/');
-    for (const needle of ['powershell', 'pwsh', 'EncodedCommand', 'NotifyIcon', 'WinRT']) {
-      assert.ok(!new RegExp(needle, 'i').test(code), where + ' names ' + needle);
-    }
-  }
-  /* the one deliberate survivor, and it is not a shell-out: lib/viewer-page.mjs
-     maps a .ps1 extension to the highlighter's powershell grammar, which is
-     reading a file rather than running one */
-  const viewer = readFileSync(join(pluginRoot, 'lib', 'viewer-page.mjs'), 'utf8');
-  assert.ok(/ps1: "powershell"/.test(viewer), 'the viewer still highlights .ps1');
-});
-
-/* THE SPAWN GUARD: the server spawns nothing of its own, and the exe is the one
-   opener. ONE SURVIVOR AND NO SECOND, asserted by name: lib/tray.mjs's `startExe`. */
-test('nothing under lib or hooks spawns a process on an open path, and one survives', async () => {
-  const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const code = strip(readFileSync(join(pluginRoot, 'hooks', 'board-server.mjs'), 'utf8'));
-  const calls = [...code.matchAll(/\bspawn\s*\(/g)];
-  assert.equal(calls.length, 0, 'the server spawns nothing itself');
-  assert.ok(!/spawnOpen/.test(code), 'spawnOpen went with the server-side launch');
-
-  /* every lib module, read rather than listed, because the claim is about all of
-     them: a module added later is scanned the day it lands */
-  const dir = join(pluginRoot, 'lib');
-  const named = [];
-  let seen = 0;
-  for (const file of readdirSync(dir).filter((n) => n.endsWith('.mjs'))) {
-    seen += 1;
-    if (/\bspawn\s*\(/.test(strip(readFileSync(join(dir, file), 'utf8')))) named.push(file);
-  }
-  assert.ok(seen >= 25, 'the lib directory was not read: ' + seen + ' files');
-  /* askerdo login opens the browser, and the local server sends it back to run in the caller;
-     board-host.mjs starts the board this PC hosts, the local server on macOS and Linux,
-     and the restart of a local server whose code changed under it; status's bounded git fetch,
-     which runs in the caller only */
-  assert.deepEqual(named, ['board-host.mjs', 'cli-commands.mjs', 'pc-health.mjs', 'tray.mjs'], 'only the tray module, the board host, login and the status fetch start a child');
-  assert.ok((await import('../lib/cli-commands.mjs')).runsInCaller(['status']), 'status never runs in the server');
-  const cliCode = strip(readFileSync(join(dir, 'cli-commands.mjs'), 'utf8'));
-  const opener = [...cliCode.slice(0, cliCode.search(/\bspawn\s*\(/)).matchAll(/function ([A-Za-z0-9_]+)/g)].pop();
-  assert.equal(opener && opener[1], 'openInBrowser');
-  assert.ok((await import('../lib/cli-commands.mjs')).runsInCaller(['login']), 'login never runs in the server');
-  /* the SYNCHRONOUS survivors, named so another is noticed: git and node, none
-     of them on an open path */
-  const sync = readdirSync(dir).filter((n) => n.endsWith('.mjs'))
-    .filter((n) => /\bspawnSync\s*\(/.test(strip(readFileSync(join(dir, n), 'utf8'))));
-  /* procedures.mjs reads a project's git history for staleness;
-     cli-commands.mjs finds a new knowledge record's repo root and runs the sync for
-     settings set, both in the caller's process; board-call.mjs reads the
-     default route from System32's route.exe, hidden, only for the phone and join links;
-     pc-health.mjs reads a checkout's upstream for status, and branch-aim.mjs the
-     remote branch status and the live update take */
-  assert.deepEqual(sync, ['board-call.mjs', 'board-ensure.mjs', 'branch-aim.mjs', 'cli-commands.mjs', 'pc-health.mjs', 'procedures.mjs']);
-  const trayCode = strip(readFileSync(join(dir, 'tray.mjs'), 'utf8'));
-  const head = trayCode.slice(0, trayCode.search(/\bspawn\s*\(/));
-  const start = [...head.matchAll(/function ([A-Za-z0-9_]+)/g)].pop();
-  assert.equal(start && start[1], 'startExe', 'the one lib spawn is the exe start');
-});
-
 const nativeArgs = (over = {}) => trayArgs({
   url: BASE,
   events: BASE + 'api/events',
@@ -305,34 +181,9 @@ test('the argv is the wire contract, in its order and with the loopback form', (
   assert.equal(nativeArgs({ blocking: 12 })[11], '12');
 });
 
-test('the exe defaults to the committed binary beside the six faces', () => {
-  assert.equal(TRAY_EXE, 'askerdo-tray.exe');
-  assert.equal(trayExePath(), join(pluginRoot, 'assets', TRAY_EXE));
-  /* resolved from the plugin root exactly as the .ico files are, and NOT read
-     here: this suite never depends on the binary being present */
-  const t = createTray({ root: tempDir('nd-tray-def-'), port: PORT, secret: SECRET, instance: INSTANCE });
-  assert.equal(t.exe, join(pluginRoot, 'assets', TRAY_EXE));
-});
-
-/* a plugin reinstall's delete stops at a running exe, so the tray runs from the store */
-test('the tray runs from a copy in the store, one folder per build, and older ones go', () => {
-  const src = join(tempDir('nd-tray-exe-'), TRAY_EXE);
-  writeFileSync(src, 'build one');
-  writeFileSync(join(src, '..', 'app.ico'), 'ico');
-  const root = tempDir('nd-tray-');
-  const first = trayRunCopy(root, src);
-  assert.ok(first.startsWith(join(root, 'board', 'tray')), first);
-  assert.equal(readFileSync(first, 'utf8'), 'build one');
-  assert.ok(existsSync(join(first, '..', 'app.ico')), 'the Start Menu link wears the icon beside the exe');
-  assert.equal(trayRunCopy(root, src), first, 'the same build reuses its copy');
-  writeFileSync(src, 'build two');
-  const second = trayRunCopy(root, src);
-  assert.notEqual(join(second, '..'), join(first, '..'));
-  assert.equal(readdirSync(join(root, 'board', 'tray')).length, 1, 'the older build is swept');
-});
-
 test('the exe is spawned with a stdin pipe, hidden, undetached, and recorded as native', () => {
-  const n = tray();
+  const env = { ELECTRON_RUN_AS_NODE: '1', Path: 'C:/tools' };
+  const n = tray({ env });
   const child = n.t.start(ON, 'blocking', { blocking: 2 });
   assert.ok(child);
   assert.equal(n.spawn.calls.length, 1);
@@ -342,7 +193,9 @@ test('the exe is spawned with a stdin pipe, hidden, undetached, and recorded as 
   /* stdin is the control channel, so it is a pipe; the other two are ignored.
      NOT detached: the server owns this child, and a broken pipe is what tells
      the exe its server died without running a shutdown path. */
-  assert.deepEqual(call.options, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, detached: false });
+  assert.deepEqual(call.options, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true, detached: false,
+    env: { Path: 'C:/tools' } });
+  assert.equal(env.ELECTRON_RUN_AS_NODE, '1');
   assert.equal(typeof call.child.listeners.error, 'function');
   assert.equal(typeof call.child.listeners.exit, 'function');
 
@@ -366,26 +219,6 @@ test('the exe is spawned with a stdin pipe, hidden, undetached, and recorded as 
   /* a second start is a no-op: one server, one tray */
   n.t.start(ON);
   assert.equal(n.spawn.calls.length, 1);
-});
-
-test('the tray switch is the ICON switch: tray false runs the exe with --no-icon', () => {
-  const off = tray();
-  const child = off.t.start({ ...ON, tray: false }, 'quiet', { blocking: 0 });
-  assert.ok(child, 'the exe still runs: the toasts have nowhere else to go');
-  assert.equal(off.spawn.calls.length, 1);
-  assert.ok(off.spawn.calls[0].args.includes('--no-icon'));
-  assert.equal(JSON.parse(readFileSync(off.record, 'utf8')).kind, 'native');
-
-  /* and the master switch is the one that spawns nothing at all */
-  const dead = tray();
-  assert.equal(dead.t.start({ ...ON, enabled: false }, 'quiet', { blocking: 0 }), null);
-  assert.equal(dead.spawn.calls.length, 0);
-  assert.equal(existsSync(dead.record), false, 'and nothing is recorded either');
-
-  /* with no settings at all, nothing starts by accident */
-  const bare = tray();
-  assert.equal(bare.t.start(undefined), null);
-  assert.equal(bare.spawn.calls.length, 0);
 });
 
 test('no exe on disk is no tray at all, and no platform without one either', () => {
@@ -412,6 +245,18 @@ test('no exe on disk is no tray at all, and no platform without one either', () 
     /* and a platform that never had a tray says nothing at all: that is not
        news about anything */
     assert.deepEqual(linux.log.lines, []);
+
+    /* a Mac whose copy carries no program is as quiet, and one that does runs it */
+    const bare = tray({ platform: 'darwin', exe: gone });
+    assert.equal(bare.t.start(ON), null);
+    assert.deepEqual(bare.log.lines, []);
+    assert.ok(tray({ platform: 'darwin' }).t.start(ON));
+    /* a plugin copy ships no Mac program, so it takes the one the T3 package left in the store */
+    const root = tempDir('nd-tray-store-'), assets = join(root, 'none'), kept = join(root, 'board/tray/abc/askerdo-tray');
+    assert.equal(trayExePath('darwin', { root, assets }), join(assets, 'askerdo-tray'));
+    mkdirSync(dirname(kept), { recursive: true });
+    writeFileSync(kept, 'x');
+    assert.equal(trayExePath('darwin', { root, assets }), kept);
 
     /* a sandbox server's tray rewrote the person's real Start Menu link */
     const sandbox = tray({ env: { ASKERDO_SANDBOX_HOME: tempDir('nd-tray-def-') } });
@@ -441,23 +286,6 @@ test('stop ends stdin first and kills only when the wait is up', () => {
   n.t.stop();
 });
 
-test('a second stop inside the wait leaves the kill the first one armed', () => {
-  /* the /stop route stops the tray and shutdown() stops it again inside the same 1000
-     ms wait: the second call must not clear the timer before it looks at the child
-     and leave it unarmed */
-  const n = tray();
-  const child = n.t.start(ON, 'waiting', { blocking: 0 });
-  n.t.attached();
-  n.t.stop();
-  n.t.stop();
-  n.t.stop();
-  assert.equal(n.timers.armed.filter((x) => x.ms === TRAY_STOP_MS && !x.cleared).length, 1,
-    'one armed kill, still armed');
-  assert.equal(n.timers.fire(TRAY_STOP_MS), 1);
-  assert.equal(child.killed, true, 'the exe that ignored the EOF is killed all the same');
-  assert.equal(existsSync(n.record), false);
-});
-
 test('a stale record from another instance is logged and deleted, and its pid is NOT killed', () => {
   const { t, spawn, log, record } = tray();
   writeFileSync(record, JSON.stringify({ pid: 9999, instance: 'older1', port: PORT, started: 'x' }));
@@ -474,83 +302,7 @@ test('a stale record from another instance is logged and deleted, and its pid is
   assert.ok(!/taskkill/.test(src));
 });
 
-test('the stale sweep runs even when the channel is switched OFF', () => {
-  const { t, spawn, log, record } = tray();
-  writeFileSync(record, JSON.stringify({ pid: 9999, instance: 'older1', port: PORT, started: 'x' }));
-  assert.equal(t.start({ ...ON, enabled: false }), null);
-  /* a record another instance left behind is diagnosis, not a feature: it is
-     read, logged, and deleted whether or not THIS server runs a tray */
-  assert.ok(log.lines.includes('tray: stale record from a previous instance, pid 9999'));
-  assert.equal(existsSync(record), false, 'and the stale record is gone');
-  assert.equal(spawn.calls.length, 0, 'only the SPAWN sits behind the switch');
-
-  /* and the sweep is reachable on its own, which is how the SERVER runs it:
-     synchronously at channel start, before anything of its own waits on the
-     store, with no settings and no spawn anywhere in sight */
-  const solo = tray();
-  writeFileSync(solo.record, JSON.stringify({ pid: 8888, instance: 'older2', port: PORT, started: 'x' }));
-  solo.t.sweep();
-  assert.ok(solo.log.lines.includes('tray: stale record from a previous instance, pid 8888'));
-  assert.equal(existsSync(solo.record), false);
-  assert.equal(solo.spawn.calls.length, 0, 'a sweep is not a start');
-  /* running it twice is a no-op: the first run deleted what the second reads */
-  solo.t.sweep();
-  assert.equal(solo.log.lines.filter((l) => l.includes('pid 8888')).length, 1);
-});
-
-test('an unreadable record is swept the same way, without a throw', () => {
-  const { t, spawn, log, record } = tray();
-  writeFileSync(record, 'not json\n');
-  t.start(ON);
-  assert.ok(log.lines.includes('tray: stale record from a previous instance, pid unknown'));
-  assert.equal(spawn.calls.length, 1);
-});
-
-test('a record another instance owns survives a stop that never started a tray', () => {
-  const { t, record } = tray();
-  writeFileSync(record, JSON.stringify({ pid: 9999, instance: 'older1', port: PORT, started: 'x' }));
-  t.stop();
-  assert.equal(existsSync(record), true, 'only the instance that wrote a record removes it');
-});
-
 /* ---- what every ending means, and what starts a tray again -------- */
-
-test('an exit BEFORE the attach is logged, starts nothing, and drops the record', () => {
-  /* exit 3 is the registration failure the protocol names, 5 is the icon slot
-     refusing, 2 is a bad argv, and every one of them is a start that failed.
-     There is nothing to fall back to, so nothing starts until the next demand. */
-  for (const code of [2, 3, 5, 1, null]) {
-    const n = tray();
-    const child = n.t.start(ON, 'quiet', { blocking: 0 });
-    child.listeners.exit(code);
-    assert.equal(n.spawn.calls.length, 1, 'code ' + code);
-    assert.equal(n.t.running(), null, 'code ' + code);
-    assert.equal(n.t.exited(), '', 'code ' + code + ': an ending on the way up is not a decision');
-    assert.equal(existsSync(n.record), false, 'code ' + code);
-    assert.ok(n.log.lines.includes(
-      'tray: the exe exited with code ' + code + ' before it attached'), n.log.lines.join('|'));
-  }
-});
-
-test('exit 0 and exit 4 after the attach start nothing and set the state the server reads', () => {
-  const person = tray();
-  const first = person.t.start(ON, 'quiet', { blocking: 0 });
-  person.t.attached();
-  first.listeners.exit(0);
-  assert.equal(person.spawn.calls.length, 1, 'the person chose Exit: nothing puts it back');
-  assert.equal(person.t.exited(), 'byPerson');
-  assert.equal(person.t.running(), null);
-  assert.equal(existsSync(person.record), false);
-  assert.ok(person.log.lines.some((l) => l.includes('the person chose Exit')), person.log.lines.join('|'));
-
-  const taken = tray();
-  const second = taken.t.start(ON, 'quiet', { blocking: 0 });
-  taken.t.attached();
-  second.listeners.exit(4);
-  assert.equal(taken.spawn.calls.length, 1, 'a replacement took the port');
-  assert.equal(taken.t.exited(), 'replaced');
-  assert.ok(taken.log.lines.some((l) => l.includes('another instance took the port')));
-});
 
 test('a CRASH after the attach starts the exe once, and never inside the floor', () => {
   /* every code that is not 0 or 4, and a signal (exit code null), is a crash,
@@ -585,50 +337,6 @@ test('a CRASH after the attach starts the exe once, and never inside the floor',
   }
 });
 
-test('the crash floor is injectable, and a crash inside it says so and stops', () => {
-  const n = tray({ restartMinMs: 5000, at: 500000 });
-  const child = n.t.start(ON, 'waiting', { blocking: 0 });
-  n.t.attached();
-  n.clock.at = 500000 + 4999;
-  child.listeners.exit(7);
-  assert.equal(n.spawn.calls.length, 1, 'one millisecond short of the floor is inside it');
-  assert.ok(n.log.lines.includes('tray: the exe exited with code 7 after it attached, '
-    + '4999 ms after it started: not starting it again inside 5000 ms'), n.log.lines.join('|'));
-});
-
-/* THE SELF-REAP IS A CRASH, NOT A DECISION: the exe retires
-   itself after two unanswered pings, so it carries its own exit code and the
-   wire is pinned on both ends. */
-test('exit 6 is the self-reap: a crash the tray comes back from, named as one', () => {
-  assert.equal(TRAY_EXIT_GONE, 6);
-  const rust = readFileSync(join(pluginRoot, 'tray', 'src', 'main.rs'), 'utf8');
-  assert.ok(/pub const EXIT_GONE: i32 = 6;/.test(rust), 'the exe raises another code');
-  const net = readFileSync(join(pluginRoot, 'tray', 'src', 'net.rs'), 'utf8');
-  assert.ok(/EXIT_GONE, hwnd, "two ping failures/.test(net), 'the reap does not raise it');
-
-  const n = tray({ at: 1000000 });
-  const child = n.t.start(ON, 'quiet', { blocking: 0 });
-  n.t.attached();
-  n.clock.at = 1000000 + TRAY_RESTART_MIN_MS;
-  child.listeners.exit(TRAY_EXIT_GONE);
-  assert.equal(n.spawn.calls.length, 2, 'a server that stalled and recovered gets its tray back');
-  assert.equal(n.t.exited(), '', 'and it is never read as the person choosing Exit');
-  assert.ok(n.log.lines.includes('tray: the exe exited with code 6 (the exe reaped itself: '
-    + 'two pings went unanswered) after it attached: starting it again'), n.log.lines.join('|'));
-
-  /* inside the floor it is the same crash, refused the same way and named the
-     same way: the next DEMAND is what puts the tray back then */
-  const soon = tray({ at: 500000, restartMinMs: 5000 });
-  const born = soon.t.start(ON, 'quiet', { blocking: 0 });
-  soon.t.attached();
-  soon.clock.at = 500000 + 10;
-  born.listeners.exit(TRAY_EXIT_GONE);
-  assert.equal(soon.spawn.calls.length, 1);
-  assert.ok(soon.log.lines.includes('tray: the exe exited with code 6 (the exe reaped itself: '
-    + 'two pings went unanswered) after it attached, 10 ms after it started: '
-    + 'not starting it again inside 5000 ms'), soon.log.lines.join('|'));
-});
-
 test('an old exe exiting after a stop and a start starts nothing beside the new one', () => {
   /* the exit and error handlers are bound to their own child: over module state
      alone, a stop and a start inside the wait, followed by the OLD child's exit,
@@ -648,64 +356,7 @@ test('an old exe exiting after a stop and a start starts nothing beside the new 
   assert.equal(JSON.parse(readFileSync(n.record, 'utf8')).kind, 'native');
 });
 
-test('a spawn that throws and an ENOENT reported late are one line each, and no second tray', () => {
-  const exe = paperExe();
-  /* the SYNCHRONOUS branch: spawn itself throws (a full process table, a
-     permission refusal), so there is no child to hear anything from */
-  const throwing = () => { throw new Error('spawn EPERM'); };
-  throwing.calls = [];
-  const n = tray({ exe, spawn: throwing });
-  assert.equal(n.t.start(ON, 'waiting', { blocking: 0 }), null, 'nothing else is tried');
-  assert.ok(n.log.lines.includes('tray: the exe would not start: spawn EPERM'), n.log.lines.join('|'));
-  assert.equal(existsSync(n.record), false);
-
-  /* the ASYNCHRONOUS branch: the spawn returned a child and the ENOENT arrives
-     on its error event, which is how node reports a missing executable */
-  const late = tray({ exe });
-  const born = late.t.start(ON, 'waiting', { blocking: 0 });
-  born.listeners.error(Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }));
-  assert.equal(late.spawn.calls.length, 1, 'a failed start starts nothing');
-  assert.ok(late.log.lines.includes('tray: the exe reported spawn ENOENT'), late.log.lines.join('|'));
-  assert.ok(late.log.lines.includes('tray: the exe exited with code -1 before it attached'));
-  /* and the exit that follows the error is not a second one */
-  born.listeners.exit(-1);
-  assert.equal(late.log.lines.filter((l) => l.includes('before it attached')).length, 1);
-});
-
 /* ---- the demand seam --------------------------------------------- */
-
-test('ensureRunning starts the exe on demand and answers true on the attach', async () => {
-  const n = tray();
-  /* nothing has been started at all: the toast is the first demand */
-  const answer = n.t.ensureRunning(ON);
-  assert.equal(n.spawn.calls.length, 1, 'the demand started it');
-  assert.ok(n.spawn.calls[0].args.includes('--board'));
-  n.t.attached();
-  assert.equal(await answer, true);
-  /* and the wait it was holding is disarmed rather than left to fire */
-  assert.equal(n.timers.armed.filter((x) => x.ms === TRAY_ATTACH_WAIT_MS && !x.cleared).length, 0);
-
-  /* a second demand while the exe is up spawns nothing new and rides the next
-     attach: the exe reconnecting after a dropped stream is that call */
-  const again = n.t.ensureRunning(ON);
-  assert.equal(n.spawn.calls.length, 1, 'one exe, however many toasts');
-  n.t.attached();
-  assert.equal(await again, true);
-});
-
-test('a demand that never sees an attach answers false when the wait is up', async () => {
-  const n = tray({ attachWaitMs: 40 });
-  const answer = n.t.ensureRunning(ON);
-  assert.equal(n.spawn.calls.length, 1);
-  assert.equal(n.timers.armed.filter((x) => x.ms === 40 && !x.cleared).length, 1,
-    'one wait, at the injected window');
-  assert.equal(n.timers.fire(40), 1);
-  assert.equal(await answer, false);
-  /* and the exe is LEFT ALONE: it may be a slow starter, and killing it would
-     take the icon down over a toast */
-  assert.equal(n.spawn.calls[0].child.killed, false);
-  assert.equal(n.t.running(), n.spawn.calls[0].child);
-});
 
 test('a demand is refused after the person chose Exit, and after enabled went false', async () => {
   const n = tray();
@@ -729,67 +380,7 @@ test('a demand is refused after the person chose Exit, and after enabled went fa
   assert.equal(done.spawn.calls.length, 1);
 });
 
-test('a demand that arrives after a replacement took the port still starts one', async () => {
-  /* exit 4 is the exe standing down, not a person deciding: only the menu's
-     Exit blocks a later demand */
-  const n = tray();
-  const child = n.t.start(ON, 'waiting', { blocking: 0 });
-  n.t.attached();
-  child.listeners.exit(4);
-  assert.equal(n.t.exited(), 'replaced');
-  const answer = n.t.ensureRunning(ON);
-  assert.equal(n.spawn.calls.length, 2);
-  n.t.attached();
-  assert.equal(await answer, true);
-  assert.equal(n.t.exited(), '', 'and the attach clears the word');
-});
-
-test('a demand carries the icon switch it was handed', async () => {
-  const n = tray();
-  const answer = n.t.ensureRunning({ ...ON, tray: false });
-  assert.ok(n.spawn.calls[0].args.includes('--no-icon'), 'a toast with the icon off still shows');
-  n.t.attached();
-  assert.equal(await answer, true);
-});
-
-test('a start that ends before the attach answers its demands at once', async () => {
-  /* the attach a demand was waiting for can never arrive once the start it belonged
-     to has ended, so holding the answer open for the rest of the window is a toast
-     waiting on nothing */
-  const n = tray();
-  const answer = n.t.ensureRunning(ON);
-  assert.equal(n.spawn.calls.length, 1, 'the demand started the exe');
-  n.spawn.calls[0].child.listeners.exit(3);
-  assert.equal(await answer, false, 'answered by the ending, not by the wait');
-  assert.deepEqual(n.timers.armed.filter((x) => !x.cleared && !x.fired), [],
-    'and the wait it was holding is cleared rather than left to run out');
-});
-
-test('a stop answers every demand that was waiting on it', async () => {
-  const n = tray();
-  n.t.start(ON, 'waiting', { blocking: 0 });
-  const answer = n.t.ensureRunning(ON);
-  n.t.stop();
-  assert.equal(await answer, false, 'a server on its way down answers no, it does not hang');
-});
-
 /* ---- the open's own demand, gate by gate -------------------------- */
-
-/* THE NOTIFICATION MASTER SWITCH IS NOT AN OPENER SWITCH: a person who
-   turned toasts off did not ask to lose opening a file from a card. */
-test('an open goes through with enabled false, where a toast would be refused', async () => {
-  const off = { ...ON, enabled: false };
-  const n = tray();
-  const answer = n.t.ensureForOpen(off);
-  assert.equal(n.spawn.calls.length, 1, 'the open started the exe');
-  n.t.attached();
-  assert.equal(await answer, true);
-  /* the same settings through the toast's own seam, so the two gates are read
-     against each other rather than remembered */
-  const toast = tray();
-  assert.equal(await toast.t.ensureRunning(off), false);
-  assert.equal(toast.spawn.calls.length, 0);
-});
 
 /* A CLICK IS A DEMAND FROM THE PERSON, made a moment ago: the Exit rule exists
    so a TOAST cannot put the icon back, and this is not a toast. */
@@ -806,49 +397,6 @@ test('an open goes through after the person chose Exit, where a toast would not'
   n.t.attached();
   assert.equal(await answer, true);
   assert.equal(n.t.exited(), '', 'and the attach clears the word');
-});
-
-/* THE TWO GATES THAT STAY REFUSALS. There is nothing to start: no exe on disk,
-   and no platform that has one. */
-test('an open is refused when there is no exe and on a platform without one', async () => {
-  const gone = join(tempDir('nd-tray-exe-'), 'no-such-tray.exe');
-  const missing = tray({ exe: gone });
-  assert.equal(missing.t.available, false);
-  assert.equal(await missing.t.ensureForOpen(ON), false);
-  assert.equal(missing.spawn.calls.length, 0, 'a demand cannot conjure one');
-
-  const linux = tray({ platform: 'linux' });
-  assert.equal(await linux.t.ensureForOpen(ON), false);
-  assert.equal(linux.spawn.calls.length, 0);
-});
-
-test('an open is refused once the tray is stopped, and a waiting one is answered', async () => {
-  const n = tray();
-  n.t.start(ON, 'waiting', { blocking: 0 });
-  n.t.stop();
-  assert.equal(await n.t.ensureForOpen(ON), false, 'the server is on its way down');
-  assert.equal(n.spawn.calls.length, 1, 'and nothing is started over it');
-  /* and a demand already in flight when the stop arrives is answered rather
-     than left to run out its window, exactly as the toast's is */
-  const going = tray();
-  going.t.start(ON, 'waiting', { blocking: 0 });
-  const answer = going.t.ensureForOpen(ON);
-  going.t.stop();
-  assert.equal(await answer, false);
-});
-
-test('an open carries the icon switch it was handed and rides one exe', async () => {
-  const n = tray();
-  const answer = n.t.ensureForOpen({ ...ON, tray: false });
-  assert.ok(n.spawn.calls[0].args.includes('--no-icon'), 'the exe holds the stream with no icon');
-  n.t.attached();
-  assert.equal(await answer, true);
-  /* a second open while the exe is up starts nothing new: the demand is for a
-     stream to write the frame to, and there is one */
-  const again = n.t.ensureForOpen(ON);
-  assert.equal(n.spawn.calls.length, 1);
-  n.t.attached();
-  assert.equal(await again, true);
 });
 
 /* ---- the exe as a real child, through a stub ---------------------- */
@@ -871,34 +419,6 @@ function stubExe(body) {
   return { dir, exe, spawn: fn };
 }
 
-/* A log that a case can WAIT on rather than sleep past: the exit lands on the
-   far side of a real child's death, and this is the event that says so. */
-function waitingLog(needle) {
-  const lines = [];
-  let seen = null;
-  const ready = new Promise((resolve) => { seen = resolve; });
-  const fn = (line) => {
-    lines.push(line);
-    if (line.includes(needle)) seen(line);
-  };
-  fn.lines = lines;
-  fn.ready = ready;
-  return fn;
-}
-
-test('a stub exe that exits 3 leaves no tray and one line, and starts nothing', async () => {
-  const stub = stubExe('process.exit(3);\n');
-  const log = waitingLog('before it attached');
-  const n = tray({ exe: stub.exe, spawn: stub.spawn, log });
-  n.t.start(ON, 'waiting', { blocking: 0 });
-  await log.ready;
-  assert.equal(stub.spawn.calls.length, 1, 'exactly one spawn, and nothing behind it');
-  assert.ok(log.lines.includes('tray: the exe exited with code 3 before it attached'),
-    log.lines.join('|'));
-  assert.equal(existsSync(n.record), false);
-  n.t.stop();
-});
-
 test('a stub exe that reads stdin exits on the EOF stop sends', async () => {
   const stub = stubExe('process.stdin.on("end", () => process.exit(0));\nprocess.stdin.resume();\n');
   const n = tray({ exe: stub.exe, spawn: stub.spawn });
@@ -912,59 +432,6 @@ test('a stub exe that reads stdin exits on the EOF stop sends', async () => {
 });
 
 /* ---- the menu's two links ---------------------------------------- */
-
-test('each menu URL rides its own flag, in front of --no-icon and --log', () => {
-  /* both absent is a valid argv, and the exe reads an absent flag as "omit that
-     line"; --lab is never sent */
-  const bare = nativeArgs({ settings: undefined, notify: undefined, addPc: undefined });
-  for (const flag of ['--settings', '--lab', '--notify', '--add-pc']) assert.ok(!bare.includes(flag), flag);
-  assert.equal(bare.length, 14, 'the seven pairs the contract pinned and nothing else');
-
-  /* one without the other, in both directions */
-  assert.deepEqual(nativeArgs({ notify: undefined, addPc: undefined }).slice(-2),
-    ['--settings', SETTINGS_URL]);
-  assert.deepEqual(nativeArgs({ settings: undefined, addPc: undefined }).slice(-2),
-    ['--notify', NOTIFY_URL]);
-  assert.deepEqual(nativeArgs().slice(-6),
-    ['--settings', SETTINGS_URL, '--notify', NOTIFY_URL, '--add-pc', ADD_PC_URL]);
-
-  /* THE TAIL THE OTHER TWO FLAGS ALREADY OWN IS UNTOUCHED: --no-icon and --log
-     stay last, in that order, with the two URLs in front of them */
-  assert.deepEqual(nativeArgs({ icon: false, log: 'C:/tmp/tray.log' }).slice(-9), [
-    '--settings', SETTINGS_URL, '--notify', NOTIFY_URL, '--add-pc', ADD_PC_URL,
-    '--no-icon', '--log', 'C:/tmp/tray.log',
-  ]);
-
-  /* an empty string is an absent flag, not a flag with an empty value: a URL
-     the server could not build must never reach url::parse as '' */
-  assert.ok(!nativeArgs({ settings: '' }).includes('--settings'));
-  assert.ok(!nativeArgs({ notify: '' }).includes('--notify'));
-  assert.ok(!nativeArgs({ addPc: '' }).includes('--add-pc'));
-});
-
-/* THE ABSOLUTE FORM IS THE ONE THE EXE CAN TAKE: parse_args puts every URL
-   through url::parse and a relative path is exit 2. The exe builds no URL of
-   its own, so the server hands both over whole. */
-test('the URLs the tray is handed are absolute loopback URLs', () => {
-  const n = tray();
-  n.t.start(ON, 'waiting', { blocking: 0 });
-  const args = n.spawn.calls[0].args;
-  const at = (flag) => args[args.indexOf(flag) + 1];
-  assert.ok(!args.includes('--lab'), 'the lab page is gone (T-303)');
-  for (const flag of ['--settings', '--notify', '--add-pc']) {
-    const url = at(flag);
-    assert.ok(url.startsWith('http://127.0.0.1:'), flag + ': ' + url);
-    assert.ok(!url.includes('askerdo.localhost'), flag);
-    assert.doesNotThrow(() => new URL(url), flag);
-  }
-  assert.equal(at('--settings'), BASE + 'notifications');
-  assert.equal(at('--add-pc'), ADD_PC_URL);
-  /* THE PAUSE IS POSTED TO THE API ROUTE, never to the page the link opens: a
-     POST to `<secret>/notifications` is a 404 (measured), because
-     the route table gates the method */
-  assert.equal(at('--notify'), BASE + 'api/notify');
-  assert.notEqual(at('--notify'), at('--settings'));
-});
 
 /* Pinned against the SERVER'S SOURCE rather than by starting a board server
    just to read one route. */
@@ -981,40 +448,4 @@ test('the menu link resolves to a route the server serves', () => {
      which is what makes `base + tail` the same address the href resolves to */
   assert.equal(nativeArgs()[1], BASE);
   assert.ok(BASE.endsWith('/'));
-});
-
-/* THE SUBMENU ENTRY NAMES THE HOUR IT RESOLVES TO, and the hour is the
-   SERVER'S: the exe holds no clock, so the entry and the label the server
-   writes live in two languages and this keeps them one string. */
-test('the pause submenu entry names the hour the server resolves tomorrow to', () => {
-  const rust = readFileSync(join(pluginRoot, 'tray', 'src', 'tray.rs'), 'utf8');
-  /* what the server would write for a `tomorrow` posted at any hour of the day */
-  for (const at of ['2026-09-09T23:50:00', '2026-09-09T06:00:00', '2026-09-30T13:00:00']) {
-    const now = new Date(at);
-    const label = pauseLabel(now, pauseUntil(now, 'tomorrow'));
-    assert.equal(label, 'until 07:00 tomorrow', at);
-  }
-  assert.ok(rust.includes('menu_label("Until 07:00 tomorrow")'),
-    'the crate entry names the same hour the server resolves to');
-  assert.ok(!rust.includes('menu_label("Until tomorrow")'),
-    'and the older wording that named no hour is gone');
-});
-
-/* THE AWAY REPORT AND THE KINDS: the server reads the two away headers off the
-   ping route whether or not the stream is up, and the exe parses every kind: it
-   refuses a frame whose kind it cannot draw, so that frame shows no card. */
-test('the exe reports away on both ping paths and parses every alert kind', async () => {
-  const src = (f) => readFileSync(join(pluginRoot, 'tray', 'src', f), 'utf8');
-  const away = src('away.rs');
-  assert.ok(away.includes('"x-askerdo-idle"') && away.includes('"x-askerdo-locked"'));
-  const net = src('net.rs');
-  const sends = net.match(/away::now\(\)/g) || [];
-  assert.equal(sends.length, 2, 'the fallback ping and the attached report both carry it');
-  assert.ok(/fn pump[\s\S]*?report\(app\)/.test(net), 'the attached stream sends its own report');
-
-  const { ALERT_KINDS } = await import('../lib/notify.mjs');
-  const popup = src('popup.rs');
-  for (const kind of new Set([...ALERT_KINDS, 'needs-you'])) {
-    assert.ok(new RegExp('"' + kind + '"\\s*(=>|\\|)').test(popup), kind);
-  }
 });

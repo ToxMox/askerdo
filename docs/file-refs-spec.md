@@ -104,6 +104,11 @@ run.
   `wt.exe -d <folder>`. `claude`: `claude://code/new?folder=<folder>`,
   with no prefilled first message. `wt.exe` is the ONE program name the
   server ever puts on the wire, and no store ever named it.
+- ON A MAC the local server opens for itself, with no tray: every kind
+  runs `/usr/bin/open` (`-R` on the file for `reveal`, `-a Terminal` for
+  `terminal`, the URL for a scheme template and `claude`), and an
+  editor's command runs as it is written. `openwith` is refused and not
+  drawn, since macOS has no command for that list.
 - WHAT A FOLDER REF WILL NOT TAKE (2026-09-14). A folder
   ref's row draws `open`, `editor` and the overflow alone: `openwith`
   could only refuse, a folder's own `open` already shows it so `reveal`

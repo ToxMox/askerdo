@@ -4,7 +4,7 @@
 import { graphOf, viewLook } from './graph.mjs';
 
 const DAY = 86400000;
-const LOOK_DAYS = 30;
+export const LOOK_DAYS = 30;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /* "Oct 21" from a stamp's own date, as its writer's clock read it */
@@ -303,7 +303,7 @@ export function pictureOf({ views, extras, overview, held = null, pc = '', at } 
 
 const sinceWords = (n) => [n.new ? n.new + ' new' : '', n.started ? n.started + ' started' : '', n.done ? n.done + ' done' : ''].filter(Boolean).join(', ');
 
-function countMoves(moves, from) {
+export function countMoves(moves, from) {
   const n = { new: 0, started: 0, done: 0 };
   const done = [];
   for (const m of list(moves)) {

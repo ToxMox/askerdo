@@ -20,6 +20,7 @@ import { boardVersion } from '../version.mjs';
 import { HEARD_MS } from '../paths.mjs';
 import { settingsModel, settingsWrite } from './settings.mjs';
 import { SIGNED_OUT_LINE, settingsPage } from './settings-page.mjs';
+import { mapChange, mapModel } from './map-settings.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 /* A held poll answers empty after this long, under common proxy idle limits. */
@@ -28,6 +29,7 @@ export const WAIT_MS = 25000;
 const STATIC = {
   'board.css': 'text/css; charset=utf-8',
   'client.mjs': 'text/javascript; charset=utf-8',
+  'map-client.mjs': 'text/javascript; charset=utf-8',
   'draw.mjs': 'text/javascript; charset=utf-8',
   /* the picture the client draws, and the model whose since reading it runs */
   'graph.mjs': 'text/javascript; charset=utf-8',
@@ -49,7 +51,7 @@ function loadAssets() {
     files[name].v = hash(files[name].body);
   }
   /* each module imports the ones it needs at their own versions, so a module comes after the ones it imports */
-  for (const name of ['draw.mjs', 'graph.mjs', 'picture-model.mjs', 'picture-draw.mjs', 'client.mjs']) {
+  for (const name of ['draw.mjs', 'graph.mjs', 'picture-model.mjs', 'picture-draw.mjs', 'client.mjs', 'map-client.mjs']) {
     const f = files[name];
     f.body = Buffer.from(f.body.toString('utf8').replace(/from '\.\/([\w-]+\.mjs)'/g, (m, dep) => (files[dep] ? "from './" + dep + '?v=' + files[dep].v + "'" : m)));
     f.v = hash(f.body);
@@ -179,6 +181,27 @@ export function createWeb({ db, clock = null } = {}) {
   /* A browser names the page a post came from; only the board's own host may write. */
   const sameOrigin = (req) => !!req.headers.host && ['http://', 'https://'].some((p) => req.headers.origin === p + req.headers.host);
 
+  function mapReply(res, status, value) {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(value));
+    return true;
+  }
+
+  async function mapPost(req, res, ctx, save) {
+    const device = ctx.session?.();
+    if (!device) return mapReply(res, 401, { error: 'Sign in to change settings.' });
+    if (!sameOrigin(req)) return mapReply(res, 403, { error: 'Open the map on this board to change settings.' });
+    const form = await ctx.readForm();
+    try {
+      const result = mapChange(db, form, device, save);
+      if (save) ctx.wrote?.();
+      return mapReply(res, 200, result);
+    } catch (e) {
+      if (!(e instanceof UsageError)) throw e;
+      return mapReply(res, 400, { error: e.message });
+    }
+  }
+
   /* a settings form, written as the user from the device this browser signed in through;
      a save answers 303 to its page, a refusal draws the page again with the verb's words. */
   async function settingsPost(req, res, ctx, what) {
@@ -220,6 +243,9 @@ export function createWeb({ db, clock = null } = {}) {
     const { url } = ctx;
     began = Date.now();
     const path = url.pathname;
+    if (req.method === 'POST' && ['/settings/map/preview', '/settings/map/save'].includes(path)) {
+      return mapPost(req, res, ctx, path.endsWith('/save'));
+    }
     if (req.method === 'POST' && ['/settings/set', '/settings/unset', '/settings/rule'].includes(path)) return settingsPost(req, res, ctx, path.slice(10));
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     if (path.startsWith('/web/') && Object.hasOwn(files, path.slice(5))) { serveStatic(res, path.slice(5)); return true; }
@@ -267,6 +293,20 @@ export function createWeb({ db, clock = null } = {}) {
       const m = rulingsModel(db, { ws: q('ws'), project: q('project'), kind: q('kind'), page: q('page') });
       out = m ? page('rulings', m.group ? 'Rulings in ' + (m.group.id || m.group.name) : 'Rulings', rulingsPage(kit, m, clockOf(opts()).getTime()), { seq: m.seq, ws: m.group && m.group.kind === 'ws' ? m.group.id : null })
         : page('rulings', 'Not found', notFoundPage(kit, 'No group of rulings is named ' + (q('ws') || q('project')) + '.'), { status: 404 });
+    } else if (path === '/settings/map' || path === '/settings/map/data') {
+      const json = path.endsWith('/data');
+      try {
+        const data = mapModel(db, { focus: url.searchParams.get('focus'), project: url.searchParams.get('project') });
+        if (json) return mapReply(res, 200, data);
+        const main = '<div id="ad-focus"><h1>Settings map</h1><a href="/settings">All settings</a></div>';
+        const assets = { ...kit.assets, client: '/web/map-client.mjs?v=' + files['map-client.mjs'].v };
+        out = shell({ ...kit, assets }, { title: 'Settings map', view: 'settings', main, data, seq: lastSeq(db),
+          links: navLinks(db, data.focus.startsWith('WS-') ? data.focus : null, data.focus.startsWith('TR-') ? data.focus : null) });
+      } catch (e) {
+        if (!(e instanceof UsageError)) throw e;
+        if (json) return mapReply(res, 404, { error: e.message });
+        out = page('settings', 'Not found', notFoundPage(kit, e.message) + '<a href="/settings/map">Open settings map</a>', { status: 404 });
+      }
     } else if (path === '/settings') {
       const saved = String(url.searchParams.get('saved') || '');
       out = settingsView(req, ctx, url.searchParams, saved ? { saved } : {});

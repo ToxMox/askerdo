@@ -86,7 +86,16 @@ async function serve(db, { port, host, dataDir, backups, settings }) {
   const { createApi, newSetupCode, setupCodeText } = await import('./api.mjs');
   const api = createApi({ db, dataDir, backupsDir: backupsFrom(settings, backups), archiveDir: process.env.ASKERDO_ARCHIVE || undefined,
     container: process.env.ASKERDO_CONTAINER });
-  const at = await api.listen(port, host);
+  let at;
+  try {
+    at = await api.listen(port, host);
+  } catch (error) {
+    // The API starts background work before listening. Release it so the
+    // supervisor sees this process exit and can retry a busy port.
+    await api.close();
+    db.close();
+    throw error;
+  }
   process.stdout.write('askerdo board listening on ' + at.host + ':' + at.port + '\n');
   /* the console is the one place the first PC's code shows */
   const setup = newSetupCode(db);

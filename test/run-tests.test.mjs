@@ -3,28 +3,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { childEnv, tempDir } from './helpers/sandbox.mjs';
-import { appEngine, drawPluginReport, fileFault, takeTurn } from '../scripts/run-tests.mjs';
+import { childEnv, isSandboxName, tempDir } from './helpers/sandbox.mjs';
+import { appEngine, clearStopped, drawPluginReport, fileFault, takeTurn } from '../scripts/run-tests.mjs';
 
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'run-tests.mjs');
 /* the board and data-dir variables a spawned CLI would honour over the throwaway home */
 const OUTSIDE = { ASKERDO_BOARD_URL: 'http://127.0.0.1:9', ASKERDO_BOARD_TOKEN: 'x', CLAUDE_PLUGIN_DATA: 'askerdo-elsewhere' };
+/* what a copy of the runner needs in a repo of its own */
+const RUNNER = ['scripts/run-tests.mjs', 'scripts/whole-suite.mjs', 'scripts/reads.cjs', 'scripts/passed.mjs', 'test/helpers/run-node.mjs', 'test/helpers/run-node-preload.cjs'];
 const runOn = (file) => spawnSync(process.execPath, [SCRIPT, file], { encoding: 'utf8', env: childEnv(OUTSIDE), windowsHide: true });
 const homeOf = (out) => (out.match(/run-tests: home (.+)/) || [])[1]?.trim();
 const logOf = (out) => (out.match(/run-tests: log (.+)/) || [])[1]?.trim() || join(tmpdir(), 'no-log');
 
-test('a leftover in the throwaway home fails a passing run, and a failing run keeps its own exit status', (t) => {
+test('a leftover in the throwaway home fails a passing run, a sandbox held open to the end is removed, and a failing run keeps its own exit status', (t) => {
   const dir = tempDir('askerdo-run-tests-', t);
   const leaves = join(dir, 'leaves.test.mjs');
   writeFileSync(leaves, "import { test } from 'node:test';\nimport { writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\n"
     + "const seen = " + JSON.stringify(Object.keys(OUTSIDE)) + ".filter((k) => process.env[k] !== undefined);\n"
     + "test('writes home', () => writeFileSync(join(process.env.HOME, seen.length ? 'leaked-' + seen.join('-') : 'stray.txt'), 'x'));\n");
   const fails = join(dir, 'fails.test.mjs');
-  writeFileSync(fails, "import { test } from 'node:test';\ntest('quiet-green-case', () => {});\n"
+  /* the database stays open until the process ends, as boardCall's file: boards do */
+  writeFileSync(fails, "import { test } from 'node:test';\nimport { DatabaseSync } from 'node:sqlite';\n"
+    + "import { tempDir } from " + JSON.stringify(new URL('./helpers/sandbox.mjs', import.meta.url).href) + ";\n"
+    + "test('quiet-green-case', () => { const held = tempDir('askerdo-run-tests-'); globalThis.db = new DatabaseSync(held + '/held.db');\n"
+    + "  globalThis.db.exec('CREATE TABLE t (n)'); console.log('held ' + held); });\n"
     + "test('loud-red-case', () => { throw new Error('red-mark'); });\n");
 
   const left = runOn(leaves);
@@ -40,7 +46,10 @@ test('a leftover in the throwaway home fails a passing run, and a failing run ke
   assert.ok(['loud-red-case', 'red-mark', '1 pass', '1 fail'].every((w) => red.stdout.includes(w)), red.stdout);
   assert.doesNotMatch(red.stdout, /quiet-green-case/);
   t.after(() => rmSync(logOf(red.stdout), { force: true }));
-  assert.match(readFileSync(logOf(red.stdout), 'utf8'), /quiet-green-case/);
+  const whole = readFileSync(logOf(red.stdout), 'utf8');
+  assert.match(whole, /quiet-green-case/);
+  const held = /held (.+)/.exec(whole)[1].trim();
+  assert.ok(isSandboxName(basename(held)) && !existsSync(held), 'the runner removes it once the test process is gone');
 
   /* a plugin file run refuses a file that is no plugin test before it takes a turn or makes a home */
   const missing = join(dir, 'gone.test.tsx');
@@ -48,6 +57,59 @@ test('a leftover in the throwaway home fails a passing run, and a failing run ke
   assert.equal(refused.status, 2, refused.stdout);
   assert.ok(refused.stdout.includes('fails.test.mjs') && refused.stdout.includes('gone.test.tsx'), refused.stdout);
   assert.ok(!homeOf(refused.stdout) && !/waiting/.test(refused.stdout), refused.stdout);
+});
+
+/* a full run gives the files that start no process to three shared ones, where node cannot see a file go missing */
+test('a full run names each shared file that dies on load or never ends, and still runs the others', (t) => {
+  const dir = tempDir('askerdo-run-tests-', t);
+  const repo = join(dirname(SCRIPT), '..');
+  for (const f of RUNNER) cpSync(join(repo, f), join(dir, f));
+  const file = (name, body) => writeFileSync(join(dir, 'test', name + '.test.mjs'), "import { test } from 'node:test';\n" + body);
+  file('dies', "throw new Error('load-mark');\n");
+  file('hangs', 'await new Promise(() => {});\n');
+  file('red', "test('red-case', () => { throw new Error('red-mark'); });\n");
+  file('own', "import 'node:child_process';\ntest('own-case', () => { throw new Error('own-mark'); });\n");
+  const r = spawnSync(process.execPath, [join(dir, 'scripts', 'run-tests.mjs')], { encoding: 'utf8', env: childEnv({ ASKERDO_RUN_TESTS_TURN: '1' }), windowsHide: true });
+  t.after(() => rmSync(logOf(r.stdout), { force: true }));
+  assert.equal(r.status, 1, r.stdout);
+  for (const [name, mark] of [['dies', 'load-mark'], ['hangs', 'exit code 13'], ['red', 'red-mark'], ['own', 'own-mark']]) {
+    const at = r.stdout.indexOf('fail test/' + name + '.test.mjs');
+    assert.ok(at >= 0 && r.stdout.slice(at).split('run-tests: ')[0].includes(mark), name + '\n' + r.stdout);
+  }
+});
+
+test('a file that passed is skipped, in another worktree too, until something it reads changes: an import three down, or a file only its child opens', (t) => {
+  const home = tempDir('askerdo-run-tests-', t), one = join(home, 'one'), two = join(home, 'two');
+  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: home, windowsHide: true }).status, 0, args.join(' '));
+  for (const f of RUNNER) cpSync(join(dirname(SCRIPT), '..', f), join(one, f));
+  const put = (dir, name, text) => writeFileSync(join(dir, 'test', name), text);
+  const use = "import { test } from 'node:test';\n";
+  put(one, 'a.mjs', "export * from './b.mjs';\n");
+  put(one, 'b.mjs', "export * from './c.mjs';\n");
+  put(one, 'c.mjs', 'export const n = 1;\n');
+  put(one, 'deep.test.mjs', use + "import { n } from './a.mjs';\ntest('deep', () => { if (!n) throw n; });\n");
+  put(one, 'data.txt', 'x');
+  put(one, 'child.mjs', "import { readFileSync } from 'node:fs';\nreadFileSync(new URL('./data.txt', import.meta.url));\n");
+  put(one, 'starts.test.mjs', use + "import { execFileSync } from 'node:child_process';\nimport { fileURLToPath } from 'node:url';\n"
+    + "test('starts', () => { execFileSync(process.execPath, [fileURLToPath(new URL('./child.mjs', import.meta.url))], { env: { SystemRoot: process.env.SystemRoot } }); });\n");
+  /* neither a failure nor a test left out is ever a pass */
+  put(one, 'red.test.mjs', use + "test('red', () => { throw new Error('red-mark'); });\n");
+  put(one, 'out.test.mjs', use + "test('out', { skip: true }, () => {});\n");
+  git('init', '-q', one);
+  git('-C', one, 'add', '.');
+  git('-C', one, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'one');
+  git('-C', one, 'worktree', 'add', '-q', two);
+  const ran = (dir) => {
+    const r = spawnSync(process.execPath, [join(dir, 'scripts', 'run-tests.mjs'), '--verbose'], { encoding: 'utf8', env: childEnv({ ASKERDO_RUN_TESTS_TURN: '1' }), windowsHide: true });
+    rmSync(logOf(r.stdout), { force: true });
+    return ['deep', 'starts', 'red', 'out'].filter((name) => new RegExp('^\\S+ ' + name + ' \\(', 'm').test(r.stdout));
+  };
+  assert.deepEqual(ran(one), ['deep', 'starts', 'red', 'out']);
+  assert.deepEqual(ran(two), ['red', 'out']);
+  put(two, 'c.mjs', 'export const n = 2;\n');
+  assert.deepEqual(ran(two), ['deep', 'red', 'out']);
+  put(two, 'data.txt', 'y');
+  assert.deepEqual(ran(two), ['starts', 'red', 'out']);
 });
 
 /* the PC's queue: a plugin run started beside a node run waits for it */
@@ -89,6 +151,20 @@ test('a plugin run waits for a live run queued before it; a dead runner\'s turn 
   files();
   (await look.turn)();
   assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a stopped run\'s folder goes at the next start with what its links point at left alone, and a live run keeps its own', (t) => {
+  const base = tempDir('askerdo-run-tests-', t);
+  const [turns, kept] = [join(base, 'turns'), join(base, 'kept')];
+  const [stopped, live] = [join(base, 'askerdo-run-aaaaaa'), join(base, 'askerdo-run-bbbbbb')];
+  for (const d of [turns, kept, join(stopped, 'in'), live]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(kept, 'mine.txt'), 'x');
+  symlinkSync(kept, join(stopped, 'in', 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  const now = Date.now();
+  utimesSync(stopped, new Date(now - 60000), new Date(now - 60000));
+  writeFileSync(join(turns, (now - 30000) + '-' + process.pid + '-node'), '{}');
+  assert.deepEqual(clearStopped({ base, dir: turns }), [basename(stopped)]);
+  assert.deepEqual([existsSync(stopped), existsSync(live), readdirSync(kept)], [false, true, ['mine.txt']]);
 });
 
 /* an app install that keeps its engines under Roaming, where the pick found none */

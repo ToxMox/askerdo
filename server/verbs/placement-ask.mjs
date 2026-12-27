@@ -1,32 +1,21 @@
 /* The placement question: found work the board does not
    file at once is asked of the user in the filing call itself; the item rides the question whole. */
-import { KEY_ORDERS } from '../records.mjs';
+import { KEY_ORDERS, talkWord } from '../records.mjs';
+import { REASONS, clause, one, sentence, splitReason, workOf } from '../placement-work.mjs';
 import { TrackRefusal, loadRecord, writeFront } from './graph.mjs';
 import { resolveRecord } from './labels.mjs';
 import { BOARD_ASKS, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
 import { register, sharesProject } from './questions.mjs';
+import { openOn, stateOf, trackMoved } from './tracks.mjs';
+import { unparkWords } from './upkeep.mjs';
 import { shownSectionsOf } from './work.mjs';
 
-const one = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
-/* a line as a plain sentence: a capital first, a stop last */
-const sentence = (v) => { const s = one(v); return !s ? '' : s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.'); };
 const given = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length);
 
-/* what the work is, for the card's lead: the intent, else the description's first sentence
-   past where it was found (a lead such as "Field bug from X (TR-n, date)."), whole, never cut */
-const FOUND_LEAD = /^(?:found|field bug|filed|reported|seen)\b/i;
-const FOUND_AT = /\s*\((?=[^()]*(?:\b(?:TR|WS)-\d+|\d{4}-\d{2}-\d{2}))[^()]*\)/g;
-export function workOf(f = {}, name = '') {
-  /* a record's sections come capitalized (shownSectionsOf), a draft's fields lower case */
-  const intent = one(f.intent ?? f.Intent);
-  if (intent) return intent;
-  const said = one(f.description ?? f.Description).split(/(?<=[.!?])\s+(?=[A-Z"'(*])/).map((s) => s.replace(FOUND_AT, '').trim())
-    .find((s) => /\w/.test(s) && !FOUND_LEAD.test(s));
-  return said && said.toLowerCase() !== one(name).toLowerCase() ? said : '';
-}
-
-/* The reason the question shows: last's line, else the why-elsewhere line, else an inbox's unplaced. */
-export const reasonOf = (asked = {}) => [asked.last, asked.whyElsewhere, asked.unplaced].map((v) => (typeof v === 'string' ? one(v) : '')).find(Boolean) || '';
+/* The reason the question shows: last's line, else the why-elsewhere line, else an inbox's unplaced,
+   without the work a client put after it. */
+const reasonKey = (asked = {}) => REASONS.find((k) => typeof asked[k] === 'string' && one(asked[k]));
+export const reasonOf = (asked = {}) => { const k = reasonKey(asked); return k ? splitReason(asked[k]).reason : ''; };
 
 /* What an asked filing lacks, in words, or null: the reason, and new work's description,
    which the user's press creates it with (`draft` null for an existing task). No `here` says nothing on the held track waits. */
@@ -67,33 +56,76 @@ function placeWords(db, id, kind, home) {
 /* the bare track and workstream ids in a board line (an unpark event, a wake, the board's own reason), named */
 const namedIn = (db, text, home) => one(text).replace(/\b(TR|WS)-\d+\b(?! \()/g, (id) => placeWords(db, id, id.startsWith('TR') ? 'track' : 'workstream', home));
 
-function hereWords(db, held, here) {
-  if (here.ready) return readyWords(db, held, []) + (here.after.length ? ', after ' + taskWords(db, here.after) : '');
-  const parts = [];
-  if (here.before.length) parts.push('before ' + taskWords(db, here.before));
-  if (here.after.length) parts.push('after ' + taskWords(db, here.after));
-  return 'on ' + held + (parts.length ? ', ' + parts.join(', ') : ', the next thing taken');
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const DAY = 86400000;
+
+/* when a track's work gets done and by whom, from who holds it now */
+function pickedUp(db, id, words, nowMs) {
+  const rec = resolveRecord(db, String(id), { kinds: ['track'] });
+  if (!rec) return 'waits on ' + words;
+  const track = loadRecord(db, rec.key);
+  const state = stateOf(db, track);
+  if (state === 'parked') {
+    const opens = unparkWords(db, track.fields.unparkWhen);
+    return 'waits: ' + words + ' is parked' + (opens ? ' and opens ' + opens : ' until someone opens it again');
+  }
+  const open = openOn(db, rec.key).length;
+  const days = Math.floor((nowMs - (trackMoved(db, track) ?? (Date.parse(track.fields.updated) || nowMs))) / DAY);
+  const quiet = days >= 1 ? ', quiet for ' + plural(days, 'day') : '';
+  if (state !== 'active') return 'waits until someone picks up ' + words + (quiet || (state === 'new' ? ', which nobody has started' : ''));
+  const holds = talkWord((db.stmt('SELECT session FROM leases WHERE track = ?').get(rec.key) || {}).session);
+  return (quiet ? 'waits for the ' + holds + ' that holds ' + words + quiet : 'done by the ' + holds + ' working on ' + words) + (open ? ', beside its ' + plural(open, 'open task') : '');
 }
 
-/* the ready-now press files first among the held track's ready work */
-const readyWords = (db, held, before) => 'on ' + held + ', ready now and first among its ready work'
-  + (before && before.length ? ', before ' + taskWords(db, [].concat(before)) + ', the closing review' : '');
+/* the event of an asked wake or parked track in words: "T-5 (name) is done" */
+function eventWords(db, v, home) {
+  const [kind, on] = typeof v === 'object' ? [v.kind, v.on] : one(v).split(' ');
+  const past = { 'track-ends': ' ends', 'task-completes': ' is done', 'question-answered': ' is answered' }[kind];
+  if (!past || !on) return namedIn(db, typeof v === 'object' ? kind + ' ' + on : v, home);
+  return (kind === 'task-completes' ? taskWords(db, [on]) : kind === 'track-ends' ? placeWords(db, on, 'track', home) : on) + past;
+}
 
-/* `lastAt`: where a last on the held track lands now ({ after, before }), so the row names what it will wait on;
-   `held`: the held track in words, `heldId` its id, `home` its workstream's fields */
-function askedWords(db, held, a, lastAt = null, heldId = '', home = {}) {
-  if (a.onto) return 'as a step of ' + taskWords(db, [a.onto]);
-  const later = /^\s*next-session\s*$/i.test(String(a.wake || '')) ? ', for a later session' : '';
-  if (a.unparkWhen) return 'on a new parked track' + (a.newTrack ? ' "' + one(a.newTrack) + '"' : '') + ' that opens at ' + namedIn(db, a.unparkWhen, home);
-  if (a.track && a.track !== heldId) return 'on ' + placeWords(db, a.track, 'track', home) + later + (a.before && a.before.length ? ', before ' + taskWords(db, [].concat(a.before)) : '');
-  if (a.wake && !later) return 'in the inbox' + (a.workstream ? ' of ' + placeWords(db, a.workstream, 'workstream', home) : '')
-    + ', waking ' + namedIn(db, typeof a.wake === 'object' ? a.wake.kind + ' ' + a.wake.on : a.wake, home);
-  if (later) return 'on ' + held + later;
+/* The place asked for, as what it means for the work: the answer, the same after "I recommend", and what happens.
+   `lastAt`: where a last on the held track lands now ({ after, before }), so the row names what it will wait on. */
+function askedPlace(db, a, { held, heldId, home, lastAt, nowMs }) {
+  const ahead = a.before && a.before.length ? ', and goes ahead of ' + taskWords(db, [].concat(a.before)) : '';
+  const nameOf = (id, kind) => { const e = resolveRecord(db, String(id), { kinds: [kind] }); return e ? one(e.front.name) : String(id); };
+  if (a.onto) {
+    const t = resolveRecord(db, String(a.onto), { kinds: ['task'] });
+    const on = t ? db.stmt('SELECT r.label FROM track_items ti JOIN records r ON r.key = ti.track WHERE ti.task = ?').get(t.key) : null;
+    return { option: 'Make it part of ' + a.onto, doing: 'making it part of ' + a.onto, then: 'done as a step of ' + taskWords(db, [a.onto]) + (on && on.label !== heldId ? '; ' + pickedUp(db, on.label, placeWords(db, on.label, 'track', home), nowMs) : '') };
+  }
+  const later = /^\s*next-session\s*$/i.test(String(a.wake || ''));
+  if (a.unparkWhen) {
+    const event = eventWords(db, a.unparkWhen, home);
+    return { option: 'Start it later, on its own track', doing: 'starting it later on its own track',
+      then: 'waits until ' + event + ', then someone has to pick up the new track' + (a.newTrack ? ' "' + one(a.newTrack) + '"' : '') };
+  }
+  if (a.track && a.track !== heldId) {
+    const name = nameOf(a.track, 'track');
+    return { option: 'Leave it for ' + name, doing: 'leaving it for ' + name, then: pickedUp(db, a.track, placeWords(db, a.track, 'track', home), nowMs) + (later ? ', in a later thread or session' : '') + ahead };
+  }
+  if (a.wake && !later) {
+    const at = 'the inbox' + (a.workstream ? ' of ' + placeWords(db, a.workstream, 'workstream', home) : '');
+    const day = typeof a.wake === 'string' && /^\s*\d{4}-\d{2}-\d{2}\s*$/.test(a.wake), today = /^\s*today\s*$/i.test(String(a.wake));
+    const when = today ? '' : day ? one(a.wake) : eventWords(db, a.wake, home);
+    return today ? { option: 'Leave it in the inbox', doing: 'leaving it in the inbox', then: 'waits in ' + at + ' until someone there picks it up' }
+      : { option: 'Set it aside' + (day ? ' until ' + when : ''), doing: 'setting it aside', then: 'nobody works on it until ' + when + ', when it comes back in ' + at + ' to be picked up' };
+  }
+  if (later) return { option: 'Leave it for later', doing: 'leaving it for later', then: 'done by the next thread or session that takes up ' + held };
   const at = lastAt || {};
   const after = [].concat(at.after || []);
-  return 'last on ' + held + (after.length ? ', after ' + taskWords(db, after) : '')
-    + (at.before ? ', before ' + taskWords(db, [at.before]) + ', the closing review' : '')
-    + (a.before && a.before.length ? ', before ' + taskWords(db, [].concat(a.before)) : '');
+  return { option: 'Do it last', doing: 'doing it last', then: 'done last on ' + held + (after.length ? ', after ' + taskWords(db, after) : '')
+    + (at.before ? ', before ' + taskWords(db, [at.before]) + ', the closing review' : '') + ahead };
+}
+
+/* where the work was found: the task a close or a move left it from, else the one its session has in hand */
+function foundOn(db, from, session, heldKey) {
+  if (from && from.task && from.via !== 'place') return resolveRecord(db, String(from.task), { kinds: ['task'] });
+  if (!session) return null;
+  const row = db.stmt(`SELECT rt.task FROM runs r JOIN run_tasks rt ON rt.run = r.id JOIN track_items ti ON ti.task = rt.task
+    WHERE r.session = ? AND r.worker = 'session' AND r.ended IS NULL AND ti.track = ? ORDER BY r.started DESC, r.id DESC LIMIT 1`).get(session, heldKey);
+  return row ? resolveRecord(db, row.task, { kinds: ['task'] }) : null;
 }
 
 /* The project the question files under, as the third-wake ask finds it. */
@@ -118,38 +150,47 @@ export function askPlacement(db, placement, c) {
   const here = p.here ? { after: [].concat(p.here.after || []), before: [].concat(p.here.before || []), ...(p.here.ready ? { ready: true } : {}) } : null;
   const asked = Object.fromEntries(Object.entries(p.asked || {}).filter(([, v]) => given(v)));
   const item = p.task ? resolveRecord(db, String(p.task), { kinds: ['task'] }) : null;
-  /* the head is the work's name whole, and the why leads with what the work is */
+  /* the head is the work's name whole; the card is built around the work and what each answer does to it */
   const name = one(item ? item.front.name : p.draft && p.draft.name) || 'Found work';
-  const what = workOf(item ? shownSectionsOf(loadRecord(db, item.key).body || '') : p.draft || {}, name);
-  /* the session's reason is framed as about the held track, so a "this track" in it has one reading */
-  const said = reasonOf(asked);
-  const lead = !said ? '' : said === one(asked.last) ? 'Why last on ' + held + ', the track the session holds: '
-    : said === one(asked.whyElsewhere) ? 'Why not on ' + held + ', the track the session holds: ' : 'Why it waits: ';
-  const reason = said ? lead + said : '';
-  const at = here ? hereWords(db, held, here) : 'nothing on ' + held + ' needs it sooner';
-  const there = askedWords(db, held, asked, p.lastAt, heldId, home);
-  const ready = p.ready ? readyWords(db, held, p.ready.before) : null;
-  /* the ready press puts it first among the track's ready work */
-  const readySaid = 'ready now, taken next';
-  /* a last's Asked words name lastAt.after already */
+  const reasonIn = reasonKey(asked);
+  const sent = splitReason(reasonIn ? asked[reasonIn] : '');
+  if (sent.work) asked[reasonIn] = sent.reason;
+  const own = workOf(item ? shownSectionsOf(loadRecord(db, item.key).body || '') : p.draft || {}, name);
+  const work = sent.work && (sent.work.problem || !own.problem) ? sent.work : own;
+  const nowMs = (c.date || new Date()).getTime();
+  const place = askedPlace(db, asked, { held, heldId, home, lastAt: p.lastAt, nowMs });
+  /* a last's words name lastAt.after already */
   const named = new Set([].concat((p.lastAt || {}).after || []).map(String));
-  const after = [].concat(asked.after || []).map(String).filter((id) => !named.has(id));
-  const waits = after.length ? ', after ' + taskWords(db, after) : '';
+  const once = (ids) => (ids.length ? ', once ' + taskWords(db, ids) + (ids.length === 1 ? ' is' : ' are') + ' done' : '');
+  const waits = once([].concat(asked.after || []).map(String).filter((id) => !named.has(id)));
+  const needs = here ? here.before : [];
+  const others = openOn(db, heldRec.key).filter((t) => !item || t.key !== item.key).length;
+  /* the ready press puts it first among the track's ready work */
+  const who = talkWord(p.session || c.session);
+  const by = 'by the ' + who + (item ? ' that asks' : ' that found it');
+  const next = (after) => ({ then: 'done next, ' + by + once(after), ...(others ? { catch: 'the ' + plural(others, 'other open task') + ' there wait' + (others === 1 ? 's' : '') + ' longer' } : {}) });
   const ROW = {
-    here: { option: 'Do it on this track', then: 'it is created ' + at },
-    asked: { option: 'Put it where asked', then: 'it is created ' + there + waits + ', as the session asks' },
-    ready: { option: readySaid[0].toUpperCase() + readySaid.slice(1), then: 'it is created ' + ready + ', waiting on no other task' },
-    talk: { option: "Let's talk where it fits", then: 'nothing is created; the session lays out the places and files the one you settle' },
-    drop: { option: 'Drop it', then: 'nothing is created; your word stays in the answer' },
+    here: here && (here.ready ? { option: 'Do it next', ...next(here.after) }
+      : { option: needs.length ? 'Do it before ' + needs.join(' and ') : 'Do it here', then: 'done ' + by + (needs.length ? ', before ' + taskWords(db, needs) : '') + once(here.after),
+        ...(needs.length ? { catch: needs.join(' and ') + (needs.length === 1 ? ' waits' : ' wait') + ' for it' } : {}) }),
+    asked: { option: place.option, then: place.then + waits, ...(needs.length ? { catch: needs.join(' and ') + (needs.length === 1 ? ' goes' : ' go') + ' ahead without it' } : {}) },
+    ready: { option: 'Do it next', ...next([]) },
+    talk: { option: "Let's talk where it fits", then: 'nothing happens to it until you two settle it' },
+    drop: { option: 'Drop it', then: item ? item.label + ' stays where it is, and the ' + who + ' hears you do not want it done' : 'nobody does it, and it is forgotten unless it comes up again',
+      ...(work.ifDropped ? { catch: clause(work.ifDropped) } : {}) },
   };
   /* the letters are the answer side's own table, so a press and a typed token mean the same row */
-  const letters = Object.entries(pressTable({ here, ready: Boolean(ready) }));
+  const letters = Object.entries(pressTable({ here, ready: Boolean(p.ready) }));
   const rows = letters.map(([type, o]) => ({ type, ...ROW[o] }));
-  const L = Object.fromEntries(letters.map(([type, o]) => [o, type]));
-  const pick = L.asked;
-  /* a general question; the answers name the places, so the ask names none, and its why says what the work is and why the user is asked */
-  const ask = 'Where should ' + (item ? item.label : 'this new task') + ' go?';
-  const why = [what, reason].filter(Boolean).map(sentence).join(' ');
+  const pick = Object.fromEntries(letters.map(([type, o]) => [o, type])).asked;
+  /* a general question; the answers name the places, so the ask names none */
+  const ask = 'Should ' + (item ? item.label : 'this') + ' be done, and when?';
+  const found = item ? null : foundOn(db, p.from, c.session, heldRec.key);
+  const wait = needs.length ? taskWords(db, needs) + ' should not finish without it' : 'nothing waits for it';
+  const why = [work.problem || work.said, work.change && 'What will be done: ' + work.change, work.size && 'Size: ' + work.size,
+    /* the held track is named here, so a "this track" in the reason has one reading */
+    (item ? 'The ' + who + ' asking works on ' : 'Found ' + (found ? 'while working on ' + found.label + ' (' + one(found.front.name) + '), on ' : 'by the ' + who + ' working on ')) + held + ', where ' + wait,
+    'I recommend ' + place.doing + ': ' + reasonOf(asked)].filter(Boolean).map(sentence).join(' ');
   const { ws, repo } = repoOf(db, heldRec.front.workstream);
   /* the board words this question, so the length notes are not the session's to act on */
   const { warnings: _notes, ...r } = register(db, {
@@ -158,7 +199,7 @@ export function askPlacement(db, placement, c) {
     options: rows,
   }, { by: c.by, pc: c.pc, ...(c.session ? { session: c.session } : {}), ...(c.date ? { now: c.date } : {}) });
   const stored = {
-    session: c.session, track: heldId, ...(item ? { task: item.label } : { draft: draftOf(p.draft) }), here, asked, ...(ready ? { ready: { before: [].concat(p.ready.before || []) } } : {}),
+    session: c.session, track: heldId, ...(item ? { task: item.label } : { draft: draftOf(p.draft) }), here, asked, ...(p.ready ? { ready: { before: [].concat(p.ready.before || []) } } : {}),
     from: Object.fromEntries(Object.entries(p.from || { via: 'place' }).filter(([, v]) => given(v))),
   };
   writeFront(db, loadRecord(db, r.key), { placement: stored }, KEY_ORDERS.question);

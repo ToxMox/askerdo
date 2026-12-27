@@ -59,7 +59,7 @@ local (`L1`) until it engages.
   `--track`, `--pick`, `--add-gate`, or the whole reworded payload on
   stdin, which wakes a snoozed question and says what it waited on); `surface Q106 --session <own-id>` before telling one you did
   not register.
-- **A ruling the user makes in chat** is recorded that turn: `decide
+- **A ruling the user makes** is recorded that turn: `decide
   --session <own-id> --json < decision.json` (`title`, only what the user
   chose; `words`, theirs, whole; `body`, your picks named as yours; what
   it governs; `question`, the Q-n it answers; `confirmed` when the user
@@ -86,9 +86,9 @@ local (`L1`) until it engages.
 |-|-|
 |an open task that already covers it|`note T-13 --body "..."`|
 |a plain defect in the work in hand, one right fix, this turn|fix it, file nothing|
-|a step on the task whose worker will do it, in hand or not|`task update T-13 --check-add "..."`; a step of yours someone else does moves with `--move-steps`|
+|a step on the task it belongs to, in hand or not|`task update T-13 --check-add "..."`; a step of yours someone else does moves with `--move-steps`|
 |the track you hold|`task create --tier 2 --before T-n` (and `--after`): filed at once, ahead of those tasks. With no `--before` it is ready now: filed at once, first among the track's ready work, so it is taken before any other ready task (its `--after` kept, the closing review still after it)|
-|last on your track, or anywhere off it (another track, a new or parked track, another workstream or project, an inbox, a later session)|the same call with the place you want (`--last "<why>"`; `--tier 3 --track TR-5` or `--unpark-when "task-completes T-20"`; `--tier 4 --workstream WS-2` with `--track` there or `--wake`; `--wake next-session`), its reason (`--why-elsewhere "<why>"` off the track) and `--here-before T-n` (and `--here-after`), the real place on your track it would otherwise take, left out when nothing there waits on it: nothing is created; the user's question shows both places and presses do it on this track (only with `--here-before`), put it where asked, ready now and first among the ready work (only on a `--last`), let's talk where it fits, or drop it|
+|last on your track, or anywhere off it (another track, a new or parked track, another workstream or project, an inbox, a later session)|the same call with the place you want (`--last "<why>"`; `--tier 3 --track TR-5` or `--unpark-when "task-completes T-20"`; `--tier 4 --workstream WS-2` with `--track` there or `--wake`; `--wake next-session`), its reason (`--why-elsewhere "<why>"` off the track) and `--here-before T-n` (and `--here-after`), the real place on your track it would otherwise take, left out when nothing there waits on it, and what the work is, for the user to judge it by (`--problem`, `--change`, `--if-dropped`, `--size` where known): nothing is created; the user's question says what the work is and what each answer does to it, and its answers are do it on this track (only with `--here-before`), put it where asked, ready now and first among the ready work (only on a `--last`), let's talk where it fits, or drop it|
 |anything only the user can decide or do|a question (`gates` names the task)|
 
 - The press creates the task with no model turn. After "let's talk",
@@ -136,8 +136,8 @@ One session holds one track (`TR-n`); its handoffs (`TR-n.m`) are
 checkpoints. Where the mod runs, `/askerdo resume`, `/askerdo park`,
 `/askerdo handoff` and its `handoff_write` tool drive it. The mod's
 board tools (`handoff_write`, `handoff_update`, `override_request`,
-`review_covers`, `coverage`) are deferred: load each first with
-ToolSearch, query `select:mcp__askerdo__<name>`. So is `drawn`, which
+`review_covers`, `coverage`, `undo`) are deferred: load each first
+with ToolSearch, query `select:mcp__askerdo__<name>`. So is `drawn`, which
 reads what this session's pane, band and status row last drew, as text,
 before the user is asked to look at them (`docs/procedures/look-check.md`).
 

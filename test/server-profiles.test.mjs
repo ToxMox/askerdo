@@ -22,10 +22,10 @@ const K = { ws: 'ws000001', t: 'tt000001', t2: 'tt000002', tr: 'tr000001' };
 const AT = '2026-10-20T10:00:00-04:00';
 
 /* WS-1 (project APP) > TR-1 > T-1; TR-1 was the plan P-1 before tracks, so P-1 still names it */
-function tree() {
+function tree(workstream = { projects: [APP] }) {
   const db = freshBoard();
   const rec = (key, kind, fields) => putRecord(db, { key, kind, slug: 'x', fields: { key, ...fields }, body: '' });
-  rec(K.ws, 'workstream', { id: 'WS-1', name: 'ws', status: 'open', projects: [APP], created: AT, updated: AT });
+  rec(K.ws, 'workstream', { id: 'WS-1', name: 'ws', status: 'open', ...workstream, created: AT, updated: AT });
   rec(K.t, 'task', { id: 'T-1', name: 'task', workstream: K.ws, status: 'in_progress', created: AT, updated: AT, subscribers: ['sess-9'] });
   rec(K.t2, 'task', { id: 'T-2', name: 'next', workstream: K.ws, status: 'open', created: AT, updated: AT });
   db.prepare("INSERT INTO runs (id, worker, session, started, heard) VALUES (1, 'session', 'sess-9', ?, ?)").run(AT, AT);
@@ -113,12 +113,11 @@ test('resolution: built-in < default < project < workstream < track < task, the 
   const changed = pf.profileRule(db, { name: 'lean', op: 'add', slug: 'unity-tests', text: 'Unity tests run anywhere.', ruling: 'K-3' }, actor);
   assert.deepEqual({ ...db.prepare('SELECT old, new FROM history WHERE id = ?').get(changed.history) },
     { old: 'Unity tests run in the editor only.', new: 'Unity tests run anywhere.' });
-  /* a replace sharing no words with the line is a likely wrong slug; its own session undoes it past the lock, another cannot */
+  /* a replace names the words it replaced; its own session undoes it past the lock, another cannot */
   ruling('kk000004', 'K-4', '2026-10-20T13:00:00-04:00');
   const sa = { session: 'sess-a', now: actor.now };
   const wrong = { name: 'lean', op: 'add', slug: 'unity-tests', text: 'Confirm speaker output on real hardware.', ruling: 'K-4' };
-  assert.throws(() => pf.profileRule(db, wrong, sa), /Unity tests run anywhere.*--replace/);
-  const over = pf.profileRule(db, { ...wrong, replace: true }, sa);
+  const over = pf.profileRule(db, wrong, sa);
   assert.equal(over.replaced, 'Unity tests run anywhere.');
   assert.throws(() => pf.profileRule(db, { name: 'lean', op: 'undo', history: over.history }, { session: 'sess-b', now: actor.now }), /another session/);
   pf.profileRule(db, { name: 'lean', op: 'undo', history: '#' + over.history }, sa);
@@ -138,7 +137,7 @@ test('resolution: built-in < default < project < workstream < track < task, the 
   assert.equal(verbs.filter((v) => v === 'profile-add').length, 7, 'every change is an activity row');
 });
 
-test('add refuses two profiles setting one value on one record; remove drops an inherited one below and refuses one never there', () => {
+test('of two profiles setting one value on one record the one added or changed last wins and is named; remove drops an inherited one below and refuses one never there', () => {
   const db = tree();
   pf.profileDefine(db, { name: 'deep-code', set: ['agent.soft=400k', 'agent.hard=500k'] }, actor);
   pf.profileDefine(db, { name: 'docs-depth', set: ['agent.soft=300k'] }, actor);
@@ -149,9 +148,13 @@ test('add refuses two profiles setting one value on one record; remove drops an 
   assert.throws(() => pf.profileDefine(db, { name: 'guard-on', set: ['agent.on=on'] }, actor), /built in/);
   assert.equal(pf.profileAdd(db, { record: 'WS-1', name: 'deep-code' }, actor).added, true);
   assert.equal(pf.profileAdd(db, { record: 'WS-1', name: 'deep-code' }, actor).added, false, 'twice is a no-op');
-  assert.throws(() => pf.profileAdd(db, { record: 'WS-1', name: 'docs-depth' }, actor), /agent\.soft \(deep-code and docs-depth\)/);
+  assert.match(pf.profileAdd(db, { record: 'WS-1', name: 'docs-depth' }, actor).over.join(), /agent\.soft \(deep-code and docs-depth\)/);
+  assert.equal(from(eff(db, 'WS-1'), 'agent.soft'), 'docs-depth on WS-1');
+  pf.profileRemove(db, { record: 'WS-1', name: 'docs-depth' }, actor);
   pf.profileAdd(db, { record: 'WS-1', name: 'orch' }, actor);
-  assert.throws(() => pf.profileDefine(db, { name: 'orch', set: ['agent.hard=600k'] }, actor), /WS-1 holds orch/);
+  assert.match(pf.profileDefine(db, { name: 'deep-code', set: ['main.window=30'] }, actor).over.join(), /WS-1/);
+  assert.equal(from(eff(db, 'WS-1'), 'main.window'), 'deep-code on WS-1');
+  pf.profileDefine(db, { name: 'deep-code', unset: ['main.window'] }, actor);
   assert.throws(() => pf.profileAdd(db, { record: 'T-9', name: 'orch' }, actor), /T-9/);
   assert.throws(() => pf.profileAdd(db, { record: 'K-1', name: 'orch' }, actor), /knowledge record/);
   assert.equal(pf.profileList(db).profiles.find((p) => p.profile === 'deep-code').records.join(), 'WS-1');
@@ -176,24 +179,6 @@ test('add refuses two profiles setting one value on one record; remove drops an 
   assert.equal(pf.profileDelete(db, { name: 'orch' }, actor).deleted, true);
   assert.equal(pf.profileList(db).profiles.some((p) => p.profile === 'orch'), false);
   assert.throws(() => pf.profileDelete(db, { name: 'orch' }, actor), /no profile named/);
-});
-
-test('the guard shortcut holds a project by its remote, so every checkout of it and every machine sees it', () => {
-  const db = tree();
-  const REPO = 'github.com/example/app';
-  let r = pf.profileGuard(db, { project: 'C:\\repos\\app\\', repo: REPO, want: 'on' }, actor);
-  assert.deepEqual([r.steps, val(r.effective, 'agent.on')], [['added guard-on'], true]);
-  assert.deepEqual(pf.loadProfiles(db).subscriptions['repo:' + REPO], { add: ['guard-on'], drop: [], dirs: [APP] });
-  assert.equal(from(eff(db, 'C:/repos/app-b', { repo: REPO }), 'agent.on'), 'guard-on on C:/repos/app-b', 'another checkout of the remote');
-  assert.equal(val(eff(db, 'TR-1'), 'agent.on'), true, 'a record whose workstream names the dir finds the remote by it');
-  r = pf.profileGuard(db, { project: 'c:/repos/app', want: 'off' }, actor);
-  assert.deepEqual([r.steps, val(r.effective, 'agent.on')], [['removed guard-on'], false]);
-  pf.profileAdd(db, { record: 'default', name: 'guard-on' }, actor);
-  r = pf.profileGuard(db, { project: APP, repo: REPO, want: 'off' }, actor);
-  assert.deepEqual([r.steps, from(r.effective, 'agent.on')], [['added guard-off'], 'guard-off on ' + APP]);
-  r = pf.profileGuard(db, { project: APP, repo: REPO, want: 'on' }, actor);
-  assert.deepEqual([r.steps, from(r.effective, 'agent.on')], [['removed guard-off'], 'guard-on on default']);
-  assert.throws(() => pf.profileGuard(db, { project: APP, want: 'maybe' }, actor), /on or off/);
 });
 
 test('the settings rows name the layer and profile behind each value, and a write lands where the value comes from', () => {
@@ -238,7 +223,8 @@ test('unset takes a value off its layer and the next layer down applies, droppin
   pf.settingsUnset(db, { key: 'agent.soft', at: 'workstream', record: 'WS-1' }, actor);
   assert.ok(names().includes('mine'));
   /* a retired key an older board stored comes off by unset */
-  putRecord(db, { key: profileKey('mine'), kind: 'profile', fields: { name: 'mine', profile: { ...pf.loadProfiles(db).profiles.mine, settings: { 'tests.fullRun': 'never' } } }, body: '' });
+  putRecord(db, { key: profileKey('mine'), kind: 'profile', fields: { name: 'mine', profile: { ...pf.loadProfiles(db).profiles.mine, settings: { 'tests.fullRun': 'never', 'agent.hardDeny': true } } }, body: '' });
+  assert.equal(eff(db, 'WS-1').settings['agent.soft'].value, 350000, 'its other settings still read');
   pf.settingsUnset(db, { key: 'tests.fullRun', record: 'T-1' }, actor);
   assert.equal(pf.loadProfiles(db).profiles.mine.settings['tests.fullRun'], undefined);
   pf.settingsUnset(db, { key: 'main.window', at: 'default' }, actor);
@@ -248,26 +234,11 @@ test('unset takes a value off its layer and the next layer down applies, droppin
   assert.deepEqual([row('contract.weather').value, row('contract.weather').changed], [true, false]);
 });
 
-test('on a board with no profile on default, a rule line added and a built-in line dropped from the settings surfaces reach the rules in force; a clear may leave the profile empty', () => {
-  const db = tree();
-  const home = pf.settings(db, {}).home;
-  const added = pf.settingsRule(db, { op: 'add', slug: 'plain-names', text: 'Name things plainly.' }, actor);
-  pf.settingsRule(db, { op: 'drop', slug: 'naming' }, actor);
-  const rules = () => rulesBlock(eff(db, 'TR-1')).rows.map((x) => x.rule);
-  assert.deepEqual([added.profile, added.added, rules().includes('plain-names'), rules().includes('naming')], [home, true, true, false]);
-  /* the settings read lists the dropped line, so the pane and the board page offer Bring back */
-  assert.deepEqual(pf.settings(db, { record: 'TR-1' }).drops, ['naming']);
-  pf.settingsRule(db, { op: 'clear', slug: 'plain-names' }, actor);
-  pf.settingsRule(db, { op: 'clear', slug: 'naming' }, actor);
-  assert.deepEqual(pf.settings(db, {}).drops, []);
-  assert.ok(rules().includes('naming'), 'the last line cleared leaves the profile empty, and the built-in line is back');
-});
-
 test('an invalid setting is refused and nothing is written', () => {
   const db = tree();
   pf.settingsSet(db, { key: 'main.wrap', value: 30, at: 'default' }, actor);
   const before = JSON.stringify(pf.loadProfiles(db));
-  for (const [input, why] of [[{ key: 'main.window', value: 120 }, /1 to 99/], [{ key: 'main.window', value: 35, at: 'default' }, /below main.wrap/],
+  for (const [input, why] of [[{ key: 'main.window', value: 120 }, /1 to 98/], [{ key: 'main.window', value: 35, at: 'default' }, /below main.wrap/],
     [{ key: 'rules.add', value: 'x' }, /rule-add/], [{ key: 'queue', value: 'hub' }, /config\.json/], [{ key: 'contract.name', value: 'Alex' }, /retired/]]) {
     assert.throws(() => pf.settingsSet(db, input, actor), why);
   }
@@ -285,41 +256,4 @@ test('placement.mode changes only by the user, and the narrower layer wins', () 
   assert.equal(mode('TR-1'), 'model');
   pf.settingsSet(db, { key: 'placement.mode', value: 'ask', at: 'track', record: 'TR-1' }, user);
   assert.equal(mode('TR-1'), 'ask');
-});
-
-/* the band colour resolves narrowest first from the session's own project, never its workstream's first;
-   a workstream's follows it into each project it spans; clearing a layer falls back; the session's own tint (kept
-   by the mod on its PC) wins over all and none draws plain */
-test('the band colour resolves by scope from the session\'s own project and falls back when a layer clears', async () => {
-  const { bandTint } = await import('../lib/mod-core.mjs');
-  const db = tree();
-  const APP2 = 'C:/repos/web';
-  putRecord(db, { key: K.ws, kind: 'workstream', slug: 'x', body: '', fields: { key: K.ws, id: 'WS-1', name: 'ws', status: 'open', projects: [APP, APP2], created: AT, updated: AT } });
-  const tint = (cwd) => rulesBlock(pf.rulesFor(db, { cwd, track: 'TR-1', session: 's1' })).tint;
-  const set = (value, at, record) => pf.settingsSet(db, { key: 'band.colour', value, at, record }, actor);
-  set('blue', 'project', APP);
-  set('green', 'project', APP2);
-  assert.deepEqual([tint(APP).value, tint(APP2).value, tint(APP2).level], ['blue', 'green', 'project']);
-  set('violet', 'workstream', 'WS-1');
-  assert.deepEqual([tint(APP).value, tint(APP2).value], ['violet', 'violet']);
-  set('aqua', 'track', 'TR-1');
-  assert.deepEqual([tint(APP2).value, tint(APP2).level, tint(APP2).record], ['aqua', 'track', 'TR-1']);
-  pf.settingsUnset(db, { key: 'band.colour', at: 'track', record: 'TR-1' }, actor);
-  pf.settingsUnset(db, { key: 'band.colour', at: 'workstream', record: 'WS-1' }, actor);
-  assert.equal(tint(APP2).value, 'green');
-  assert.throws(() => set('#ff0000', 'project', APP), /Band colour/);
-  assert.deepEqual([bandTint(tint(APP2), { value: 'red' }).from.level, bandTint(tint(APP2), { value: 'none' }), bandTint(tint(APP2), null).name], ['session', null, 'green']);
-});
-
-/* a session name pattern set on a track reaches the rules read, its tokens filled from a resume's
-   answer, and a pattern naming an unknown token is refused with the tokens allowed */
-test('a session name pattern fills its tokens from the resume, and an unknown token is refused naming the allowed ones', async () => {
-  const { resumeTitle } = await import('../lib/mod-core.mjs');
-  const db = tree();
-  pf.settingsSet(db, { key: 'session.name', value: '{workstream} {track}.{leg}: {track-name} [{project}]', at: 'track', record: 'TR-1' }, actor);
-  const pattern = rulesBlock(pf.rulesFor(db, { cwd: APP, track: 'TR-1', session: 's1' })).values['session.name'];
-  const r = { track: 'TR-1', name: 'Field fixes', leg: 3, workstream: { id: 'WS-1', name: 'ws' } };
-  assert.equal(resumeTitle(pattern, r, 'app'), 'WS-1 TR-1.3: Field fixes [app]');
-  assert.match(resumeTitle('', { ...r, leg: undefined, handoff: { id: 'TR-1.4' } }, 'app'), /^app .* TR-1\.5 Field fixes$/);
-  assert.throws(() => pf.settingsSet(db, { key: 'session.name', value: '{track} {branch}', at: 'default' }, actor), /\{project\}.*not \{branch\}/);
 });

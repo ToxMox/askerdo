@@ -1,77 +1,15 @@
-/* The window, the notify icon, the menu, and the message loop that owns them.
- *
- * ONE THREAD owns every handle in this file. A HICON, a HWND and the shell's
- * notify-icon slot are all thread affine in practice, and the network thread
- * has no business blocking on a menu, so the two never share anything but a
- * mutex and a PostMessage.
- *
- * The window is a real top-level window that is never shown, rather than a
- * message-only one: the shell broadcasts `TaskbarCreated` to top-level windows
- * only, and that message is how a tray survives an Explorer restart.
- *
- * NEVER A BALLOON TIP. The popup (alert.rs) is the notification surface, and a
- * shown balloon auto-creates an HKCU NotifyIconGeneratedAumid entry of its own
- * (measured, docs/desktop-capabilities.md:147), which would be a second
- * identity beside the AUMID this exe wears on purpose. NIF_INFO appears
- * nowhere below.
+/* The tray's own words, whatever the system: the menu as a value, the tooltip, which
+ * face it wears and what each click does. The icon, the drawn menu and the message loop
+ * are each system's (windows/tray_window.rs, mac/tray_window.rs), and one thread owns them:
+ * the network thread shares a mutex and a post with it, never a handle.
  */
-use std::cell::RefCell;
 use std::sync::Arc;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::core::HRESULT;
-use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
-};
-use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    SetCurrentProcessExplicitAppUserModelID, ShellExecuteW, Shell_NotifyIconW,
-};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetMessageW, HICON, HMENU, IDC_ARROW, LoadCursorW, MF_GRAYED,
-    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
-    SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu,
-    TranslateMessage, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
-};
-
-use crate::registry::{self, wide};
-use crate::{App, Asleep, Bypass, Card, Dot, EXIT_OK, Face, Recent, alert, away, console, icon, net};
-
-/* The ten faces, compiled in: an install that lost an asset cannot leave this
-   tray blank. FIVE PER
-   TASKBAR THEME, in the one order the Dot enum has (waiting, quiet, blocking),
-   then the asleep face, which only ever stands in for the quiet one,
-   then the waiting face with something asleep, the sky crescent:
-   the dark set carries the cream check the package drew for a dark taskbar and
-   the light set the orange one, because a single .ico does not recolour itself
-   with the Windows theme. Which set is worn is icon::Taskbar's answer, read
-   from the SYSTEM personalization setting and never from the board's theme. */
-pub const ART_DARK: [&[u8]; 5] = [
-    include_bytes!("../../assets/tray-waiting.ico"),
-    include_bytes!("../../assets/tray-quiet.ico"),
-    include_bytes!("../../assets/tray-blocking.ico"),
-    include_bytes!("../../assets/tray-asleep.ico"),
-    include_bytes!("../../assets/tray-waiting-asleep.ico"),
-];
-pub const ART_LIGHT: [&[u8]; 5] = [
-    include_bytes!("../../assets/tray-light-waiting.ico"),
-    include_bytes!("../../assets/tray-light-quiet.ico"),
-    include_bytes!("../../assets/tray-light-blocking.ico"),
-    include_bytes!("../../assets/tray-light-asleep.ico"),
-    include_bytes!("../../assets/tray-light-waiting-asleep.ico"),
-];
+use crate::sys::{self, console_window, open_link};
+use crate::{App, Asleep, Bypass, Card, Dot, EXIT_OK, Face, Recent, net};
 
 /* Win32's szTip holds 128 UTF-16 units with the terminating null */
-const TIP_MAX: usize = 127;
-
-const WM_TRAY_ICON: u32 = 0x0400 + 1;
-pub const WM_TRAY_UPDATE: u32 = 0x0400 + 2;
-pub const WM_TRAY_QUIT: u32 = 0x0400 + 3;
+pub const TIP_MAX: usize = 127;
 
 /* THE COMMAND IDS, one block. Every one but Exit is a shell open or a
    pause post; Exit is untouched. The cards get a base and five ids after it, so
@@ -86,6 +24,7 @@ const IDM_PAUSE_RESUME_UNTIL: usize = 7;
 const IDM_RESUME: usize = 8;
 const IDM_CONSOLE: usize = 9;
 const IDM_ADD_PC: usize = 10;
+const IDM_MAP: usize = 11;
 /* THE TWO CARD BLOCKS, each with a fixed id range of its own rather than one
    running counter: the blocking questions are 100 to 104 and the waiting ones
    105 to 109, so the slot a click names does not depend on how many blockers
@@ -108,7 +47,6 @@ pub(crate) const BYPASS_SESSIONS_MAX: usize = 16;
 pub(crate) const BYPASS_ON_MAX: usize = 16;
 const IDM_BYPASS_SLOTS: usize =
     (BYPASS_TIMES_MAX + 1) * (BYPASS_SESSIONS_MAX + 1) + BYPASS_ON_MAX + 1;
-const ICON_ID: u32 = 1;
 
 /* THE MENU'S OWN CUT, over the WHOLE line rather than over the name: forty
    characters is this exe's own rule, since no Microsoft page documents a
@@ -127,283 +65,14 @@ const TOK_TOMORROW: &str = "tomorrow";
 const TOK_FOREVER: &str = "until-resume";
 const TOK_RESUME: &str = "";
 
-struct State {
-    app: Arc<App>,
-    hwnd: HWND,
-    /* `--no-icon`: everything else runs, and the shell's notify-icon slot
-       is simply never asked for. Read in the three functions that touch it and
-       nowhere else, so there is one switch and not a condition per call site. */
-    icon_on: bool,
-    /* both sets, parsed once at start: ten .ico files are 193 KB of frames and
-       parsing one on every theme flip would be work done at the worst moment */
-    dark: [Vec<icon::Frame>; 5],
-    light: [Vec<icon::Frame>; 5],
-    theme: icon::Taskbar,
-    size: u32,
-    current: HICON,
-    /* What was last put on the shell, so an unchanged beat draws nothing: the
-       face's art index, the tooltip's words (its counts and asleep names, puts no count on the icon), the size and the theme. */
-    shown: Option<(usize, String, u32, icon::Taskbar)>,
-    taskbar_created: u32,
-    /* THE CARD URLS AS THE OPEN MENU SHOWED THEM, frozen at build time
-       and never read at click time. The network thread can replace Face.cards
-       while a menu sits open, and a click that then read the live state would
-       open a card the reader never saw, on a line that said something else.
-       menu() fills this before TrackPopupMenu returns and WM_COMMAND indexes
-       THIS vector. */
-    card_urls: Vec<String>,
-    /* THE RECENT FILES' OWN FROZEN VECTOR, beside the cards' and for the
-       same reason, in its own id range because a recent line POSTs an open where
-       a card line shell-opens a URL. */
-    recent_urls: Vec<String>,
-    /* the bypass lines' post bodies, frozen the same way */
-    bypass_bodies: Vec<String>,
-}
-
-thread_local! {
-    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
-}
-
-pub struct Window {
-    hwnd: HWND,
-}
-
-impl Window {
-    pub fn create(app: Arc<App>) -> Result<Window, String> {
-        unsafe {
-            /* v2 rather than the older per-monitor context: it is the one that
-               keeps non-client scaling and the DPI-aware system metrics this
-               file reads for the icon size. Before any window exists. */
-            SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            /* ShellExecuteW wants an initialized apartment, and this thread is
-               the only one that ever calls it in a resident run (the `--open`
-               process initializes its own, in shell_open below) */
-            CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
-
-            let instance = GetModuleHandleW(std::ptr::null());
-            let class = wide("TAskAndDingTrayWindow");
-            let wc = WNDCLASSW {
-                style: 0,
-                lpfnWndProc: Some(wndproc),
-                cbClsExtra: 0,
-                cbWndExtra: 0,
-                hInstance: instance,
-                hIcon: std::ptr::null_mut(),
-                hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbrBackground: std::ptr::null_mut(),
-                lpszMenuName: std::ptr::null(),
-                lpszClassName: class.as_ptr(),
-            };
-            if RegisterClassW(&wc) == 0 {
-                return Err("could not register the window class".into());
-            }
-            let title = wide("AskerDo");
-            let hwnd = CreateWindowExW(
-                0,
-                class.as_ptr(),
-                title.as_ptr(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                instance,
-                std::ptr::null(),
-            );
-            if hwnd.is_null() {
-                return Err("could not create the window".into());
-            }
-
-            let taskbar_created = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
-            let icon_on = app.args.icon;
-            /* THE THEME AT START, read once here and again on every
-               ImmersiveColorSet broadcast (wndproc below). */
-            let theme = icon::taskbar_from(registry::system_uses_light_theme());
-            app.journal
-                .line(&format!("taskbar theme {} at start", theme.name()));
-            STATE.with(|cell| {
-                *cell.borrow_mut() = Some(State {
-                    app,
-                    hwnd,
-                    icon_on,
-                    dark: ART_DARK.map(icon::parse),
-                    light: ART_LIGHT.map(icon::parse),
-                    theme,
-                    size: icon::small_icon_size(),
-                    current: std::ptr::null_mut(),
-                    shown: None,
-                    taskbar_created,
-                    card_urls: Vec::new(),
-                    recent_urls: Vec::new(),
-                    bypass_bodies: Vec::new(),
-                });
-            });
-            /* the away report's lock: this window exists under --no-icon too */
-            if !away::register(hwnd) {
-                STATE.with(|c| {
-                    if let Some(s) = c.borrow().as_ref() {
-                        s.app.journal.line("session-change registration refused: locked reads 0");
-                    }
-                });
-            }
-            add_icon();
-            refresh(true);
-            Ok(Window { hwnd })
-        }
-    }
-
-    pub fn handle(&self) -> isize {
-        self.hwnd as isize
-    }
-
-    pub fn run(&self) {
-        unsafe {
-            let mut msg: MSG = std::mem::zeroed();
-            loop {
-                let got = GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0);
-                if got == 0 || got == -1 {
-                    break;
-                }
-                if console::escape(&msg) {
-                    continue;
-                }
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-        }
-    }
-}
-
-pub fn set_app_id(aumid: &str) {
-    unsafe {
-        SetCurrentProcessExplicitAppUserModelID(wide(aumid).as_ptr());
-    }
-}
-
 /* The two ways another thread reaches the message loop. Both are posts: a
    send would block the network thread behind a menu somebody has open. */
 pub fn post_update(hwnd: isize) {
-    unsafe {
-        PostMessageW(hwnd as HWND, WM_TRAY_UPDATE, 0, 0);
-    }
+    sys::post(hwnd, sys::UPDATE);
 }
 
 pub fn post_quit(hwnd: isize) {
-    unsafe {
-        PostMessageW(hwnd as HWND, WM_TRAY_QUIT, 0, 0);
-    }
-}
-
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let taskbar = STATE.with(|c| c.borrow().as_ref().map(|s| s.taskbar_created).unwrap_or(0));
-    if taskbar != 0 && msg == taskbar {
-        /* Explorer restarted and took every tray icon with it */
-        add_icon();
-        refresh(true);
-        return 0;
-    }
-    match msg {
-        WM_TRAY_UPDATE => {
-            refresh(false);
-            0
-        }
-        console::WM_TRAY_CONSOLE => {
-            console::refresh();
-            0
-        }
-        alert::WM_TRAY_ALERT => {
-            let app = STATE.with(|c| c.borrow().as_ref().map(|s| s.app.clone()));
-            if let Some(app) = app {
-                alert::drain(&app);
-            }
-            0
-        }
-        WM_WTSSESSION_CHANGE => {
-            if let Some(locked) = away::session_change(wp as u32) {
-                away::set_locked(locked);
-            }
-            0
-        }
-        WM_TRAY_QUIT => {
-            away::unregister(hwnd);
-            remove_icon();
-            unsafe { PostQuitMessage(0) };
-            0
-        }
-        /* the icon metric moves with the DPI and with a theme or metric
-           change, and the art is re-cut for the new size rather than
-           stretched by the shell. WM_SETTINGCHANGE is ALSO the light-or-dark
-           broadcast: lParam names `ImmersiveColorSet` when the taskbar's
-           theme moved, and that is the one message this exe has to answer to
-           keep a cream check off a white taskbar. */
-        WM_DPICHANGED | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
-            let next = icon::small_icon_size();
-            let colours = msg == WM_SETTINGCHANGE
-                && icon::names_the_colour_set(unsafe { wide_at(lp) }.as_deref());
-            STATE.with(|c| {
-                if let Some(s) = c.borrow_mut().as_mut() {
-                    if s.size != next {
-                        s.size = next;
-                        s.shown = None;
-                    }
-                    if colours {
-                        let theme = icon::taskbar_from(registry::system_uses_light_theme());
-                        if theme != s.theme {
-                            s.app
-                                .journal
-                                .line(&format!("taskbar theme {} on ImmersiveColorSet", theme.name()));
-                            s.theme = theme;
-                            s.shown = None;
-                        }
-                    }
-                }
-            });
-            refresh(false);
-            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
-        }
-        WM_TRAY_ICON => {
-            match lp as u32 {
-                WM_RBUTTONUP => menu(hwnd),
-                WM_LBUTTONDBLCLK => open_board(),
-                _ => {}
-            }
-            0
-        }
-        WM_COMMAND => {
-            command(wp & 0xffff);
-            0
-        }
-        WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
-            0
-        }
-        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
-    }
-}
-
-/* The lParam of a WM_SETTINGCHANGE, which Windows documents as either null or
-   a pointer to a null-terminated wide string naming the area that moved. The
-   read is BOUNDED at 64 units: the names this message carries are short words
-   like `ImmersiveColorSet` and `Environment`, and a sender that passed
-   something else must not be able to walk this process off the end of a page
-   looking for a terminator. Null is None, which names_the_colour_set reads as
-   a yes. */
-unsafe fn wide_at(lp: LPARAM) -> Option<String> {
-    let ptr = lp as *const u16;
-    if ptr.is_null() {
-        return None;
-    }
-    let mut units: Vec<u16> = Vec::new();
-    for i in 0..64 {
-        let unit = unsafe { *ptr.add(i) };
-        if unit == 0 {
-            break;
-        }
-        units.push(unit);
-    }
-    Some(String::from_utf16_lossy(&units))
+    sys::post(hwnd, sys::QUIT);
 }
 
 /* ---- the menu: a pure model, then a thin walker ------------------ */
@@ -501,6 +170,10 @@ pub fn menu_model(
         id: IDM_OPEN,
         label: menu_label("Open board"),
     });
+    lines.push(Line::Item {
+        id: IDM_MAP,
+        label: menu_label("Settings map"),
+    });
     /* the activity console, a window of its own */
     lines.push(Line::Item {
         id: IDM_CONSOLE,
@@ -585,6 +258,35 @@ fn push_recent(lines: &mut Vec<Line>, recent: &[Recent], board: &str) {
    AND INDEX and the board card takes the identical code path. */
 pub(crate) fn open_url(board: &str, id: &str, index: u32) -> String {
     format!("{board}f/{id}/{index}/open")
+}
+
+/* The board map, off the board root as card_url builds a card's, so the click takes
+   the same signed-in loopback hop. A focus rides only as a well-formed track id;
+   anything else opens the whole map. */
+pub(crate) fn map_url(board: &str, focus: Option<&str>) -> String {
+    match focus.filter(|t| is_track_id(t)) {
+        Some(t) => format!("{board}settings/map?focus={}", encode_component(t)),
+        None => format!("{board}settings/map"),
+    }
+}
+
+/* TR- and 1 to 9 digits: a track, never a handoff (TR-n.m) or other text */
+fn is_track_id(s: &str) -> bool {
+    s.strip_prefix("TR-")
+        .is_some_and(|d| (1..=9).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/* RFC 3986 unreserved bytes pass; every other byte is percent-encoded */
+fn encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /* THE COUNTS LINE'S WORDS. No plural forms and no branch on 1, because the
@@ -870,29 +572,35 @@ pub fn with_version(mut model: MenuModel, version: &str) -> MenuModel {
     model
 }
 
-/* ---- the walker -------------------------------------------------------- */
+/* ---- one open of the menu ---------------------------------------------- */
 
-/* Everything the menu needs, read out of the thread-local state in ONE borrow
-   so nothing is held across the Win32 calls below. */
-fn menu(hwnd: HWND) {
-    let Some((model, urls, recent, presses, line)) = STATE.with(|c| {
-        let state = c.borrow();
-        let s = state.as_ref()?;
-        let face = s.app.face.lock().ok()?;
+/* THE URLS AND POST BODIES AS THE OPEN MENU SHOWED THEM, frozen when it is
+   built and never read at click time: the network thread can replace the lists while a
+   menu sits open, and a click that read the live state would open a card the reader
+   never saw. Three vectors for three id ranges: a card opens a URL, a recent file and a
+   bypass line post. */
+#[derive(Clone, Default)]
+pub struct Frozen {
+    cards: Vec<String>,
+    recent: Vec<String>,
+    presses: Vec<String>,
+}
+
+/* The menu as it stands now, and what its clicks will do; one journal line per open. */
+pub fn open_menu(app: &App) -> Option<(MenuModel, Frozen)> {
+    let (model, line) = {
+        let face = app.face.lock().ok()?;
         let model = with_version(
             menu_model(
                 &face,
-                s.app.args.settings.as_deref(),
-                s.app.args.lab.as_deref(),
-                s.app.args.notify.as_deref(),
-                s.app.args.add_pc.as_deref(),
-                &s.app.args.board,
+                app.args.settings.as_deref(),
+                app.args.lab.as_deref(),
+                app.args.notify.as_deref(),
+                app.args.add_pc.as_deref(),
+                &app.args.board,
             ),
-            &s.app.args.version,
+            &app.args.version,
         );
-        let urls = card_urls(&model);
-        let recent = recent_urls(&model);
-        let presses = bypass_bodies(&model);
         let line = format!(
             "menu {} blocking {} waiting {} cards {} waiting cards {} recent paused {}",
             face.blocking,
@@ -906,138 +614,57 @@ fn menu(hwnd: HWND) {
                 face.pause_label.as_str()
             },
         );
-        Some((model, urls, recent, presses, line))
-    }) else {
-        return;
+        (model, line)
     };
-    /* ONE LINE PER MENU OPEN when --log named a path, and Journal::on() is what
-       gates it: nothing at all when there is no log. */
-    STATE.with(|c| {
-        if let Some(s) = c.borrow().as_ref() {
-            s.app.journal.line(&line);
-        }
-    });
-    /* FROZEN BEFORE THE MENU IS EVEN SHOWN, and certainly before
-       TrackPopupMenu returns: the click below reads this vector and never the
-       live state. The network thread can replace Face.cards while a menu sits
-       open, and a click that then read the live state would open a card the
-       reader never saw, on a line that said something else. */
-    STATE.with(|c| {
-        if let Some(s) = c.borrow_mut().as_mut() {
-            s.card_urls = urls;
-            s.recent_urls = recent;
-            s.bypass_bodies = presses;
-        }
-    });
-
-    unsafe {
-        let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return;
-        }
-        /* A FRESH POPUP PER OPEN, which is why there is no WM_INITMENUPOPUP
-           anywhere here: the whole menu is built microseconds before
-           TrackPopupMenu, so there is nothing left to update afterwards. */
-        for l in &model.lines {
-            append(menu, l);
-        }
-        /* the documented dance: the menu belongs to the foreground window, and
-           the null post is what lets it dismiss on a click elsewhere. NO
-           TPM_RETURNCMD: the WM_COMMAND path is the one this exe has, and that
-           TPM_RETURNCMD suppresses WM_COMMAND is not documented. */
-        SetForegroundWindow(hwnd);
-        TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
-            pt.x,
-            pt.y,
-            0,
-            hwnd,
-            std::ptr::null(),
-        );
-        /* ONE DestroyMenu, ON THE PARENT: the docs say it is recursive and
-           takes every submenu with it. */
-        DestroyMenu(menu);
-        PostMessageW(hwnd, WM_NULL, 0, 0);
-    }
-}
-
-/* One line to one AppendMenuW, and the ONLY place a menu flag is chosen. */
-unsafe fn append(menu: HMENU, line: &Line) {
-    unsafe {
-        match line {
-            Line::Separator => {
-                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            }
-            Line::Counts(label) | Line::Grayed(label) => {
-                AppendMenuW(menu, MF_GRAYED | MF_STRING, 0, wide(label).as_ptr());
-            }
-            Line::Item { id, label } | Line::Card { id, label, .. } | Line::Press { id, label, .. } => {
-                AppendMenuW(menu, MF_STRING, *id, wide(label).as_ptr());
-            }
-            Line::Submenu { label, entries } => {
-                let sub = CreatePopupMenu();
-                if sub.is_null() {
-                    return;
-                }
-                for e in entries {
-                    append(sub, e);
-                }
-                AppendMenuW(menu, MF_POPUP | MF_STRING, sub as usize, wide(label).as_ptr());
-            }
-        }
-    }
+    app.journal.line(&line);
+    let frozen = Frozen {
+        cards: card_urls(&model),
+        recent: recent_urls(&model),
+        presses: bypass_bodies(&model),
+    };
+    Some((model, frozen))
 }
 
 /* ---- the click --------------------------------------------------------- */
 
 /* EVERY ONE OF THESE IS A SHELL OPEN OR A POST, and Exit is untouched.
-   The post ids do NOT do the network call here: the menu is built on the
-   MESSAGE LOOP THREAD inside the WM_RBUTTONUP handler, and a blocking POST here
-   would hold the shell's own menu open on a network read. net::pause and
+   The post ids do NOT do the network call here: this is the MESSAGE LOOP'S
+   THREAD, and a blocking POST here would hold the system's own menu open on a
+   network read. net::pause and
    net::bypass spawn a short-lived thread and return at once. */
-fn command(id: usize) {
-    let Some((app, hwnd, urls, recent, presses)) = STATE.with(|c| {
-        let state = c.borrow();
-        let s = state.as_ref()?;
-        Some((
-            s.app.clone(),
-            s.hwnd as isize,
-            s.card_urls.clone(),
-            s.recent_urls.clone(),
-            s.bypass_bodies.clone(),
-        ))
-    }) else {
-        return;
-    };
+pub fn command(app: Arc<App>, hwnd: isize, frozen: &Frozen, id: usize) {
     match id {
         IDM_OPEN => {
             picked(&app, "open board", &app.args.board);
-            shell_open(&app.args.board);
+            open_link(&app.args.board);
+        }
+        /* the tray serves every session on this PC, so it holds no trusted track to focus */
+        IDM_MAP => {
+            let url = map_url(&app.args.board, None);
+            picked(&app, "board map", &url);
+            open_link(&url);
         }
         IDM_EXIT => app.quit(EXIT_OK, hwnd, "the menu said exit"),
         IDM_CONSOLE => {
             picked(&app, "activity console", &app.args.board);
-            console::open(&app, hwnd);
+            console_window::open(&app, hwnd);
         }
         IDM_ADD_PC => {
             if let Some(url) = app.args.add_pc.clone() {
                 picked(&app, "add a pc", &url);
-                shell_open(&url);
+                open_link(&url);
             }
         }
         IDM_SETTINGS => {
             if let Some(url) = app.args.settings.clone() {
                 picked(&app, "notification settings", &url);
-                shell_open(&url);
+                open_link(&url);
             }
         }
         IDM_LAB => {
             if let Some(url) = app.args.lab.clone() {
                 picked(&app, "notification lab", &url);
-                shell_open(&url);
+                open_link(&url);
             }
         }
         IDM_PAUSE_HOUR => net::pause(app, hwnd, TOK_HOUR),
@@ -1047,20 +674,20 @@ fn command(id: usize) {
         other => {
             /* FOUR BLOCKS, each read out of the vector THIS open froze and
                never out of the live Face, highest range first. A recent file
-               POSTs an open where a card shell-opens a URL. */
+               POSTs an open where a card opens a URL. */
             if other >= IDM_BYPASS_BASE {
-                if let Some(body) = pick_bypass(&presses, other) {
+                if let Some(body) = pick_bypass(&frozen.presses, other) {
                     net::bypass(app, hwnd, body.to_string());
                 }
             } else if other >= IDM_RECENT_BASE {
-                if let Some(url) = pick_recent(&recent, other) {
+                if let Some(url) = pick_recent(&frozen.recent, other) {
                     picked(&app, "recent file", url);
                     net::open_ref(app, url);
                 }
-            } else if let Some(url) = pick(&urls, other) {
+            } else if let Some(url) = pick(&frozen.cards, other) {
                 let what = if other >= IDM_WAIT_BASE { "waiting card" } else { "card" };
                 picked(&app, what, url);
-                shell_open(url);
+                open_link(url);
             }
         }
     }
@@ -1072,155 +699,6 @@ fn command(id: usize) {
 fn picked(app: &Arc<App>, what: &str, url: &str) {
     app.journal.line(&format!("menu chose {what} {url}"));
 }
-
-/* The click: a shell open of the loopback board URL, so the default browser decides everything. */
-fn open_board() {
-    let url = STATE.with(|c| c.borrow().as_ref().map(|s| s.app.args.board.clone()));
-    let Some(url) = url else { return };
-    shell_open(&url);
-}
-
-/* ShellExecuteW wants an apartment, and the ANSWER comes back because the
-   same kind answers S_FALSE, but a thread already in the MTA answers
-   RPC_E_CHANGED_MODE and stays there, so opener.rs runs on an STA of its own. */
-pub fn com_apartment() -> HRESULT {
-    unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) }
-}
-
-/* The answer is handed back, since a scheme with no handler is otherwise
-   silent end to end. Greater than 32 is success. */
-pub fn shell_open(url: &str) -> isize {
-    com_apartment();
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            wide("open").as_ptr(),
-            wide(url).as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        ) as isize
-    }
-}
-
-fn base_nid(hwnd: HWND) -> NOTIFYICONDATAW {
-    let mut nid: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
-    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-    nid.hWnd = hwnd;
-    nid.uID = ICON_ID;
-    nid
-}
-
-fn add_icon() {
-    STATE.with(|c| {
-        let state = c.borrow();
-        let Some(s) = state.as_ref() else { return };
-        if !s.icon_on {
-            return;
-        }
-        let mut nid = base_nid(s.hwnd);
-        nid.uFlags = NIF_MESSAGE;
-        nid.uCallbackMessage = WM_TRAY_ICON;
-        /* a NIM_ADD that fails is an INVISIBLE tray, which is the one failure
-           nobody would ever notice, so it is said out loud when there is a log */
-        if unsafe { Shell_NotifyIconW(NIM_ADD, &nid) } == 0 {
-            s.app.journal.line("tray icon: Shell_NotifyIcon NIM_ADD refused");
-        }
-    });
-}
-
-fn remove_icon() {
-    STATE.with(|c| {
-        let mut state = c.borrow_mut();
-        let Some(s) = state.as_mut() else { return };
-        if !s.icon_on {
-            return;
-        }
-        let nid = base_nid(s.hwnd);
-        unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
-        if !s.current.is_null() {
-            unsafe { DestroyIcon(s.current) };
-            s.current = std::ptr::null_mut();
-        }
-    });
-}
-
-/* Redraws the icon and the tooltip, and ONLY when something they show
-   actually moved: the shell repaints on every NIM_MODIFY, so a tray that
-   modified on every beat would flicker for nothing. */
-fn refresh(force: bool) {
-    STATE.with(|c| {
-        let mut state = c.borrow_mut();
-        let Some(s) = state.as_mut() else { return };
-        if !s.icon_on {
-            return;
-        }
-        let (dot, art_at, tip) = {
-            let face = s.app.face.lock().unwrap();
-            (
-                face.dot,
-                art_index(face.dot, face.asleep),
-                tooltip(face.dot, face.blocking, face.asleep, &face.asleep_cards, &s.app.args.version),
-            )
-        };
-        let want = (art_at, tip, s.size, s.theme);
-        if !force && s.shown.as_ref() == Some(&want) {
-            return;
-        }
-        let tip = want.1.clone();
-
-        let set = match s.theme {
-            icon::Taskbar::Dark => &s.dark,
-            icon::Taskbar::Light => &s.light,
-        };
-        let art = &set[art_at];
-        /* the delivered frame, untouched: nothing is composited over it */
-        let px = icon::face(art, s.size);
-        let next = icon::to_hicon(&px, s.size);
-        /* GDI ran out of something. Handing NIM_MODIFY a null hIcon would put
-           a BLANK square in the tray, and recording `shown` here would mean
-           the next change to this same state saw nothing to do and never
-           retried. So: keep the icon that is up, keep the state that drew it,
-           and let the next change cut a fresh handle. */
-        if next.is_null() {
-            s.app
-                .journal
-                .line("tray icon: no icon handle from GDI, keeping the one on screen");
-            return;
-        }
-        s.shown = Some(want);
-
-        let mut nid = base_nid(s.hwnd);
-        nid.uFlags = NIF_ICON | NIF_TIP;
-        nid.hIcon = next;
-        for (i, unit) in wide(&tip).into_iter().take(TIP_MAX).enumerate() {
-            nid.szTip[i] = unit;
-        }
-        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) } == 0 {
-            s.app.journal.line("tray icon: Shell_NotifyIcon NIM_MODIFY refused");
-        }
-
-        if !s.current.is_null() {
-            unsafe { DestroyIcon(s.current) };
-        }
-        s.current = next;
-
-        if s.app.journal.on() {
-            /* the icon's own three facts, and then the tooltip verbatim: the
-               icon carries no count, so the words are where the
-               count is read back */
-            s.app.journal.line(&format!(
-                "icon {}{} size {} faces {} tip {}",
-                dot.name(),
-                if art_at >= 3 { " asleep" } else { "" },
-                s.size,
-                s.theme.name(),
-                tip
-            ));
-        }
-    });
-}
-
 /* Which art the face wears: the Dot order, the moon crescent over
    quiet, the sky crescent over waiting; blocking keeps its dot */
 pub fn art_index(dot: Dot, asleep: u32) -> usize {
@@ -1312,7 +790,7 @@ fn cut_units(s: &str, n: usize) -> String {
 mod tests {
     use super::{
         IDM_BYPASS_BASE, IDM_CARD_BASE, IDM_RECENT_BASE, IDM_WAIT_BASE, LINE_MAX, Line,
-        bypass_bodies, card_urls, cut, menu_label, menu_model, pick, pick_bypass, pick_recent,
+        bypass_bodies, card_urls, cut, map_url, menu_label, menu_model, pick, pick_bypass, pick_recent,
         recent_urls, tooltip, with_version, art_index, TIP_MAX,
     };
     use crate::{Asleep, Bypass, BypassOn, BypassSession, BypassTime, Card, Dot, Face, Recent};
@@ -1507,6 +985,7 @@ mod tests {
                 "nothing waiting",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Pause notifications",
                 "-",
@@ -1543,6 +1022,7 @@ mod tests {
                 "Q112 the tray menu",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Notification settings",
                 "Notification lab",
@@ -1712,7 +1192,7 @@ mod tests {
             .iter()
             .map(|l| menu_model(&face(0, 0, &[], l), None, None, Some(NOTIFY), None, BOARD).lines.len())
             .collect();
-        assert_eq!(lens, vec![7, 7, 7, 7]);
+        assert_eq!(lens, vec![8, 8, 8, 8]);
     }
 
     /* THE TWO STRING RULES, IN THIS ORDER AND NEVER THE OTHER. */
@@ -1843,6 +1323,7 @@ mod tests {
                 "Q4 older waiter",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Notification settings",
                 "Notification lab",
@@ -1873,7 +1354,7 @@ mod tests {
         ]);
         let m = menu_model(&full, Some(SETTINGS), Some(LAB), Some(NOTIFY), None, BOARD);
         assert_eq!(card_ids(&m.lines), vec![100, 101, 102, 103, 104, 105, 106, 107, 108, 109]);
-        assert_eq!(m.lines.len(), 22);
+        assert_eq!(m.lines.len(), 23);
 
         /* and a SIXTH waiting card is not drawn, exactly as a sixth blocker is
            not: the cap is on what the menu will look at */
@@ -1899,6 +1380,7 @@ mod tests {
                 "Q1 the blocker",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Pause notifications",
                 "-",
@@ -1922,6 +1404,7 @@ mod tests {
                 "Q8 two",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Pause notifications",
                 "-",
@@ -1946,6 +1429,7 @@ mod tests {
                 "connecting",
                 "-",
                 "Open board",
+                "Settings map",
                 "Activity",
                 "Notification settings",
                 "Notification lab",
@@ -1964,6 +1448,17 @@ mod tests {
         assert_eq!(cards_of(&m.lines).len(), 1);
     }
 
+    /* The map opens off the board root; a focus rides only as a track id */
+    #[test]
+    fn the_board_map_focuses_only_a_well_formed_track() {
+        assert!(map_url(BOARD, None).starts_with(BOARD));
+        assert!(map_url(BOARD, None).ends_with("settings/map"));
+        assert!(map_url(BOARD, Some("TR-1")).ends_with("settings/map?focus=TR-1"));
+        for bad in ["", "TR-", "TR-1.2", "TR-1&x=y", "tr-1", "Q7", "TR-1234567890", "TR-1/../x"] {
+            assert_eq!(map_url(BOARD, Some(bad)), map_url(BOARD, None), "{bad}");
+        }
+    }
+
     /* ---- the recent files block ------------------------- */
 
     /* THE BLOCK IS NOT DRAWN AT ALL WHEN THE LIST IS EMPTY, heading included, so
@@ -1973,7 +1468,7 @@ mod tests {
         let m = menu_model(&face(0, 0, &[], ""), None, None, Some(NOTIFY), None, BOARD);
         assert_eq!(
             labels(&m.lines),
-            vec!["nothing waiting", "-", "Open board", "Activity", "Pause notifications", "-", "Exit"]
+            vec!["nothing waiting", "-", "Open board", "Settings map", "Activity", "Pause notifications", "-", "Exit"]
         );
         assert!(recent_urls(&m).iter().all(|u| u.is_empty()));
     }
@@ -1985,7 +1480,7 @@ mod tests {
         let m = menu_model(&recent_face(&[("T-86", 2, "opener.rs")]), None, None, None, None, BOARD);
         assert_eq!(
             labels(&m.lines),
-            vec!["nothing waiting", "-", "recent files", "opener.rs", "-", "Open board", "Activity", "-", "Exit"]
+            vec!["nothing waiting", "-", "recent files", "opener.rs", "-", "Open board", "Settings map", "Activity", "-", "Exit"]
         );
         assert_eq!(
             cards_of(&m.lines),

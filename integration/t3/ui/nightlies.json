@@ -1,0 +1,129 @@
+[
+  {
+    "release": "v0.1.18-nightly.20261219.6478"
+  },
+  {
+    "release": "v0.1.18-nightly.20261221.6574"
+  },
+  {
+    "release": "v0.1.18-nightly.20261221.6587"
+  },
+  {
+    "release": "v0.1.18-nightly.20261222.6600",
+    "commit": "a382090f2ed007cf861630b380e9dbc989076749",
+    "archive": "a4acad501ebbe7a73be8f5378c5db8a1067fef15c47769bfb8a81b3aca067b10",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "247f265088c36c4d021b7c0231be4eb3e81829dc",
+      "apps/web/src/components/chat/ChatComposer.tsx": "d009c0da74856e109a87e845e3513070876ab9d9",
+      "apps/web/src/components/chat/useQueuedRunEdit.ts": "304b00c0fe6007f82f10c2eff074e98f98a275a9",
+      "apps/web/src/components/composerContextPresentation.tsx": "bf1779650c1c5098301eab32c6bd78650a93461e",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "16b27a21a3d4dee5f8d706600234f8502fdd950b",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "89fb3b34c121835d3811978803b6fa27ccdcd309"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "49a9835e6bc6c4db8e2257e129bbb50130b2de3731948ae50d53d4c7c6851d3e",
+      "desktop": "74b1a0b19b7819b362dba51458573d60dfd0cdcdf4e069bcdc058b40cbb23565",
+      "presenter": "e231a2e7852cb5553ce69d0053685e69af8b108b4f229fe1548b2fc62a3f52a9"
+    }
+  },
+  {
+    "release": "v0.1.18-nightly.20261223.6656",
+    "commit": "513119bf6dd413485d4a8c59d8095c2b5653403f",
+    "archive": "3cfe34a42e3d819e5ac1c27f2307a8cc6896109fce1b61eb43fa937783ad5c56",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "af1e59b72c306212adcee5c63ec1ce38b056db4b",
+      "apps/web/src/components/chat/ChatComposer.tsx": "6e2b3524c8d6fd9c8cb7d068078c3d66c371c040",
+      "apps/web/src/components/chat/useQueuedRunEdit.ts": "06168e284b11b4805f347bc3ed5f98b268d04bed",
+      "apps/web/src/components/composerContextPresentation.tsx": "20c36ed9b694eadaa871e987b7ff94c3761cb41b",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "ad8201eb683f9140d687c321ba68898986180555",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "7d35af33b836fe5bdb936ce5864abd33d05004d9"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "c155732d3ad44ebab8a309b8a19e1af50fedc22fb3387eb3509aac8c06cee427",
+      "desktop": "dbe9f75dc0930373f9f147238775b16dc1ef7ca20f550a533472a25731f30c25",
+      "presenter": "4a89639aded563ea074d046ab6b2c3a6f6e56122fa035ed86b773b7ff4953c0a"
+    }
+  },
+  {
+    "release": "v0.1.18-nightly.20261223.6683",
+    "commit": "2a1be26af11892c2cd896117d46f34f7967fba1b",
+    "archive": "c639532773a72d54369f0dd036e11da1479923dfddcb88f6e3d744aa23e0d9dc",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "36f843130e5d0d99fce3d84553704515ca86463c",
+      "apps/web/src/components/chat/ChatComposer.tsx": "5da502b8e808c71f66052d6633ceb3c9bf5fcd75",
+      "apps/web/src/components/chat/useQueuedRunEdit.ts": "0d909c318406eb9c48d40b39922cb9361e00dc59",
+      "apps/web/src/components/composerContextPresentation.tsx": "20c36ed9b694eadaa871e987b7ff94c3761cb41b",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "9c4d1dea2c8a8638f4969bccede2d4bffa97ab4a",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "7d35af33b836fe5bdb936ce5864abd33d05004d9"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "ae6126af384add2aa918830494d32cce8e7fd2178e4477d230f9b8c7a4c95861",
+      "desktop": "dbe9f75dc0930373f9f147238775b16dc1ef7ca20f550a533472a25731f30c25",
+      "presenter": "4a89639aded563ea074d046ab6b2c3a6f6e56122fa035ed86b773b7ff4953c0a"
+    }
+  },
+  {
+    "release": "v0.1.18-nightly.20261224.6733",
+    "commit": "2d5a5625c12bb53427a9d6765728986dd0abb1f3",
+    "archive": "0192a16b068d74fdb342d4082e1e3cf305f32449978df1abc61f6ef2464eba46",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "eb838e99983939e5350e48645e7ab60babbe85ef",
+      "apps/web/src/components/chat/ChatComposer.tsx": "29b4f180754eea28ee9d65479e40b751c543df2f",
+      "apps/web/src/components/chat/useQueuedRunEdit.ts": "100e3bdac698d8e50daf60b533a6310c122681ec",
+      "apps/web/src/components/composerContextPresentation.tsx": "3c24a800bb83d9bff4b40b2efcd9559decf3afc4",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "ffe1d3fc66698a608beaebb1e948189f3ed1e846",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "fe5c814e8d922a9e617fd4a3b68152989485ec48"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "5cd405e0ca66409b1ea456e05b8120ded3c3aef60acbf55d5c898476674a9dae",
+      "desktop": "24e1448f84a68ef96e8b92e60a684b38ad010cf3fb750287ca716984a6f1a035",
+      "presenter": "a88797ddea52eb86920cd37b40ee7a0cf0236fd9a270ce100734df1f0ea92b07"
+    }
+  },
+  {
+    "release": "v0.1.18-nightly.20261225.6787",
+    "commit": "44d713302d5108a96164e1154286793350b5f192",
+    "archive": "b70a12b4d0cedc43bc6dbddc213b159d0cd821eda0c08737f571afa0e4230a3f",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "be18df6c6585e2272b0bd530b09b0bb8e04ec8c8",
+      "apps/web/src/components/chat/ChatComposer.tsx": "dad74273b40825d3a7473b7c512ba1c8e2dccabf",
+      "apps/web/src/components/composerContextPresentation.tsx": "3c24a800bb83d9bff4b40b2efcd9559decf3afc4",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "87205d86e5dae3545e66e03966276a72318a0e18",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "fe5c814e8d922a9e617fd4a3b68152989485ec48"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "9dbb948b50cd4617f4958012ef7556b966bc76ab02a1652f461ec4a60a2178d5",
+      "desktop": "8c82cf8bab179e1ad89b7bea7866f70c38df3e860409bc9e96eef988928839e3",
+      "presenter": "a88797ddea52eb86920cd37b40ee7a0cf0236fd9a270ce100734df1f0ea92b07"
+    }
+  },
+  {
+    "release": "v0.1.19-nightly.20261226.6846",
+    "commit": "8ff118a4fd562d6cf56dbee217ed4ff0f3609ca5",
+    "archive": "da68de116a7c5d9b7b2f3315c237e7290350b2be16d388ffb21336b94dc377a2",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "b36873a62dbd028c49979c083f0840acc22cf2cf",
+      "apps/web/src/components/chat/ChatComposer.tsx": "4f2ecd00844ed8fcde211063d9cc85586c1d89fe",
+      "apps/web/src/components/composerContextPresentation.tsx": "3c24a800bb83d9bff4b40b2efcd9559decf3afc4",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "87205d86e5dae3545e66e03966276a72318a0e18",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "d8ccfb304ba59bfa12a47dd92d1494a54c5e25a2"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "1ce210f5da2180d578493aebcfe65dd6e58c250d0a8f08a16e1168f5b33861c3",
+      "desktop": "f30ab48a4a36e5a1f37aef40db17ffec2d69f120fab9c9c69c0dc328c6610893",
+      "presenter": "a88797ddea52eb86920cd37b40ee7a0cf0236fd9a270ce100734df1f0ea92b07"
+    }
+  }
+]

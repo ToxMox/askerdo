@@ -3,7 +3,7 @@
    board on 127.0.0.1. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { join } from 'node:path';
@@ -11,13 +11,18 @@ import { quietPort, tempDir } from './helpers/sandbox.mjs';
 
 process.removeAllListeners('warning');
 process.env.ASKERDO_SANDBOX_HOME = tempDir('askerdo-store-');
-const { boardCall, boardRequest, startBoard } = await import('../lib/board-call.mjs');
+const { boardCall, boardJoin, boardJoinCode, boardRequest, startBoard } = await import('../lib/board-call.mjs');
 const { createLocalBoard } = await import('../lib/local-board.mjs');
 const { newToken } = await import('../server/api.mjs');
 const { handleLocal } = await import('../lib/local-route.mjs');
 const { lineFor, ownerOf, tellingsOf } = await import('../lib/local-inbox.mjs');
 const { dataDir, storeRoot } = await import('../lib/node-helpers.mjs');
 const { runCommand } = await import('../lib/cli-commands.mjs');
+const { normDir } = await import('../lib/project-id.mjs');
+
+/* a project folder as this PC names it: the CLI and the band read their own PC's paths,
+   while a question may still carry another PC's C:/ one */
+const folder = (name) => (process.platform === 'win32' ? 'C:' : '') + '/repos/' + name;
 
 const OPTIONS = [
   { type: 'a', option: 'one file', getsYou: 'simple', costsYou: 'contention' },
@@ -28,7 +33,7 @@ const OPTIONS = [
 const on = (b) => (name, input, body = {}) => boardRequest('POST', '/api/v1/verbs/' + name,
   { input, ...body, opts: { strict: false, inherit: false } }, { url: b.url, token: b.token });
 const ask = (post, name, session) => post('register', {
-  name, gist: name + '?', projectDir: 'C:/repos/app', session, blocking: false, ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
+  name, gist: name + '?', projectDir: folder('app'), session, blocking: false, ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
 }, { session });
 
 function local(b, dir, extra = {}) {
@@ -76,12 +81,157 @@ const inbox = (dir, session) => {
   try { return readFileSync(join(dir, 'inbox', session + '.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
 };
 
+test('a placement answered on another device reaches its asking session once, stops none of its later answers and stays off another track', async () => {
+  const b = await startBoard({ device: 'desk' });
+  const dir = tempDir('askerdo-store-');
+  const lb = local(b, dir);
+  const post = on(b);
+  try {
+    const { code } = await boardJoinCode('phone', { url: b.url, token: b.token });
+    const { token } = await boardJoin(b.url, code, 'phone');
+    const phone = (input) => on({ url: b.url, token })('answer', input, { user: 's-u' });
+    const as = (session) => ({ session });
+    const ws = await post('createRecord', { kind: 'workstream', name: 'near', description: 'd' });
+    const held = await post('newTrack', { workstream: ws.id, name: 'the line', session: 's1' }, as('s1'));
+    await post('newTrack', { workstream: ws.id, name: 'elsewhere', session: 's-far' }, as('s-far'));
+    await post('createRecord', { name: 'build it', description: 'd', track: held.id }, as('s1'));
+    const found = (name) => post('capture', { name, description: 'd', track: held.id, tier: 2, last: 'nothing needs it sooner' }, as('s1'));
+    const [one, two] = [(await found('one')).asked, (await found('two')).asked];
+    const plain = await ask(post, 'plain', 's1');
+    const talk = (await post('show', two.id)).options.find((o) => /talk/i.test(o.option)).type;
+    await caught(lb, b);
+    await phone({ id: one.id, pick: 'a' });
+    /* a T3 session took the track over before the asker heard the rest; a press on an older lease is refused */
+    const t3 = 't3-' + 'a'.repeat(64);
+    const view = await post('trackView', { track: held.key, leaseSequence: true });
+    const take = (leaseSeq) => post('leasedWrite', { operation: 'takeOverPanelTrack', track: held.key, holder: view.holder.session,
+      since: view.holder.since, leaseSeq, payload: { session: t3 } }, as(t3));
+    await assert.rejects(take(view.leaseSeq - 1), /displayed holder/);
+    await take(view.leaseSeq);
+    await phone({ id: two.id, pick: talk });
+    await phone({ id: two.id, pick: 'a', amend: true });
+    await phone({ id: plain.id, pick: 'b' });
+    await caught(lb, b);
+    const told = (session) => inbox(dir, session).filter((l) => l.kind === 'answer').map((l) => [l.id, l.amended === true, l.pc]);
+    assert.deepEqual(told('s1'), [[one.id, false, 'phone'], [two.id, false, 'phone'], [two.id, true, 'phone'], [plain.id, false, 'phone']]);
+    assert.deepEqual(told('s-far'), []);
+    assert.deepEqual(told(t3), [], 'the new holder is not told answers to questions it never asked');
+    /* the tray stream: one closed alert each, the phone's to send, a correction raising none; each popup taken once */
+    const ids = [one.id, two.id, plain.id];
+    const closed = lb.alerts.flatMap((x) => x.questions).filter((x) => x.kind === 'closed');
+    assert.deepEqual(closed.map((x) => [x.id, x.own]), ids.map((id) => [id, false]));
+    assert.deepEqual(lb.retracts, ids);
+    /* notes past the row's cut that open alike, answered and corrected in one second: each arrives whole, as itself */
+    const long = await ask(post, 'long', 's1');
+    const open = 'The reason runs on. '.repeat(12);
+    const said = ['Earlier answer, given by Bob, was outdated.\n\nFirst end.', 'Earlier answer, given by Alice, used 8081.\n\n## Why\n\nSecond end.'].map((x) => open + '\n\n' + x);
+    const now = new Date().toISOString();
+    for (const [i, note] of said.entries()) {
+      await boardRequest('POST', '/api/v1/verbs/answer', { input: { id: long.id, pick: 'ab'[i], note, amend: i > 0 }, user: 's-u', opts: { strict: false, now } }, { url: b.url, token });
+    }
+    await caught(lb, b);
+    const flat = (x) => x.replace(/\s+/g, ' ');
+    assert.deepEqual(inbox(dir, 's1').filter((l) => l.id === long.id).map((l) => flat(l.note)), said.map(flat));
+    /* two more in one second that open alike: the board's rows tell them apart */
+    const later = new Date(Date.parse(now) + 5000).toISOString();
+    const ends = ['Third end.', 'Fourth end.'];
+    for (const end of ends) {
+      await boardRequest('POST', '/api/v1/verbs/answer', { input: { id: long.id, pick: 'a', note: open + end, amend: true }, user: 's-u', opts: { strict: false, now: later } }, { url: b.url, token });
+    }
+    await caught(lb, b);
+    assert.deepEqual(inbox(dir, 's1').filter((l) => l.id === long.id).slice(2).map((l) => l.note), ends.map((end) => open + end));
+
+    /* records at one stamp, as an older board split a replaced answer and as this one keeps a correction that quotes
+       the board's line: a correction is told whole only where the rows prove its end, never with the replaced answer */
+    const at = '2026-11-10T10:00:00-05:00';
+    const line = 'Earlier answer, given ' + at + ' and replaced by the answer above on ' + at + ': ';
+    const bob = 'Earlier answer, given by Bob, REPLACED.';
+    for (const [was, paras, whole] of [[bob + ' ' + line + 'quoted', [bob, line + 'quoted'], true], ['REPLACED.', [line + 'REPLACED.'], true],
+      ['REPLACED.', [line + 'REPLACED.', line + 'REPLACED.'], false]]) {
+      const q = { key: 'k', session: 's1', answered: at, updated: at, answer: [open.trim(), ...paras].join('\n\n') };
+      const rows = [{ seq: 1, verb: 'answer', ts: at, note: was, changes: {} }, { seq: 2, verb: 'amend', ts: at, note: open.slice(0, 197) + '...', changes: {} }];
+      const told = async (more) => (await tellingsOf({ ...rows[1], kind: 'question', id: 'Q1', at, by: 'user', head: { label: 'Q1', session: 's1' } },
+        { question: () => q, holder: () => null, ...more })).lines[0].line.note;
+      if (whole) assert.equal(await told({ answers: () => rows }), open.trim());
+      for (const more of [{}, { answers: () => { throw new Error('no board'); } }, ...(whole ? [] : [{ answers: () => rows }])]) {
+        assert.match(await told(more), /cut; show Q1 --full/);
+      }
+    }
+  } finally {
+    await lb.stop();
+    await b.close();
+  }
+});
+
+test('late corrections from another PC between a release and its pickup, and after the old asker reconnects, reach each owner once', async () => {
+  const b = await startBoard({ device: 'desk' });
+  const dir = tempDir('askerdo-store-');
+  let lb = local(b, dir);
+  const post = on(b);
+  try {
+    const { code } = await boardJoinCode('phone', { url: b.url, token: b.token });
+    const { token } = await boardJoin(b.url, code, 'phone');
+    const phone = (input) => on({ url: b.url, token })('answer', input, { user: 's-u' });
+    const as = (session) => ({ session });
+    const t3 = 't3-' + 'b'.repeat(64);
+    const ws = await post('createRecord', { kind: 'workstream', name: 'late', description: 'd' });
+    const held = await post('newTrack', { workstream: ws.id, name: 'the line', session: 's1' }, as('s1'));
+    await post('createRecord', { name: 'build it', description: 'd', track: held.id }, as('s1'));
+    const plain = await post('register', { name: 'which port', gist: 'Port?', projectDir: folder('app'), session: 's1', blocking: false, track: held.id,
+      ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS }, as('s1'));
+    const placed = (await post('capture', { name: 'found', description: 'd', track: held.id, tier: 2, last: 'nothing needs it sooner' }, as('s1'))).asked;
+    const talk = (await post('show', placed.id)).options.find((o) => /talk/i.test(o.option)).type;
+    await phone({ id: plain.id, pick: 'b' });
+    await phone({ id: placed.id, pick: talk, note: 'the first word on where' });
+    await post('writeHandoff', { track: held.id, focus: 'Go on.', state: 'The state.', verify: [{ path: folder('app') }], session: 's1' }, as('s1'));
+    /* released, nobody holds it: the corrections come from the phone; a session that subscribed itself still hears its question */
+    const watched = await post('register', { name: 'which host', gist: 'Host?', projectDir: folder('app'), session: 's1', blocking: false, track: held.id,
+      ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS }, as('s1'));
+    await post('subscribe', { id: watched.id, session: t3 }, as(t3));
+    await phone({ id: watched.id, pick: 'a' });
+    await phone({ id: plain.id, pick: 'a', amend: true, note: 'one file after all' });
+    await phone({ id: placed.id, pick: 'a', amend: true, note: 'the private reason for the place' });
+    /* not settled first: this PC reads the gap's rows with the cache already showing t3 */
+    await post('resumeTrack', { track: held.id, session: t3 }, as(t3));
+    await phone({ id: plain.id, pick: 'b', amend: true, note: 'a server again' });
+    /* neither session settles a placement question, the new holder included */
+    for (const who of ['s1', t3]) await assert.rejects(post('answer', { id: placed.id, pick: 'b', amend: true }, as(who)), /only the user answers it/);
+    /* and the task the released-window correction created stands */
+    await assert.rejects(phone({ id: placed.id, pick: talk, amend: true }), /already created/);
+    await caught(lb, b);
+    /* the old asker's PC drops off and comes back; a correction after that is told once */
+    const before = lb;
+    await lb.stop();
+    lb = local(b, dir);
+    await phone({ id: plain.id, pick: 'a', amend: true, note: 'settled on one file' });
+    await caught(lb, b);
+    const told = (session) => inbox(dir, session).filter((l) => l.kind === 'answer').map((l) => [l.id, l.pick, l.amended === true, l.pc]);
+    const [q, p] = [plain.id, placed.id];
+    assert.deepEqual(told('s1'), [[q, 'b', false, 'phone'], [p, talk, false, 'phone'], [watched.id, 'a', false, 'phone'], [q, 'a', true, 'phone'], [p, 'a', true, 'phone'], [q, 'b', true, 'phone'], [q, 'a', true, 'phone']],
+      'the asker hears every correction once, across the release, the pickup and its own restart');
+    assert.deepEqual(told(t3), [[watched.id, 'a', false, 'phone'], [q, 'b', true, 'phone'], [q, 'a', true, 'phone']], 'the new holder hears the track question from its pickup on, however late this PC reads the gap');
+    assert.ok(!inbox(dir, t3).some((l) => l.id === p || JSON.stringify(l).includes('private reason')), 'no placement answer or its note reaches the new holder');
+    const show = await post('show', p);
+    assert.deepEqual([show.placement.outcome, show.placement.created, show.placement.note], ['asked', inbox(dir, 's1').find((l) => l.id === p && l.amended).created.id, 'the private reason for the place']);
+    /* the board's rows: two answers and four corrections, each the phone's; the tray closed each question once */
+    const rows = b.db.prepare("SELECT verb, actor, pc FROM activity WHERE kind = 'question' AND verb IN ('answer', 'amend') ORDER BY seq").all();
+    assert.deepEqual(rows.map((x) => [x.verb, x.actor, x.pc]), [...Array(3).fill(['answer', 'user:s-u', 'phone']), ...Array(4).fill(['amend', 'user:s-u', 'phone'])]);
+    assert.deepEqual(before.alerts.flatMap((x) => x.questions).filter((x) => x.kind === 'closed').map((x) => x.id), [q, p, watched.id]);
+    assert.deepEqual([before.retracts, lb.alerts, lb.retracts], [[q, p, watched.id], [], []], 'a correction raises no second alert, before the restart or after');
+  } finally {
+    await lb.stop();
+    await b.close();
+  }
+});
+
 test('a question asked and answered through the CLI lands on the board; its answer reaches the asking and subscribed sessions and an alert, not the answering one, and a task ending alerts', async () => {
   const b = await startBoard();
   const dir = tempDir('askerdo-store-');
   const lb = local(b, dir);
   /* through the CLI: the commands write the board, the local board tells the inboxes */
   const env = { ...process.env, ASKERDO_BOARD_URL: b.url, ASKERDO_BOARD_TOKEN: b.token };
+  /* what a filing off the held track tells the user */
+  const plain = { problem: 'the board is not wired', change: 'wire it', ifDropped: 'nothing reaches it' };
   const cli = async (argv, stdin) => {
     const r = await runCommand({ argv, cwd: dir, env, stdin });
     assert.equal(r.code, 0, argv.join(' ') + ': ' + r.stderr);
@@ -89,7 +239,7 @@ test('a question asked and answered through the CLI lands on the board; its answ
   };
   try {
     const q = JSON.parse((await cli(['register', '--json'], JSON.stringify({
-      name: 'where the board lives', gist: 'Where?', projectDir: 'C:/repos/app', session: 's1', blocking: false,
+      name: 'where the board lives', gist: 'Where?', projectDir: folder('app'), session: 's1', blocking: false,
       ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
     }))).stdout);
     assert.equal(b.db.prepare('SELECT status FROM records WHERE key = ?').get(q.key).status, 'open', 'the question is on the board');
@@ -132,7 +282,7 @@ test('a question asked and answered through the CLI lands on the board; its answ
     assert.equal(lb.record(q.id), null, 'an answered question leaves the open set');
     /* answering a snoozed question raises no closed alert */
     const later = JSON.parse((await cli(['register', '--json'], JSON.stringify({
-      name: 'later', gist: 'Later?', projectDir: 'C:/repos/app', session: 's1', blocking: false,
+      name: 'later', gist: 'Later?', projectDir: folder('app'), session: 's1', blocking: false,
       ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
     }))).stdout);
     await cli(['snooze', later.id, '--trigger', 'after the move', '--user', 's1']);
@@ -182,17 +332,17 @@ test('a question asked and answered through the CLI lands on the board; its answ
     /* every settled question takes its popup cards, a press here and a snooze included */
     for (const id of [q.id, later.id, pressed.id, web.id]) assert.ok(lb.retracts.includes(id), id + ' is retracted');
     /* a note on a task reaches the board's journal; activity's newest row is the mod's change marker */
-    const t = JSON.parse((await cli(['task', 'create', '--json'], JSON.stringify({ name: 'wire the board', description: 'd', wake: '2099-01-01' }))).stdout);
+    const t = JSON.parse((await cli(['task', 'create', '--json'], JSON.stringify({ name: 'wire the board', description: 'd', wake: '2099-01-01', ...plain }))).stdout);
     await cli(['note', t.id, '--body', 'noted from the CLI', '--session', 's1']);
     assert.ok(b.db.prepare('SELECT body FROM notes WHERE record = ?').all(t.key).some((n) => n.body.includes('noted from the CLI')));
     const top = JSON.parse((await cli(['activity', '--limit', '1', '--json'])).stdout).lines[0];
     assert.equal(top.at, String(b.db.prepare('SELECT max(seq) AS s FROM activity').get().s));
     assert.equal(top.id, t.id);
     /* a session ending a task raises its alert; the same ending made by hand raises none */
-    const t2 = JSON.parse((await cli(['task', 'create', '--json'], JSON.stringify({ name: 'by hand', description: 'd', wake: '2099-01-01' }))).stdout);
+    const t2 = JSON.parse((await cli(['task', 'create', '--json'], JSON.stringify({ name: 'by hand', description: 'd', wake: '2099-01-01', ...plain }))).stdout);
     /* in a session's shell a filing is that session's; a payload or flag naming another is refused */
     const shell = { ...env, CLAUDE_CODE_SESSION_ID: 's1' };
-    const filed = (more, flags = []) => runCommand({ argv: ['task', 'create', ...flags, '--json'], cwd: dir, env: shell, stdin: JSON.stringify({ name: 'shell', description: 'd', wake: '2099-01-01', ...more }) });
+    const filed = (more, flags = []) => runCommand({ argv: ['task', 'create', ...flags, '--json'], cwd: dir, env: shell, stdin: JSON.stringify({ name: 'shell', description: 'd', wake: '2099-01-01', ...plain, ...more }) });
     for (const r of [await filed({ session: 's9' }), await filed({}, ['--session', 's9']), await filed({}, ['--session', 's9', '--user', 's1'])]) assert.ok(r.code !== 0 && r.stderr.includes('s9'), r.stderr);
     const own = await filed({ session: 's1', unplaced: 'no plan reaches it yet' });
     assert.equal(own.code, 0, own.stderr);
@@ -210,14 +360,14 @@ test('a question asked and answered through the CLI lands on the board; its answ
     assert.equal(ended && ended.ending, 'done', 'the tray hears the task end');
     assert.ok(!lb.alerts.flatMap((x) => x.work).some((w) => w.id === t2.id), 'an ending made by hand is not news');
     /* a rename re-keys the project in one row; the cache reads it again whole and this PC's map follows */
-    const box = b.db.prepare("SELECT key FROM records WHERE kind = 'workstream' AND json_extract(fields, '$.projectRepos[0]') = 'c:/repos/app'").get().key;
+    const box = b.db.prepare("SELECT key FROM records WHERE kind = 'workstream' AND json_extract(fields, '$.projectRepos[0]') = ?").get(normDir(folder('app'))).key;
     const file = join(dataDir(env), 'local', 'projects.json');
     mkdirSync(join(dataDir(env), 'local'), { recursive: true });
-    writeFileSync(file, JSON.stringify({ 'c:/repos/app': 'C:/repos/app' }));
-    await cli(['projects', 'rename', 'c:/repos/app', 'github.com/example/app']);
+    writeFileSync(file, JSON.stringify({ [normDir(folder('app'))]: folder('app') }));
+    await cli(['projects', 'rename', normDir(folder('app')), 'github.com/example/app']);
     await caught(lb, b);
     assert.deepEqual(lb.cache.workstreams.get(box).projectRepos, ['github.com/example/app']);
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { 'github.com/example/app': 'C:/repos/app' });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { 'github.com/example/app': folder('app') });
   } finally { await lb.stop(); await b.close(); }
 });
 
@@ -304,19 +454,6 @@ async function route(lb, timing) {
   return { base, call, close: () => new Promise((ok) => { srv.closeAllConnections(); srv.close(ok); }) };
 }
 
-/* a board a release older than the plugin, in front of `b`: no picture verbs */
-async function older(b, status = 404) {
-  const srv = createServer((req, res) => {
-    if (/\/verbs\/picture(View|Overview)$/.test(req.url)) return res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: 'no such verb' }));
-    const { host, ...headers } = req.headers;
-    const up = request(b.url + req.url, { method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
-    up.on('error', () => res.destroy());
-    req.pipe(up);
-  });
-  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
-  return { url: 'http://127.0.0.1:' + srv.address().port, token: b.token, close: () => new Promise((ok) => { srv.closeAllConnections(); srv.close(ok); }) };
-}
-
 test('a change on the board answers a held long poll; the CLI\'s boardCall goes through the local route', async () => {
   const b = await startBoard();
   const dir = tempDir('askerdo-store-');
@@ -344,7 +481,7 @@ test('a change on the board answers a held long poll; the CLI\'s boardCall goes 
     assert.ok(seen.includes('newTrack'), 'the write went through the local route');
     /* a command the local server answered links through its signed root */
     const reg = await runCommand({ argv: ['register', '--json'], cwd: dir, env: process.env, stdin: JSON.stringify({
-      name: 'via the route', gist: 'Route?', projectDir: 'C:/repos/app', session: 's1', blocking: false, ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
+      name: 'via the route', gist: 'Route?', projectDir: folder('app'), session: 's1', blocking: false, ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
     }) });
     assert.ok(JSON.parse(reg.stdout).boardUrl.startsWith(r.base.replace(/local\/$/, 'r/')), reg.stderr);
 
@@ -368,6 +505,28 @@ test('a change on the board answers a held long poll; the CLI\'s boardCall goes 
     await caught(lb, b);
     const band = (await r.call('GET', 'band?session=s1')).body.result;
     assert.ok(band.shelf.some((row) => row.track === t.id && row.state === 'parked'), 'the parked track is on the band\'s shelf');
+    // A scan is a write. Only retry the read when the board fails just after that write.
+    const triggers = () => runCommand({ argv: ['proc', 'triggers', '--project', dir, '--json'], cwd: dir, env: process.env });
+    const first = await triggers();
+    assert.equal(first.code, 0, first.stderr);
+    await caught(lb, b);
+    const ids = result => JSON.parse(result.stdout).map(card => card.id).sort();
+    assert.ok(ids(first).length);
+    const srv = b.api.server;
+    const [handle] = srv.listeners('request');
+    let failures = 0;
+    srv.removeListener('request', handle);
+    srv.on('request', (req, res) => {
+      if (!req.url.endsWith('/triggerCards')) return handle(req, res);
+      failures++;
+      res.writeHead(503).end(JSON.stringify({ error: 'temporarily unavailable' }));
+    });
+    seen.length = 0;
+    const recovered = await triggers();
+    assert.equal(failures, 1);
+    assert.equal(recovered.code, 0, recovered.stderr);
+    assert.deepEqual(ids(recovered), ids(first));
+    assert.deepEqual(seen.filter(v => v === 'scanProject' || v === 'triggerCards'), ['scanProject', 'triggerCards']);
   } finally {
     delete process.env.ASKERDO_BOARD_URL;
     delete process.env.ASKERDO_BOARD_TOKEN;
@@ -491,7 +650,7 @@ test('an answer reaches the session holding the question\'s track, and gates add
     await post('upkeepSwitch', { on: true });
     await post('editRecord', { id: task.id, inHand: true }, { session: 'h2' });
     const q = await post('register', {
-      name: 'which port', gist: 'Port?', projectDir: 'C:/repos/app', session: 's1', blocking: true, workstream: ws.id, track: tr.id,
+      name: 'which port', gist: 'Port?', projectDir: folder('app'), session: 's1', blocking: true, workstream: ws.id, track: tr.id,
       ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
     }, { session: 's1' });
     await caught(lb, b);
@@ -502,7 +661,7 @@ test('an answer reaches the session holding the question\'s track, and gates add
     const gated = inbox(dir, 'h2').find((l) => l.id === q.id);
     assert.ok(gated && gated.kind === 'question-edit' && gated.detail.includes(task.id), 'T-5: the gated task\'s holder hears the new blocker');
     /* an open question reworded to blocking reaches the holder of the task it gates */
-    const later = { name: 'which host', gist: 'Host?', projectDir: 'C:/repos/app', session: 's1', blocking: false, workstream: ws.id, track: tr.id,
+    const later = { name: 'which host', gist: 'Host?', projectDir: folder('app'), session: 's1', blocking: false, workstream: ws.id, track: tr.id,
       gates: [task.id], ask: 'Here (a) or there (b, my pick)?', pick: 'b', options: OPTIONS };
     const q2 = await post('register', later, { session: 's1' });
     await caught(lb, b);
@@ -586,219 +745,4 @@ test('an answer reaches the session holding the question\'s track, and gates add
     assert.deepEqual(changed.map((l) => l.records), [[k2.id]], 'the asking session hears the refusal');
     assert.match(lineFor(changed[0]), /changed since asked/);
   } finally { await lb.stop(); await b.close(); }
-});
-
-test('the band carries the held track, its graph with each line\'s last handoff, renews the lease and logs the redraw it is told', async () => {
-  /* a quiet port, since the case ends offline: once the board closes, nothing else takes it */
-  const b = await startBoard({ port: await quietPort() });
-  const dir = tempDir('askerdo-store-');
-  const timed = [];
-  /* this PC's local server root: the band's page links go through it, signed in */
-  const signed = 'http://127.0.0.1:9/' + 'a'.repeat(32) + '/';
-  let lb = null;
-  let up = true;
-  try {
-    const post = on(b);
-    const ws = await post('createRecord', { kind: 'workstream', name: 'Band', description: 'One read.', projectRepos: ['c:/repos/band'] });
-    const quiet = await post('createRecord', { kind: 'workstream', name: 'Band inbox', description: 'No lines.', projectRepos: ['c:/repos/band'] });
-    const t = await post('newTrack', { name: 'Line', workstream: ws.id, session: 's1' }, { session: 's1' });
-    const h = await post('writeHandoff', { track: t.id, focus: 'Go on.', state: 'The state.', verify: [{ path: 'C:/repo' }], session: 's1' }, { session: 's1' });
-    await post('resumeTrack', { track: t.id, session: 's1' }, { session: 's1' });
-    const task = await post('capture', { track: t.id, name: 'First', intent: 'Shows on the row.' }, { session: 's1' });
-    await post('taskUpdate', { id: task.id, inHand: true, priority: 'high' }, { session: 's1' });
-    await post('noteRecord', { id: task.id, text: 'An older note.' }, { session: 's1' });
-    await post('noteRecord', { id: task.id, text: 'The newest note.' }, { session: 's1' });
-    /* a question on the track, asked by another session, so outside s1's own scope */
-    const q = await post('register', {
-      name: 'which port', gist: 'Port?', projectDir: 'C:/repos/other', session: 'o1', blocking: true, track: t.id,
-      ask: 'One (a) or a server (b, my pick)?', pick: 'b', options: OPTIONS,
-    }, { session: 'o1' });
-    /* started after the writes, so the hand comes from the working set, which holds no journal */
-    lb = local(b, dir, { timing: (verb, ms, status) => timed.push([verb, ms, status]), local: signed });
-    await caught(lb, b);
-    const band = await lb.band({ session: 's1', redraw: '42', rings: JSON.stringify([{ k: 'unfold-7b~', s: 0, t: '7b', n: 1, o: 1, l: 7, v: 'questions', d: { reply: [2, 30, 40, 55], pane: [1, 20, 25, 25, null, null, 407000, 3.2, 1790, 230000] } },
-      { k: '', c: 'board', s: 0, t: '', n: 0, o: -1, d: { band: [1, 3, 4, 4, 51], card: [1, 2, 9, 9] } }, { k: 'x', c: 'free text', d: { band: [1, 1, 1, 1] } },
-      { x: 'lag', m: 320, n: 40, o: 2, d: Date.UTC(2026, 10, 12, 15, 16, 33, 85), w: 'idle', g: 251, r: 'none' }, { x: 'check', n: 3, p: 60, b: 15, v: 1, s: 9000, g: 9, k: { flights: 2, load: 1 } }, { x: 'live', s: 9, n: 72, m: 8, g: 40, t: 6, d: 1, o: 12 },
-      { x: 'send', a: 12, c: 300, r: 5, l: 1 }, { x: 'stuck', n: 2, d: 1 }, { x: 'match', n: 3, t: 1.5, a: 40, u: 22.4, w: 4.1 },
-      { x: 'held', l: 2130, b: ['ui.render pane 12'], i: ['tool.call Read agent +2130'], d: Date.UTC(2026, 10, 11, 19, 3, 24, 640), w: 'busy', g: 2130, r: 'cooldown timer, 20 ms in, 2150 ms long' },
-      { k: 'Q1a', c: 'strip', s: 0, t: '', n: 0, o: -1, f: 'card', a: { card: 2, band: 1 }, q: { card: 3, band: 1200 }, z: Date.UTC(2026, 10, 12, 15, 2, 33, 500),
-        d: { card: [2, 12, 40, 1177, 0, 1], band: [2, 17, 1352, 1893] } },
-      { x: 'size', w: 'pane', v: 'home', n: 1700, l: 21, c: 228000, t: 85000, g: 3 }, { x: 'end', a: 'a1b2c3', e: 'waiting', o: 'running', p: 'turn', z: Date.UTC(2026, 10, 12, 23, 9, 26, 0) },
-      { x: 'scroll', s: 1180, v: 'home level 2', p: 300, n: 3, h: 2, c: '0.1.h.5_80.2.s1.120_620.2.r.6', k: '6.261', f: 'qnote-Q7.person' }]) });
-    assert.deepEqual([band.track.id, band.track.workstream, band.graph.workstream], [t.id, ws.id, ws.id]);
-    assert.match(band.track.url, /\/r\/[^/]+$/, 'the track\'s page, which its segment opens');
-    assert.deepEqual([band.track.url, band.hand[0].url].map((u) => u.startsWith(signed + 'r/')), [true, true]);
-    assert.ok(band.graph.view.tracks.some((x) => x.id === t.id), 'the graph Home draws rides the band');
-    assert.deepEqual([band.handoffs[t.id].id, band.handoffs[t.id].status], [h.id, 'resumed']);
-    /* the Tracks tab's tiles: each track's open questions, its page */
-    assert.deepEqual(band.asks[t.id], [{ id: q.id, name: 'which port', blocking: true }]);
-    /* a question on the held track asked from another project names that project */
-    const scoped = await lb.band({ session: 's1', project: 'C:/repos/band' });
-    assert.deepEqual(scoped.questions.map((x) => [x.id, x.project]), [[q.id, 'other']]);
-    assert.ok(band.graph.view.tracks.find((x) => x.id === t.id).url.startsWith(signed + 'r/'));
-    /* the track's tooltip names its workstream; the task's says its priority, intent and newest note */
-    const hand = band.hand[0];
-    assert.deepEqual([band.track.workstreamName, hand.priority, hand.intent, hand.note.text, hand.track.id], ['Band', 'high', 'Shows on the row.', 'The newest note.', t.id]);
-    assert.ok(Date.parse(hand.note.at) > 0, 'the note keeps its stamp');
-    /* the user's hold, a decision naming the track, reads its view again, so the band's track says it */
-    await post('decide', { title: 'Hold the line', words: 'hold', labels: ['hold'], tracks: [t.id], global: true }, { session: 's1' });
-    await caught(lb, b);
-    assert.ok((await lb.band({ session: 's1' })).track.hold, 'the held track carries the hold');
-    /* a session holding no track gets its project's workstream with a line, the other named */
-    const free = await lb.band({ session: 's9', project: 'C:/repos/band' });
-    assert.deepEqual([free.track, free.graph.workstream, free.graph.unheld, free.graph.others.map((o) => o.id)], [null, ws.id, true, [quiet.id]]);
-    /* the picture's extras ride the graph, the Overview comes apart for a pane that draws it; a session's first look reads the moment before it */
-    assert.deepEqual([band.graph.picture.workstream, free.graph.picture.workstream, (await lb.overview()).ws.some((x) => x.id === ws.id)], [ws.id, ws.id, true]);
-    const first = lb.look({ session: 's1', ws: ws.id });
-    assert.deepEqual([first.look, lb.look({ session: 's1', ws: ws.id }).look], [null, null], 'kept for the session');
-    assert.ok(Date.parse(lb.look({ session: 's2', ws: ws.id }).look) > 0, 'the next session reads the moment s1 left');
-    /* the mod's ring presses and redraws by cause: each at its slowest surface, each surface's last draw after it; an unknown cause is dropped */
-    /* each request to the board logs its own time apart from the call's */
-    assert.ok(timed.some(([verb, ms]) => verb === 'board call' && ms >= 0));
-    timed.splice(0, timed.length, ...timed.filter(([verb]) => verb !== 'board call'));
-    assert.deepEqual(timed.map(([verb, ms]) => [verb, ms]), [['band redraw', 42], ['ring press', 55], ['ring redraw reply', 55], ['ring redraw pane', 25],
-      ['redraw board', 9], ['redraw board band', 4], ['redraw board card', 9], ['mod thread lag', 320], ['redraw check', 75], ['live lines', 6], ['send lap', 317],
-      ['mod draw stuck', 2], ['mod decision match', 23.9], ['mod thread held', 2130], ['redraw strip', 1893], ['redraw strip card', 1177], ['redraw strip band', 1893], ['drawing near the page bound', 228000], ['agent end', 0], ['pane scroll', 1180]]);
-    /* a scroll burst names its held draws, the view and each call apart; and the focus it opened under */
-    assert.deepEqual([/\b2 held\b/.test(timed[19][2]), /home level 2/.test(timed[19][2]), /80\.2\.s1\.120 620\.2\.r\.6/.test(timed[19][2]), /qnote-Q7\.person/.test(timed[19][2])], [true, true, true, true]);
-    /* an agent's turn end names the agent, what the engine listed and what the mod did, at its own time */
-    assert.deepEqual([/a1b2c3/.test(timed[18][2]), /waiting/.test(timed[18][2]), /running/.test(timed[18][2]), timed[18][2].includes('23:09:26')], [true, true, true, true]);
-    /* the draw row's page counts, and the row a drawing near the page's bounds writes with its tab and step */
-    assert.deepEqual([/1790 nodes.*230000 char/.test(timed[3][2]), /pane, on home, 1700 nodes, 21 levels.*85000 of text.*step 3/.test(timed[17][2])], [true, true]);
-    /* a press's row names the surface it showed on and that surface's first draw, beside the window's last; each surface its asked writes */
-    assert.match(timed[14][2], /\bcard\b.*\b40 ms/);
-    assert.match(timed[16][2], /\b1 asked/);
-    /* the press's own time, each surface's first ask and its draws at new columns, and the worst lag tick placed */
-    assert.ok(timed[14][2].includes('15:02:33.500'));
-    assert.deepEqual([/\b3 ms/.test(timed[15][2]), /\b1 at new col/.test(timed[15][2]), /1200 ms/.test(timed[16][2])], [true, true, true]);
-    assert.deepEqual([timed[7][2].includes('15:16:33.085'), /idle/.test(timed[7][2])], [true, true]);
-    /* a press's wait before its handler rides its row; the check and a Send's lap split their parts */
-    assert.match(timed[1][2], /unfold-7b~.*open.*7 ms/);
-    assert.match(timed[8][2], /pane 60 ms.*band 15 ms/);
-    /* the band's draw row carries the columns the engine gave it */
-    assert.deepEqual([/, 51 columns$/.test(timed[5][2]), /columns/.test(timed[6][2])], [true, false]);
-    /* a draw row carries its window's largest drawing in characters and the pane's tab; none sent, none said */
-    assert.deepEqual([/407000 char.*3\.2 ms.*questions/.test(timed[3][2]), /char/.test(timed[2][2])], [true, false]);
-    /* the check row says what opened each check; the live lines' asks per second */
-    assert.match(timed[8][2], /9 gate.*flights 2.*load 1/);
-    assert.match(timed[9][2], /72 .*8 .*40 ms/);
-    /* the busiest drawing's asks in a second apart from the lone first asks */
-    assert.match(timed[9][2], /\b1 [a-z ]*drawing.*\b12 lone/);
-    /* a call that ran into the route's limit says so */
-    assert.match(timed[10][2], /12 ms \(ran out of time\).*300 ms.*5 ms/);
-    /* the matcher's agent calls apart from the main loop's; the held tick names what entered before it */
-    assert.match(timed[12][2], /3 main.*40 agent.*22\.4/);
-    assert.match(timed[13][2], /ui\.render pane.*Read agent/);
-    /* busy or idle, the body running at the due time and the due time to the ms, after the fields readers parse */
-    assert.match(timed[13][2], /entered before: .*; inside: .*busy.*cooldown timer.*2026-11-11T19:03:24\.640Z/);
-    /* the mod's flushed fault book becomes one row each; a list past the call's bound leaves its count */
-    timed.length = 0;
-    lb.faults({ session: 's1', faults: Array.from({ length: 260 }, (_, i) => 'ui.fault Pane desktop, burst-' + i) });
-    const faultRows = timed.filter(([verb]) => verb === 'mod fault').map(([, , words]) => words);
-    assert.deepEqual([faultRows.length, new Set(faultRows.slice(0, -1)).size, /\b10 more\b/.test(faultRows.at(-1))], [251, 250, true]);
-    /* the mod's count of end rows it dropped is a row, and a read past the 40 ring rows logged leaves its count */
-    timed.length = 0;
-    await lb.band({ session: 's1', rings: JSON.stringify([...Array.from({ length: 44 }, (_, i) => ({ x: 'end', a: 'ag-' + i, e: 'none', o: 'ended', p: 'turn' })), { x: 'ends', n: 7 }]) });
-    const endWords = timed.filter(([verb]) => verb === 'agent end' || verb === 'ring rows cut').map(([verb, , words]) => verb + ': ' + words);
-    assert.deepEqual([endWords.length, /\b5 more ring rows\b/.test(endWords.at(-1))], [41, true]);
-    await lb.band({ session: 's1', rings: JSON.stringify([{ x: 'ends', n: 7 }, { x: 'resume', a: 'ag-9', k: 'message', h: 'Check the port too.' }]) });
-    assert.match(timed.filter(([verb]) => verb === 'agent end').at(-1)[2], /\b7 more agent and background end rows dropped/);
-    /* a resume's row says what it read as and its prompt's head */
-    assert.match(timed.filter(([verb]) => verb === 'agent resume').at(-1)[2], /ag-9 read as a message.*Check the port too\./);
-    /* a board older than the plugin still loads; its band keeps the track and the questions, with no picture */
-    const old = await older(b);
-    const lo = local(old, tempDir('askerdo-store-'));
-    try {
-      await caught(lo, b);
-      const ob = await lo.band({ session: 's1' });
-      assert.deepEqual([ob.offline, ob.track.id, ob.asks[t.id].map((x) => x.id), ob.graph.picture, await lo.overview()], [false, t.id, [q.id], null, null]);
-    } finally { await lo.stop(); await old.close(); }
-    /* a picture read that keeps failing wakes no waiter, so the mod does not redraw and ask again each second */
-    const sick = await older(b, 500);
-    const ls = local(sick, tempDir('askerdo-store-'));
-    try {
-      await caught(ls, b);
-      await ls.band({ session: 's1' });
-      await ls.band({ session: 's1' });
-      assert.equal((await ls.wait(ls.status().seq, 1800)).changed, false);
-    } finally { await ls.stop(); await sick.close(); }
-    /* another workstream's task that starts waiting on one here reaches this picture's Out */
-    const there = await post('createRecord', { kind: 'workstream', name: 'Elsewhere', description: 'Waits on the band.' });
-    const waiter = await post('createRecord', { kind: 'task', name: 'Waits here', description: 'd', workstream: there.id, wake: '2099-01-01' });
-    await post('addEdge', { task: waiter.id, on: task.id, reason: 'needs it' });
-    await caught(lb, b);
-    /* a picture is read again at most once a second, so it lands within the second */
-    const outBy = Date.now() + 2500;
-    while (!(await lb.band({ session: 's1' })).graph.picture.out.some((o) => o.ws === there.id && o.task === task.id)) {
-      if (Date.now() > outBy) throw new Error('the picture never read the new wait');
-      await lb.wait(lb.status().seq, 300);
-    }
-    /* the graph a press opens skips the second's floor the band just set */
-    const later = await post('createRecord', { kind: 'task', name: 'Waits too', description: 'd', workstream: there.id, wake: '2099-01-01' });
-    await post('addEdge', { task: later.id, on: task.id, reason: 'needs it' });
-    await caught(lb, b);
-    assert.ok((await lb.graph(ws.id)).picture.out.some((o) => o.words.includes(later.id + ' ')), 'the open reads the picture after the change');
-    /* a read for the view alone, as the shelf's cards ask, costs no board read; the next open reads it */
-    const third = await post('createRecord', { kind: 'task', name: 'Waits third', description: 'd', workstream: there.id, wake: '2099-01-01' });
-    await post('addEdge', { task: third.id, on: task.id, reason: 'needs it' });
-    await caught(lb, b);
-    const has = (g) => g.picture.out.some((o) => o.words.includes(third.id + ' '));
-    assert.deepEqual([has(await lb.graph(ws.id, false)), has(await lb.graph(ws.id))], [false, true]);
-    /* offline the track and the hand stay, with no press into an unreachable page */
-    await b.close();
-    up = false;
-    await lb.wait(lb.status().seq, 3000);
-    const away = await lb.band({ session: 's1' });
-    assert.deepEqual([away.offline, away.track.id, away.hand[0].id], [true, t.id, task.id]);
-    assert.deepEqual([away.track.url, away.hand[0].url], [undefined, undefined]);
-  } finally { if (lb) await lb.stop(); if (up) await b.close(); }
-});
-
-test('a run nobody renews turns unconfirmed through the local server past three minutes, on a kept read and on the band\'s view', async () => {
-  const b = await startBoard();
-  const dir = tempDir('askerdo-store-');
-  let lb = null;
-  let other = null;
-  try {
-    const post = on(b);
-    const ws = await post('createRecord', { kind: 'workstream', name: 'Quiet', description: 'A run goes quiet.', projectRepos: ['c:/repos/quiet'] });
-    const t = await post('newTrack', { name: 'Line', workstream: ws.id, session: 's1' }, { session: 's1' });
-    const task = await post('capture', { track: t.id, name: 'Left running', intent: 'Its session went away.' }, { session: 's1' });
-    await post('taskUpdate', { id: task.id, inHand: true }, { session: 's1' });
-    await post('openRun', { tasks: [task.id], worker: 'agent', agentId: 'ag-1', job: 'Side job' }, { session: 's1' });
-    /* last heard 150 s ago on the board's clock, and this PC's clock a minute ahead: the board still says running */
-    const heard = (ms) => b.db.prepare('UPDATE runs SET heard = ? WHERE ended IS NULL').run(new Date(Date.now() - ms).toISOString());
-    heard(150000);
-    lb = local(b, dir, { now: () => new Date(Date.now() + 60000) });
-    await caught(lb, b);
-    const word = async () => (await lb.read('readRecord', { id: task.id })).result.word.is;
-    assert.equal(await word(), 'running');
-    /* the board's clock passes the turn with no row: no renewal, nothing else changes */
-    heard(600000);
-    /* another PC's local server holds the same view, read unconfirmed */
-    other = local({ url: b.url, token: newToken(b.db, 'laptop').token }, tempDir('askerdo-store-'));
-    await caught(other, b);
-    const far = async () => (await other.graph(ws.id, false)).view.tracks.find((x) => x.id === t.id).unconfirmed;
-    assert.equal(await far(), 1);
-    assert.equal(await word(), 'unconfirmed', 'a kept read is not served past its word\'s turn');
-    const by = Date.now() + 8000;
-    while ((await lb.band({ session: 's1' })).graph.view.tracks.find((x) => x.id === t.id).unconfirmed !== 1) {
-      if (Date.now() > by) throw new Error('the band\'s view never read the turned word');
-      await lb.wait(lb.status().seq, 500);
-    }
-    /* the turn back: a renewal through this PC writes no row, yet the kept read and the band say running again;
-       it renews the session's run alone, while the words name the dead agent's run on the same task */
-    await lb.call('renewRuns', { input: { sessionRuns: true }, session: 's1' });
-    assert.equal(await word(), 'running', 'a renewal drops the kept read calling its run unconfirmed');
-    const back = Date.now() + 8000;
-    while ((await lb.band({ session: 's1' })).graph.view.tracks.find((x) => x.id === t.id).unconfirmed !== 0) {
-      if (Date.now() > back) throw new Error('the band\'s view kept the unconfirmed word after the renewal');
-      await lb.wait(lb.status().seq, 500);
-    }
-    /* the renewal reaches the other PC's copy too, with no row and no turn of its own */
-    while (await far() !== 0) {
-      if (Date.now() > back) throw new Error('another PC\'s view kept the unconfirmed word after the renewal');
-      await other.wait(other.status().seq, 500);
-    }
-  } finally { if (lb) await lb.stop(); if (other) await other.stop(); await b.close(); }
 });

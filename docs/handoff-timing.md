@@ -24,7 +24,7 @@ session's work runs is flagged.
 Stop the servers, background commands and monitors this session started,
 or name each in the handoff's state with how to stop it. Nothing this
 session started outlives it unnamed. Detach any side session it started
-(a test, display or helper session) and say so in one line: a side
+(a test, display or lab session) and say so in one line: a side
 session's turn notes reach only the session that started it, so after the
 handoff they would wake this one instead of the resumed one.
 

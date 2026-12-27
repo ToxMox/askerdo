@@ -1,36 +1,16 @@
 /* The mod's pure half: what the typed tools refuse before the
  * CLI is run, how the commands read their arguments, and the text they answer. */
+import { slicePicture } from '../server/web/picture-draw.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pluginRoot } from '../lib/node-helpers.mjs';
-import { childEnv, tempDir } from './helpers/sandbox.mjs';
-import {
-  ALIAS_MAX, bandSection, COMMAND, SUBCOMMANDS_LINE, USAGE, alertUrl, checkAlias, parseAskerdo, clampWords, decisionQuestions, decisionRow, tracksView,
-  splitGetsCosts, askResult, localResult, bandModel, bandSurfaces, countTip, drawnText, homeBand, STAR,
-  answerArgs, depthFrom, newlyWaiting, offTrackSlip, openSetText, parseAnswer, parseResume, parseTrack, heldText, NEEDS_TRACK, resumeLine,
-  filedWords, projectSlug, shelfText, taskEditArgs, trackAlert, trackText, validateAsk,
-  validateHandoff, waitingKeys, waitingToast, SLOTS, answerLabels, askPrompt, cardHref, recordHref,
-  questionsHeader, questionsModel, pinnedSplit, slotLine, cardMeta, chipGroups, chipHeader, rowParts,
-  DEPTH_MARKER, MAIN_MARKS, agentDenyReason, agentNote, agentStage, agentTokens, deliveryText, depthReading,
-  guardChip, guardOf, guardText, handoffAlert, handoffGate, isStateNoteCall, mainDepthNote, mainOf, marksCrossed, marksFor, parseGuard,
-  projectName, readingFrom, rememberKeys, stateNoteFrom, whereNames,
-  agentChecks, firstTellingCard, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf,
-  closedFinished, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, replyAsks, isHubTaskWrite, isHubFactWrite, isHubBoardWrite, seamedEnv, forgedFiling, hubAnswers, namesQuestion, userMarked, inboxWaiting, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed,homeGraph, callRows, callCard, cardText, agentsModel, flightsRebuilt,
-  leftCalls, leftNote, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, hubRan,
-  taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast, heldTrack, overrideCard, overrideTold,
-  pairRefused, placeRefusal, refusedLeft,
-} from '../lib/mod-core.mjs';
-import { overBudget, overLine, updateProblems } from '../lib/handoff-payload.mjs';
+import { parseAskerdo, askResult, localResult, bandModel, countTip, drawnText, homeBand, answerArgs, parseAnswer, filedWords, placeArgs, taskEditArgs, validateAsk, handoffArgs, SLOTS, askPrompt, questionsHeader, questionsModel, pinnedSplit, slotLine, cardMeta, chipGroups, chipHeader, rowParts, DEPTH_MARKER, MAIN_MARKS, depthReading, guardChip, guardOf, guardText, mainDepthNote, marksCrossed, parseGuard, readingFrom, agentChecks, flagLine, flagNote, footerOf, isHubShell, namesBoardId, replyChecks, receiptsOf, continueLineOf, handedOn, blockSettled, settleWords, reportsIn, dispatchRunBlock, agentTaskShell, isHubTaskWrite, isHubFactWrite, isHubBoardWrite, seamedEnv, forgedFiling, hubAnswers, namesQuestion, userMarked, runEndHow, heldOver, heldWaitOf, laneNote, latestLane, tasksOfDispatch, dispatchMissed, agentsModel, flightsRebuilt, paneMeasure, bgRebuilt, flightsKept, backgroundModel, runningNames, statusModel, taskBlocks, withDecisions, decisionsBlock, decisionNote, pointerNotes, pointerToast } from '../lib/mod-core.mjs';
+import { overBudget, overLine, updateProblems, wrapHandoff } from '../lib/handoff-payload.mjs';
+import { fitted, unlinked } from '../lib/leave-out.mjs';
 import { RULE_TEXT } from '../server/verbs/profile-rules.mjs';
-import { freshBoard } from './helpers/board-db.mjs';
 
-const ask = (over = {}) => ({
-  name: 'store shape', ask: 'One file (a) or many files (b, my pick)?', gist: 'One file or many?', blocking: true,
-  options: [{ type: 'a', option: 'one file' }, { type: 'b', option: 'many files' }], pick: 'b', ...over,
-});
 /* one payload per kind, as the ask tool sends it */
 const KIND_ASKS = {
   look: { kind: 'look', name: 'the new cards', ask: 'Do the new cards look right?', blocking: false, where: 'this session\'s pane',
@@ -48,10 +28,10 @@ test("the pure half imports only pure modules (the handoff check, the board's dr
   const froms = (f) => (f.match(/^\s*import\s.*$/gm) || []).map((l) => l.replace(/^.*from\s*/, ''));
   const src = read('lib', 'mod-core.mjs');
   const check = read('lib', 'handoff-payload.mjs');
-  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs'], ['server', 'ask-shape.mjs'], ['server', 'session-name.mjs']].map((p) => read(...p));
-  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'../server/ask-shape.mjs';", "'./left-undone.mjs';", "'./proc-match.mjs';", "'../server/session-name.mjs';", "'./sender-words.mjs';"]);
+  const pure = [['server', 'handoff-text.mjs'], ['server', 'web', 'draw.mjs'], ['server', 'web', 'feed.mjs'], ['lib', 'left-undone.mjs'], ['lib', 'proc-match.mjs'], ['lib', 'sender-words.mjs'], ['server', 'ask-text.mjs'], ['server', 'ask-shape.mjs'], ['server', 'session-name.mjs'], ['server', 'placement-work.mjs']].map((p) => read(...p));
+  assert.deepEqual(froms(src), ["'./handoff-payload.mjs';", "'../server/web/draw.mjs';", "'../server/web/graph.mjs';", "'../server/web/picture-model.mjs';", "'../server/web/picture-draw.mjs';", "'../server/web/feed.mjs';", "'../server/ask-text.mjs';", "'../server/ask-shape.mjs';", "'../server/placement-work.mjs';", "'./left-undone.mjs';", "'../server/handoff-text.mjs';", "'./proc-match.mjs';", "'../server/session-name.mjs';", "'./sender-words.mjs';"]);
   /* the handoff check shares the board's text checks; the picture's two modules the board's drawing */
-  assert.deepEqual(froms(check), ["'../server/handoff-text.mjs';"]);
+  assert.deepEqual(froms(check), ["'../server/handoff-text.mjs';", "'../server/placement-work.mjs';"]);
   const picture = [read('server', 'web', 'graph.mjs'), read('server', 'web', 'picture-model.mjs'), read('server', 'web', 'picture-draw.mjs')];
   assert.deepEqual(picture.map(froms), [[], ["'./graph.mjs';"], ["'./draw.mjs';"]]);
   /* the left-undone matcher reads the board's routing words from the pure handoff text */
@@ -77,71 +57,30 @@ test('ask: a whole payload passes, and a composed pick token is stored as its le
   assert.equal(askResult({ id: 'Q5', name: 'n', warnings: wordy.notes }, { notes: wordy.notes }).split('Note:').length, 2);
 });
 
-test('ask: the pick is required with lettered options and must name one', () => {
-  assert.match(validateAsk({ ...KIND_ASKS.choice, pick: undefined }).error, /pick is required/);
-  assert.match(validateAsk({ ...KIND_ASKS.choice, pick: 'c' }).error, /pick must name one of the options by its letter \(a, b\)/);
-  assert.match(validateAsk({ ...KIND_ASKS.general, pick: 'a' }).error, /there are no options/);
-});
-
-test('ask: letters, required fields, ids and unknown keys are refused by name', () => {
-  const opts = (options, pick) => ({ ...KIND_ASKS.choice, options, pick });
-  assert.match(validateAsk(opts([{ type: 'a', option: 'x', then: 'x' }, { type: 'a', option: 'y', then: 'y' }], 'a')).error, /"a" is used twice/);
-  assert.match(validateAsk(opts([{ type: '1a', option: 'x', then: 'x' }, { type: 'b', option: 'y', then: 'y' }], null)).error, /one lowercase letter/);
-  const e = validateAsk({ kind: 'general', blocking: 'yes', why: 'w', workstream: 'W1', gates: ['T-1', 'Q2'], thread: 'TH-3' }).error;
-  for (const want of ['unknown field "thread"', 'name is required', 'ask is required', 'blocking is required', 'workstream is a WS-n id', 'gates is a list of T-n ids']) {
-    assert.ok(e.includes(want), want + ' in ' + e);
-  }
-  /* a missing kind, a kind's missing field, an old free field or slot, a look's options and a go answer without
-     then are refused by name */
-  const { where, ...noWhere } = KIND_ASKS.look;
-  const slot = { ...KIND_ASKS.choice, options: [{ ...KIND_ASKS.choice.options[0], whyPick: 'p' }, KIND_ASKS.choice.options[1]] };
-  const refused = [[noWhere, 'where'], [{ ...KIND_ASKS.choice, gist: 'why' }, 'gist'], [slot, 'options[0].whyPick'], [{ ...KIND_ASKS.look, options: [] }, 'options'],
-    [{ ...KIND_ASKS.go, options: [{ type: 'a', option: 'Go' }, { type: 'b', option: 'Hold', then: 'x' }] }, 'options[0].then'], [ask(), 'kind']];
-  for (const [p, field] of refused) {
-    const r = validateAsk(p);
-    assert.ok(r.error && r.error.split('; ').some((x) => x.startsWith(field) || x.includes(' ' + field)), field + ': ' + r.error);
-  }
-});
-
-test('ask: the result names the id, the scope, the tokens and the pick', () => {
-  const t = askResult({ id: 'Q512', name: 'store shape', workstream: 'WS-11', track: 'TR-3', boardUrl: 'http://b/q/Q512', warnings: ['inherited WS-11'] },
-    { letters: ['a', 'b'], pick: 'b' });
-  assert.equal(t, 'Registered Q512 (store shape) under WS-11, TR-3; answer tokens 512a, 512b; pick 512b. Board: http://b/q/Q512\nNote: inherited WS-11');
-  /* the result ends with the block to paste, opened by its header line, the table last */
-  const block = tellBlock({ id: 'Q512', name: 'store shape', ask: 'One store (a) or two (b, my pick)?', crux: 'two writers', pick: 'b',
-    revisits: ['Q84'], reverses: [{ id: 'Q84', name: 'the hide' }], options: [{ type: 'a', option: 'one' }, { type: 'b', option: 'two', costsYou: 'files' }] });
-  const ls = block.split('\n').filter(Boolean);
-  assert.ok(/^❓ Q512 \(store shape\)/.test(ls[0]) && /Reversal of Q84 \(the hide\)/.test(ls[1]), block);
-  assert.ok(ls.some((l) => l.includes('(512a)') && l.includes('(512b, my pick)')) && ls.includes('two writers'), block);
-  assert.ok(ls.at(-1).startsWith('|512b *|two|') && ls.at(-2).startsWith('|512a|'), block);
-  assert.ok(askResult({ id: 'Q512', name: 'store shape' }, { block }).endsWith('\n\n' + block));
-});
-
 const handoff = (over = {}) => ({
   focus: 'write the tests next', goal: 'the core and its tests', state:'Done: the core.\nNext: tests.', verifyFirst: [{ path: 'C:/src/repo', branch: 'main' }], ...over,
 });
 
-test('handoff: the tool refuses what the CLI refuses (one shared check), and rulings pass', () => {
+test('a handoff is saved with a missing part filled and a wrong name left out, and its budgets name the patch', () => {
   const rulings = ['no session starts the next leg itself', { id: 'R1', registered: 'Q61' }];
-  assert.deepEqual(validateHandoff(handoff({ track: 'TR-3', rulings })), { track: 'TR-3', workstream: undefined, payload: handoff({ rulings }) });
-  /* a track's tasks carry where it stands, so the step and the task in hand are refused */
-  assert.match(validateHandoff(handoff({ step: 'P-10/s3' })).error, /unknown field "step"/);
-  /* a session resumed across an update sends its old names; the refusal says start a new one */
-  assert.match(validateHandoff(handoff({ waitingOnOld: [] }), { version: '0.8.13' }).error, /AskerDo 0\.8\.13 does not take.*start a new session/);
-  assert.match(validateHandoff(handoff({ track: 'T-3' })).error, /track is a TR-n id/);
+  assert.deepEqual(handoffArgs(handoff({ track: 'TR-3', rulings }), 'C:/here'), { track: 'TR-3', workstream: undefined, payload: handoff({ rulings }), left: [] });
+  const bare = handoffArgs({ goal: 'the core and its tests', track: 'T-3' }, 'C:/here');
+  assert.deepEqual([bare.track, bare.payload.focus, bare.payload.verifyFirst], [undefined, 'the core and its tests', [{ path: 'C:/here' }]]);
+  assert.ok(bare.left.some((x) => x.includes('track')));
+  assert.ok(handoffArgs({ track: 'TR-3' }, 'C:/here').error, 'one that says nothing of the work');
+  /* the user's ask in chat leads whereWeWere */
+  const chat = handoffArgs(handoff({ askedInChat: '"let\'s do a handoff and pick this up tomorrow"' }));
+  assert.ok(chat.payload.whereWeWere.includes('let\'s do a handoff') && !('askedInChat' in chat.payload));
   /* a long bullet wraps under itself, twice if need be; a fenced line and one long word pass whole */
   const state = 'Done:\n- ' + 'a clause, '.repeat(90).trim() + '\n```\n' + 'y'.repeat(450) + '\n```\n' + 'z'.repeat(450);
-  const wrapped = validateHandoff(handoff({ state }));
+  const wrapped = wrapHandoff(handoff({ state }));
   const lines = wrapped.payload.state.split('\n');
   assert.equal(wrapped.wrapped, 1);
   assert.ok(lines.length >= 8 && lines[1].startsWith('- ') && lines[2].startsWith('  ') && lines[3].startsWith('  '));
   assert.ok(lines.every((l) => l.length <= 400 || /^(y+|z+)$/.test(l)));
   assert.equal(wrapped.payload.state.split(/\s+/).join(' '), state.split(/\s+/).join(' '));
-  assert.match(validateHandoff(handoff({ state: 'a\n## Where we were\nb' })).error, /whereWeWere/);
-  /* a field over its budget passes the check, and the stored handoff's line names the patch for each */
-  const big = handoff({ focus: 'f'.repeat(450), state: '\u00e9'.repeat(5200), whereWeWere: 'w'.repeat(5000) });
-  assert.equal(validateHandoff(big).error, undefined);
-  const over = overBudget(big);
+  /* a field over its budget is stored, and the handoff's line names the patch for each */
+  const over = overBudget(handoff({ focus: 'f'.repeat(450), state: '\u00e9'.repeat(5200), whereWeWere: 'w'.repeat(5000) }));
   assert.deepEqual(over.map((x) => x.field), ['focus', 'state', 'whereWeWere']);
   /* bytes, not characters: a two-byte letter counts twice */
   assert.ok(over[1].size.startsWith('10400'));
@@ -149,80 +88,45 @@ test('handoff: the tool refuses what the CLI refuses (one shared check), and rul
   assert.ok(['"op": "focus"', '"op": "state"', '"op": "whereWeWere"', 'TR-9'].every((s) => fix.includes(s)), fix);
   assert.equal(overLine(overBudget(handoff()), 'TR-9'), '');
   assert.equal(updateProblems({ ops: [{ op: 'focus', text: 'f'.repeat(300) }, { op: 'whereWeWere', text: 'shorter' }] }).length, 0);
-  assert.match(validateHandoff(handoff({ rulings: [{ id: 'R1' }] })).error, /rulings\[0\]\.registered/);
-  /* a leftover is named the board's way, its number from 1 and its name */
-  const left = validateHandoff(handoff({ leftovers: [{ name: 'One', runBy: 'fork' }, { name: 'Fix the seam' }] })).error;
-  assert.ok(/step 2\b/.test(left) && left.includes('Fix the seam') && !/\[1\]/.test(left), left);
-  /* the user's ask in chat opens the gate below the window and leads whereWeWere */
-  const chat = validateHandoff(handoff({ askedInChat: '"let\'s do a handoff and pick this up tomorrow"' }));
-  assert.ok(chat.asked && chat.payload.whereWeWere.includes('let\'s do a handoff') && !('askedInChat' in chat.payload));
-  assert.equal(handoffGate({ percent: 29, asked: chat.asked }).open, true);
-  assert.match(handoffGate({ percent: 29, asked: false }).deny, /askedInChat/);
-  assert.match(validateHandoff(handoff({ askedInChat: 'a\nb' })).error, /askedInChat/);
 });
 
-test('handoff: required fields, verify-first shape and the parked pair', () => {
-  const e = validateHandoff({ verifyFirst: [{ path: 'relative', extra: 1 }], waitingOnUser: ['a\nb'], status: 'parked' }).error;
-  for (const want of ['focus', 'goal', 'state', 'verifyFirst[0] has unknown field "extra"', 'verifyFirst[0].path', 'waitingOnUser[0] is one line', 'a parked handoff needs parkReason']) {
-    assert.ok(e.includes(want), want + ' in ' + e);
-  }
-  assert.match(validateHandoff(handoff({ verifyFirst: [] })).error, /verifyFirst is required/);
-  assert.match(validateHandoff(handoff({ parkReason: 'x' })).error, /parkReason goes with status parked/);
-  assert.ok(validateHandoff(handoff({ status: 'parked', parkReason: 'waits on the user' })).payload);
+/* a wrong or missing detail costs the call only that detail */
+test('a call to a board tool is saved without its wrong parts, which are named, and never without what it is for', () => {
+  const q = fitted('ask', { ...KIND_ASKS.choice, pick: 'z', junk: 1, gates: 't-12' }, validateAsk);
+  assert.deepEqual([q.payload.kind, q.payload.gates, q.payload.pick, q.payload.options.length], ['choice', ['T-12'], undefined, KIND_ASKS.choice.options.length]);
+  assert.ok(q.left.some((x) => x.includes('junk')) && q.left.some((x) => x.includes('pick')));
+  assert.ok(fitted('ask', { kind: 'general' }, validateAsk).error, 'a question with no words');
+  const start = fitted('task_update', { id: 't-13', status: 'in_progress', bogus: 1 }, taskEditArgs);
+  assert.deepEqual([start.id, start.args, start.left.length], ['T-13', ['--in-hand'], 2]);
+  const open = fitted('task_update', { id: 'T-13', leftovers: [{ name: 'Write the docs' }] }, taskEditArgs);
+  assert.deepEqual(open.args, ['--check-add', 'Write the docs'], 'no leftover is lost when the task stays open');
+  assert.ok(fitted('place', { task: 'x', name: 'New', description: 'words' }, placeArgs).error, 'a wrong task never becomes new work');
+  const answered = (id, pick) => fitted('answer', { id, pick }, answerArgs);
+  assert.deepEqual([answered('Q11', '11b').letter, answered('L1', 'L1a').letter, !!answered('Q11', '12b').error], ['b', 'a', true], 'an answer never lands on a question its token does not name');
+  /* a record the board does not know leaves the links; a go answer keeps the gates it frees */
+  assert.deepEqual(unlinked({ title: 'Tabs', tasks: ['T-1', 'T-999'] }, 'unknown task id: T-999'), { title: 'Tabs', tasks: ['T-1'] });
+  assert.equal(unlinked({ ask: 'Go?', options: [{ type: 'a', option: 'Go', go: true }], gates: ['T-999'] }, 'unknown task id: T-999'), null);
 });
 
-test('depth at handoff: nothing until the window reported, a whole percent after', () => {
-  assert.equal(depthFrom(undefined), undefined);
-  assert.equal(depthFrom({ context: { window: 200000 } }), undefined);
-  assert.deepEqual(depthFrom({ context: { tokens: 90000, window: 200000 } }), { tokens: 90000 });
-  assert.deepEqual(depthFrom({ context: { tokens: 90000, window: 200000, percent: 45.4 } }), { tokens: 90000, percent: 45 });
-});
-
-import { handoffCurrency, stepChanges, stepTool } from '../lib/mod-core.mjs';
-test('a turn after the handoff asks for an update only when it changed state', () => {
-  const live = { id: 'TR-4.126', status: 'waiting', turn: 't1' };
-  const step = (tool, input = {}) => ({ tool, changes: stepChanges(tool, input, live.id) });
-  const reads = [step('Read'), step('Grep'), step('Bash', { command: 'node ~/.claude/askerdo/cli.mjs show T-1' }), step('mcp__askerdo__note', { id: 'TR-4' })];
-  const quiet = handoffCurrency(live, 't2', reads);
-  assert.ok(!quiet.note && !quiet.slip, 'a read-only turn stays silent');
-  for (const change of [step('Bash', { command: 'git add -- a && git commit -m "x" -- a' }), step('mcp__askerdo__task_update', { id: 'T-1' }),
-    step('mcp__askerdo__place', { tier: 2 }), step('mcp__askerdo__fact', { title: 't' })]) {
-    const c = handoffCurrency(live, 't2', [...reads, change]);
-    assert.ok(c.note && c.at === reads.length && c.slip, change.tool);
-  }
-  assert.ok(!handoffCurrency(live, 't2', [...reads, step('Edit'), step('mcp__askerdo__handoff_update')]).slip, 'an update after the change clears it');
-  /* a shell step counts unless every command in it reads; a flag before a hub verb is skipped */
-  const cli = 'node ~/.claude/askerdo/cli.mjs ';
-  for (const cmd of ["sed -i 's/a/b/' lib/x.mjs", 'cat > lib/x.mjs <<EOF\nx\nEOF', 'git checkout -- lib/x.mjs', cli + 'track mine TR-4']) {
-    assert.ok(stepChanges('Bash', { command: cmd }, live.id), cmd);
-  }
-  for (const cmd of ['ls -la lib | head', 'grep -n "a|b" lib/x.mjs', 'git -C repo diff --stat && git status', cli + '--json list', cli + 'legacy']) {
-    assert.ok(!stepChanges('Bash', { command: cmd }, live.id), cmd);
-  }
-  /* the CLI's handoff update is the update, as the tool is */
-  const upd = { command: cli + 'handoff update TR-4' };
-  assert.ok(!handoffCurrency(live, 't2', [...reads, step('Edit'), { tool: stepTool('Bash', upd), changes: stepChanges('Bash', upd, live.id) }]).slip, 'the CLI update clears it');
-});
-
-test('task_update maps to task update flags, the note riding the call, and refuses what the board would', () => {
+test('task_update maps to task update flags, the note riding the call, and leaves the rest to the board', () => {
   assert.deepEqual(taskEditArgs({ id: 'T-13', inHand: true, addLabels: ['x'], note: 'started' }),
     { id: 'T-13', args: ['--in-hand', '--add-label', 'x', '--note', 'started'], starts: true });
-  /* the board stores three statuses: each old word is refused before the board, naming the call that fits */
-  assert.match(taskEditArgs({ id: 'T-13', status: 'in_progress' }).error, /inHand.*agent/);
+  /* the board stores three statuses: a start is a take, and each other old word is refused, naming the call that fits */
+  assert.deepEqual(taskEditArgs({ id: 'T-13', status: 'in_progress' }).args, ['--in-hand']);
+  assert.deepEqual(taskEditArgs({ id: 'T-13', description: 'Now two pages.' }).args, ['--description', 'Now two pages.']);
   for (const s of ['blocked', 'deferred']) assert.match(taskEditArgs({ id: 'T-13', status: s }).error, /open/);
   /* the dispatch opens an agent's run, so the agent tag is gone; runEnded ends the session's own run and leaves the task open */
   assert.match(taskEditArgs({ id: 'T-13', agent: 'api-builder' }).error, /unknown field "agent"/);
-  assert.deepEqual([taskEditArgs({ id: 'T-13', runEnded: 'handed_on' }).runEnded, !!taskEditArgs({ id: 'T-13', runEnded: 'handed_on', status: 'done' }).error,
-    !!taskEditArgs({ id: 'T-13', runEnded: 'finished' }).error], ['handed_on', true, true]);
+  assert.deepEqual([taskEditArgs({ id: 'T-13', runEnded: 'handed_on' }).runEnded, !!taskEditArgs({ id: 'T-13', runEnded: 'finished' }).error], ['handed_on', true]);
   /* a done step takes a word, as the tool's schema offers */
   assert.deepEqual([taskEditArgs({ id: 'T-13', checks: { done: [1, { step: 3, word: 'read in the log' }] } }).args,
     !!taskEditArgs({ id: 'T-13', checks: { done: [{ step: 3 }] } }).error], [['--check-done', '1', '--check-done', '3: read in the log'], true]);
-  /* a step's move rides stdin as --move-steps, so it goes in its own call beside a close's leftovers */
+  /* a step's move rides stdin as --move-steps */
   const mv = taskEditArgs({ id: 'T-13', moveSteps: [{ check: 2, onto: 'T-5' }] });
   assert.deepEqual([mv.args, JSON.parse(mv.stdin)], [['--move-steps'], [{ check: 2, onto: 'T-5' }]]);
-  assert.match(taskEditArgs({ id: 'T-13', status: 'done', moveSteps: [{ check: 2, onto: 'T-5' }], leftovers: [{ check: 3, runBy: 'fork' }] }).error, /moveSteps and leftovers/);
   /* a move the board asks of the user carries here, its real place on the held track */
-  const asked = { check: 2, runBy: 'fork', tier: 3, track: 'TR-2', whyElsewhere: 'the tray owns it', here: { before: ['T-9'] } };
+  const asked = { check: 2, runBy: 'fork', tier: 3, track: 'TR-2', whyElsewhere: 'the tray owns it', here: { before: ['T-9'] },
+    problem: 'the tray icon is cut off on a small screen', change: 'draw it smaller', ifDropped: 'it stays cut off' };
   assert.deepEqual([JSON.parse(taskEditArgs({ id: 'T-13', moveSteps: [asked] }).stdin)[0].here, !!taskEditArgs({ id: 'T-13', moveSteps: [{ ...asked, here: { at: 'T-9' } }] }).error],
     [{ before: ['T-9'] }, true]);
   /* the board's third wake answers asked as the question object */
@@ -233,117 +137,6 @@ test('task_update maps to task update flags, the note riding the call, and refus
   assert.match(taskEditArgs({ id: 'WS-1', status: 'open' }).error, /id is a T-n id/);
   assert.match(taskEditArgs({ id: 'T-1' }).error, /nothing to change/);
   assert.equal(taskEditArgs({ id: 'T-1', note: 'only a note' }).starts, false);
-});
-
-/* an offer the board marks free (a bypass, no track held) never says the user is asked first */
-test('a refusal words a free offer with no ask of the user, and an asked one with it', () => {
-  const offer = { call: 'place', tier: 4, workstream: 'WS-11', wake: '2026-12-01', unplaced: 'no open track there' };
-  const said = (o) => placeRefusal(JSON.stringify({ refused: 'AskerDo: refused', offers: [o] })).call;
-  assert.ok(!/asks/.test(said({ ...offer, free: true })) && /unplaced/.test(said({ ...offer, free: true })));
-  assert.match(said(offer), /asks/);
-  /* the turn's end reminder drops its ask clause when every refusal left was free */
-  const free = placeRefusal(JSON.stringify({ refused: 'AskerDo: refused', offers: [{ ...offer, free: true }] }));
-  assert.ok(!/asks/.test(refusedLeft([{ work: 'Field bug', call: free.call, free: free.free }]).say));
-  assert.match(refusedLeft([{ work: 'Field bug', call: free.call }]).say, /asks/);
-});
-
-/* a filing that lands after refusals of the same work settles every one of them */
-test('a landed filing pairs every earlier refusal of the same work, else the oldest', () => {
-  const list = [{ work: 'Field bug', call: 'a' }, { work: 'Other', call: 'b' }, { work: 'field bug', call: 'c' }];
-  assert.deepEqual(pairRefused(list, 'Field bug').map((x) => x.work), ['Other']);
-  assert.equal(refusedLeft(pairRefused(list, 'Field bug')).say.includes('Field bug'), false);
-  assert.deepEqual(pairRefused(list).map((x) => x.call), ['b', 'c']);
-});
-
-test("a close, or a note, naming something left with no leftover filed is flagged, by tool or hub shell", () => {
-  const flagged = (tool, input, status) => leftCalls(tool, input).map((h) => leftNote(h, status)).filter(Boolean);
-  const close = flagged('mcp__askerdo__task_update', { id: 'T-917', status: 'done', note: 'Works; not measured on the real logon task.' });
-  assert.equal(close.length, 1);
-  assert.ok(close[0].includes('T-917') && close[0].includes('not measured'));
-  /* leftovers filed with it, a done note, a start, and a note on an open task stay quiet */
-  assert.deepEqual(flagged('mcp__askerdo__task_update', { id: 'T-917', status: 'done', note: 'not measured', leftovers: [{ name: 'Measure it', runBy: 'fork' }] }), []);
-  assert.deepEqual(flagged('mcp__askerdo__task_update', { id: 'T-917', status: 'done', note: 'Measured at 238 and 1400 px.' }), []);
-  assert.deepEqual(flagged('mcp__askerdo__task_update', { id: 'T-917', inHand: true, note: 'left open for now' }), []);
-  assert.equal(flagged('mcp__askerdo__note', { id: 'T-917', body: 'Known limit: the virtual switch.' }, 'done').length, 1);
-  /* a note on an open record names the calls that give it a home, never on a done note; a task update's note on an
-     open task, or a why-it-waits note after a held stop, stays quiet */
-  const open = flagged('mcp__askerdo__note', { id: 'WS-11', body: 'The cache split is for later.' });
-  assert.ok(open.length === 1 && ['checks.add', 'place', 'ask', 'fact'].every((w) => open[0].includes(w)));
-  assert.equal(flagged('mcp__askerdo__note', { id: 'T-917', body: 'Known limit: the virtual switch.' }, 'open').length, 1);
-  assert.deepEqual(flagged('mcp__askerdo__note', { id: 'T-917', body: 'Built the band; tests green.' }, 'open'), []);
-  assert.deepEqual(flagged('mcp__askerdo__task_update', { id: 'T-917', note: 'not measured' }, 'open'), []);
-  assert.deepEqual(leftCalls('mcp__askerdo__note', { id: 'T-917', body: 'the next session merges it' }).map((h) => leftNote(h, 'open', true)), [null]);
-  /* the hub CLI from either shell: a track finish's outcome, and a close that sends its leftovers on stdin */
-  const track = flagged('Bash', { command: 'node ~/.claude/askerdo/cli.mjs track finish TR-39 --outcome "the look is left for the user to check" --session s1' });
-  assert.ok(track.length === 1 && track[0].includes('TR-39') && track[0].includes('for the user to check'));
-  const stdin = "@'\n[{\"name\":\"Measure it\",\"runBy\":\"fork\"}]\n'@ | node C:/x/askerdo/cli.mjs task update T-5 --status completed --note 'not measured' --leftovers";
-  assert.deepEqual(flagged('PowerShell', { command: stdin }), []);
-  assert.deepEqual(flagged('Bash', { command: 'git commit -m "T-5: not measured"' }), []);
-});
-
-test('/askerdo routes on its first word: nothing, a token, a subcommand, else the usage', () => {
-  assert.equal(COMMAND, 'askerdo');
-  assert.deepEqual(parseAskerdo(''), { verb: 'open', args: '' });
-  assert.deepEqual(parseAskerdo('   '), { verb: 'open', args: '' });
-  assert.deepEqual(parseAskerdo('106b "files are the truth"'), { verb: 'answer', args: '106b "files are the truth"' });
-  assert.deepEqual(parseAskerdo('Q106 b'), { verb: 'answer', args: 'Q106 b' });
-  assert.deepEqual(parseAskerdo('106bc'), { verb: 'answer', args: '106bc' }, 'a malformed token gets the answer usage');
-  assert.deepEqual(parseAskerdo('board'), { verb: 'board', args: '' });
-  assert.deepEqual(parseAskerdo('track park "later"'), { verb: 'track', args: 'park "later"' });
-  /* the old word says where its moves went */
-  assert.ok(parseAskerdo('thread').error.includes('/askerdo track'));
-  assert.deepEqual(parseAskerdo('park "waits on the release"'), { verb: 'park', args: '"waits on the release"' });
-  assert.deepEqual(parseAskerdo('handoff'), { verb: 'handoff', args: '' });
-  assert.deepEqual(parseAskerdo('resume TR-4'), { verb: 'resume', args: 'TR-4' });
-  assert.deepEqual(parseAskerdo('Pane'), { verb: 'pane', args: '' });
-  assert.deepEqual(parseAskerdo('questions'), { verb: 'questions', args: '' });
-  /* help answers the list, which names the Guide tab */
-  assert.deepEqual(parseAskerdo('help'), { verb: 'help', args: '' });
-  assert.ok(USAGE.includes('/askerdo guide'));
-  for (const bad of ['q', 'answer 106b', 'boards']) {
-    const r = parseAskerdo(bad);
-    assert.equal(r.verb, 'usage', bad);
-    assert.ok(r.error.includes(USAGE), bad);
-  }
-  for (const verb of ['activity', 'questions', 'board', 'track', 'park', 'handoff', 'resume', 'pane']) {
-    assert.ok(SUBCOMMANDS_LINE.includes(verb), verb);
-    assert.ok(USAGE.includes('/askerdo ' + verb), verb);
-  }
-});
-
-test('the alias is a bare command word or nothing', () => {
-  for (const ok of ['ad', 'q', 'ask-2', '9x', 'x'.repeat(ALIAS_MAX)]) assert.deepEqual(checkAlias(ok), { alias: ok }, ok);
-  assert.deepEqual(checkAlias('  ad  '), { alias: 'ad' });
-  for (const none of [undefined, null, '', '   ']) assert.deepEqual(checkAlias(none), { alias: '' });
-  for (const [bad, why] of [['/ad', /no slash/], ['Ad', /lowercase/], ['a d', /lowercase/], ['-ad', /starting with/],
-    ['a_d', /lowercase/], ['x'.repeat(ALIAS_MAX + 1), /at most 16/], [7, /text/]]) {
-    assert.match(checkAlias(bad).error, why, String(bad));
-  }
-});
-
-test('the mod reads the saved alias through scripts/mod-alias.mjs', (t) => {
-  const home = tempDir('ttd-home-', t);
-  const data = tempDir('askerdo-data-', t);
-  mkdirSync(join(home, '.claude'), { recursive: true });
-  const read = () => JSON.parse(execFileSync(process.execPath, [join(pluginRoot, 'scripts', 'mod-alias.mjs'), '--json'], {
-    env: { ...childEnv(), HOME: home, USERPROFILE: home, CLAUDE_PLUGIN_DATA: data }, encoding: 'utf8',
-  }));
-  assert.deepEqual(read(), { alias: '', presses: 'confirm' }, 'no config, no alias');
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ name: 'Probe' }));
-  assert.deepEqual(read(), { alias: '', presses: 'confirm' }, 'a config saved before the option');
-  /* the cards' press setting rides the same read */
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ name: 'Probe', alias: 'ad', answerPresses: 'once' }));
-  assert.deepEqual(read(), { alias: 'ad', presses: 'once' });
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ name: 'Probe', alias: '/ad' }));
-  assert.match(read().error, /no slash/, 'a hand edit the editor would refuse');
-  /* queued answers kept in the same data folder by session, and carried over a /clear */
-  const queue = (args, input) => JSON.parse(execFileSync(process.execPath, [join(pluginRoot, 'scripts', 'mod-queue.mjs'), ...args, '--json'], {
-    env: { ...childEnv(), HOME: home, USERPROFILE: home, CLAUDE_PLUGIN_DATA: data }, encoding: 'utf8', input,
-  }));
-  queue(['write', '--session', 's1'], JSON.stringify([{ id: 'Q106', letter: 'b', note: 'n', site: 'pane' }]));
-  assert.deepEqual(queue(['read', '--session', 's1']).answers.map((a) => a.id + a.letter), ['Q106b']);
-  queue(['write', '--session', 's2', '--lineage', 's1'], JSON.stringify(queue(['read', '--session', 's2', '--lineage', 's1']).answers));
-  assert.deepEqual([queue(['read', '--session', 's1']).answers.length, queue(['read', '--session', 's2']).answers.length], [0, 1]);
 });
 
 test('/askerdo 106b reads the token, the spaced forms and an optional quoted note', () => {
@@ -369,102 +162,7 @@ test('the answer tool reads a board question or a kept label, a letter or a note
   for (const bad of [{ id: 'T-1', pick: 'a' }, { id: 'Q1' }, { id: 'Q1', pick: 'ab' }, { id: 'Q1', pick: 'a', drop: true }]) assert.ok(answerArgs(bad).error, JSON.stringify(bad));
 });
 
-test('/askerdo track and /askerdo resume read their subcommands', () => {
-  assert.deepEqual(parseTrack(''), { sub: 'show' });
-  assert.deepEqual(parseTrack('TR-4'), { sub: 'show', track: 'TR-4' });
-  assert.deepEqual(parseTrack('new WS-11 "board mod core"'), { sub: 'new', workstream: 'WS-11', name: 'board mod core' });
-  assert.deepEqual(parseTrack('park "after the merge"'), { sub: 'park', reason: 'after the merge' });
-  assert.deepEqual(parseTrack('park TR-4 later'), { sub: 'park', track: 'TR-4', reason: 'later' });
-  assert.deepEqual(parseTrack('finish'), { sub: 'finish' });
-  assert.deepEqual(parseTrack('splinter T-41 the store fix'), { sub: 'splinter', at: 'T-41', name: 'the store fix' });
-  assert.deepEqual(parseTrack('capture inbox an idea'), { sub: 'capture', inbox: true, name: 'an idea' });
-  assert.deepEqual(parseTrack('pane'), { sub: 'pane' });
-  for (const bad of ['new', 'new board', 'park', 'splinter', 'capture', 'bogus']) assert.ok(parseTrack(bad).error, bad);
-  assert.deepEqual(parseResume(''), { sub: 'shelf' });
-  assert.deepEqual(parseResume('WS-12'), { sub: 'resume', workstream: 'WS-12' });
-  assert.match(parseResume('TR-x').error, /Usage: \/askerdo resume/);
-  assert.deepEqual(parseResume('TR-4\nAfter you resume, read this.'), { sub: 'resume', track: 'TR-4', note: 'After you resume, read this.' });
-  /* the three moves on a held track */
-  assert.deepEqual(parseResume('TR-4 --take-over'), { sub: 'resume', track: 'TR-4', move: 'take over' });
-  assert.deepEqual(parseResume('TR-4 --splinter the fix'), { sub: 'resume', track: 'TR-4', move: 'splinter', name: 'the fix' });
-  assert.ok(parseResume('TR-4 --splinter').error);
-  /* a resume block from before tracks: the thread's label, which the board resolves
-     to its track */
-  assert.deepEqual(parseResume('TH-4.95'), { sub: 'resume', track: 'TH-4' });
-  assert.deepEqual(parseResume('TH-4 --take-over'), { sub: 'resume', track: 'TH-4', move: 'take over' });
-  /* a started session's line runs the bare id or --read-only, never a move of a live
-     lease */
-  assert.deepEqual(['TR-4', 'TR-4 --read-only', 'TR-4 --take-over', 'TR-4 --splinter x'].map((a) => resumeLine('Task:\n/askerdo resume ' + a)), ['TR-4', 'TR-4 --read-only', '', '']);
-});
-
-test('the open set draws one line per question with its tokens and the pick marked, never a table', () => {
-  const q = { id: 'Q512', name: 'store shape', blocking: true, workstream: 'WS-11', gist: 'One file\nor many?', pick: 'b',
-    options: [{ type: 'a', option: 'one file', getsYou: 'simple', costsYou: 'a|b' }, { type: 'b', option: 'many', getsYou: 'isolation', costsYou: 'files' }] };
-  const text = openSetText([q, { id: 'Q513', name: 'naming', blocking: false }], { url: 'http://board/#p=x' });
-  const lines = text.split('\n').filter((l) => /^- Q51[23] /.test(l));
-  assert.deepEqual([lines.length, /512a.*512b \*/.test(lines[0]), text.includes('|512'), text.includes('isolation')], [2, true, false, false], text);
-  assert.ok(text.startsWith('2 open questions for this project, 1 blocking.'), text);
-  assert.ok(text.includes('for example /askerdo 512b.'), text);
-  assert.ok(text.endsWith('Board: http://board/#p=x\n\n' + SUBCOMMANDS_LINE), text);
-  assert.ok(openSetText([q, q, q], { limit: 1 }).includes('And 2 more: Q512 store shape, Q512 store shape.'));
-  /* with no question, the band's calls and the handoffs' asks still wait on the user */
-  const [call] = callRows([{ kind: 'override', record: 'k3', id: 'K-3', request: 3, text: 'Reword K-3 (1 record, 40 words)', summary: 'Reword K-3. Then more.',
-    change: { field: 'Body', before: 'old words', after: 'new words' }, measure: '1 record, 40 words', workstreams: [{ id: 'WS-11', name: 'board' }], records: ['K-3'], url: '/override/3',
-    presses: [{ label: 'Fix', verb: 'overrideDecide', input: { request: 3, decision: 'allow' }, does: 'rewrites K-3 now' }, { label: 'Keep', verb: 'overrideDecide', input: { request: 3, decision: 'keep' } }] }]);
-  const page = 'http://localhost:1/x/override/3';
-  const some = openSetText([], { calls: [{ ...call, link: page }], asks: [{ track: 'TR-8', text: 'pick the store' }] });
-  assert.ok(!some.startsWith('Nothing waits') && ['Fix', '/askerdo fix K-3', 'TR-8', 'pick the store'].every((x) => some.includes(x)), some);
-  /* the override row leads with its name, links its page, and leaves the tallies to the tooltip */
-  assert.ok(/^- Override #3\b/m.test(some) && some.includes(page) && !some.includes('40 words'), some);
-  assert.ok(openSetText([]).startsWith('Nothing waits'));
-  /* the call's tooltip carries the measure, the workstream it touches and its page */
-  const facts = cardText(callCard(call));
-  assert.ok(['40 words', 'WS-11', '/override/3', 'rewrites K-3 now'].every((x) => facts.includes(x)), facts);
-  assert.equal(call.short, 'Reword K-3.');
-  /* a withdraw of an undone import's rulings and facts leads with what it holds, the facts not called rulings */
-  const mixed = (sections) => overrideCard(overrideTold({ request: 4, kind: 'withdraw', records: ['K-1', 'K-2', 'K-4'], reversal: true, measure: { sections } })).lead;
-  assert.ok(/knowledge record/.test(mixed({ rulings: 2, facts: 1 })) && /2 rulings/.test(mixed({ rulings: 2, facts: 1 })) && /3 rulings/.test(mixed({ rulings: 3 })), mixed({ rulings: 2, facts: 1 }));
-});
-
-test('shelf and track lines: each shelf row with its resume command; a held track with its holder and the three moves', () => {
-  assert.ok(!shelfText([]).includes('/askerdo resume'));
-  const line = shelfText([{ track: 'TR-1', name: 'lane', state: 'parked', age: '1h', focus: 'Parked: pivot', parkReason: 'pivot', unpark: 'when T-5 seam guard completes', codeMoved: true }]);
-  assert.ok(['/askerdo resume TR-1', 'pivot', 'when T-5 seam guard completes', 'code moved since'].every((w) => line.includes(w)), line);
-  assert.equal(trackText({ held: false }), NEEDS_TRACK);
-  /* the Now line names each task with its word and who runs it */
-  const now = trackText({ held: true, track: 'TR-2', name: 'x', text: '1 running', now: [{ id: 'T-4', agent: 'api-builder', word: { is: 'running', worker: 'agent', job: 'api-builder' } }] });
-  assert.ok(/Now: T-4 \(running.*api-builder/.test(now), now);
-  /* a task its agent finished arrives in the ready set alone, ready to settle, and is listed once */
-  const settle = { id: 'T-1', agent: 'home-nodes', word: { is: 'ready', next: 'settle', worker: 'agent', job: 'home-nodes' }, progress: { done: 0, total: 1 } };
-  const left = trackText({ held: true, track: 'TR-2', name: 'x', text: '1 ready', now: [], readySet: [settle] });
-  assert.ok(!left.includes('Now:') && left.match(/T-1\b/g).length === 1, left);
-  /* the holder by its PC and local times, never its session id or a raw stamp */
-  const holder = { session: '506d78a7-0594', pc: 'PC-2', since: '2026-10-28T15:18:20+00:00', seen: '2026-10-28T16:01:00+00:00' };
-  const held = heldText({ track: 'TR-2', holder, pc: 'pc-2' }, Date.parse('2026-10-28T17:00:00+00:00'));
-  assert.ok(['this PC', '15:18', '16:01', '/askerdo resume TR-2 --splinter', '/askerdo resume TR-2 --take-over', '/askerdo resume TR-2 --read-only'].every((w) => held.includes(w)), held);
-  assert.ok(!held.includes('506d78a7') && !held.includes('2026-10-28T'), held);
-  assert.equal(held.split('today').length, 2, 'a second time on the same day drops its day (run 3): ' + held);
-  const quiet = heldText({ track: 'TR-2', holder: { ...holder, quietSince: holder.seen }, pc: 'other' });
-  assert.ok(quiet.includes('PC-2') && quiet.includes('quiet since'), quiet);
-});
-
-test('the project slug is the harness folder name for a project', () => {
-  assert.equal(projectSlug('C:\\Demo\\tidewatch-lane'), 'C--Demo-tidewatch-lane');
-  assert.equal(projectSlug('C:\\Users\\user\\.claude'), 'C--Users-user--claude');
-});
-
 /* ---- the Needs-you band ---- */
-
-test('band: no question and nothing on the shelf is no model at all', () => {
-  assert.equal(bandModel({ questions: [], shelfRows: [{ status: 'parked' }], sid: 's' }), null);
-  assert.equal(bandModel(), null);
-  /* a review due is no band row and counts nowhere on it; its card still draws where a page lists it */
-  const review = { kind: 'review', record: 'tr1', id: 'TR-1', name: 'lane', text: 'Review due on TR-1 lane', presses: [{ label: 'Open the track', url: '/track/TR-1', pane: 'tracks' }] };
-  assert.equal(bandModel({ questions: [], calls: [review], sid: 's' }), null);
-  const scrub = { kind: 'scrub', id: 'K-2', text: 'K-2 was scrubbed', presses: [{ label: 'Unscrub', verb: 'unscrub' }] };
-  assert.deepEqual(bandModel({ questions: [], calls: [review, scrub], sid: 's' }).calls.map((c) => c.kind), ['scrub']);
-  assert.equal(callCard(callRows([review])[0]).head.state.text, 'review due');
-});
 
 test('band: the model carries answer tokens, the pick, the overflow and the counts', () => {
   const qs = Array.from({ length: 8 }, (_, i) => ({ id: 'Q' + (100 + i), name: 'n\n' + i, blocking: i === 0,
@@ -489,144 +187,6 @@ test('band: the model carries answer tokens, the pick, the overflow and the coun
   const [look, go] = bandModel({ questions: [{ ...KIND_ASKS.look, id: 'Q1' }, { ...KIND_ASKS.go, id: 'Q2' }] }).questions;
   assert.deepEqual([look.kind, look.answers.map((a) => a.token), look.pick, go.kind], ['look', ['1a', '1b'], null, 'go']);
   assert.ok(/\b2\b/.test(look.fact) && /\b2\b.*\b1\b/.test(go.fact) && look.lead.length === 1, JSON.stringify([look.fact, go.fact]));
-});
-
-test('band: newly waiting threads, none on the first read, a new handoff of a thread counts', () => {
-  const rows = [{ thread: 'TH-1', handoff: 'TH-1.2', status: 'waiting' }, { thread: 'TH-2', handoff: 'TH-2.1', status: 'parked' }];
-  assert.deepEqual(newlyWaiting(undefined, rows), []);
-  const seen = waitingKeys(rows);
-  assert.deepEqual(newlyWaiting(seen, rows), []);
-  const next = [{ thread: 'TH-1', handoff: 'TH-1.3', status: 'waiting' }, { thread: 'TH-5', handoff: 'TH-5.1', status: 'waiting' }];
-  assert.deepEqual(newlyWaiting(seen, next).map((r) => r.handoff), ['TH-1.3', 'TH-5.1']);
-  /* a row the board marks as an import's history is not announced */
-  const imported = [{ thread: 'TH-1', handoff: 'TH-1.3', status: 'waiting', history: true }, { thread: 'TH-5', handoff: 'TH-5.1', status: 'waiting' }];
-  assert.deepEqual(newlyWaiting(seen, imported).map((r) => r.handoff), ['TH-5.1']);
-});
-
-test('off-track: work with no task in hand is flagged, but not in an onboarding run', () => {
-  assert.equal(offTrackSlip({ dispatched: 1 }).id, 'off-track');
-  assert.equal(offTrackSlip({ dispatched: 1, commits: 2, onboarding: true }), null);
-  /* a merge landing an agent task started in an earlier turn names that task, not an unseen track */
-  const landed = offTrackSlip({ commits: 1, agentTasks: ['T-393'] }).say;
-  assert.ok(landed.includes('T-393') && !landed.includes('never shows'), landed);
-  /* a sweep run by node's full quoted path from PowerShell is the sweep's turn, as the bare node form is */
-  assert.equal(hubRan(String.raw`& "C:\Program Files\nodejs\node.exe" "C:\Users\me\.claude\askerdo\cli.mjs" sweep`, 'sweep'), true);
-  assert.equal(hubRan('node ~/.claude/askerdo/cli.mjs sweep', 'sweep'), true);
-});
-
-test('alert: the loopback route from a board URL, and the track alert in the api/alert shape', () => {
-  const secret = '0123456789abcdef0123456789abcdef';
-  assert.equal(alertUrl('http://askerdo.localhost:53265/' + secret + '/#p=c%3A'), 'http://127.0.0.1:53265/' + secret + '/api/alert');
-  assert.equal(alertUrl('http://askerdo.localhost:53265/' + secret + '/q/Q1'), 'http://127.0.0.1:53265/' + secret + '/api/alert');
-  assert.equal(alertUrl('http://board/#p=proj'), null);
-  assert.equal(alertUrl(undefined), null);
-  const row = { track: 'TR-6', name: 'next line', focus: 'write\nthe tests' };
-  /* the name leads; the context in names */
-  assert.deepEqual(trackAlert(row, { project: 'proj', workstream: 'the board' }), { kind: 'track', title: 'next line is waiting: write the tests',
-    where: 'next line', card: 'TR-6', whereNames: { project: 'proj', workstream: 'the board', track: 'next line' } });
-  assert.equal(trackAlert({ track: 'TR-7', focus: 'f' }).title, 'TR-7 is waiting: f');
-  assert.equal(trackAlert({ ...row, focus: 'x'.repeat(300) }).title.length, 120);
-  assert.equal(waitingToast(row), 'TR-6 next line is waiting: write the tests. Resume it with /askerdo resume TR-6.');
-});
-
-test('the band section goes where the band draws', () => {
-  assert.equal(bandSurfaces(['terminal']), true);
-  assert.equal(bandSurfaces(['mobile', 'desktop']), true);
-  assert.equal(bandSurfaces(['mobile']), false);
-  assert.equal(bandSurfaces([]), false);
-  assert.match(bandSection(), /write no names line/);
-});
-
-test('Tracks tab: the held card, the user\'s tracks first to pick up, the quiet one elsewhere, the parked apart', () => {
-  const t = (id, state, more = {}) => ({ id, name: id, state, text: '1 running', now: [], ...more });
-  const mine = { held: true, track: 'TR-2', workstream: 'WS-1', tracks: [
-    t('TR-10', 'new'), t('TR-2', 'active', { now: [{ id: 'T-7', agent: 'fixer' }], handoff: { id: 'TR-2.1', status: 'resumed', waitingOnUser: ['a carried wait'] } }), t('TR-3', 'waiting', { handoff: { id: 'TR-3.2', status: 'waiting', focus: 'new\nline', waitingOnUser: ['Q5 the port', 'your look at the tray'] } }),
-    t('TR-5', 'active', { quietSince: '2026-10-19T00:30:00+00:00' }), t('TR-9', 'parked', { parkReason: 'later', unpark: 'when Q12 the port is answered' }),
-    t('TR-6', 'waiting', { handoff: { id: 'TR-6.1', status: 'resumed', waitingOnUser: ['an old wait, handed on'] } }),
-  ] };
-  const shelfRows = [{ track: 'TR-3', handoff: 'TR-3.2', state: 'waiting', age: '1h' }, { track: 'TR-20', name: 'far', state: 'waiting', workstream: 'WS-2', age: '3d' }];
-  /* the tab's sections: the user's tracks lead the pick-up list, the quiet one runs elsewhere */
-  const asks = { 'TR-20': [{ id: 'Q7', name: 'port', blocking: true }], 'TR-2': [{ id: 'Q8', name: 'look', blocking: false }] };
-  const v = tracksView({ mine, shelfRows, asks, now: Date.parse('2026-10-19T13:30:00+00:00') });
-  assert.deepEqual([v.held.id, v.pickup.map((x) => x.id), v.elsewhere.map((x) => [x.id, x.quiet]), v.parked.map((x) => x.id)],
-    ['TR-2', ['TR-20', 'TR-3', 'TR-6', 'TR-10'], [['TR-5', true]], ['TR-9']]);
-  /* a parked card names what opens it again, from the board's row */
-  assert.ok(['later', 'when Q12 the port is answered'].every((w) => cardText(v.parked[0]).includes(w)), cardText(v.parked[0]));
-  assert.deepEqual(v.pickup[1].waits, ['your look at the tray'], 'a line naming a question answered since waits no more');
-  const slept = tracksView({ mine, shelfRows, asks: { ...asks, 'TR-3': [{ id: 'Q5', name: 'the port', snoozed: true }] } });
-  assert.deepEqual(slept.pickup[1].waits, ['Q5 the port', 'your look at the tray'], 'a snoozed question still waits, as the kickoff reads it');
-  /* a resumed handoff's waits were handed on; the head names the tracks it counts */
-  assert.deepEqual([v.needsYou, v.bottom.parts[0].tone, v.pickup[2].waits], [3, 'amber', []]);
-  /* the held track keeps its resumed handoff's waits until the next handoff drops them */
-  assert.deepEqual(v.held.waits, ['a carried wait']);
-  assert.ok(['TR-2', 'TR-20 far', 'TR-3'].every((id) => v.bottom.parts[0].text.includes(id)) && !v.bottom.text.includes('TR-6'), v.bottom.text);
-  /* holding a track, a press copies the command for a new session; holding none, it resumes here */
-  assert.deepEqual([v.pickup[1].press.kind, v.elsewhere[0].press.command], ['copy', '/askerdo resume TR-5 --take-over']);
-  const free = tracksView({ mine: { held: false }, shelfRows, asks });
-  assert.deepEqual(free.pickup.map((x) => [x.id, x.press.kind, x.press.primary]), [['TR-20', 'resume', true], ['TR-3', 'resume', false]]);
-  /* holding none, the shelf's workstreams' maps name the tracks other sessions run there */
-  const others = [{ workstream: 'WS-2', view: { tracks: [{ id: 'TR-21', name: 'live', state: 'active', holder: { session: 's9' }, tasks: [] }] } }];
-  assert.deepEqual(tracksView({ mine: { held: false }, shelfRows, others }).elsewhere.map((x) => [x.id, x.workstream, x.press]), [['TR-21', 'WS-2', null]]);
-  /* a shelf track in the held workstream counts from the band's map, a far one from its own, while holding */
-  const map = { workstream: 'WS-1', view: { tracks: [{ id: 'TR-4', state: 'waiting', done: 2, total: 4, now: [], readySet: [{ id: 'T-1' }] }] } };
-  const far2 = [{ workstream: 'WS-2', view: { tracks: [{ id: 'TR-20', state: 'waiting', done: 1, total: 3, now: [], readySet: [{ id: 'T-2' }, { id: 'T-3' }] }] } }];
-  const held = tracksView({ mine: { held: true, track: 'TR-2', workstream: 'WS-1', tracks: [] }, graph: map, others: far2,
-    shelfRows: [{ track: 'TR-4', workstream: 'WS-1', state: 'waiting', done: 2, total: 4 }, { track: 'TR-20', workstream: 'WS-2', state: 'waiting', done: 1, total: 3 }] });
-  assert.deepEqual(held.pickup.map((x) => [x.id, x.readySet.length]), [['TR-4', 1], ['TR-20', 2]]);
-  assert.deepEqual([tracksView({}).total, !!tracksView({}).bottom.note], [0, true]);
-  /* the held tile's workstream row and each id of its longest chain open their board pages */
-  const local = 'http://127.0.0.1:5/' + 'a'.repeat(32) + '/local/';
-  const chain = { workstream: 'WS-1', view: { tracks: [{ id: 'TR-2', state: 'active', done: 0, total: 3, now: [], readySet: [], critical: ['T-1', 'T-2', 'T-3'],
-    tasks: [{ id: 'T-1', name: 'one' }, { id: 'T-2', name: 'two' }, { id: 'T-3', name: 'three' }] }] } };
-  const tile = tracksView({ mine: { held: true, track: 'TR-2', workstream: 'WS-1', tracks: [] }, graph: chain, local }).held;
-  const links = (lead) => tile.groups.flat().filter((r) => r.lead.icon === lead).flatMap((r) => r.lines.flat()).filter((p) => p.href).map((p) => p.href.split('/r/')[1]);
-  assert.deepEqual([...new Set(links('ldFolder'))], ['WS-1']);
-  assert.deepEqual(links('ldFlag'), ['T-1', 'T-2', 'T-3']);
-  /* the held tile and the status row's track card show the goal, a restated one with its old text */
-  const restated = { goal: 'ship the reader', goalRestated: { handoff: 'TR-2.4', at: '2026-10-19T12:30:00+00:00', was: 'fix the writer' } };
-  const at = Date.parse('2026-10-19T13:30:00+00:00');
-  const goalOf = (rows) => JSON.stringify(rows.filter((r) => r.lead.icon === 'ldIntent'));
-  const restTile = tracksView({ mine: { held: true, track: 'TR-2', workstream: 'WS-1', tracks: [] }, graph: { workstream: 'WS-1', view: { tracks: [{ ...chain.view.tracks[0], ...restated }] } }, now: at }).held;
-  const card = statusModel({ now: at, thread: heldTrack({ held: true, track: 'TR-2', name: 'two', ...restated }, null) }).segments.find((s) => s.key === 'thread');
-  for (const shown of [goalOf(restTile.groups.flat()), JSON.stringify(card)]) assert.ok(['ship the reader', 'restated', 'fix the writer'].every((w) => shown.includes(w)), shown);
-  assert.ok(!goalOf(tile.groups.flat()).includes('restated'), 'no goal, no goal row');
-});
-
-test('pane: a focus wraps at spaces into two rows, then ends on a whole word with an ellipsis', () => {
-  const focus = 'Fix the two Tidewatch tide chart review majors in parallel lanes (a gauge refused after a reset; the station map and API panel)';
-  assert.equal(clampWords('short focus', 40), 'short focus');
-  for (const width of [20, 33, 60]) {
-    const out = clampWords(focus, width);
-    assert.ok(out.endsWith('\u2026'), out);
-    const kept = out.slice(0, -1).split(' ');
-    /* every kept word is whole, in the focus's order */
-    assert.deepEqual(kept, focus.split(' ').slice(0, kept.length));
-    const rows = [];
-    for (const word of out.split(' ')) {
-      if (rows.length && rows[rows.length - 1].length + 1 + word.length <= width) rows[rows.length - 1] += ' ' + word;
-      else rows.push(word);
-    }
-    assert.ok(rows.length <= 2 && rows.every((r) => r.length <= width), width + ': ' + JSON.stringify(rows));
-  }
-});
-
-test('dialog: a gets/costs split becomes a table row; no split, no change', () => {
-  assert.deepEqual(splitGetsCosts('Gets you: speed. Costs you: memory.'), { lead: '', gets: 'speed', costs: 'memory' });
-  assert.deepEqual(splitGetsCosts('Cons: churn; Pros: simple'), { lead: '', gets: 'simple', costs: 'churn' });
-  assert.equal(decisionRow('Fast path. **Upside:** quick | **Downside:** brittle'), 'Fast path. What happens: quick | Catch: brittle');
-  assert.equal(splitGetsCosts('It costs: nothing much'), null);
-  assert.equal(splitGetsCosts('Gets you: x. Costs you:'), null);
-  assert.equal(decisionRow('Plain words.'), null);
-  const qs = [{ question: 'Q?', header: 'H', multiSelect: false, options: [
-    { label: 'A', description: 'Gets you: x. Costs you: y', preview: 'p' }, { label: 'B', description: 'plain' }] }];
-  const out = decisionQuestions(qs);
-  assert.deepEqual(out[0].options[0], { label: 'a A', description: 'What happens: x | Catch: y', preview: 'p' });
-  assert.equal(out[0].options[1].description, 'plain');
-  assert.equal(qs[0].options[0].description, 'Gets you: x. Costs you: y');
-  assert.equal(decisionQuestions([{ question: 'Q?', options: [{ label: 'B', description: 'plain' }] }]), null);
-  assert.equal(decisionQuestions(undefined), null);
-  /* an already rewritten row is left as it is */
-  assert.equal(decisionQuestions(out), null);
 });
 
 test('questions pane: cards in the band order, rows with the pick starred, slots filled only, in order', () => {
@@ -710,73 +270,6 @@ test('questions pane: cards in the band order, rows with the pick starred, slots
   assert.equal(askPrompt('503b'), 'Tell me more about 503b before I pick.');
 });
 
-test('the card link takes plain localhost, which the desktop links and the host guard answers', () => {
-  assert.equal(cardHref('http://askerdo.localhost:53265/abc/q/Q1'), 'http://localhost:53265/abc/q/Q1');
-  assert.equal(cardHref('http://127.0.0.1:5/abc/q/Q1'), 'http://localhost:5/abc/q/Q1');
-  /* the desktop opens no other plain http: address, so no dead press draws */
-  assert.equal(cardHref('http://192.0.2.20:8080/r/Q1'), '');
-  assert.equal(cardHref(undefined), '');
-  /* a LAN board's record goes through the local server's signed route; with none known, as is */
-  const local = 'http://127.0.0.1:5/' + 'a'.repeat(32) + '/local/';
-  assert.equal(recordHref(local, 'kq1', 'http://192.0.2.20:8080/r/kq1'), 'http://localhost:5/' + 'a'.repeat(32) + '/r/kq1');
-  assert.deepEqual([recordHref('', 'kq1', 'http://192.0.2.20:8080/r/kq1'), recordHref('', 'kq1', 'https://b.test/r/kq1')], ['', 'https://b.test/r/kq1']);
-});
-
-test('band labels: the letter and option name where the one-question row fits, the letter alone where not', () => {
-  const q = { id: 'Q106', name: 'store shape', pick: 'b', answers: [
-    { letter: 'a', token: '106a', option: 'one file' }, { letter: 'b', token: '106b', option: 'many files' }] };
-  assert.deepEqual(answerLabels(q, 100), ['a one file', STAR + ' b many files']);
-  assert.deepEqual(answerLabels(q, 50), ['a', STAR + ' b']);
-  assert.deepEqual(answerLabels(q, undefined), ['a', STAR + ' b']);
-  /* the desktop row measures its words as the pane's Text draws them: a width the system font fills shows the letters alone */
-  const sys = (s) => paneMeasure(s, 14, 400) / 8.453;
-  const fill = 3 + sys(q.name) + 1 + q.answers.reduce((n, a) => n + 20 / 8.453 + 2.1 + sys((q.pick === a.letter ? STAR + ' ' : '') + a.option) + 1, 0);
-  assert.deepEqual([fill, fill * 1.1].map((c) => answerLabels(q, Math.ceil(c), { surface: 'desktop' })), [['a', STAR + ' b'], ['a one file', STAR + ' b many files']]);
-});
-
-test('alerts: the handoff alert leads with the track name; whereNames keeps the four names, cut at 60', () => {
-  const names = { project: 'Tidewatch', workstream: 'the gauges' };
-  assert.deepEqual(handoffAlert({ name: 'mod core', track: 'TR-3', id: 'TR-3.5', percent: 31, focus: 'write\nthe tests', names }), {
-    kind: 'handoff', title: 'mod core handed off at 31 percent: write the tests', where: 'mod core', card: 'TR-3.5',
-    whereNames: { project: 'Tidewatch', workstream: 'the gauges', track: 'mod core' },
-  });
-  assert.equal(handoffAlert({ track: 'TR-3', id: 'TR-3.5', focus: 'f' }).title, 'TR-3 handed off: f');
-  assert.deepEqual(whereNames({ project: 'x'.repeat(80), holds: '', extra: 'no' }), { project: 'x'.repeat(60) });
-  assert.equal(projectName('C:\\Demo\\tidewatch\\'), 'tidewatch');
-  assert.equal(projectName('/home/d/proj'), 'proj');
-});
-
-test('delivery: one note, and a bounded record of what was told', () => {
-  assert.match(deliveryText(['x', 'y']), /\(not my words\):\n- x\n- y$/);
-  /* a placement answer relays what it created, or that nothing was, as the plugin's words */
-  const placed = (raw) => deliveryText([{ line: 'Q30 answered.', raw: { kind: 'answer', id: 'Q30', name: 'Tidy the docs', pick: 'a', by: 'user:s1', ...raw } }]);
-  const made = placed({ created: { id: 'T-91', track: 'TR-3', before: ['T-50'], after: [] } });
-  assert.ok(made.startsWith('I answered Q30') && /not my words\):\n- .*T-91 on TR-3, before T-50/.test(made), made);
-  assert.ok(/created nothing/.test(placed({ outcome: 'talk' })) && !/created/.test(placed({})), placed({ outcome: 'talk' }));
-  /* a step added onto another track's task names that task as no new one */
-  assert.ok(/step of T-40/.test(placed({ outcome: 'asked', how: 'step', created: { id: 'T-40', track: 'TR-4' } })));
-  assert.deepEqual(rememberKeys(['a', 'b'], ['b', 'c']), ['a', 'b', 'c']);
-  assert.equal(rememberKeys(Array.from({ length: 400 }, (_, i) => 'k' + i), ['z']).length, 300);
-  assert.equal(rememberKeys(undefined, ['z']).at(-1), 'z');
-  /* the band counts what waits; an answer's hover line names its option */
-  const waiting = inboxWaiting([{ key: 'k', line: 'Q20 (Who drives) was answered in another session: 20a.',
-    raw: { kind: 'answer', id: 'Q20', name: 'Who drives', pick: 'a' } }], { Q20: [{ type: 'a', option: 'I drive it' }] });
-  assert.deepEqual([waiting.n, waiting.answers], [1, true]);
-  assert.match(waiting.lines[0], /20a, I drive it/);
-  /* an item names what happened, its record with its name, and the PC it came from */
-  const note = inboxWaiting([{ key: 'n', line: 'x', raw: { kind: 'task-note', id: 'T-9', name: 'Fix the row', by: 'session:s2', pc: 'PC-2', detail: 'see the log' } }], {}, 'PC-1');
-  assert.ok(/note/i.test(note.items[0].text) && /T-9 Fix the row/.test(note.items[0].text) && /PC-2/.test(note.items[0].text) && /see the log/.test(note.lines[0]), JSON.stringify(note.items));
-  /* the user's press in the session that asked draws no row and adds nothing to the count;
-     a press in another session on this PC still shows its row */
-  const press = (by) => ({ key: by, box: 's1', line: 'x', raw: { kind: 'answer', id: 'Q20', name: 'Who drives', pick: 'a', by, pc: 'PC-1' } });
-  assert.equal(inboxWaiting([press('user:s1')], {}, 'PC-1'), null);
-  const both = inboxWaiting([press('user:s1'), press('user:s2')], {}, 'PC-1');
-  assert.deepEqual([both.n, both.items.length, both.keys], [1, 1, ['user:s2']]);
-  assert.ok(/Q20 Who drives/.test(both.items[0].text) && /another session/.test(both.items[0].text), JSON.stringify(both.items));
-  assert.equal(closedFinished('Shipped.\n\n\u{1F3C1} Done: nothing left.'), true);
-  assert.equal(closedFinished('Shipped.\n\n\u{1F7E2} Next up: the tests.'), false);
-});
-
 test('meter: nothing below 30 percent, the window at 30, the insistence at 40, none before a reading', () => {
   assert.deepEqual(MAIN_MARKS.map((m) => m.percent), [30, 40]);
   assert.equal(depthReading({ window: 200000 }), null);
@@ -805,7 +298,7 @@ test('guard: off unless opted in, the defaults 350k and 450k, the band line eith
   assert.deepEqual(guardOf(null), { on: false, main: MAIN });
   assert.deepEqual(guardOf({ on: false, source: null, guard: null }), { on: false, main: MAIN });
   const g = guardOf({ on: true, source: 'thread', guard: { soft: 'x', hard: 500000 } });
-  assert.deepEqual(g, { on: true, source: 'thread', soft: 350000, hard: 500000, remind: 25000, hardDeny: false, main: MAIN });
+  assert.deepEqual(g, { on: true, source: 'thread', soft: 350000, hard: 500000, remind: 25000, main: MAIN });
   assert.equal(guardChip(undefined), null);
   assert.match(guardChip({ on: false }).tip, /off; press to turn on$/);
   assert.match(guardChip(guardOf({ on: true, source: 'project', guard: {} })).tip, /on, soft 350k hard 450k from this project; press to turn off$/);
@@ -822,89 +315,10 @@ test('guard: off unless opted in, the defaults 350k and 450k, the band line eith
   assert.deepEqual(parseAskerdo('guard off'), { verb: 'guard', args: 'off' });
 });
 
-test('meter: the marks follow the resolved main.window and main.wrap, and main.on off is read', () => {
-  assert.deepEqual(marksFor({ window: 5, wrap: 10 }).map((m) => m.percent), [5, 10]);
-  assert.deepEqual(marksFor({ window: 50, wrap: 20 }).map((m) => m.percent), [50, 51], 'a wrap below the window is moved past it');
-  assert.deepEqual(marksFor(undefined), MAIN_MARKS);
-  const mk = marksFor({ window: 5, wrap: 10 });
-  const at = (p) => depthReading({ percent: p, tokens: p * 10000, window: 1000000 });
-  assert.deepEqual(marksCrossed(at(12), [], mk).map((m) => m.percent), [5, 10]);
-  assert.match(mk[0].note, /^The user's 5 percent mark: pick the handoff boundary/);
-  assert.deepEqual(mainOf({ main: { on: false, window: 5, wrap: 10 } }), { on: false, window: 5, wrap: 10 });
-  assert.deepEqual(guardOf({ on: false, main: { window: 5, wrap: 10 } }).main, { on: true, window: 5, wrap: 10 });
-  /* told by kind; marks moved from 12/13 to 11/12 after the window was told give the wrap line, never the window twice */
-  const kinds = (r, told, main) => marksCrossed(r, told, marksFor(main)).map((m) => m.kind);
-  assert.deepEqual(kinds(at(12), [], { window: 12, wrap: 13 }), ['window']);
-  assert.deepEqual(kinds(at(13), ['window'], { window: 11, wrap: 12 }), ['wrap']);
-  assert.deepEqual(kinds(at(13), [], { window: 11, wrap: 12 }), ['window', 'wrap']);
-  /* one floored whole percent, from the tokens when known, so 127911 of 1M is 12 even where the engine said 13 */
-  const a10 = { percent: 12.79, tokens: 127911, window: 1000000 };
-  assert.deepEqual([kinds(a10, ['window'], { window: 11, wrap: 13 }), kinds({ ...a10, percent: 13 }, ['window'], { window: 11, wrap: 13 })], [[], []]);
-  assert.match(mainDepthNote(a10, marksFor({ window: 11, wrap: 13 }).slice(0, 1)), /\b12\b/);
-});
-
-test('guard: the agent stamp rule, and its notes with the CONTINUE ending', () => {
-  const g = guardOf({ on: true, guard: {} });
-  assert.equal(agentStage(349999, g, 0), null);
-  assert.equal(agentStage(350000, g, 0), 'soft');
-  assert.equal(agentStage(374000, g, 350000), null);
-  assert.equal(agentStage(375000, g, 350000), 'soft');
-  assert.equal(agentStage(451000, g, 440000), 'hard', 'the first past hard always');
-  assert.equal(agentStage(460000, g, 451000), null);
-  assert.equal(agentStage(500000, { on: false }, 0), null);
-  assert.equal(agentTokens({ input_tokens: 1, cache_read_input_tokens: 2, cache_creation_input_tokens: 3, output_tokens: 9 }), 6);
-  assert.equal(agentTokens(null), 0);
-  const soft = agentNote('soft', { tokens: 360000, guard: g, note: 'C:/x/a-state.md' });
-  const hard = agentNote('hard', { tokens: 455000, guard: g });
-  const deny = agentDenyReason({ tokens: 455000, guard: g });
-  assert.ok(soft.startsWith('CONTEXT DEPTH 360k tokens, past the soft limit of 350k'));
-  assert.ok(soft.includes('about 90k tokens before the hard floor at 450k, after which this reminder turns urgent'));
-  assert.ok(soft.includes('The state note you have been writing is C:/x/a-state.md.'));
-  assert.ok(agentNote('soft', { tokens: 360000, guard: { ...g, hardDeny: true } }).includes('only the state note and the report\'s hand-back'));
-  assert.ok(hard.startsWith('URGENT: CONTEXT DEPTH 455k tokens, past the hard floor of 450k'));
-  for (const t of [soft, hard, deny]) {
-    assert.ok(t.includes('CONTINUE: <your state note path>'), t);
-    assert.doesNotMatch(t, /\b(stop|cancel|abandon|abort|kill|terminate|halt|interrupt)\b/i);
-    assert.doesNotMatch(t, /[\u2013\u2014]/);
-  }
-  assert.ok(isStateNoteCall('Write', { file_path: 'C:\\x\\Lane-State.md' }));
-  assert.ok(!isStateNoteCall('Read', { file_path: 'a-state.md' }));
-  assert.ok(!isStateNoteCall('Edit', { file_path: 'a.md' }));
-  assert.equal(stateNoteFrom([{ toolUses: [{ tool: 'Write', input: { file_path: 'a-state.md' } }] },
-    { toolUses: [{ tool: 'Edit', input: { file_path: 'b-state.md' } }, { tool: 'Bash', input: { command: 'x' } }] }]), 'b-state.md');
-  assert.equal(stateNoteFrom(undefined), '');
-});
-
 /* ---- the first telling and the contract checks ---- */
 
 const H = '\u{1F64B}', G = '\u{1F7E2}', OK = '\u2705';
 const ON = { emdash: true, forecast: true };
-
-test('the first telling is the pane card; a one-way undo says so in the catch (rule 15)', () => {
-  const c = firstTellingCard({ id: 'Q512', name: 'store', blocking: true, crux: 'two writers', pick: 'b', boardUrl: 'http://x.localhost:5/q',
-    options: [{ type: 'a', option: 'one', getsYou: 'simple', costsYou: '', undo: 'one-way: a rewrite' },
-      { type: 'b', option: 'many', getsYou: 'isolation', costsYou: 'files', undo: 'one-way' }, { type: 'c', option: 'none', costsYou: 'one-way already' }] });
-  assert.equal(c.crux, 'two writers');
-  assert.deepEqual(c.options.map((o) => o.catch), ['one-way', 'files (one-way)', 'one-way already']);
-  assert.equal(firstTellingCard({}), null);
-  /* a LAN board's plain-http link goes through the local server's signed route */
-  const lan = firstTellingCard({ id: 'Q512', key: 'kq512ab', boardUrl: 'http://192.0.2.7:17480/r/kq512ab' }, 's', Date.now(), 'http://askerdo.localhost:7777/' + 'a'.repeat(32) + '/');
-  assert.ok(lan.url.startsWith('http://localhost:7777/') && lan.url.endsWith('/r/kq512ab'), lan.url);
-  /* a told look's card carries its kind's two verdicts with no pick, and its body */
-  const lk = firstTellingCard({ ...KIND_ASKS.look, id: 'Q7' });
-  assert.deepEqual([lk.kind, lk.options.map((o) => o.token), lk.options.some((o) => o.pick), lk.shape.try.length], ['look', ['7a', '7b'], false, 2]);
-  /* each kind's block opens with its header and ends with its answer table, numbers its lists (the terminal
-     prints a checkbox list as literal brackets), and puts a choice's because above the table */
-  const blocks = Object.fromEntries(Object.entries(KIND_ASKS).map(([k, p]) => [k, tellBlock({ ...p, id: 'Q7' }).split('\n').filter(Boolean)]));
-  for (const [k, b] of Object.entries(blocks)) {
-    const rows = b.filter((l) => l.startsWith('|'));
-    assert.ok(b[0].startsWith('❓ Q7 (') && !b.some((l) => /^\s*[-*] \[[ x]\]/.test(l)), k);
-    assert.ok(k === 'general' ? !rows.length : rows.length >= 4 && b.slice(-rows.length).every((l) => l.startsWith('|')), k);
-  }
-  assert.deepEqual(['look', 'go', 'general'].map((k) => blocks[k].filter((l) => /^\d+\. /.test(l)).length), [2, 2, 1]);
-  assert.ok(blocks.choice.findIndex((l) => l.includes(KIND_ASKS.choice.because)) < blocks.choice.findIndex((l) => l.startsWith('|')));
-  assert.ok(blocks.choice.some((l) => l.startsWith('|7a *|')) && !blocks.look.some((l) => l.includes(' *|')));
-});
 
 /* a reply with the question told in its emoji-led footer, the bullets right under */
 import { hideTold, tellBlock, tellingParts } from '../lib/mod-core.mjs';
@@ -1162,10 +576,8 @@ test('agent checks: none with no rules in force, the state note and size rule by
   /* the dispatch's last run line and run details */
   const det = dispatchRunBlock({ found: [{ task: 'T-5', runs: [{ run: 4, worker: 'agent', job: 'cutter', how: 'handed_on', ended: at, continueLine: 'CONTINUE: leg 2' }] }],
     job: 'cutter 2', place: { repo: '/r', branch: 'b', startCommit: 'abc1234' }, stateNote: 'docs/x-state.md', now: Date.parse(at) + 60000 });
-  assert.ok(['Last run on T-5: agent cutter, handed on', 'CONTINUE: leg 2', 'start commit abc1234', 'docs/x-state.md', 'by its number'].every((w) => det.includes(w)), det);
-  /* a reply waits on the user by a question in its last paragraph outside code, or a footer that needs the user */
-  assert.deepEqual(['Built it.\n\nShall I start T-6?', 'Is it?\n\nBuilt it.', 'Done.\n\n```\nwhy?\n```', 'Done.\n\n\u{1F64B} Needs you\nQ12 asks which.'].map(replyAsks), [true, false, false, true]);
-  /* an agent's hub task writes are matched; a read is not */
+  assert.ok(['Last run on T-5: agent cutter, handed on', 'CONTINUE: leg 2', 'start commit abc1234', 'docs/x-state.md', 'mcp__askerdo__task_update'].every((w) => det.includes(w)), det);
+  /* hub task writes are matched; a read is not */
   /* a segment naming a scratch board inline, or asking for --help, writes no live board */
   const cli = 'node ~/.claude/askerdo/cli.mjs ';
   const hub = (s) => isHubTaskWrite(s.includes('cli.mjs') ? s : cli + s);
@@ -1178,8 +590,14 @@ test('agent checks: none with no rules in force, the state note and size rule by
   assert.deepEqual([{ ASKERDO_ROOT: '/s/store' }, { ASKERDO_BOARD_URL: 'file:/s/b.db' }, { ASKERDO_ROOT: '/s/store', ASKERDO_BOARD_URL: 'https://board' }, { ASKERDO_ROOT: 'C:/Users/u/.claude/askerdo' }, {}]
     .map((env) => isHubTaskWrite(cli + 'task update T-5 --status done', seamedEnv(env))), [false, false, true, true, true]);
   /* reading the launcher file is no board write, a redirect after its path included; a live track write is one */
-  assert.deepEqual(['cat ~/.claude/askerdo/cli.mjs 2>/dev/null | head -30', 'grep -n verb ~/.claude/askerdo/cli.mjs lib/x.mjs', cli + 'track new --workstream WS-1 --name x']
-    .map((s) => isHubBoardWrite(s)), [false, false, true]);
+  assert.deepEqual(['cat ~/.claude/askerdo/cli.mjs 2>/dev/null | head -30', 'grep -n verb ~/.claude/askerdo/cli.mjs lib/x.mjs', cli + 'track new --workstream WS-1 --name x',
+    'git add bin/askerdo.mjs lib/x.mjs', 'git commit -m "$(' + cli + 'note T-1 --body x)"']
+    .map((s) => isHubBoardWrite(s)), [false, false, true, false, true]);
+  /* an agent's shell keeps to notes, steps, the title and a close; anything more in the command, or another session's name, is none of it */
+  const mine = (s) => { const got = agentTaskShell(s.includes('cli.mjs') ? s : cli + s, false, 'S1'); return got && got.map((c) => c.id + (c.closes ? ' closes' : '')).join(', '); };
+  assert.deepEqual(['task update T-5 --check-done 2 --note "done; T-6 --let-go | next" --session "$CLAUDE_CODE_SESSION_ID" 2>/dev/null', cli + 'check strike T-5 2 --why x && ' + cli + 'note T-5 --body=x', 'task update T-5 --status=done',
+    'task update T-5 --note x --in-hand', 'task update T-5 --note x --session S2', cli + 'note T-5 --body x; ' + cli + 'track drop TR-1', 'task update T-5 --status open', 'env -u CLAUDE_CODE_SESSION_ID ' + cli + 'task update T-5 --status done',
+    'task edit T-5 --track TR-2', 'show T-5'].map(mine), ['T-5', 'T-5, T-5', 'T-5 closes', null, null, null, null, null, null, null]);
   /* and its fact and ruling writes; reading them stays open */
   const fact = (s) => isHubFactWrite(s.includes('cli.mjs') ? s : cli + s);
   assert.deepEqual(['knowledge new --title x', 'knowledge amend K-5', 'knowledge edit K-5 --name x', 'knowledge supersede K-5', 'decide --json', 'decisions --json', 'override decide 3 yes', 'show K-5',
@@ -1222,6 +640,7 @@ test('agent checks: none with no rules in force, the state note and size rule by
   const report = '# Review of T-12 and T-13\n| T-14 | a row |';
   const audit = { description: 'notes audit', prompt: 'Audit lane (T-8): read rows T-20 to T-30.\n\n| T-9 | handed on |\nRead docs/review.md first.' };
   assert.deepEqual(tasksOfDispatch(audit, [report]), ['T-8']);
+  assert.deepEqual(tasksOfDispatch({ prompt: 'T-1, T-2, and T-3: compare with T-4.' }), ['T-1', 'T-2', 'T-3']);
   assert.deepEqual(tasksOfDispatch({ description: 'T-7 fix', prompt: 'Lane for T-8.\nSee T-9.' }, [brief]), ['T-7', 'T-8']);
   assert.deepEqual(tasksOfDispatch({ prompt: 'Read your brief: docs/b.md.' }, [brief]), ['T-10'], 'a prompt naming no task points at its brief');
   assert.deepEqual(tasksOfDispatch(audit, [report], ['T-5']), ['T-8'], 'the task the prompt names wins over a run of the same job');
@@ -1259,26 +678,7 @@ test('agent checks: none with no rules in force, the state note and size rule by
   assert.equal(taskBlocks(['', null]), '');
 });
 
-test("agents: a running agent's time since its start reads in minutes, a finished one's run length stays", () => {
-  const now = Date.parse('2026-10-30T12:00:00Z');
-  const list = [{ id: 'a1', job: 'Band lane', model: 'opus', calls: 3, start: now - 75000 },
-    { id: 'a2', job: 'Review', model: 'opus', calls: 1, start: now - 600000, end: now - 590000, done: true }];
-  const [run, done] = agentsModel(list, null, now).rows;
-  assert.match(run.detail, /\b1m\b/);
-  assert.match(done.detail, /\b10s\b/);
-  assert.match(agentsModel(list, null, now + 3600000).rows[1].detail, /\b10s\b/);
-  /* between calls a running agent's line says how long since its last call, or that its task waits on you; a finished one neither */
-  const seen = agentsModel(list, null, now, [], { live: { a1: { at: now - 9000, end: now - 7000 }, a2: { at: now - 590000 } } }).rows;
-  assert.deepEqual([seen[0].tail, seen[1].tail], ['last call 7s', '']);
-  assert.equal(agentsModel(list, null, now, [], { waits: ['a1'] }).rows[0].tail, 'waits on you');
-  /* two agents of one job on two tasks read apart by their tasks; a job naming its task is not told twice */
-  const lanes = [{ id: 'b1', job: 'Walk lane', model: 'opus', calls: 1, start: now - 6000, tasks: ['T-197'] },
-    { id: 'b2', job: 'Walk lane', model: 'opus', calls: 1, start: now - 6000, tasks: ['T-199'] }, { id: 'b3', job: 'T-197 walk wait two', model: 'opus', calls: 1, start: now, tasks: ['T-197'] }];
-  const jobs = agentsModel(lanes, null, now).rows.map((r) => r.job);
-  assert.ok(jobs[0].includes('T-197') && jobs[1].includes('T-199') && jobs[0] !== jobs[1] && jobs[2].split('T-197').length === 2, jobs.join(' | '));
-});
-
-test('agents: a load rebuilds the flights from the kept copy and the engine list, a helper counted under its dispatch; the background tasks the same way, the chip counting all of it by kind', () => {
+test('agents: a load rebuilds the flights from the kept copy and the engine list, a helper counted under its dispatch; the background tasks the same way, the chip counting all of it by kind', async () => {
   const now = Date.parse('2026-11-07T01:35:00Z');
   const kept = [{ id: 'r5', job: 'Rehearsal', model: 'opus', calls: 9, tokens: 1000, start: now - 3600000 },
     { id: 'sp', job: 'Skills parts', model: 'opus', calls: 2, start: now - 1400000, end: now - 500000, done: true, parent: 'r5' },
@@ -1362,107 +762,6 @@ test('agents: a load rebuilds the flights from the kept copy and the engine list
   assert.match(lchip.card.parts.map((x) => x.text).join(''), /\b14\b/);
 });
 
-test('the mod reads its contract section and check switches through scripts/mod-contract.mjs', (t) => {
-  const home = tempDir('ttd-home-', t);
-  const data = tempDir('askerdo-data-', t);
-  mkdirSync(join(home, '.claude'), { recursive: true });
-  const read = () => JSON.parse(execFileSync(process.execPath, [join(pluginRoot, 'scripts', 'mod-contract.mjs'), '--json'], {
-    env: { ...childEnv(), HOME: home, USERPROFILE: home, CLAUDE_PLUGIN_DATA: data }, encoding: 'utf8',
-  }));
-  assert.deepEqual(read(), { section: null, checks: null }, 'no saved options, no contract');
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ name: 'Probe', queue: 'hub', emdash: false }));
-  const r = read();
-  assert.deepEqual(r.checks, { emdash: false, forecast: true, weather: true, hub: true });
-  assert.ok(r.section.startsWith('## Where the AskerDo mod runs'));
-  assert.ok(r.section.includes("above the user's prompt") && r.section.includes('`ask` tool') && !('name' in r));
-  assert.ok(r.surfaces.desktop.startsWith('### On the desktop app') && r.surfaces.terminal.startsWith('### On the terminal'), 'both sections, the mod picks one');
-  assert.ok(r.surfaces.desktop.includes('hides it under the card') && r.surfaces.terminal.includes('full copy'), 'the mod\'s own asking lines ride');
-});
-
-test("Home with no track held draws the project's workstream the band carries, whole, and names the other; a held track's two ways back stand at every view", async () => {
-  const { putRecord } = await import('../server/records.mjs');
-  const t = await import('../server/verbs/tracks.mjs');
-  const db = freshBoard();
-  putRecord(db, { key: 'ws000001', kind: 'workstream', fields: { id: 'WS-1', key: 'ws000001', name: 'Board', status: 'open', labelHistory: ['WS-1 2026-10-25'] }, body: '' });
-  const line = t.newTrack(db, { name: 'Main line', workstream: 'WS-1' }, 'cli');
-  t.capture(db, { track: line.id, name: 'First step' }, 'cli');
-  const { runVerb } = await import('../server/verbs/index.mjs');
-  const graph = { workstream: 'WS-1', name: 'Board', view: t.workstreamView(db, { workstream: 'WS-1' }), unheld: true, others: [{ id: 'WS-2', name: 'Inbox' }],
-    picture: runVerb(db, 'pictureView', { workstream: 'WS-1' }, 'cli') };
-  const mine = { held: false, track: null, workstream: null, tracks: [] };
-  const gm = homeGraph({ graph, mine, local: true, columns: 60 });
-  /* the workstream's level, each track a pill */
-  assert.deepEqual([gm.level, gm.lines.map((l) => l.id), gm.views], [1, [line.id], []]);
-  assert.ok(gm.picture && gm.picture.zones.some((z) => z.k === 'pill:' + line.id) && /WS-2/.test(gm.why), 'drawn, the note naming the other workstream');
-  assert.equal(homeGraph({ graph: { ...graph, unheld: false }, mine, local: true }).lines.length, 0, "a held track's graph is never drawn for a session without one");
-  /* another workstream the Overview zoomed into, read apart from the band, draws beside it */
-  putRecord(db, { key: 'ws000002', kind: 'workstream', fields: { id: 'WS-2', key: 'ws000002', name: 'Inbox', status: 'open', labelHistory: ['WS-2 2026-10-25'] }, body: '' });
-  const far = t.newTrack(db, { name: 'Far line', workstream: 'WS-2' }, 'cli');
-  t.capture(db, { track: far.id, name: 'Far step' }, 'cli');
-  const zoomed = homeGraph({ graph, mine, local: true, columns: 60, view: { level: 1, ws: 'WS-2', tr: null, sel: null },
-    far: { workstream: 'WS-2', view: t.workstreamView(db, { workstream: 'WS-2' }), picture: runVerb(db, 'pictureView', { workstream: 'WS-2' }, 'cli') } });
-  assert.deepEqual([zoomed.view.ws, zoomed.picture.zones.some((z) => z.k === 'pill:' + far.id)], ['WS-2', true]);
-  /* with a track held, both ways back to it stand at every level and workstream, on only while in view;
-     with nothing of its workstream to draw they open its board pages */
-  const overview = runVerb(db, 'pictureOverview', {}, 'cli');
-  const farWs = { workstream: 'WS-2', view: t.workstreamView(db, { workstream: 'WS-2' }), picture: runVerb(db, 'pictureView', { workstream: 'WS-2' }, 'cli') };
-  const side = t.newTrack(db, { name: 'Side line', workstream: 'WS-1' }, 'cli');
-  t.capture(db, { track: side.id, name: 'Side step' }, 'cli');
-  const own = { workstream: 'WS-1', view: t.workstreamView(db, { workstream: 'WS-1' }), picture: runVerb(db, 'pictureView', { workstream: 'WS-1' }, 'cli') };
-  const ways = (level, ws, tr, more) => homeGraph({ graph: own, overview, far: farWs, mine: { held: true, track: line.id, key: line.key, workstream: 'WS-1', tracks: [] },
-    local: 'http://localhost:1/' + 'ab'.repeat(16) + '/', columns: 60, view: { level, ws, tr, sel: null }, ...more }).views;
-  const steps = [['mine', 2, 'WS-1', line.id], ['all', 1, 'WS-1', null]];
-  for (const [level, ws, tr, on] of [[0, 'WS-1', null, []], [1, 'WS-1', null, ['all']], [2, 'WS-1', line.id, ['mine']], [2, 'WS-1', side.id, []], [1, 'WS-2', null, []], [2, 'WS-2', far.id, []]]) {
-    const got = ways(level, ws, tr).filter((v) => v.key !== 'now'), at = level + ' ' + (tr || ws);
-    assert.deepEqual(got.map((v) => [v.key, v.act.view.level, v.act.view.ws, v.act.view.tr]), steps, at);
-    assert.deepEqual(got.filter((v) => v.on).map((v) => v.key), on, at);
-    assert.deepEqual(got.map((v) => v.act.kind === 'select'), got.map((v) => v.on), at);
-  }
-  const none = ways(0, 'WS-1', null, { graph: null });
-  assert.deepEqual(none.map((v) => [v.key, v.on, v.act.kind, !!v.act.href]), [['now', false, 'now', false], ['mine', false, 'open', true], ['all', false, 'open', true]]);
-  /* Right now, the first view, is on alone while it shows, at any level */
-  assert.deepEqual(ways(2, 'WS-1', line.id, { rightNow: true }).map((v) => [v.key, v.on]), [['now', true], ['mine', false], ['all', false]]);
-  /* the workstream's loose tasks under its picture, each with its page; an empty inbox draws none */
-  assert.equal(gm.inbox, null);
-  const loose = ['Stray idea', 'Another'].map((name) => t.capture(db, { workstream: 'WS-1', name, wake: '2099-01-01' }, 'cli'));
-  const local = 'http://localhost:1/' + 'ab'.repeat(16) + '/';
-  const ib = homeGraph({ graph: { ...graph, view: t.workstreamView(db, { workstream: 'WS-1' }) }, mine, local, columns: 60 }).inbox;
-  assert.ok(/\b2\b/.test(ib.count) && /#inbox$/.test(ib.href), 'the count, its press the board panel');
-  assert.deepEqual(ib.tasks.map((x) => [x.id, !!x.href]), loose.map((x) => [x.id, true]));
-  for (const x of loose) t.capture(db, { track: line.id, task: x.id }, 'cli');
-  assert.equal(homeGraph({ graph: { ...graph, view: t.workstreamView(db, { workstream: 'WS-1' }) }, mine, local, columns: 60 }).inbox, null, 'placed on a track, the line goes');
-});
-
-test("a completed review takes the code it covered off the track's review due and leaves Home's picture itself", async () => {
-  const { runVerb } = await import('../server/verbs/index.mjs');
-  const { putRecord } = await import('../server/records.mjs');
-  const t = await import('../server/verbs/tracks.mjs');
-  const db = freshBoard();
-  putRecord(db, { key: 'ws000001', kind: 'workstream', fields: { id: 'WS-1', key: 'ws000001', name: 'Board', status: 'open', labelHistory: ['WS-1 2026-10-25'] }, body: '' });
-  const line = t.newTrack(db, { workstream: 'WS-1', name: 'Export' }, 'cli');
-  const make = (name) => runVerb(db, 'createRecord', { name, description: 'd', track: line.id }, 'cli');
-  const at = (h) => ({ session: 's1', now: new Date(2026, 10, 4, h) });
-  const code = ['Export a file', 'Import it'].map(make);
-  const review = runVerb(db, 'createRecord', { name: 'Review the export', description: 'd', track: line.id, labels: ['review'] }, 'cli');
-  make('Release');
-  code.forEach((c, i) => {
-    runVerb(db, 'commitLink', { repo: 'r', sha: String(i + 1).repeat(40), task: c.id, via: 'message', at: at(8).now.toISOString(), added: 3, removed: 0 }, at(8));
-    runVerb(db, 'editRecord', { id: c.id, status: 'done' }, at(9));
-  });
-  const graph = () => ({ workstream: 'WS-1', view: t.workstreamView(db, { workstream: 'WS-1' }), picture: runVerb(db, 'pictureView', { workstream: 'WS-1' }, 'cli') });
-  const draw = (view) => homeGraph({ graph: graph(), mine: { held: true, track: line.id, workstream: 'WS-1', tracks: [] }, local: true, view, columns: 52 });
-  /* the pill's strip names the review due; the held line draws the review's station */
-  const pill = { level: 1, ws: 'WS-1', sel: 'pill:' + line.id };
-  const due = (gm) => gm.strip.facts.some((f) => /review/i.test(f.label));
-  const station = (gm) => gm.picture.zones.some((z) => z.k === 'stn:' + review.id);
-  assert.ok(!due(draw(pill)) && station(draw()), 'two finished code tasks under the review size are not due');
-  runVerb(db, 'settingsSet', { key: 'review.tasks', value: 2, at: 'track', record: line.id }, 'cli');
-  assert.ok(due(draw(pill)), 'two finished code tasks at a size of two wait for the review');
-  runVerb(db, 'editRecord', { id: review.id, status: 'done' }, at(11));
-  assert.ok(!due(draw(pill)), 'what the review covered is no longer due');
-  assert.ok(!station(draw()), 'the finished review leaves the picture');
-});
-
 test("Home draws the redrawn picture's three levels inside the pane's Svg limits, each press zone carrying its action, and a track past the limits whole in stacked pieces", async () => {
   const { panePicture } = await import('../lib/mod-core.mjs');
   const { pictureMockData } = await import('./helpers/picture-mock-data.mjs');
@@ -1523,6 +822,22 @@ test("Home draws the redrawn picture's three levels inside the pane's Svg limits
   }
   const long = stacked(draw({ ...levels[2], sel: null }, 28, big), 'a long line');
   assert.ok(long.pieces.length > 2 && Object.keys(big.tasks).filter((id) => big.tasks[id].tr === 'TR-12' && big.tasks[id].st !== 'done').every((id) => long.zones.some((z) => z.k === 'stn:' + id)), long.pieces.length + ' pieces');
+  /* its window opens on what is ready, and the later presses, then the earlier ones, pass every station, none cut */
+  for (const full of [long, draw({ ...levels[2], sel: null }, 166, big).picture]) {
+    const stations = (p) => p.zones.filter((z) => /^stn:/.test(z.k)), all = new Set(stations(full).map((z) => z.k)), whole = (z) => stations(full).some((x) => x.k === z.k && Math.abs(x.h - z.h) < 0.2);
+    const walk = (from, side) => { const out = [from]; while (out.at(-1)[side] && out.length < 200) out.push(full.slice(out.at(-1)[side])); return out; };
+    const down = walk(full.slice(null), 'later'), up = walk(down.at(-1), 'earlier');
+    assert.ok(stations(down[0]).some((z) => big.tasks[z.k.slice(4)].st === 'ready') && !up.at(-1).earlier && !down.at(-1).later);
+    assert.deepEqual([...all].filter((k) => !up.some((p) => stations(p).some((z) => z.k === k))), []);
+    for (const p of [...down, ...up]) {
+      assert.ok(p.height < full.height / 2 && p.pieces[0].source.length < 131072 && stations(p).every(whole), p.height + ' px');
+      assert.equal(new Set([...stations(p)].map((z) => z.k)).size + p.above + p.below, all.size);
+    }
+  }
+  /* a line with a press zone in every row never sends a later press back up */
+  const rows = Array.from({ length: 40 }, (_, i) => [{ k: 'line', x: 0, y: i * 100 + 10, w: 50, h: 20 }, { k: 'stn:T-' + i, x: 60, y: i * 100 + 40, w: 50, h: 30 }]).flat();
+  let at = null, top = -1;
+  do { const cut = slicePicture({ h: 4000, w: 200, hits: rows, laid: [], font: '', pre: '' }, 960, at); assert.ok(cut.top > top, 'from ' + top + ' to ' + cut.top); top = cut.top; at = cut.later; } while (at);
   /* the shape (evening) draws whole at 238 and 438 px; a press on the pipe or on
      a row changes no piece above the pressed one and moves no row above it */
   const tasks = {}, add = (n, st, waits) => { tasks['T-' + n] = { id: 'T-' + n, tr: 'TR-13', name: 'Task ' + n + ' builds one part of the map editor, its layers and their tiles', st, waits: waits.map((w) => 'T-' + w), cross: [], frees: [] }; };
@@ -1617,94 +932,8 @@ test('the drift line reads the conversion map: a dead pointer (never from a rule
   assert.equal(driftOf({ rules: rules('docs/guide.md', 400), exists: (p) => files.has(p), map: null, listed: {} }), null, 'no map, nothing retired');
 });
 
-import { statusPicture, DRAW_CEILING } from '../lib/mod-core.mjs';
-test("a track's bar draws a cell a task and stays inside the page's limit on an Svg's source on a track too long for that", () => {
-  const bar = (done, rest) => statusPicture({ kind: 'bar', cells: [...Array(done).fill('done'), ...Array(rest).fill('waits')] }).source;
-  assert.equal(bar(300, 16).split('<rect').length - 1, 316);
-  /* the longest bar drawn a cell a task leaves the drawing most of its character budget */
-  assert.ok(bar(1400, 100).length < DRAW_CEILING.chars / 5, 'a 1500-task bar is a small share of a drawing');
-  const long = bar(4000, 1000);
-  assert.ok(long.length < 131072 && long.includes('f-green') && long.includes('f-track'), 'both runs drawn, in few shapes');
-  /* row three's station rail: its four counts add up to the track and each is drawn; a long
-     track's stations fold with room between them; no station is drawn under a bead; at 238 px the rail takes its own row
-     over the rings. Row three keeps a warning inside the picture at 238 px; a worktree's tag goes before its name cuts */
-  const track = (done, review, now, ready, waits) => ({ id: 'TR-9', name: 'Units', done: done + review, total: done + review + now + ready + waits,
-    now: Array.from({ length: now }, (_, i) => ({ id: 'T-' + i })), readySet: Array.from({ length: ready }, (_, i) => ({ id: 'T-' + (50 + i) })), critical: [],
-    review: { uncovered: Array.from({ length: review }, (_, i) => ({ id: 'T-' + (90 + i) })) } });
-  const head = (width, m, worktree = false) => headerPicture({ width, segments: m.segments, mark: m.mark, project: { name: 'garden-site', worktree }, branch: 'dev', board: true });
-  const ringed = (thread) => statusModel({ reading: { percent: 40 }, rates: [{ kind: 'five_hour', percentUsed: 30 }, { kind: 'seven_day', percentUsed: 50 }], guard: { on: true }, thread,
-    hand: [{ id: 'T-62', name: 'agents in flight' }] });
-  const num = (s, k) => [...s.matchAll(new RegExp('<' + k + ' ([^>]*)>', 'g'))].map((x) => Object.fromEntries([...x[1].matchAll(/([\w-]+)="([\d.]+)"/g)].map((a) => [a[1], Number(a[2])])));
-  for (const [n, thread] of [[12, track(2, 1, 1, 3, 5)], [420, track(403, 2, 1, 3, 11)]]) for (const w of [238, 438, 900, 1400]) {
-    const p = head(w, ringed(thread)), at = n + ' tasks at ' + w + ' px';
-    const counts = (/(\d+) reviewed, (\d+) to review, (\d+) in hand, (\d+) to go/.exec(p.alt) || []).slice(1).map(Number);
-    assert.deepEqual([counts.reduce((s, x) => s + x, 0), counts.every((c) => p.source.includes('>' + c + '<'))], [n, true], at + ': ' + p.alt);
-    /* where the rail has its words, the green plate reads reviewed, so it and the to-review bead make the done count */
-    if (w >= 900) assert.deepEqual([p.source.includes('>reviewed<'), p.source.includes('>done<'), counts[0] + counts[1]], [true, false, thread.done], at + ': the plate\'s word');
-    const beads = num(p.source, 'rect').filter((r) => r.height === 15), stations = num(p.source, 'circle').filter((c) => c.r === 3.1 || c.r === 2.6);
-    assert.ok(beads.length === 4 && stations.length >= 4, at + ': four beads and the stations');
-    assert.deepEqual(stations.filter((c) => beads.some((r) => c.cx > r.x && c.cx < r.x + r.width)), [], at + ': no station under a bead');
-    const xs = stations.map((c) => c.cx).sort((a, b) => a - b), gap = Math.min(...xs.slice(1).map((x, i) => x - xs[i]));
-    assert.ok(gap >= 7 && (n < 100 || stations.length < 60), at + ': ' + stations.length + ' stations, ' + gap + ' px apart at the least');
-    /* the rail's own row at 238 px, the rings under it; wider, one row */
-    const ring = p.zones.find((z) => z.k === 'part-context'), railY = beads[0].y + 7.5 + 10;
-    assert.equal(w === 238 ? railY < ring.y : Math.abs(railY - (ring.y + 12)) < 1, true, at + ': the rail beside or over the rings');
-  }
-  /* the band's track card draws done work no review covers dim green, a done review task pink, the reviewed done
-     green, its to-review words dim */
-  const barLine = ringed({ ...track(2, 1, 1, 3, 5), reviewsDone: 1 }).segments.find((s) => s.key === 'thread').card.groups.flat().flatMap((r) => r.lines).find((l) => l.some((x) => x.pic));
-  const barPic = barLine.find((x) => x.pic).pic, barSvg = statusPicture(barPic).source;
-  assert.deepEqual([barLine.find((x) => /to review/.test(x.text)).tone, barPic.cells.slice(0, 3), ['f-green', 'f-greenDim', 'f-pink'].map((c) => barSvg.includes(c))],
-    ['dim', ['done', 'revDone', 'review'], [true, true, true]]);
-  /* a short track with too little room for a station a task folds as a long one does, so it keeps its rail */
-  for (const w of [238, 300]) assert.ok(num(head(w, ringed(track(20, 1, 1, 2, 2))).source, 'circle').some((c) => c.r === 3.1), '26 tasks at ' + w + ' px draw a rail');
-  /* a held finish never takes a running task's cell, so the in-work count and its sky bead stay */
-  const held = head(438, ringed({ ...track(6, 2, 1, 0, 0), review: { uncovered: [{ id: 'T-90' }, { id: 'T-91' }], locked: true } }));
-  assert.match(held.alt, /1 in hand/);
-  assert.ok(held.source.includes('hf-skyBead'), 'the in-work bead draws');
-  /* with work to go a held finish's padlock is the rail's last station at every width, its form whatever the fit picks;
-     with none to go (all done, or the rest running) it ends the rail, past every station and bead, and the Tracks bar's
-     after its last cell, the counts still adding up to the track */
-  for (const [n, thread] of [[12, track(2, 1, 1, 3, 5)], [420, track(403, 2, 1, 3, 11)], [12, track(10, 2, 0, 0, 0)], [12, track(8, 1, 3, 0, 0)], [420, track(415, 2, 3, 0, 0)]]) for (const w of [238, 438, 900, 1400]) {
-    const m = ringed({ ...thread, review: { ...thread.review, locked: true } }), p = head(w, m), at = n + ' held at ' + w + ' px, ' + thread.done + ' done';
-    const locks = [...p.source.matchAll(/translate\(([\d.]+) [\d.]+\) scale\(0\.85\)/g)].map((x) => Number(x[1]));
-    const xs = [...num(p.source, 'circle').filter((c) => c.r === 3.1 || c.r === 2.6).map((c) => c.cx), ...num(p.source, 'rect').filter((r) => r.height === 15).map((r) => r.x + r.width)];
-    const counts = (/(\d+) reviewed, (\d+) to review, (\d+) in hand, (\d+) to go/.exec(p.alt) || []).slice(1).map(Number);
-    assert.deepEqual([locks.length, locks[0] > Math.max(...xs), /the finish held/.test(p.alt), counts.reduce((s, x) => s + x, 0)], [1, true, true, n], at + ': ' + p.alt);
-    if (w > 238 || thread.readySet.length || thread.total > thread.done + thread.now.length) continue;
-    const bar = m.segments.find((s) => s.key === 'thread').card.groups.flat().flatMap((r) => r.lines).flat().find((x) => x.pic && x.pic.kind === 'bar').pic;
-    const svg = statusPicture(bar).source, lock = Number((/<path d="M([\d.]+) 9V7\.2/.exec(svg) || [])[1]);
-    const cells = num(svg, 'rect').filter((r) => r.width !== 7.2).map((r) => r.x || 0);
-    assert.ok(cells.length && lock > Math.max(...cells), at + ': the bar\'s padlock after its last cell');
-  }
-  const warned = statusModel({ reading: { percent: 40 }, rates: [{ kind: 'five_hour', percentUsed: 30 }, { kind: 'seven_day', percentUsed: 50 }], guard: { on: true },
-    health: { key: 'server', says: 'the local server is down' }, bypass: { label: 'x', ends: new Date(Date.now() + 299 * 60000).toISOString() }, thread: track(4, 0, 1, 4, 3),
-    hand: [{ id: 'T-62', name: 'agents in flight' }] });
-  for (const w of [238, 300]) {
-    const p = head(w, warned, true);
-    assert.ok(p.zones.every((z) => z.x >= 0 && z.x + z.w <= w), w + ' px: ' + p.zones.map((z) => z.k + '@' + z.x).join(' '));
-  }
-  assert.ok(head(238, warned, true).source.includes('>garden-site<'), 'the name whole, its worktree tag gone');
-  /* the mark sits beside row one at about the name's height; row two starts at the card's edge and a long track
-     name, alone or beside a long task, runs to the room left */
-  const longT = { ...track(2, 1, 1, 3, 5), name: 'Field fixes round three: the band, the pane header and the placement questions' };
-  for (const hand of [[], [{ id: 'T-2632', name: 'Shrink the header mark and fit the track and task names to the room left' }]]) for (const w of [238, 438]) {
-    const p = head(w, statusModel({ thread: longT, hand })), z = (k) => p.zones.find((x) => x.k === k), at = w + ' px with ' + hand.length + ' in hand';
-    const lastRight = Math.max(...p.zones.filter((x) => x.k === 'part-thread' || x.k === 'part-task').map((x) => x.x + x.w));
-    assert.deepEqual([z('part-mark').h <= 30, z('part-mark').y + z('part-mark').h <= z('part-thread').y + 4, z('part-thread').x < 12, lastRight > w - 40, lastRight <= w - 4],
-      [true, true, true, true, true], at + ': ' + p.zones.map((x) => x.k + '@' + x.x + '+' + x.w).join(' '));
-  }
-});
-
-import { headerPicture, beadPicture } from '../lib/pane-header.mjs';
-import { NOW_KEY_ROW, liveLine, liveWords, namedSteps, rightNowModel, roadMarkPicture, roadPicture, selfRing, stepClaims, stepGridCells, stepWindow, testCount } from '../lib/mod-core.mjs';
-test('past 25 steps the grid stays 5 by 5, each cell covering neighbouring steps in its most telling state', () => {
-  const state = (n) => (n <= 5 || n === 17 ? 'done' : n === 6 ? 'current' : n === 11 ? 'claimed' : 'open');
-  const g = stepGridCells(Array.from({ length: 30 }, (_, i) => ({ n: i + 1, state: state(i + 1) })));
-  assert.deepEqual([g.side, g.cells.length, g.cells.flatMap((c) => c.steps)], [5, 25, Array.from({ length: 30 }, (_, i) => i + 1)]);
-  /* steps 5 and 6 (done, current), 11 and 12 (claimed, open), 17 and 18 (done, open) */
-  assert.deepEqual([4, 9, 14].map((i) => [g.cells[i].steps, g.cells[i].state]), [[[5, 6], 'current'], [[11, 12], 'claimed'], [[17, 18], 'open']]);
-});
+import { beadPicture } from '../lib/pane-header.mjs';
+import { NOW_KEY_ROW, namedSteps, rightNowModel, roadMarkPicture, roadPicture, selfRing, stepClaims, stepWindow } from '../lib/mod-core.mjs';
 test('a commit subject naming a step claims it, and the window slides past the claimed step to the next open one', () => {
   const claims = stepClaims('T-12 steps 2 and 4, T-13 step 1-2: the meter');
   assert.deepEqual(claims, { 'T-12': [2, 4], 'T-13': [1, 2] });
@@ -1787,17 +1016,4 @@ test('a commit subject naming a step claims it, and the window slides past the c
   /* an agent's percent text is its share of its own window, its bar still against the guard's limit */
   assert.deepEqual([ag.ring.pct, Math.round(ag.agents[0].pct)], [10, 22]);
   assert.equal(at(['T-3 ag-1 more'])[0].more.rest.length, 18);
-});
-
-test("a worker's live line words its call from the fixed table and adds the test count only once the run ends", () => {
-  assert.deepEqual([liveWords('Edit', { file_path: 'D:/r/hooks/mod/home.tsx' }), liveWords('Grep', { pattern: 'agentRow' }), liveWords('WebFetch', { url: 'https://example.com/a' }),
-    liveWords('Bash', { command: 'cd /r && ASKERDO_ROOT=x node scripts/run-tests.mjs' }), liveWords('Bash', { command: 'git commit -m "T-1 step 2: the meter" -- a' }),
-    liveWords('PowerShell', { command: 'Get-ChildItem x' }), liveWords('Skill', {})],
-  ['editing home.tsx', 'searching agentRow', 'reading example.com', 'running tests', 'committing: T-1 step 2: the meter', 'running Get-ChildItem', 'Skill']);
-  const at = 1000000;
-  const run = { words: 'running tests', at };
-  assert.ok(!JSON.stringify(liveLine(run, at + 5000)).includes('passed'), 'no count while it runs');
-  const ended = liveLine({ ...run, end: at + 9000, result: testCount('run-tests: node tests: 680 pass, 8 fail, exit 1') }, at + 10000);
-  assert.ok(ended.parts.some((p) => p.text === '8 failed' && p.tone === 'amber'));
-  assert.ok(liveLine({ ...run, end: at }, at + 6 * 60000).quiet, 'quiet past a while');
 });

@@ -3,11 +3,12 @@
  * whenever it differs and no backup is kept. A SessionStart hook must never
  * break session start, so every error logs and the exit stays 0. */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, readdirSync, cpSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { buildOutputStyle, buildChatPreferences, STYLE_FILE, STYLE_NAME } from '../lib/builder.js';
 import {
-  MOVED_FILE, pluginRoot, pluginVersion, claudeHome, dataDir, envSeam, liveSeam, loadConfig, oldDirEdits, pcDir, pluginDataDir, replacedCopy, sandboxHome, storeRoot,
+  MOVED_FILE, pluginRoot, pluginVersion, claudeHome, cliLauncher, dataDir, envSeam, liveSeam, loadConfig, oldDirEdits, pcDir, pluginDataDir, replacedCopy, sandboxHome, storeRoot,
 } from '../lib/node-helpers.mjs';
 import { appendLog, writeAtomic } from '../lib/store-io.mjs';
 
@@ -98,6 +99,8 @@ let pullHung = false;
 
 if (sandbox && sandbox.problem) {
   process.stdout.write('AskerDo: sandbox seam refused: ' + sandbox.problem + '; nothing was written.\n');
+} else if (await leftOutHere()) {
+  /* a T3 chat in a project left out gets nothing; the next other session syncs */
 } else if (replacedCopy()) {
   /* a session that outlived an update would put the old style, launcher and board
      back over the installed copy's at its next /clear */
@@ -169,6 +172,7 @@ async function main() {
   writeStyle(style, version);
   if (sandbox && sandbox.home) projectStyle(style, version);
   await writeCommand();
+  await t3StartText(cfg);
   await keepPluginUpdates(cfg);
   renameSelected();
   if (args.has('--install')) selectStyle();
@@ -283,6 +287,19 @@ async function writeCommand() {
     log((current === null ? 'created' : 'rewrote') + ' the /' + COMMAND + ' command file ' + p);
   } catch (e) {
     log('ERROR command file ' + ((e && e.message) || e));
+  }
+}
+
+/* Codex and Antigravity chats in T3 read a text prepared here, so a changed option reaches the
+   next chat without another trust review. Nothing is written until the user installs that hook. */
+async function t3StartText(cfg) {
+  const folder = join(sandbox?.home ?? homedir(), '.askerdo', 't3');
+  if (!existsSync(join(folder, 'chat-start'))) return;
+  try {
+    const { refreshStartText } = await import('../integration/t3/start-text.mjs');
+    if (refreshStartText(folder, cfg)) log('rewrote the T3 thread start text');
+  } catch (e) {
+    log('ERROR T3 thread start text ' + ((e && e.message) || e));
   }
 }
 
@@ -429,6 +446,12 @@ async function hubMain() {
   }
 }
 
+async function leftOutHere() {
+  if (!process.env.T3CODE_THREAD_ID || args.size) return false;
+  const { outOfT3 } = await import('../lib/t3-project.mjs');
+  return outOfT3(process.env.CLAUDE_PROJECT_DIR || process.cwd());
+}
+
 /* each session start maps its project's shared name to this PC's folder. */
 async function learnProject() {
   try {
@@ -444,6 +467,13 @@ async function learnProject() {
    when it changed; the board is reached as the options pull reaches it. */
 async function agentsOverride() {
   try {
+    // A T3 worker can share its parent's checkout. Leave the parent's
+    // instructions in place on startup. Explicit refreshes still write.
+    const thread = process.env.T3CODE_THREAD_ID;
+    if (thread && !args.size) {
+      const { delegateGuard } = await import('../lib/delegate-guard.mjs');
+      if (delegateGuard(thread)) return;
+    }
     const { boardUrl, localRoute } = await import('../lib/board-call.mjs');
     const url = boardUrl();
     if (!url || (/^https?:/i.test(url) && !localRoute(url))) return;
@@ -464,10 +494,7 @@ async function agentsOverride() {
  * is what external callers can point at forever. Read-compare first, so a
  * current launcher never churns. */
 function refreshLauncher(root, own = false) {
-  const target = pathToFileURL(join(pluginRoot, 'bin', 'askerdo.mjs')).href;
-  const content = '/* AskerDo launcher, maintained by the AskerDo sync; edits are overwritten */\n'
-    + 'await import(' + JSON.stringify(target) + ');\n';
-  const done = writeLauncher(root, content, own);
+  const done = writeLauncher(root, cliLauncher(), own);
   if (done) log('AskerDo launcher ' + done);
 }
 

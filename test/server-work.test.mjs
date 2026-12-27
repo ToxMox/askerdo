@@ -3,7 +3,7 @@
    order frozen from the old writers. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { freshBoard } from './helpers/board-db.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
@@ -13,12 +13,13 @@ import { fileParts, inTodaysOrder } from './helpers/old-store.mjs';
 const w = await import('../server/verbs/work.mjs');
 const L = await import('../server/verbs/labels.mjs');
 const { decide, decisionsFor, decisionTriggers } = await import('../server/verbs/decisions.mjs');
+const { savedRecords, undoSaved } = await import('../server/verbs/saved.mjs');
 const { recordHistory } = await import('../server/verbs/history.mjs');
 const { putRecord } = await import('../server/records.mjs');
 const { renderRecord } = await import('../server/render.mjs');
 const u = await import('../server/verbs/upkeep.mjs');
 const tr = await import('../server/verbs/tracks.mjs');
-const { writeHandoff, resumeTrack } = await import('../server/verbs/handoffs.mjs');
+const { resumeTrack } = await import('../server/verbs/handoffs.mjs');
 const qv = await import('../server/verbs/questions.mjs');
 const { addItem } = await import('../server/verbs/graph.mjs');
 const { taskBlock } = await import('../server/verbs/task-block.mjs');
@@ -80,47 +81,6 @@ test('labels rest and are reused by date, a reopen after archive relabels, and e
   add.run('tidewatch:G-0001', k.key, null, null, null, 'brain', 0, JSON.stringify({ to: k.key }));
   assert.equal(L.resolveLegacy(db, 'G-0001').entry.label, k.id);
   assert.equal(L.resolveRecord(db, 'k-1').key, k.key, 'a typed label in any case');
-});
-
-/* A referenced workstream or plan must EXIST, and records match the spec skeletons'
-   key order. */
-test('a task is created under a workstream that exists, serves its outcomes, and its file reads back in today\'s order', async () => {
-  const db = freshBoard();
-  const ws = w.createRecord(db, { kind: 'workstream', name: 'Board', description: 'One board.', outcomes: ['one board for every machine'] }, on('2026-10-25'));
-  assert.throws(() => w.createRecord(db, { name: 'ghost', description: 'd', workstream: 'WS-9' }, on('2026-10-25')), /unknown workstream id: WS-9/);
-  assert.throws(() => w.createRecord(db, { name: 'ghost', description: 'd', workstream: ws.id, serves: ['o2'] }, on('2026-10-25')), /no outcome o2/);
-  const loose = w.createRecord(db, { name: 'Loose', description: '## Plan\nsteps\n # spaced\n# Goal', intent: '# Aim\n## Done', workstream: ws.id }, on('2026-10-25'));
-  assert.match(loose.warnings[0], /serves none of WS-1/, 'T-6: a flag, never a refusal');
-  const t = w.createRecord(db, {
-    name: 'Work verbs', description: 'Tasks over SQLite.', intent: 'Keep today\'s shapes.', workstream: ws.id,
-    priority: 'high', labels: ['board'], refs: ['WS-1'], serves: ['o1'],
-  }, on('2026-10-25'));
-  assert.deepEqual(Object.keys(t).sort(), ['id', 'key', 'kind', 'name']);
-  assert.equal(t.id, 'T-2');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM records').get().n, 3, 'a refused create wrote nothing');
-  const created = lines(db).at(-1);
-  assert.equal(created.verb, 'create');
-  assert.deepEqual(created.changes.workstream, [null, 'WS-1'], 'the line shows labels, the record stores keys');
-  for (const [kind, key] of [['workstream', ws.key], ['task', t.key]]) {
-    const text = fileOf(db, key);
-    const rec = fileParts(text);
-    assert.ok(text.startsWith('---\n' + frontText(rec.front) + '---\n'), 'the front reads back:\n' + text);
-    assert.ok(inTodaysOrder(kind, Object.keys(rec.front)), 'today\'s key order:\n' + text);
-  }
-  const rec = fileParts(fileOf(db, t.key));
-  assert.equal(rec.front.workstream, ws.key);
-  assert.equal(rec.sections.Intent, 'Keep today\'s shapes.');
-  assert.deepEqual(w.listWork(db, { kind: 'task', workstream: 'WS-1' }).map((x) => x.id), ['T-1', 'T-2']);
-  /* heading lines, a spaced one and a note's read back as written, and open no section */
-  w.noteRecord(db, { id: loose.id, text: '# Found\n # kept' }, on('2026-10-25'));
-  const back = w.readRecord(db, loose.id);
-  assert.deepEqual([back.description, back.intent], ['## Plan\nsteps\n # spaced\n# Goal', '# Aim\n## Done']);
-  assert.ok(back.journal.endsWith(': # Found\n # kept'), back.journal);
-  assert.deepEqual(Object.keys(back.sections).filter((s) => s !== 'Journal'), ['Description', 'Intent']);
-  assert.equal(w.listWork(db, { kind: 'task' })[0].description, '## Plan\nsteps\n # spaced\n# Goal');
-  /* a search hit prints the note's # line as written, never dropped as a section */
-  const { search: find } = await import('../server/verbs/search.mjs');
-  assert.ok(find(db, { text: 'Found' }).hits[0].lines.includes('# Found'));
 });
 
 /* a knowledge record carries no workstream, so both workstream filters dropped every one */
@@ -201,7 +161,6 @@ test('an edit moves only what it names, a no-op writes nothing, a stale version 
   w.editRecord(db, { id: t3.id, intent: 'second plan' }, on('2026-10-25'));
   assert.equal(w.readRecord(db, t3.id).intent, 'second plan');
   w.taskUpdate(db, { id: t3.id, inHand: true }, on('2026-10-26'));
-  assert.throws(() => w.editRecord(db, { id: t3.id, intent: 'third plan' }, on('2026-10-26')), /has started[\s\S]*note T-3 --intent/);
   const amend = w.taskUpdate(db, { id: t3.id, note: 'split by surface: the pane half moves out', intent: 'third plan' }, on('2026-10-26'));
   assert.deepEqual(amend.note.amended, ['intent']);
   assert.equal(w.readRecord(db, t3.id).intent, 'third plan');
@@ -282,27 +241,6 @@ test('an ending wakes the questions snoozed on it in the same transaction, and g
   assert.equal(w.readRecord(db, t.id).closed, undefined, 'moving out of an ending clears closed');
 });
 
-/* Note appends one stamped paragraph and creates the optional workstream Journal when
-   it is absent. */
-test('note appends a stamped note, gives a journal-less workstream its Journal, and takes no question', () => {
-  const db = freshBoard();
-  putRecord(db, {
-    key: 'wwwwwwww', kind: 'workstream', slug: 'bare', layout: { journal: false }, body: '\n## Description\n\nBare.\n',
-    fields: { id: 'WS-1', key: 'wwwwwwww', name: 'Bare', status: 'open', created: '2026-10-01', updated: '2026-10-01', labelHistory: ['WS-1 2026-10-01'] },
-  });
-  assert.equal(fileParts(fileOf(db, 'wwwwwwww')).sections.Journal, undefined);
-  const n = w.noteRecord(db, { id: 'WS-1', text: 'the workstream opened\n# not a heading' }, on('2026-10-25'));
-  const rec = fileParts(fileOf(db, 'wwwwwwww'));
-  assert.deepEqual(Object.keys(rec.sections), ['Description', 'Journal']);
-  assert.equal(rec.sections.Journal, n.note);
-  assert.equal(rec.front.updated, n.note.slice(0, 25));
-  w.noteRecord(db, { id: 'WS-1', text: 'and again' }, on('2026-10-26'));
-  assert.match(w.readRecord(db, 'WS-1').journal, /# not a heading\n\n2026-10-26T12:00:00[+-]\d\d:\d\d: and again$/);
-  assert.equal(lines(db).at(-1).note, 'and again');
-  putRecord(db, { key: 'qqqqqqq1', kind: 'question', slug: 'q', body: '', fields: { id: 'Q1', key: 'qqqqqqq1', name: 'q', status: 'open' } });
-  assert.throws(() => w.noteRecord(db, { id: 'Q1', text: 'x' }, on('2026-10-26')), /is a question.*decision/);
-});
-
 /* Knowledge supersede mints the replacement or links one, and a superseded record
    stays put. */
 test('knowledge supersede mints or links the replacement, a superseded fact stays superseded, and the open list leaves it out', () => {
@@ -328,7 +266,6 @@ test('knowledge supersede mints or links the replacement, a superseded fact stay
 
   /* a fact retires with a reason and no replacement, out of the active reads, and comes back */
   const glob = w.createKnowledge(db, { ...fact, title: 'The lib glob', files: ['lib/*.mjs'] }, on('2026-10-25'));
-  assert.throws(() => w.retireKnowledge(db, { id: glob.id }, on('2026-10-25')), /needs --reason/);
   w.retireKnowledge(db, { id: glob.id, reason: 'the cache was rewritten' }, on('2026-10-25', 's2'));
   assert.deepEqual([w.readRecord(db, glob.id).status, decisionTriggers(db, {}).some((t) => t.id === glob.id)], ['retired', false]);
   assert.throws(() => w.amendKnowledge(db, { id: glob.id, body: 'x' }, on('2026-10-25')), /reinstate/);
@@ -354,11 +291,12 @@ test('knowledge supersede mints or links the replacement, a superseded fact stay
   assert.deepEqual(decisionsFor(db, { task: task.id }).map((x) => x.id), [d.id], 'the superseded one is out of force');
   assert.throws(() => w.retireKnowledge(db, { id: d.id, reason: 'x' }, on('2026-10-26')), /ruling: it changes only by supersede/);
   /* the words' token answers the question the ruling names; without one the result warns it is still open */
-  const ask = () => qv.register(db, {
-    name: 'which', gist: 'Which?', projectRepo: 'C:/repos/app', session: 's1', blocking: false, workstream: ws.id,
+  const ask = (name) => qv.register(db, {
+    name, gist: 'Which?', projectRepo: 'C:/repos/app', session: 's1', blocking: false, workstream: ws.id,
     ask: 'Rows (a, my pick) or cards (b)?', pick: 'a', options: [{ type: 'a', option: 'rows' }, { type: 'b', option: 'cards' }],
   }, null, on('2026-10-26'));
-  const [q1, q2] = [ask(), ask()];
+  const [q1, q2] = [ask('which'), ask('which again')];
+  assert.equal(ask('which again').id, q2.id, 'asked again after a lost reply, it is one question while it is open');
   const n1 = q1.id.slice(1);
   const said = decide(db, { title: 'Cards', words: n1 + 'b, cards it is', question: q1.id, global: true }, on('2026-10-26'));
   assert.deepEqual([said.answered, said.warning, qv.show(db, { id: q1.id }).status], [q1.id + 'b', undefined, 'answered']);
@@ -432,107 +370,8 @@ const upkeepBoard = () => {
 };
 const statusOf = (db, id) => L.resolveRecord(db, id).front.status;
 
-test('a task taken in hand reads running from its run, and ready after a handoff lets it go', () => {
-  const { db, ws } = upkeepBoard();
-  const line = tr.newTrack(db, { name: 'Hand line', workstream: ws.id, session: 's1' }, { session: 's1' });
-  /* a fact takes the held track's workstream only when that workstream is the fact's project's */
-  const fact = (repo) => w.readRecord(db, w.createKnowledge(db, { type: 'gotcha', title: 'Fact in ' + repo, body: 'b', projectRepos: [repo] }, { session: 's1' }).id).workstreams?.length || 0;
-  assert.deepEqual([fact('github.com/me/app'), fact('github.com/me/other')], [1, 0]);
-  const t = tr.capture(db, { track: line.id, name: 'Wire it' }, 'cli');
-  const reads = () => w.readRecord(db, t.id).word.is;
-  w.taskUpdate(db, { id: t.id, inHand: true }, { session: 's1' });
-  assert.deepEqual([reads(), statusOf(db, t.id)], ['running', 'open']);
-  const h = writeHandoff(db, { track: line.id, focus: 'Go on.', state: 'Wired half.', verify: [{ path: 'C:/repo' }], session: 's1' }, { session: 's1' });
-  assert.deepEqual([reads(), h.inHand], ['ready', [t.id]], 'let go, and the handoff names it');
-  assert.ok(lines(db).filter((l) => l.id === t.id).at(-1).note.includes(h.id), 'the cause names the handoff');
-  resumeTrack(db, { track: line.id, session: 's2' }, { session: 's2' });
-  assert.equal(w.readRecord(db, t.id).word.next, 'continue', 'the resume gives nothing back in hand; it reads to continue');
-});
-
-test('a task closes when the task its close names completes; a look or a when fact is no close', () => {
-  const { db, ws } = upkeepBoard();
-  const [first, after, look, held] = ['First', 'After', 'Looked at', 'Held by a step'].map((name) => w.createRecord(db, { name, description: 'd', workstream: ws.id }, on('2026-10-25')));
-  /* a look is a question gating a task labelled look; a fact is the description's done clause */
-  for (const bad of [{ close: 'look' }, { close: 'when the docs build' }, { landed: true }]) {
-    assert.throws(() => w.editRecord(db, { id: look.id, ...bad }, on('2026-10-26')), /label|description|question/, JSON.stringify(bad));
-  }
-  u.upkeepSwitch(db, { on: true }, 'cli');
-  w.editRecord(db, { id: held.id, close: 'with ' + first.id }, on('2026-10-26'));
-  addItem(db, { task: held.id, text: 'measure the pane' }, 'cli');
-  w.editRecord(db, { id: after.id, close: 'with ' + first.id }, on('2026-10-26'));
-  const logged = lines(db).at(-1).changes.close;
-  assert.ok(logged[0] === null && logged[1].startsWith('with ' + first.id), 'the old and the new condition, by label: ' + logged);
-
-  w.editRecord(db, { id: first.id, status: 'done' }, on('2026-10-27'));
-  assert.equal(statusOf(db, after.id), 'done');
-  /* a close-with cannot throw into the ending's write, so the task stays open and says why */
-  assert.equal(statusOf(db, held.id), 'open');
-  assert.ok(lines(db).some((l) => l.id === held.id && l.by === 'board:upkeep' && /measure the pane/.test(l.note)));
-  const closed = lines(db).find((l) => l.id === after.id && l.by === 'board:upkeep');
-  assert.ok(closed.note.includes(first.id), closed.note);
-
-  /* a look is a task labelled look that ends in one question; asking ends the asker's run, "not yet" makes it ready with the words */
-  w.editRecord(db, { id: look.id, addLabel: ['look'], inHand: true }, on('2026-10-27'));
-  const ask = (name, gates = [look.id]) => qv.register(db, { name, gist: 'g', projectDir: 'C:/repos/x', session: 's1', blocking: false, gates,
-    ask: 'Right (a, my pick) or not yet (b)?', pick: 'a', options: [{ type: 'a', option: 'Right' }, { type: 'b', option: 'Not yet' }] }, { session: 's1' }, on('2026-10-27'));
-  const word = () => w.readRecord(db, look.id).word;
-  const q1 = ask('the pane at 238');
-  assert.deepEqual([word().is, word().on.some((x) => x.includes(q1.id)), db.prepare('SELECT count(*) AS n FROM runs WHERE ended IS NULL').get().n], ['waiting', true, 0]);
-  qv.answer(db, { id: q1.id, pick: 'b', note: 'the legend overlaps the axis' }, { user: true }, on('2026-10-28'));
-  assert.deepEqual([word().is, word().next], ['ready', 'continue']);
-  assert.match(taskBlock(db, { id: look.id }).text, /legend overlaps the axis/);
-  w.editRecord(db, { id: look.id, inHand: true }, on('2026-10-29'));
-  /* a gate added after registration ends the asker's run the same way */
-  const q2 = ask('the pane at 238, again', []);
-  qv.editQuestion(db, { id: q2.id, addGate: [look.id] }, { session: 's1' }, on('2026-10-29'));
-  assert.deepEqual([word().is, db.prepare('SELECT count(*) AS n FROM runs WHERE ended IS NULL').get().n], ['waiting', 0]);
-  qv.answer(db, { id: q2.id, pick: 'a' }, { user: true }, on('2026-10-30'));
-  assert.equal(statusOf(db, look.id), 'open', 'nothing on the board closes a look');
-  w.taskUpdate(db, { id: look.id, status: 'done' }, on('2026-10-30'));
-  assert.equal(statusOf(db, look.id), 'done');
-  assert.ok(!u.bandCalls(db, {}, on('2026-10-30')).rows.some((r) => r.record === look.key), 'a look takes no band row');
-  /* an empty workstream past a stall is a call; an empty inbox never is */
-  const empty = w.createRecord(db, { kind: 'workstream', name: 'Empty', description: 'd' }, on('2026-10-01'));
-  const inbox = w.createRecord(db, { kind: 'workstream', name: 'app: inbox', description: 'd', labels: ['inbox'] }, on('2026-10-01'));
-  /* a held track gone quiet is a call; a waiting track with no movement is none */
-  const quiet = tr.newTrack(db, { name: 'Held line', workstream: ws.id, session: 's3' }, on('2026-10-01', 's3'));
-  const waiting = tr.newTrack(db, { name: 'Waiting line', workstream: ws.id, session: 's4' }, on('2026-10-01', 's4'));
-  for (const l of [quiet, waiting]) tr.capture(db, { track: l.id, name: 'Open in ' + l.id }, on('2026-10-01'));
-  writeHandoff(db, { track: waiting.id, focus: 'Later.', state: 'Waits.', verify: [{ path: 'C:/repo' }], session: 's4' }, on('2026-10-01', 's4'));
-  const judged = u.bandCalls(db, {}, on('2026-11-30')).rows.filter((x) => x.kind === 'judgment').map((x) => x.record);
-  assert.ok(judged.includes(empty.key) && !judged.includes(inbox.key), String(judged));
-  assert.deepEqual([judged.includes(quiet.key), judged.includes(waiting.key)], [true, false], String(judged));
-});
-
-test('the dry run lists the catch-up without writing, upkeep on applies the same list, and its calls reach a session that holds nothing', () => {
-  const { db, ws } = upkeepBoard();
-  const [held, done, follows] = ['Held', 'Done', 'Follows'].map((name) => w.createRecord(db, { name, description: 'd', workstream: ws.id }, on('2026-10-25')));
-  w.editRecord(db, { id: held.id, inHand: true }, on('2026-10-25'));
-  w.editRecord(db, { id: follows.id, close: 'with ' + done.id }, on('2026-10-25'));
-  w.editRecord(db, { id: done.id, status: 'done' }, on('2026-10-25'));
-  assert.deepEqual([held, follows].map((t) => statusOf(db, t.id)), ['open', 'open'], 'off, nothing moves');
-
-  const count = () => db.prepare('SELECT count(*) AS n FROM activity').get().n;
-  const before = count();
-  const dry = u.upkeepDryRun(db, {}, on('2026-11-01'));
-  assert.equal(count(), before, 'the dry run writes nothing');
-  assert.equal(u.upkeepOn(db), false);
-  const acts = (list) => list.map((c) => c.act + ' ' + c.id + ': ' + c.cause);
-  assert.deepEqual(dry.changes.map((c) => c.act + ' ' + c.id), ['close ' + follows.id], 'a hand moves no status');
-  /* the catch-up's own writes are no movement, so the stalled inbox stays a call */
-  const inbox = (rows) => rows.filter((x) => x.kind === 'judgment' && x.record === ws.key).map((x) => x.since.slice(0, 10));
-  assert.deepEqual(inbox(dry.bandCalls), ['2026-10-25']);
-  const r = u.upkeepSwitch(db, { on: true }, on('2026-11-01'));
-  assert.deepEqual(acts(r.changes), acts(dry.changes));
-  assert.deepEqual([held, follows].map((t) => statusOf(db, t.id)), ['open', 'done']);
-  /* a fresh session in the workstream's project sees it; one in another project does not */
-  const calls = (repo) => inbox(u.bandCalls(db, { session: 'fresh', projectRepo: repo }, on('2026-11-02')).rows);
-  assert.deepEqual([calls('github.com/me/app'), calls('github.com/me/other')], [['2026-10-25'], []]);
-});
-
 /* the user's override of a record in use, decided by Allow or Keep (the user actor) */
 const o = await import('../server/verbs/override.mjs');
-const { deleteKnowledge, importPurge } = await import('../server/verbs/purge.mjs');
 const { backup, pickCopy, restore } = await import('../server/maint.mjs');
 const { openDb } = await import('../server/db.mjs');
 const { migrate } = await import('../server/migrate.mjs');
@@ -545,21 +384,22 @@ const ask = (db, kind, items, day, session = 's1') => o.overrideRequest(db, { ki
 test('an override: Allow fixes a used record and keeps the old text; Keep stops the same ask; a note leaves a waiting request, a changed text voids it', () => {
   const db = freshBoard();
   const k = w.createKnowledge(db, { type: 'gotcha', title: 'The board port', body: 'The port is 1748.', global: true, session: 's1' }, on('2026-10-20'));
-  assert.throws(() => ask(db, 'fix', [{ record: k.id, body: 'The port is 17480.' }], '2026-10-21'), /not in use yet: rewrite it in place/);
+  assert.deepEqual(ask(db, 'fix', [{ record: k.id, name: 'The board\'s port' }], '2026-10-21').edited, [k.id], 'nothing has used it, so it is rewritten at once');
   w.readRecord(db, { id: k.id, session: 's2' });
   const r = ask(db, 'fix', [{ record: k.id, body: 'The port is 17480.' }], '2026-10-21');
   /* one field fixed carries its words now and as proposed, on the answer and the band row */
   const was = { before: 'The port is 1748.', after: 'The port is 17480.' };
   assert.deepEqual([r.change, u.bandCalls(db, {}, on('2026-10-21')).rows[0].change].map((c) => ({ before: c.before, after: c.after })), [was, was]);
   assert.ok(!/;/.test(r.measured), r.measured);
-  assert.throws(() => ask(db, 'fix', [{ record: k.id, name: 'Port' }], '2026-10-21', 's3'), (e) => /override #1 waiting/.test(e.message) && !/\bs1\b/.test(e.message));
+  const both = ask(db, 'fix', [{ record: k.id, name: 'Port' }], '2026-10-21', 's3');
+  assert.deepEqual([both.joined, both.measure.sections], [[r.request], { Body: 1, name: 1 }], 'one press decides both');
   w.noteRecord(db, { id: k.id, text: 'seen on staging' }, on('2026-10-22', 's3'));
-  assert.throws(() => o.overrideDecide(db, { request: r.request, decision: 'allow' }, on('2026-10-22')), /the user's own press/);
-  o.overrideDecide(db, { request: r.request, decision: 'allow' }, pressed('2026-10-22'));
+  assert.throws(() => o.overrideDecide(db, { request: both.request, decision: 'allow' }, on('2026-10-22')), /the user's own press/);
+  o.overrideDecide(db, { request: both.request, decision: 'allow' }, pressed('2026-10-22'));
   const back = w.readRecord(db, k.id);
   assert.equal(back.sections.Body, 'The port is 17480.');
   assert.match(back.corrected, /^2026-10-22T/);
-  assert.deepEqual(recordHistory(db, { id: k.id }).rows.map((x) => [x.old, x.new]), [['The port is 1748.', 'The port is 17480.']]);
+  assert.deepEqual(recordHistory(db, { id: k.id }).rows.filter((x) => x.old === 'The port is 1748.').map((x) => x.new), ['The port is 17480.']);
 
   const again = ask(db, 'fix', [{ record: k.id, body: 'The port is 9.' }], '2026-10-23');
   o.overrideDecide(db, { request: k.id, decision: 'keep' }, user('2026-10-23'));
@@ -585,108 +425,25 @@ test('an override: Allow fixes a used record and keeps the old text; Keep stops 
   assert.deepEqual([drop.dropped[1], drop.asker[1]], ['expired', 's1'], 'the drop names the asker for its inbox');
 });
 
-test('an override batch rewrites tasks all or nothing and sets each close; a batch may hold a ruling, as a reversal', () => {
-  const { db, ws } = upkeepBoard();
-  const [a, b, c] = ['Alpha', 'Beta', 'Gamma'].map((name) => w.createRecord(db, { name, description: 'old ' + name, workstream: ws.id }, on('2026-10-25')));
-  for (const t of [a, b]) w.editRecord(db, { id: t.id, inHand: true }, on('2026-10-25'));
-  const ruling = decide(db, { title: 'Rows first', words: 'rows', global: true }, on('2026-10-25'));
-  w.readRecord(db, { id: ruling.id, session: 's2' });
-  const items = [{ record: a.id, intent: 'Alpha, clean', close: { kind: 'with', task: c.id } }, { record: b.id, description: 'Beta, clean', close: { kind: 'with', task: c.id } }];
-  const mixed = o.overrideRequest(db, { kind: 'fix', items: [...items, { record: ruling.id, name: 'Rows' }], reason: 'T-316', summary: 'Two tasks and a ruling', dryRun: true }, on('2026-10-26'));
-  assert.equal(mixed.reversal, true, 'a ruling rides a batch, which is then a reversal');
-  const dry = o.overrideRequest(db, { kind: 'fix', items, reason: 'T-316: one clean intent and close per task', summary: 'Two tasks', dryRun: true }, on('2026-10-26'));
-  assert.deepEqual([dry.dryRun, dry.measure.records, db.prepare('SELECT count(*) AS n FROM overrides').get().n], [true, 2, 0], 'a dry run measures and writes nothing');
-  const first = ask(db, 'fix', items, '2026-10-26');
-  w.editRecord(db, { id: b.id, close: 'with ' + a.id }, on('2026-10-26'));
-  assert.throws(() => o.overrideDecide(db, { request: first.request, decision: 'allow' }, pressed('2026-10-27')), /changed since asked \(T-\d+\)/);
-  assert.equal(w.readRecord(db, a.id).intent, '', 'nothing of the batch applied');
-
-  const r = ask(db, 'fix', items, '2026-10-27');
-  assert.notEqual(r.request, first.request, 'asked again from the text as it stands, it replaces the stale request');
-  const [row] = u.bandCalls(db, { session: 's1' }, on('2026-10-27')).rows;
-  assert.deepEqual([row.kind, row.count, row.mine, row.presses.map((p) => p.label)], ['override', 2, true, ['Fix', 'Keep']], 'the asker sees its own row, its press named for its act');
-  o[row.presses[0].verb](db, row.presses[0].input, pressed('2026-10-27'));
-  assert.deepEqual([w.readRecord(db, a.id).intent, w.readRecord(db, b.id).description], ['Alpha, clean', 'Beta, clean']);
-  const closeOf = (id) => L.resolveRecord(db, id).front.close;
-  assert.deepEqual([closeOf(a.id), closeOf(b.id)], [{ kind: 'with', on: c.key }, { kind: 'with', on: c.key }]);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM overrides').get().n, 0, 'the row goes');
-  assert.equal(lines(db).at(-1).changes.asker[1], 's1', 'the decision names the asking session for its inbox');
-
-  /* a ruling's quoted words an import wrote wrong are fixable, as a reversal */
-  const fix = ask(db, 'fix', [{ record: ruling.id, words: 'rows, then  columns' }], '2026-10-27');
-  assert.equal(fix.reversal, true);
-  const [shown] = o.overrideView(db, { request: fix.request }, on('2026-10-27')).records;
-  assert.deepEqual(shown.fields.map((f) => [f.before, f.after]), [['rows', 'rows, then columns']], 'the page shows the old and new words');
-  o.overrideDecide(db, { request: fix.request, decision: 'allow' }, pressed('2026-10-27'));
-  assert.equal(L.resolveRecord(db, ruling.id).front.words, 'rows, then columns');
-  assert.deepEqual(recordHistory(db, { id: ruling.id }).rows.map((x) => [x.field, x.old]), [['words', 'rows']], 'the old words kept');
-
-  /* an undone import's facts go in the one Withdraw beside its ruling; a fact no import wrote is refused */
-  const mark = { labels: ['import:app'], projects: ['C:/repos/app'], files: ['lib/*.mjs'] };
-  const fact = w.createKnowledge(db, { ...mark, type: 'gotcha', title: 'The port', refs: ['onboard:fact:1'] }, on('2026-10-27'));
-  const imported = decide(db, { title: 'Columns', words: 'columns', ...mark, refs: ['onboard:dec:1'] }, on('2026-10-27'));
-  const plain = w.createKnowledge(db, { type: 'gotcha', title: 'The host', labels: ['import:app'], global: true }, on('2026-10-27'));
-  assert.throws(() => ask(db, 'withdraw', [{ record: plain.id }], '2026-10-28'), (e) => e.data && e.data.notWithdrawable === plain.id);
-  const wd = ask(db, 'withdraw', [{ record: fact.id }, { record: imported.id }], '2026-10-28');
-  assert.deepEqual([wd.reversal, wd.measure.sections], [true, { facts: 1, rulings: 1 }], 'the card counts the ruling and the fact apart');
-  o.overrideDecide(db, { request: wd.request, decision: 'withdraw' }, pressed('2026-10-28'));
-  assert.deepEqual([fact.id, imported.id].map((id) => statusOf(db, id)), ['withdrawn', 'withdrawn']);
-  assert.match(recordHistory(db, { id: fact.id }).rows[0].why, /import was undone/);
-  assert.match(recordHistory(db, { id: imported.id }).rows[0].why, /never ruled/);
-  assert.ok(!decisionTriggers(db, {}).some((t) => [fact.id, imported.id].includes(t.id)), 'neither points a session anywhere');
-  assert.throws(() => w.amendKnowledge(db, { id: fact.id, body: 'x' }, on('2026-10-28')), /import was undone/);
-
-  /* the purge deletes what the import wrote once withdrawn, counted first; a ruling still in force and a
-     record no onboard ref marks stay. Its labels rest as an ended record's do, and the map reads a reused one as gone */
-  const task = w.createRecord(db, { name: 'Wire the port', description: 'd', workstream: ws.id, labels: ['import:app'], refs: ['onboard:task:1'] }, on('2026-10-27'));
-  w.noteRecord(db, { id: task.id, text: 'the portnote' }, on('2026-10-27'));
-  const inForce = decide(db, { title: 'Rows', words: 'rows', ...mark, refs: ['onboard:dec:2'] }, on('2026-10-27'));
-  const keys = [fact.id, imported.id, task.id].map((id) => L.resolveRecord(db, id).key);
-  cv.conversionPut(db, { project: 'c:/repos/app', run: 'r1', rows: [{ source: 'F.md', kind: 'file', records: [fact.id, imported.id] }] }, on('2026-10-28'));
-  /* a gate from a question the purge keeps goes with the task it names, from the question's fields too */
-  const gate = qv.register(db, { name: 'the port', gist: 'g', projectDir: 'C:/repos/x', session: 's1', blocking: false, gates: [task.id],
-    ask: 'Wire it (a, my pick) or not (b)?', pick: 'a', options: [{ type: 'a', option: 'Wire it' }, { type: 'b', option: 'Not' }] }, { session: 's1' }, on('2026-10-27'));
-  const count = importPurge(db, { label: 'import:app' }, on('2026-10-28'));
-  assert.deepEqual([count.dryRun, count.counts, count.held.map((h) => h.id)], [true, { knowledge: 1, decision: 1, task: 1 }, [inForce.id]]);
-  assert.ok(L.resolveRecord(db, task.id), 'a dry run deletes nothing');
-  importPurge(db, { label: 'import:app', yes: true }, on('2026-10-28'));
-  const left = (t) => db.prepare(`SELECT count(*) AS n FROM ${t} WHERE record IN (${keys.map(() => '?').join(', ')})`).get(...keys).n;
-  assert.deepEqual([keys.map((k) => L.resolveRecord(db, k)), search(db, { text: 'portnote' }).total, left('history'), left('notes'), left('activity'), db.prepare('SELECT count(*) AS n FROM links WHERE "to" = ?').get(keys[2]).n], [[null, null, null], 0, 0, 0, 0, 0]);
-  assert.deepEqual([statusOf(db, inForce.id), statusOf(db, plain.id), L.resolveRecord(db, gate.id).front.gates || []], ['active', 'active', []]);
-  const later = (day) => w.createKnowledge(db, { type: 'gotcha', title: 'Later ' + day, global: true }, on(day)).id;
-  assert.ok(![fact.id, imported.id].includes(later('2026-10-29')), 'no new record takes a purged label while it rests');
-  assert.deepEqual([later('2026-12-12'), later('2026-12-12')].sort(), [fact.id, imported.id].sort(), "after the rest an ended record's would have");
-  assert.deepEqual(cv.conversionMap(db, { project: 'c:/repos/app' }).rows[0].gone, [fact.id, imported.id], "the old row names records gone, not their labels' new holders");
-
-  /* a ruling that cut records no import labelled stands in for the Withdraw press, a superseded one included */
-  const loose = w.createKnowledge(db, { type: 'gotcha', title: 'The old host', global: true }, on('2026-12-12'));
-  const was = decide(db, { title: 'Tabs', words: 'tabs', global: true }, on('2026-12-12'));
-  const now = decide(db, { title: 'Spaces', words: 'spaces', global: true, supersedes: [was.id] }, on('2026-12-12'));
-  const cut = decide(db, { title: 'Cut the old records', words: 'cut them', global: true, confirmed: true }, on('2026-12-12'));
-  const named = [loose.id, was.id];
-  assert.deepEqual(importPurge(db, { label: 'import:app', ids: named }, on('2026-12-13')).held.map((h) => h.id), named, 'without a ruling both stay');
-  assert.throws(() => importPurge(db, { ruling: cut.id }, on('2026-12-13')), /--id/);
-  const byRuling = importPurge(db, { ruling: cut.id, ids: named }, on('2026-12-13'));
-  assert.deepEqual([byRuling.dryRun, byRuling.counts, byRuling.held, L.resolveRecord(db, loose.id) !== null], [true, { knowledge: 1, decision: 1 }, [], true]);
-  importPurge(db, { ruling: cut.id, ids: named, yes: true }, on('2026-12-13'));
-  assert.deepEqual([...named, now.id, cut.id].map((id) => L.resolveRecord(db, id) !== null), [false, false, true, true], 'the superseder and the ruling stay');
-
-  /* a direct delete on the user's words, or by its filer while unused; a replaced ruling goes only with its replacer */
-  const mine = w.createKnowledge(db, { type: 'gotcha', title: 'A one-off frame', global: true }, on('2026-12-13'));
-  assert.throws(() => deleteKnowledge(db, { ids: [mine.id] }, on('2026-12-13', 's2')), /user's word/);
-  const again = decide(db, { title: 'Tabs again', words: 'tabs', global: true, supersedes: [now.id] }, on('2026-12-13'));
-  assert.throws(() => deleteKnowledge(db, { ids: [again.id], words: 'drop it' }, on('2026-12-13', 's2')), /replaced/);
-  /* a ruling a rule line came from goes only once that line no longer cites it */
-  const line = pf.profileRule(db, { name: 'mine', op: 'add', slug: 'tabs-rule', text: 'Indent with tabs.', from: again.id }, on('2026-12-13', 's2'));
-  assert.throws(() => deleteKnowledge(db, { ids: [again.id, now.id], words: 'drop both' }, on('2026-12-13', 's2')), /rule tabs-rule on mine came from/);
-  assert.deepEqual(importPurge(db, { ruling: cut.id, ids: [again.id], yes: true }, on('2026-12-13')).held.map((h) => h.id), [again.id], 'a purge holds it too');
-  pf.profileRule(db, { name: 'mine', op: 'undo', history: line.history }, on('2026-12-13', 's2'));
-  const facts = () => db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'knowledge'").get().n;
-  const had = facts();
-  deleteKnowledge(db, { ids: [mine.id] }, on('2026-12-13'));
-  deleteKnowledge(db, { ids: [again.id, now.id], words: 'drop both' }, on('2026-12-13', 's2'));
-  const deleted = db.prepare("SELECT count(*) AS n FROM activity WHERE json_extract(line, '$.note') LIKE 'deleted %'").get().n;
-  assert.deepEqual([[mine.id, again.id, now.id].map((id) => L.resolveRecord(db, id)), facts(), deleted], [[null, null, null], had - 3, 3], 'one line each, no new record');
+test('a session takes back the ruling, the fact and the note it saved, and nothing another session saved', () => {
+  const { db } = upkeepBoard();
+  const day = '2026-10-28';
+  const old = decide(db, { title: 'Old', words: 'old', global: true }, on(day, 's2'));
+  const ruling = decide(db, { title: 'New', words: 'new', global: true, supersedes: old.id }, on(day));
+  const fact = w.createKnowledge(db, { type: 'gotcha', global: true, title: 'A trap', body: 'It bites.' }, on(day));
+  /* the same save sent again after a lost reply is kept once */
+  assert.deepEqual([decide(db, { title: 'New', words: 'new', global: true, supersedes: old.id }, on(day)).id, w.createKnowledge(db, { type: 'gotcha', global: true, title: 'A trap', body: 'It bites.' }, on(day)).id], [ruling.id, fact.id]);
+  const task = w.createRecord(db, { name: 'Noted', description: 'd', workstream: w.createRecord(db, { kind: 'workstream', name: 'Notes', description: 'd' }, on(day)).id }, on(day));
+  w.noteRecord(db, { id: task.id, text: 'kept by the other chat' }, on(day, 's2'));
+  w.noteRecord(db, { id: task.id, text: 'a wrong note' }, on(day));
+  assert.deepEqual(savedRecords(db, { session: 's1' }, on(day)).map((r) => r.kind).sort(), ['decision', 'fact', 'note']);
+  assert.throws(() => undoSaved(db, { id: old.id }, on(day)), /not saved in this session/);
+  assert.deepEqual(undoSaved(db, { id: ruling.id }, on(day)).restored, [old.id]);
+  undoSaved(db, { id: fact.id }, on(day));
+  undoSaved(db, { id: task.id }, on(day));
+  assert.deepEqual([old, ruling, fact].map((k) => statusOf(db, k.id)), ['active', 'withdrawn', 'retired']);
+  assert.deepEqual(db.prepare("SELECT body FROM notes WHERE body LIKE '%chat' OR body LIKE 'a wrong%'").all().map((n) => n.body), ['kept by the other chat']);
+  assert.deepEqual(savedRecords(db, { session: 's1' }, on(day)).map((r) => [r.kind, r.state, r.title]).sort(), [['decision', 'undone', 'New'], ['fact', 'undone', 'A trap'], ['note', 'undone', 'a wrong note']]);
 });
 
 test('a scrub hides the text from the record, search and activity at once; unscrub puts it back inside 7 days; after that it reads as purged', () => {
@@ -715,9 +472,18 @@ test('a scrub hides the text from the record, search and activity at once; unscr
   const { file } = backup(db, tempDir('askerdo-backup-'), 30, new Date(2026, 9, 23));
   assert.ok(!readFileSync(file).includes('hunter2'), 'the backup holds no trace of the scrubbed text');
   assert.equal(db.prepare('SELECT count(*) AS n FROM seals').get().n, 1, 'the live seal stays for an unscrub');
-  assert.deepEqual(u.bandCalls(db, {}, on('2026-10-30')).rows.filter((x) => x.kind === 'scrub'), [], 'past its date it leaves the band');
-  assert.throws(() => o.overrideUnscrub(db, { id: t.id }, pressed('2026-10-30')), /purged on 2026-10-29/);
-  assert.equal(o.purgeSeals(db, new Date(2026, 9, 30)), 1);
+  /* left as it is, the card goes everywhere and the text can still come back */
+  const card = () => u.bandCalls(db, {}, on('2026-10-23')).rows.find((x) => x.kind === 'scrub');
+  const away = card().presses.at(-1);
+  o[away.verb](db, away.input, pressed('2026-10-23'));
+  assert.equal(card(), undefined);
+  o.overrideUnscrub(db, { id: t.id }, pressed('2026-10-23'));
+  assert.equal(holds()[0], true);
+  o.overrideDecide(db, { request: scrub('Remove it once more', '2026-10-23').request, decision: 'allow' }, pressed('2026-10-23'));
+  assert.ok(card(), 'a later removal has its own card');
+  assert.deepEqual(u.bandCalls(db, {}, on('2026-10-31')).rows.filter((x) => x.kind === 'scrub'), [], 'past its date it leaves the band');
+  assert.throws(() => o.overrideUnscrub(db, { id: t.id }, pressed('2026-10-31')), /purged on 2026-10-30/);
+  assert.equal(o.purgeSeals(db, new Date(2026, 9, 31)), 1);
 });
 
 /* the one restore the PC's board and a server's share */

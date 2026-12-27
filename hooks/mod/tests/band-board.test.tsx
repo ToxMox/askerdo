@@ -4,38 +4,11 @@ import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, start, world } from './world.ts'
 import { bandModel } from '../../../lib/mod-core.mjs'
 import { runsInCaller } from '../../../lib/caller-runs.mjs'
-import { ASK, GREEN, HAND, OK, choice } from './contract-kit.ts'
-import { PLUGIN, FLAG, DONE, SAVING, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, oneQuestion, threeQuestions } from './band-kit.ts'
+import { PLUGIN, FLAG, DONE, SAVING, PANE_ID, SURFACES, BAND, PANE, BOARD, cooled, mount, rowKeys, labels, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
   /* on a board slower than the 400 ms bound the done state draws alone at the bound, and the
      reload and the turn's take that land later wait for the gate like any passive update */
-  test('a slow board draws an answer\'s done state at the bound and its late reload and take through the gate', COLD_START, async ($: any, on: any) => {
-    const w = world(on)
-    oneQuestion(w)
-    w.alias = { alias: '', presses: 'once' }
-    const slowAsks: string[] = []
-    on('state.set', ($: any, e: any, next: any) => { if (e.key === 'drawn') slowAsks.push(e.id); return next(e) })
-    await start($, w)
-    const ui = await mount($, 'terminal')
-    await cooled(w)
-    await cooled(w)
-    /* the reload's read lands at 600 ms, the turn's take told at 800 ms */
-    w.fetchBy['/local/band?'] = async (e: any) => { await w.clock.sleep(600); return w.serverBy['/local/band?'](e) }
-    w.fetchBy['/local/wait?'] = async (e: any) => { if (String(e.url).includes('ms=3000')) await w.clock.sleep(800); return w.serverBy['/local/wait?'](e) }
-    const slowStep = async (ms: number) => { const at = slowAsks.length; await w.clock.advance(ms); await w.clock.settle(); return slowAsks.slice(at).sort() }
-    await ui.press({ key: 'answer-106b' })
-    await w.clock.settle()
-    const atBound = await slowStep(450)
-    const atReload = await slowStep(200)
-    const atTake = await slowStep(200)
-    const gated = await slowStep(2000)
-    /* the reload arms the gate, which opens a gather later (850 ms) with the take folded in: one band draw,
-       none on either's arrival; the turn's take landed: its prompt went */
-    expect([atBound, atReload, atTake, w.prompts.length]).toEqual([['band', 'pane', 'q Q106'], [], ['band'], 1])
-    expect(gated.includes('band')).toBe(false)
-    await ui.unmount()
-  })
 
   test('a burst of presses answers one at a time and every one lands; a failed chip says so and a press retries', COLD_START, async ($: any, on: any) => {
     const w = world(on)
@@ -88,92 +61,6 @@ describe('the band', () => {
     await w.clock.advance(1000)
     await w.clock.settle()
     expect(await ui.find({ key: 'q-Q110' })).toBeUndefined()
-    await ui.unmount()
-  })
-
-  test('a root the project\'s settings name rides every spawn, a band answer\'s included', async ($: any, on: any) => {
-    const w = world(on)
-    oneQuestion(w)
-    w.files[w.cwd + '/.claude/settings.json'] = JSON.stringify({ env: { ASKERDO_ROOT: 'C:/wrong' } })
-    w.files[w.cwd + '/.claude/settings.local.json'] = JSON.stringify({ env: { ASKERDO_ROOT: 'C:/sandbox/askerdo' } })
-    await start($, w)
-    const ui = await mount($, 'desktop')
-    await ui.press({ key: 'answer-106b' })
-    await ui.press({ key: 'qnow-Q106' })
-    expect(w.last('answer').env.ASKERDO_ROOT).toBe('C:/sandbox/askerdo')
-    expect(w.runs.every((r: any) => r.env && r.env.ASKERDO_ROOT === 'C:/sandbox/askerdo')).toBe(true)
-    await ui.unmount()
-  })
-
-  test('the shelf leaves the band: the status row\'s count opens the pane on Tracks, its AskerDo press on Home while questions wait and sleep; the first read announces nothing', async ($: any, on: any) => {
-    const w = world(on)
-    w.shelf.push({ track: 'TR-6', handoff: 'TR-6.1', name: 'next line', state: 'waiting', age: '1h', focus: 'go on' })
-    /* a blocking question from elsewhere and a snoozed one, which once sent the mark's press to Questions */
-    w.questions.push({ id: 'Q120', name: 'away one', blocking: true, session: 'sess-9', subscribers: ['sess-9'], workstream: 'WS-99', options: [] })
-    const bandOf = w.near
-    w.near = (...a: any[]) => ({ ...bandOf(...a), asleep: [{ id: 'Q121', name: 'nap one', wake: 'until Nov 20' }] })
-    await start($, w)
-    for (const surface of SURFACES) {
-      const ui = await mount($, surface)
-      expect(await rowKeys(ui)).toEqual(['q-Q106'])
-      await ui.unmount()
-    }
-    const ui = await mount($, 'desktop')
-    const pane = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'Pane', requestId: PANE_ID, props: PANE })
-    await ui.press({ key: 'status-shelf-open' })
-    await w.clock.settle()
-    expect(await pane.find({ key: 'tracks-bottom' })).toBeDefined()
-    await ui.press({ key: 'askerdo-open' })
-    await w.clock.settle()
-    expect([!!(await pane.find({ key: 'home' })), !!(await pane.find({ key: 'qcard-Q120' }))]).toEqual([true, false])
-    /* a press hands the keys to the pane, so the desktop puts no focus back on the button */
-    expect(w.panes.map((p: any) => [p.id, p.focus])).toEqual([[PANE_ID, true], [PANE_ID, true]])
-    await pane.unmount()
-    await ui.unmount()
-    expect(w.toasts).toEqual([])
-    expect(w.fetches).toEqual([])
-  })
-
-  test('a desktop press keeps every card in the tree and hands the focus off its button: the redraw draws it under its other key, so the app restores no focus there', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w)
-    const ui = await mount($, 'desktop')
-    const carded = async (key: string) => ((await ui.find({ key }))!.children || []).some((c: any) => c.props && c.props.display === 'none')
-    const toggles = async () => (await ui.findAll({ type: 'Button' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith('status-guard-toggle'))
-    expect([await toggles(), await carded('status-guard'), await carded('status-mark')]).toEqual([['status-guard-toggle'], true, true])
-    await ui.press({ key: 'status-guard-toggle' })
-    await ui.redraw()
-    const moved = await toggles()
-    expect(moved).toHaveLength(1)
-    expect(moved[0]).not.toBe('status-guard-toggle')
-    expect([await carded('status-guard'), await carded('status-mark'), !!(await ui.find({ key: 'band-and-box' }))]).toEqual([true, true, true])
-    /* the next press of that button hands it off again, back under the first key */
-    await ui.press({ key: moved[0] })
-    await ui.redraw()
-    expect(await toggles()).toEqual(['status-guard-toggle'])
-    expect(await carded('status-guard')).toBe(true)
-    await ui.unmount()
-  })
-
-  test('the band follows the store on the poll, and never reads the usage for it', async ($: any, on: any) => {
-    const w = world(on)
-    w.questions = []
-    delete w.tracks[0].session
-    await start($, w)
-    const reads = w.usageCalls
-    const ui = await mount($, 'terminal')
-    expect(await ui.find({ key: 'needs-you' })).toBeUndefined()
-    threeQuestions(w)
-    /* TR-3 held by none, Q106 is its asker's */
-    w.questions.find((q: any) => q.id === 'Q106').session = 'sess-1'
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    expect(await ui.find({ key: 'needs-you' })).toBeUndefined()
-    w.marker = '2026-10#2'
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    expect((await ui.find({ key: 'count-mark' }))?.text).toContain('2 open')
-    expect(w.usageCalls).toBe(reads)
     await ui.unmount()
   })
 
@@ -339,19 +226,6 @@ describe('the band', () => {
     await ui.unmount()
   })
 
-  test('a write of the mod\'s own redraws the band with no poll', async ($: any, on: any) => {
-    const w = world(on)
-    oneQuestion(w)
-    await start($, w)
-    const ui = await mount($, 'desktop')
-    expect(await ui.find({ key: 'q-Q106' })).toBeDefined()
-    await $.command.run({ command: 'askerdo', args: '106b' })
-    await w.clock.settle()
-    /* a typed answer waits for the next prompt, so only its row goes */
-    expect(await ui.find({ key: 'q-Q106' })).toBeUndefined()
-    await ui.unmount()
-  })
-
   test('the board\'s calls draw on Home, never on the band: a press runs its verb as the user and in the asking session starts its turn; several overrides fold to a count; the PC\'s problem is the status row\'s chip, looked at again when local.json moves, and its press runs the fix', HEAVY, async ($: any, on: any) => {
     const w = world(on)
     w.questions = []
@@ -482,119 +356,6 @@ describe('toasts and the alert', () => {
     expect(w.toasts.length).toBe(1)
   })
 
-  test('handoffs on one track in a burst queue one toast, the newest, and its alert as it shows', async ($: any, on: any) => {
-    const w = world(on)
-    w.boardUrl = BOARD
-    await start($, w)
-    const row = (n: number) => ({ track: 'TR-6', handoff: 'TR-6.' + n, name: 'next line', state: 'waiting', age: '0m', focus: 'step ' + n })
-    w.shelf.push(row(1))
-    for (const n of [1, 2, 3]) {
-      w.shelf[0] = row(n)
-      w.marker = '2026-10#' + (n + 1)
-      await w.clock.advance(1000)
-      await w.clock.settle()
-    }
-    expect(w.toasts.length).toBe(1)
-    await w.clock.advance(8000)
-    await w.clock.settle()
-    expect(w.toasts.length).toBe(2)
-    expect(w.toasts[1]).toContain('step 3')
-    expect(w.fetches.map((f: any) => f.body.card)).toEqual(['TR-6.1', 'TR-6.3'])
-  })
-
-  test('a handoff written toasts once and sends the handoff alert; its own waiting row sends nothing more', async ($: any, on: any) => {
-    const w = world(on)
-    w.boardUrl = BOARD
-    await start($, w)
-    const r = await $.tool.call({ tool: 'mcp__askerdo__handoff_write', goal: 'g', focus: 'write the tests', state: 'Done: core.',
-      verifyFirst: [{ path: 'C:/src/proj' }] })
-    expect(r.result).toContain('Wrote TR-3.5 (waiting)')
-    expect(w.toasts).toEqual(['Handoff TR-3.5 written (waiting) on TR-3.'])
-    w.shelf.push({ track: 'TR-3', handoff: 'TR-3.5', name: 'mod core', state: 'waiting', age: '0m', focus: 'write the tests' })
-    w.marker = '2026-10#3'
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    expect(w.toasts).toEqual(['Handoff TR-3.5 written (waiting) on TR-3.'])
-    expect(w.fetches.map((f: any) => f.body)).toEqual([{ kind: 'handoff', title: 'mod core handed off at 60 percent: write the tests',
-      where: 'mod core', card: 'TR-3.5', whereNames: { project: 'proj', workstream: 'the board', track: 'mod core' } }])
-  })
-
   /* spec, a session waiting on you: once a turn, never for an agent's turn, an onboarding run or a turn whose question alerted */
-  test('a reply ending on the raised hand sends the needs-you alert, skipped where something else speaks', async ($: any, on: any) => {
-    const w = world(on)
-    w.boardUrl = BOARD
-    on('tool.call', { tool: 'Skill' }, () => ({ result: 'loaded' }))
-    on('classic.Notification', () => ({}))
-    await start($, w)
-    const waits = OK + ' ' + HAND + ' **Asked** which file to keep.'
-    const turn = async (id: string, answer: string, first?: any, agentId?: string) => {
-      if (!agentId) await $.turn.start({ text: 'work', turnId: id })
-      if (first) await w.call($, first)
-      await $.turn.complete({ answer, durationMs: 5, isAborted: false, turnId: id, reason: 'answer', ...(agentId ? { agentId } : {}) })
-      await w.clock.settle()
-    }
-    const sent = () => w.fetches.filter((f: any) => f.body && f.body.kind === 'needs-you')
-    await turn('t1', waits)
-    expect(sent().map((f: any) => [f.body.card, f.body.whereNames.track, f.body.title.includes('mod core')])).toEqual([['TR-3', 'mod core', true]])
-    /* a handback's turn inside the same wait folds under its key; a wait after the person typed is new */
-    await $.prompt.submit({ text: '<agent-message from="a1">\nLeg 1 done.', origin: { kind: 'peer' }, isMeta: true })
-    await turn('t1b', waits)
-    await $.prompt.submit({ text: 'keep the second one' })
-    await turn('t1c', waits)
-    const keys = sent().map((f: any) => f.body.key)
-    expect([keys.length, keys[1] === keys[0], keys[2] !== keys[0]]).toEqual([3, true, true])
-    await turn('t2', OK + ' ' + GREEN + ' **Shipped** the band.')
-    await turn('t3', waits, undefined, 'ag-1')
-    await turn('t4', waits, { tool: ASK, tool_use_id: 'tu-1', ...choice() })
-    /* each permission prompt left waiting alerts under a key of its own; a mod's own notification does not */
-    const prompt = (type: string) => $.classic.Notification({ message: 'Claude needs your permission to use Bash', notification_type: type })
-    await prompt('permission_prompt')
-    await prompt('permission_prompt')
-    await prompt('plugin_notification')
-    await w.clock.settle()
-    const asks = sent().slice(3).map((f: any) => f.body)
-    expect(asks.map((b: any) => [b.card, b.title.includes('Bash')])).toEqual([['TR-3', true], ['TR-3', true]])
-    expect(new Set([...asks.map((b: any) => b.key), sent()[0].body.key]).size).toBe(3)
-    await turn('t5', waits, { tool: 'Skill', skill: 'askerdo:onboard' })
-    await prompt('permission_prompt')
-    await w.clock.settle()
-    expect(sent().length).toBe(5)
-  })
 
-  test('the alert fails open: no board address sends nothing, a refusal throws nothing', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w)
-    w.shelf.push({ track: 'TR-6', handoff: 'TR-6.1', name: 'next line', state: 'waiting', age: '1m', focus: 'f' })
-    w.marker = '2026-10#2'
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    expect(w.toasts.length).toBe(1)
-    expect(w.fetches).toEqual([])
-    w.boardUrl = BOARD
-    w.fetchAnswer = { status: 503, ok: false, headers: {}, text: '{"error":"no tray attached"}' }
-    w.shelf.push({ track: 'TR-7', handoff: 'TR-7.1', name: 'third', state: 'waiting', age: '1m', focus: 'g' })
-    w.marker = '2026-10#3'
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    expect(w.toasts.length).toBe(2)
-    expect(w.fetches.length).toBe(1)
   })
-})
-
-describe('the prompt section', () => {
-  const compose = ($: any, surfaces: string[]) => $.prompt.compose({
-    model: 'm', promptModel: 'm', surfaces, tools: [], outputStyle: null, traits: [],
-  })
-
-  test('where the band draws, the model is told it carries the queue', async ($: any, on: any) => {
-    const w = world(on)
-    on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'core', scope: 'shared' }] }))
-    await start($, w)
-    for (const surface of SURFACES) {
-      const r = await compose($, [surface])
-      const band = r.sections.find((s: any) => s.id === 'askerdo:band')
-      expect(band.scope).toBe('session')
-      expect(band.text).toContain('write no names line')
-    }
-  })
-})

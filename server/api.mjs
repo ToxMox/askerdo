@@ -180,7 +180,10 @@ export function newSetupCode(db, nowMs = Date.now()) {
 export const setupCodeText = (code, port) => 'setup code: ' + code + '\n'
   + 'no PC is on this board yet. On the first PC, run /askerdo:configure and give it this code and the board address,'
   + ' http://<this host>:' + port + ' (or run join http://<this host>:' + port + ' ' + code + ' --seed in the AskerDo CLI there).'
-  + ' The code works until a PC joins; a restart replaces it.\n';
+  + ' The code works until a PC joins; a restart replaces it.\n'
+  + 'On a first PC without Claude, run this in its AskerDo checkout, not on this host:\n'
+  + '  node bin/askerdo.mjs join http://<this host>:' + port + ' ' + code + ' --seed\n'
+  + '<this host> is the address that PC reaches this board at.\n';
 
 const setupRefused = (container) => 'this setup code is unknown or was replaced: the board prints its current one in its log at each start'
   + ' (docker logs ' + (container || DEFAULT_CONTAINER) + ' on a Docker board), and setup-code on the board prints a fresh one';
@@ -462,7 +465,10 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     const m = /^Bearer\s+(\S+)$/i.exec(String(req.headers.authorization || ''));
     if (m) {
       const device = tokenDevice(db, m[1]);
-      if (!device) throw new HttpError(401, 'the board does not know this token (revoked or never issued): rejoin this PC with a code from join-code on a PC on the board (the join-a-pc card); token new on the board box is the fallback');
+      if (!device) throw new HttpError(401, 'the board does not know this token (revoked or never issued). Use this PC\'s exact previous board name, even if the hostname differs.'
+        + ' On a joined PC run node "$HOME/.claude/askerdo/cli.mjs" join-code --device <board name>.'
+        + ' Here run node "$HOME/.claude/askerdo/cli.mjs" join <board address> <code> --device <board name>.'
+        + ' The fallback is token new on the board box.');
       return device;
     }
     if (cookieOk) {
@@ -701,6 +707,10 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
               return offThread(name, res, name, body.input, actor, opts, () => call(name, body, device));
             }
             if (name === 'renewRuns' || name === 'renewLease') return timed(name, res, () => told(call(name, body, device), device));
+            // The companion writes directly. The local cache on this PC
+            // also needs the heard frame, since it did not make the call.
+            if (name === 'leasedWrite' && body.input?.operation === 'trackHeartbeat')
+              return timed(name, res, () => told(call(name, body, device), null));
             return timed(name, res, () => call(name, body, device));
           }
           if (rest === 'login-link') {

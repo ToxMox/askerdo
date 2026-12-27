@@ -1,0 +1,27 @@
+# The installer as one program (docs/t3/packaging.md). A crate of its own: the connector's digests cover the tray's
+# Cargo files, so a line here must not make every PC take a new connector.
+[package]
+name = "askerdo-for-t3"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "AskerDo for T3 Code: checks and unpacks the package it carries, then runs its setup"
+build = "build.rs"
+
+[[bin]]
+name = "askerdo-for-t3"
+path = "main.rs"
+
+# The version resource, the icon and the manifest, as for the tray. The program itself uses nothing but std.
+[build-dependencies]
+winresource = { version = "0.1.31", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

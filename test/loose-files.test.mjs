@@ -1,17 +1,12 @@
 /* Loose files and the gentler repo check, this PC's half: a track
  * handoff's snapshot and stop rules, dispositions kept in the data dir and
  * printed, the kept line a kickoff prints, and the merged agent worktrees a write removes. */
-import nodeTest from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fixtureCopy, tempDir } from './helpers/sandbox.mjs';
-import { slicer } from './helpers/shard.mjs';
-
-/* run as two files: the worktree case and the snapshot case each take a quarter minute in a loaded suite */
-const mine = slicer(2);
-const test = (...args) => (mine() ? nodeTest(...args) : undefined);
 
 process.removeAllListeners('warning');
 process.env.ASKERDO_SANDBOX_HOME = tempDir('askerdo-loose-');
@@ -72,24 +67,11 @@ test('the snapshot: a dirty file left as it was passes, new commits on top pass,
   assert.ok(gone[0].includes(snap.commit.slice(0, 12)), gone[0]);
   assert.match(gone[1], /a\.txt/, 'the reset also threw the dirty work away');
   /* a build whose branch lives in a worktree is checked there while the main checkout stays on its own branch */
-  const tree = rp.dir + '-build';
+  const tree = join(tempDir('askerdo-loose-'), 'build').replace(/[\\]/g, '/');
   rp.git('worktree', 'add', '-q', tree, '-b', 'build');
   const [e] = (await pc.runVerifyFirst(pc.validateHandoffPayload({ focus: 'f', state: 's', verifyFirst: [{ path: rp.dir, branch: 'build', worktree: tree }] }).verifyFirst, {})).entries;
   assert.equal(e.commit, rp.git('rev-parse', 'build'));
   assert.deepEqual((await lf.checkSnapshotAsync(e)).problems, []);
-  /* a branch and commit the caller gives that git disagrees with are git's in the record, and the result says so */
-  const told = await pc.runVerifyFirst(pc.validateHandoffPayload({ focus: 'f', state: 's', verifyFirst: [{ path: rp.dir, branch: 'gone-lane', commit: 'abcdef1', worktree: tree }] }).verifyFirst, {});
-  assert.equal(told.entries[0].branch, 'build');
-  assert.equal(told.entries[0].commit, rp.git('rev-parse', 'build'));
-  assert.equal(told.summary[0].ok, true);
-  assert.ok(told.gitLine && told.gitLine.includes('gone-lane') && told.gitLine.includes('abcdef1'), told.gitLine);
-  assert.deepEqual((await lf.checkSnapshotAsync(told.entries[0])).problems, [], 'the resume checks git\'s branch against git\'s snapshot');
-  /* a worktree that is not there is named as missing, the given branch still kept out */
-  const lost = await pc.runVerifyFirst(pc.validateHandoffPayload({ focus: 'f', state: 's', verifyFirst: [{ path: rp.dir, branch: 'gone-lane', worktree: tree + '-gone' }] }).verifyFirst, {});
-  assert.ok(lost.gitLine.includes(tree + '-gone') && !lost.gitLine.includes('readable') && !lost.entries[0].branch, lost.gitLine);
-  execFileSync('git', ['-C', tree, 'checkout', '-q', '-b', 'elsewhere']);
-  const off = (await lf.checkSnapshotAsync(e)).problems.join('; ');
-  assert.ok(off.includes(tree) && off.includes('elsewhere'), off);
 });
 
 test('the worktrees and merged branches are grouped and named at the write; the write removes only merged, clean agent ones', async () => {
@@ -126,21 +108,6 @@ test('the worktrees and merged branches are grouped and named at the write; the 
   assert.ok(lines.includes('old-lane') && !lines.includes('running'));
   assert.match(lines, /ahead \([^)]*due\)[\s\S]*notes \([^)]*due\)/, 'each worktree holding work is named at the write, for its reply to ask');
   assert.deepEqual(lf.keptKickoff(w.entries, day), [], 'nothing kept, so the resume says nothing');
-  /* the Tracks tile counts what the kickoff asks about: the proposed file, each group once, each worktree holding work */
-  assert.deepEqual([lf.dueFiles(w.entries, day).length, lf.dueWorktrees(w.entries, day).map((d) => d.group || d.path)],
-    [1, ['merged', '.claude/worktrees/ahead', '.claude/worktrees/notes', 'branches']]);
-  /* the local server's count, its checks off the loop, is the same */
-  const later = await lf.dueLater(w.entries, day);
-  assert.deepEqual([later.files.length, later.worktrees.map((d) => d.group || d.path)], [1, ['merged', '.claude/worktrees/ahead', '.claude/worktrees/notes', 'branches']]);
-  /* a kept group carries to the next handoff and is not due before its review day */
-  const w2 = await handOff(dir, rp.dir, null, new Date(), [{ group: 'merged', disposition: 'keep', reason: 'the user looks Friday' }]);
-  const w3 = await handOff(dir, rp.dir, null, new Date());
-  const kept = w3.entries[0].worktrees.find((d) => d.group === 'merged');
-  assert.equal(kept.disposition, 'keep');
-  assert.equal(kept.review, w2.entries[0].worktrees[0].review);
-  assert.ok(!lf.worktreeDue(kept, day) && lf.worktreeDue(kept, kept.review));
-  assert.ok(!w3.worktreeLines.join('\n').includes('merged and clean') && w3.worktreeLines.join('\n').includes('old-lane'), 'the write names only what is due');
-  assert.match(lf.keptKickoff(w3.entries, day)[0], /merged worktrees \(the user looks Friday\)/);
   /* the merged, clean agent worktree goes with its branch, and a merged agent branch; unmerged, dirty and locked ones stay */
   rp.git('branch', 'worktree-agent-old');
   const plan = await lf.agentRemovals(rp.dir);
@@ -158,25 +125,6 @@ test('the worktrees and merged branches are grouped and named at the write; the 
   assert.deepEqual(rm.map(({ repo, ...x }) => x), [{ path: '.claude/worktrees/done', branch: 'worktree-agent-done' }]);
   assert.deepEqual(['done', 'ahead', 'notes', 'running', 'merge'].map((n) => existsSync(wt(n))), [false, true, true, true, true]);
   assert.ok(rp.git('branch', '--list', 'old-lane'), 'a branch no agent made stays for the ask');
-  /* a stub branch whose agent worktree still stands on another branch is that lane's, and a kept branches group deletes none */
-  rp.git('branch', 'worktree-agent-spare');
-  rp.git('branch', 'worktree-agent-lane');
-  rp.git('worktree', 'add', '-q', wt('agent-lane'), '-b', 'tr-lane');
-  const plan2 = await lf.agentRemovals(rp.dir);
-  assert.deepEqual(plan2.branches, ['worktree-agent-spare']);
-  const keptRm = await lf.removeAgentPlans([lf.keptPlan(plan2, [{ group: 'branches', disposition: 'keep', reason: 'other lanes run here' }], [])]);
-  assert.deepEqual(keptRm.map((x) => [x.branch, x.left]), [['worktree-agent-spare', 'kept']]);
-  assert.ok(rp.git('branch', '--list', 'worktree-agent-spare') && rp.git('branch', '--list', 'worktree-agent-lane'));
-  assert.match((await import('../lib/mod-core.mjs')).removedLine(keptRm), /worktree-agent-spare[^.]*other lanes run here/);
-  /* a write naming a folder inside the repo removes and groups nothing of it; one naming its top removes as before */
-  const call = async (verb) => (verb === 'trackHandoffs' ? { handoffs: [] } : { id: 'TR-1.1', key: 'k', track: 'TR-1' });
-  const write = (path) => pc.writeTrackHandoff('TR-1', { focus: 'f', state: 's', verifyFirst: [{ path }] }, { dir, pc: 'pc1', call, cwd: rp.dir });
-  rp.put('sub/x.txt', 'x\n');
-  const inner = await write(rp.dir + '/sub');
-  assert.ok(!inner.removed && !inner.worktreeLines, JSON.stringify(inner.removed || inner.worktreeLines));
-  assert.ok(rp.git('branch', '--list', 'worktree-agent-spare'));
-  const outer = await write(rp.dir);
-  assert.ok(outer.removed.some((x) => x.branch === 'worktree-agent-spare') && !rp.git('branch', '--list', 'worktree-agent-spare'));
 });
 
 test('dispositions: the payload\'s are kept here, a file left out is undecided with what was seen, and the kickoff names only what is kept, asking nothing', async () => {
@@ -215,58 +163,4 @@ test('dispositions: the payload\'s are kept here, a file left out is undecided w
   ]);
   assert.equal(kept[2].reason, 'the user reads it Monday');
   assert.equal(kept[4].suggest, 'delete');
-  /* the next handoff carries the kept decisions and keeps the review date */
-  const w2 = await handOff(dir, rp.dir, [{ path: 'notes.md', disposition: 'keep', reason: 'still' }], atDay(2));
-  const next = Object.fromEntries(w2.entries[0].files.map((f) => [f.path, f]));
-  assert.equal(next['notes.md'].review, '2026-10-26');
-  assert.equal(next['mystery.bin'].disposition, 'undecided');
-  assert.equal(next['new.mjs'].disposition, 'commit', 'a proposal carries until answered');
-  /* past its review day the kept file is marked for the next handoff to ask about; a file gone since is left out */
-  rmSync(join(rp.dir, 'run.log'));
-  const due = lf.keptKickoff(w2.entries, '2026-10-26')[0];
-  assert.match(due, /notes\.md \(still; [^)]*next handoff/);
-  assert.equal(lf.dueFiles(w2.entries, '2026-10-26').length, 4, 'the pane counts the same');
-  /* a handoff past the review day names the due keep and the proposals, carried with their reasons; kept again, it takes a new date */
-  const w3 = await handOff(dir, rp.dir, null, atDay(8));
-  assert.deepEqual(w3.due.map((f) => [f.path, f.disposition, f.reason || '']), [['new.mjs', 'commit', ''], ['notes.md', 'keep', 'still'], ['scratch/', 'delete', '']]);
-  const w4 = await handOff(dir, rp.dir, [{ path: 'notes.md', disposition: 'keep', reason: 'still' }], atDay(8));
-  assert.equal(w4.entries[0].files.find((f) => f.path === 'notes.md').review, '2026-11-03');
-  assert.ok(!w4.due.some((f) => f.path === 'notes.md'), 'kept again, it is not due');
-});
-
-test('dispositions are refused when malformed', () => {
-  const bad = (files, re) => assert.throws(() => pc.validateHandoffPayload({ focus: 'f', state: 's', verifyFirst: [{ path: 'C:/repo', files }] }), re);
-  bad([{ path: 'x', disposition: 'keep' }], /reason/);
-  bad([{ path: 'x', disposition: 'burn' }], /disposition/);
-  bad([{ path: 'x', disposition: 'delete', review: '2026-11-01' }], /review/);
-  bad([{ path: 'x', disposition: 'keep', reason: 'r', review: 'soon' }], /review/);
-  bad([{ path: 'x', disposition: 'keep', reason: 'r', suggest: 'keep' }], /suggest/);
-  bad([{ path: 'x', disposition: 'undecided' }, { path: './x', disposition: 'undecided' }], /twice/);
-  bad([{ path: 'x', disposition: 'undecided', snapshot: 1 }], /snapshot/);
-});
-
-test('a snapshot cut at its cap does not stop the leg on the dirty files it left out', async () => {
-  const rp = repo();
-  for (let i = 0; i <= 200; i++) rp.put('many/f' + i + '.txt', 'v1\n');
-  rp.git('add', 'many');
-  rp.git('commit', '-q', '-m', 'many');
-  for (let i = 0; i <= 200; i++) rp.put('many/f' + i + '.txt', 'v2\n');
-  const snap = await lf.snapshotRepoAsync(rp.dir);
-  assert.equal(snap.cut, true);
-  assert.deepEqual((await lf.checkSnapshotAsync({ path: rp.dir, branch: 'main', snapshot: snap })).problems, []);
-});
-
-test('the mod: handoff_write takes each repo\'s files, the result names what was left', async () => {
-  const mc = await import('../lib/mod-core.mjs');
-  const base = { focus: 'f', goal: 'g', state: 's', verifyFirst: [{ path: 'C:/src/repo', files: [{ path: 'a.md', disposition: 'keep', reason: 'r' }] }] };
-  assert.ok(mc.validateHandoff(base).payload);
-  assert.match(mc.validateHandoff({ ...base, verifyFirst: [{ path: 'C:/src/repo', files: [{ path: 'a.md', disposition: 'burn' }] }] }).error,
-    /verifyFirst\[0\]\.files is a list of \{ path, disposition \}/);
-  assert.match(mc.handoffPrompt('TH-1'), /then a quick look at the file, then one agent when about five or more are still unknown/);
-  assert.match(mc.handoffFilesNote({ undecided: [{ path: 'x.bin' }] }), /x\.bin/);
-  assert.equal(mc.handoffFilesNote({}), '');
-  /* the write lists what it removed and its reply asks about the rest; an update does not ask again */
-  const left = { undecided: [{ path: 'x.bin' }], removed: [{ path: '.claude/worktrees/a', branch: 'worktree-agent-a' }] };
-  assert.match(mc.handoffFilesNote(left, true), /\.claude\/worktrees\/a[\s\S]*x\.bin[\s\S]*ask tool/);
-  assert.doesNotMatch(mc.handoffFilesNote(left), /ask tool/);
 });

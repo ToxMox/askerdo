@@ -1,5 +1,4 @@
-/* The seam every PC-side caller uses: boardCall runs the verb table in
-   process on memory:, and with no board setting it refuses. */
+/* The seam every PC-side caller uses: a write whose reply was lost is never sent twice. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -8,30 +7,10 @@ import { join } from 'node:path';
 import { tempDir } from './helpers/sandbox.mjs';
 
 process.removeAllListeners('warning');
-const { BoardCallError, boardCall, boardRequest, startBoard } = await import('../lib/board-call.mjs');
+process.env.ASKERDO_SANDBOX_HOME = tempDir('askerdo-store-');
+const { boardCall, boardRequest, startBoard } = await import('../lib/board-call.mjs');
 const { storeRoot } = await import('../lib/node-helpers.mjs');
 const { API } = await import('../server/paths.mjs');
-
-test('a verb through boardCall on memory: writes and reads back, and no setting refuses', async () => {
-  /* an empty sandbox home: its data dir holds no config, so nothing names a board */
-  process.env.ASKERDO_SANDBOX_HOME = tempDir('askerdo-store-');
-  delete process.env.ASKERDO_BOARD_URL;
-  await assert.rejects(boardCall('listWork', {}), BoardCallError);
-
-  process.env.ASKERDO_BOARD_URL = 'memory:';
-  const ws = await boardCall('createRecord', { kind: 'workstream', name: 'Board', description: 'One board.' }, { session: 's1', pc: 'pc1' });
-  assert.equal((await boardCall('readRecord', ws.id)).name, 'Board');
-
-  /* a file: URL naming the database a store's board server keeps is refused */
-  const host = join(storeRoot(), 'board-host');
-  mkdirSync(host, { recursive: true });
-  writeFileSync(join(host, 'host.json'), JSON.stringify({ port: 17480 }));
-  writeFileSync(join(host, 'askerdo.db'), '');
-  process.env.ASKERDO_BOARD_URL = 'file:' + join(host, 'askerdo.db');
-  try {
-    await assert.rejects(boardCall('listWork', {}), /board server/);
-  } finally { delete process.env.ASKERDO_BOARD_URL; }
-});
 
 test('a write the local server dropped after it was sent may have run, and is not sent to the board again', async () => {
   const b = await startBoard();

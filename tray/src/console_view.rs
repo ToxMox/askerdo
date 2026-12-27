@@ -1,34 +1,46 @@
-/* The activity console's model, layout and drawing: activity lines grouped by day, newest first, one filter
- * over project, workstream, kind and name words, two lines per entry.
+/* The activity console's model, layout and drawing: activity lines grouped by
+ * day, newest first, along one thick line with a sign for each event, in a window that wears
+ * the outline of AskerDo's mark; one filter over project, workstream, kind and name words.
  *
- * Self-contained like popup.rs: examples/console_preview.rs includes this file
- * by path and renders it offscreen. The window, the feed and the clicks live
- * in console.rs.
+ * It fills scene.rs's drawing list as popup.rs does, and examples/console_preview.rs
+ * renders it offscreen. The feed is console.rs; the window and its clicks live beside
+ * each system's painter.
  */
 use std::collections::HashMap;
 
 use serde_json::Value;
-use windows_sys::Win32::Foundation::{RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontW, CreateSolidBrush, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE,
-    DT_VCENTER, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, HDC, HFONT, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
-};
+
+use crate::popup;
+use crate::scene::{Align, Color, Fill, Measure, Op, Rect, Scene, Shape, Style, scale_of};
 
 /* logical pixels at 96 dpi, scaled at layout time */
 pub const WIDTH: i32 = 520;
 pub const HEIGHT: i32 = 640;
-pub const HEAD_H: i32 = 48;
-pub const EDIT_X: i32 = 64;
-pub const EDIT_Y: i32 = 11;
-pub const EDIT_H: i32 = 26;
-const DAY_H: i32 = 30;
-const ROW_H: i32 = 44;
-const PAD_X: i32 = 16;
-const STRIP: i32 = 3;
+/* the outline */
+const LINE: i32 = 7;
+/* the header: the window's name, the filter's round field, where the list begins */
+const HEAD_X: i32 = 30;
+const FIELD_X: i32 = 130;
+const FIELD_Y: i32 = 43;
+const FIELD_H: i32 = 34;
+const HEAD_H: i32 = 89;
+/* the list ends this far over the window's foot, inside the outline */
+const FOOT: i32 = 13;
+const DAY_H: i32 = 36;
+const ROW_H: i32 = 48;
+/* the line through the events, the words beside it, and their right edge */
+const TRACK_X: i32 = 40;
+const TRACK: i32 = 6;
+const TEXT_X: i32 = 66;
+const PAD_R: i32 = 28;
 const BAR: i32 = 4;
-const TITLE_PX: i32 = 14;
-pub const SMALL_PX: i32 = 12;
+const HEAD: Style = Style::new(20, 700);
+const TITLE: Style = Style::new(14, 600);
+const SMALL: Style = Style::new(12, 400);
+const DAY: Style = Style::new(13, 700);
+/* the filter's own text, the system's control */
+pub const EDIT_PX: i32 = 13;
+pub const CUE: &str = "Filter by project, workstream or kind";
 const DOT: &str = " \u{00B7} ";
 
 /* One activity line as the console shows it. */
@@ -396,78 +408,96 @@ pub fn day_label(day: &str, today: &str) -> String {
     if y == ty { format!("{wd} {d} {mon}") } else { format!("{wd} {d} {mon} {y}") }
 }
 
+/* An event's sign where the line passes it. */
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sign {
+    Asked,
+    Waits,
+    Settled,
+    Handoff,
+    Other,
+}
+
+pub fn sign(e: &Entry) -> Sign {
+    match (e.kind.as_str(), e.verb.as_str(), e.status.as_str()) {
+        (_, _, "blocked" | "waiting") => Sign::Waits,
+        ("handoff", ..) | (_, "handoff", _) => Sign::Handoff,
+        (_, "answer" | "close", _) | (_, _, "done" | "completed" | "closed" | "answered") => Sign::Settled,
+        ("question", "create" | "reopen", _) => Sign::Asked,
+        _ => Sign::Other,
+    }
+}
+
 /* ---- layout and hit test ------------------------------------------------ */
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Rect {
-    pub l: i32,
-    pub t: i32,
-    pub r: i32,
-    pub b: i32,
-}
-
-impl Rect {
-    pub fn has(&self, x: i32, y: i32) -> bool {
-        x >= self.l && x < self.r && y >= self.t && y < self.b
-    }
-    fn win(&self) -> RECT {
-        RECT {
-            left: self.l,
-            top: self.t,
-            right: self.r,
-            bottom: self.b,
-        }
-    }
-}
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Layout {
     pub scale: f32,
     pub width: i32,
     pub height: i32,
-    /* the list's top edge, under the filter row */
+    /* false for a window over the whole screen, which has no outline and no round corners */
+    pub framed: bool,
+    pub close: Rect,
+    /* the list's edges, under the header and over the foot */
     pub top: i32,
+    pub bottom: i32,
     /* the whole list's height and the clamped scroll into it */
     pub total: i32,
     pub scroll: i32,
     /* the rows on screen: (index into the rows, its rect) */
     pub items: Vec<(usize, Rect)>,
+    /* whether the line goes on past the rows on screen */
+    pub above: bool,
+    pub below: bool,
 }
 
-pub fn scale_of(dpi: u32) -> f32 {
-    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
-}
-
-/* The rows on screen in a client area `width` by `height` device pixels,
+/* The rows on screen in a window `width` by `height` device pixels,
    scrolled `scroll` pixels down (clamped to the list). */
-pub fn layout(rows: &[Row], width: i32, height: i32, scroll: i32, dpi: u32) -> Layout {
+pub fn layout(rows: &[Row], width: i32, height: i32, scroll: i32, dpi: u32, framed: bool) -> Layout {
     let s = scale_of(dpi);
     let px = |n: i32| (n as f32 * s).round() as i32;
-    let top = px(HEAD_H);
+    let (top, bottom) = (px(HEAD_H), height - px(FOOT));
     let h_of = |r: &Row| if matches!(r, Row::Day(_)) { px(DAY_H) } else { px(ROW_H) };
     let total: i32 = rows.iter().map(h_of).sum();
-    let room = (height - top).max(0);
-    let scroll = scroll.clamp(0, (total - room).max(0));
+    let scroll = scroll.clamp(0, (total - (bottom - top).max(0)).max(0));
     let mut items = Vec::new();
+    let (mut above, mut below) = (false, false);
     let mut y = top - scroll;
     for (n, r) in rows.iter().enumerate() {
         let h = h_of(r);
-        if y + h > top && y < height {
+        if y + h > top && y < bottom {
             items.push((n, Rect { l: 0, t: y, r: width, b: y + h }));
+        } else if matches!(r, Row::Line(..)) {
+            *(if y < bottom { &mut above } else { &mut below }) = true;
         }
         y += h;
     }
-    Layout { scale: s, width, height, top, total, scroll, items }
+    let close = popup::corner_of(Rect { l: 0, t: 0, r: width, b: height }, popup::FILL, s);
+    Layout { scale: s, width, height, framed, close, top, bottom, total, scroll, items, above, below }
 }
 
-/* The entry under the pointer, as an index into the held entries. */
-pub fn hit(l: &Layout, rows: &[Row], x: i32, y: i32) -> Option<usize> {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hit {
+    Close,
+    /* an entry, as an index into the held ones */
+    Line(usize),
+    /* the header, which moves the window */
+    Head,
+}
+
+pub fn hit(l: &Layout, rows: &[Row], x: i32, y: i32) -> Option<Hit> {
+    if popup::in_corner(l.close, l.scale, x, y) {
+        return Some(Hit::Close);
+    }
     if y < l.top {
+        return Some(Hit::Head);
+    }
+    if y >= l.bottom {
         return None;
     }
     let (n, _) = l.items.iter().find(|(_, r)| r.has(x, y))?;
     match rows.get(*n)? {
-        Row::Line(e, _) => Some(*e),
+        Row::Line(e, _) => Some(Hit::Line(*e)),
         Row::Day(_) => None,
     }
 }
@@ -476,179 +506,170 @@ pub fn hit(l: &Layout, rows: &[Row], x: i32, y: i32) -> Option<usize> {
 
 pub struct Palette {
     pub back: u32,
-    pub head: u32,
+    pub field: u32,
     pub hover: u32,
-    pub rule: u32,
+    pub edge: u32,
     pub text: u32,
     pub muted: u32,
-    pub accent: u32,
+    /* the mark's own way, from its tail to its corner */
+    pub blue: u32,
+    pub violet: u32,
+    pub pink: u32,
+    pub amber: u32,
 }
 
-/* the popup's palette; the accent is the vivid sky blue family, never teal */
+/* the popup's palette and the mark's colours */
 pub fn palette(light: bool) -> Palette {
     if light {
         Palette {
             back: 0xFFFFFF,
-            head: 0xF6F5FA,
+            field: 0xF6F5FA,
             hover: 0xF0EEF6,
-            rule: 0xDAD6E4,
+            edge: 0xC6C1D6,
             text: 0x131321,
             muted: 0x5A6178,
-            accent: 0x0096D6,
+            blue: 0x0096D6,
+            violet: 0x7856CB,
+            pink: 0xCE238E,
+            amber: 0xE68A00,
         }
     } else {
         Palette {
             back: 0x202031,
-            head: 0x1A1A28,
+            field: 0x1A1A28,
             hover: 0x2A2A40,
-            rule: 0x393E53,
+            edge: 0x4A5070,
             text: 0xFAF6FF,
             muted: 0xA8B3CB,
-            accent: 0x26C3FF,
+            blue: 0x3ACFFF,
+            violet: 0x9B91FF,
+            pink: 0xFF62C4,
+            amber: 0xFFB300,
         }
     }
 }
 
-/* a record kind's strip colour, the popup's families */
-pub fn kind_colour(kind: &str, light: bool) -> u32 {
-    let (dark, lit) = match kind {
-        "question" => (0x26C3FF, 0x0096D6),
-        "workstream" | "plan" => (0x9B91FF, 0x7856CB),
-        "task" => (0xFFB300, 0xE68A00),
-        "track" | "handoff" => (0xFF62C4, 0xCE238E),
-        _ => (0xA8B3CB, 0x5A6178),
-    };
-    if light { lit } else { dark }
-}
-
-/* GDI wants 0x00BBGGRR */
-pub fn bgr(rgb: u32) -> u32 {
-    ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/* # Safety: plain GDI object creation; the caller deletes the font. */
-pub unsafe fn font(px: i32, weight: i32) -> HFONT {
-    let name = wide("Segoe UI");
-    unsafe { CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, name.as_ptr()) }
-}
-
-unsafe fn fill(hdc: HDC, r: Rect, rgb: u32) {
-    unsafe {
-        let brush = CreateSolidBrush(bgr(rgb));
-        FillRect(hdc, &r.win(), brush);
-        DeleteObject(brush as _);
-    }
-}
-
-unsafe fn text(hdc: HDC, s: &str, r: Rect, f: HFONT, rgb: u32, right: bool) {
-    let w: Vec<u16> = s.encode_utf16().collect();
-    let mut rc = r.win();
-    let align = if right { DT_RIGHT } else { DT_LEFT };
-    unsafe {
-        let old = SelectObject(hdc, f as _);
-        SetTextColor(hdc, bgr(rgb));
-        DrawTextW(hdc, w.as_ptr(), w.len() as i32, &mut rc,
-            align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-        SelectObject(hdc, old);
-    }
-}
-
-unsafe fn width_in(hdc: HDC, s: &str, f: HFONT) -> i32 {
-    let w: Vec<u16> = s.encode_utf16().collect();
-    let mut size = SIZE { cx: 0, cy: 0 };
-    unsafe {
-        let old = SelectObject(hdc, f as _);
-        GetTextExtentPoint32W(hdc, w.as_ptr(), w.len() as i32, &mut size);
-        SelectObject(hdc, old);
-    }
-    size.cx
-}
-
-/* Draws the filter row's back and label and the list. `hot` is the entry under
-   the pointer; `empty` is what an empty list says.
-   # Safety: `hdc` is a live device context the caller owns. */
-pub unsafe fn paint(hdc: HDC, entries: &[Entry], rows: &[Row], l: &Layout, light: bool, hot: Option<usize>, empty: &str) {
+/* The window's outline and header and the list. `hot` is what the pointer is over;
+   `empty` is what an empty list says. */
+pub fn draw(entries: &[Entry], rows: &[Row], l: &Layout, light: bool, hot: Option<Hit>, empty: &str, m: &dyn Measure) -> Scene {
     let p = palette(light);
-    let px = |n: i32| (n as f32 * l.scale).round() as i32;
-    unsafe {
-        SetBkMode(hdc, TRANSPARENT as _);
-        fill(hdc, Rect { l: 0, t: 0, r: l.width, b: l.height }, p.back);
-        let title_f = font(px(TITLE_PX), 600);
-        let small = font(px(SMALL_PX), 400);
-        let day_f = font(px(SMALL_PX), 700);
-        let right = l.width - px(PAD_X) - px(BAR);
-        for (n, r) in &l.items {
-            match &rows[*n] {
-                Row::Day(label) => {
-                    let band = Rect { t: r.b - px(24), ..*r };
-                    text(hdc, &label.to_uppercase(), Rect { l: px(PAD_X), r: right, ..band }, day_f, p.muted, false);
-                    fill(hdc, Rect { l: px(PAD_X), t: r.b - 1, r: right, b: r.b }, p.rule);
+    let k = l.scale;
+    let px = |n: i32| (n as f32 * k).round() as i32;
+    let all = Rect { l: 0, t: 0, r: l.width, b: l.height };
+    let right = l.width - px(PAD_R);
+    let mut s = Scene::new(l.width, l.height, k, None);
+    let line = (LINE as f32 * k).round();
+    let shade = |c: u32| if hot == Some(Hit::Close) { popup::shade(c, light) } else { c };
+    if l.framed {
+        let body = popup::bubble(all, line, k, false);
+        s.shape(body.clone(), p.back);
+        let stops = [(0.0, p.blue), (0.5, p.violet), (1.0, p.pink)].map(|(at, c)| (at, Color::from(shade(c)))).to_vec();
+        let ramp = Fill::Gradient { from: (0.0, 1.0), to: (1.0, 0.0), stops };
+        /* the corner in the outline's own ramp, so that they are one colour where they meet */
+        s.ops.push(Op::Path { shape: popup::corner_fill(l.close, line, k), area: all, fill: Some(ramp.clone()), line: None });
+        s.ops.push(Op::Path { shape: body, area: all, fill: None, line: Some((line, ramp)) });
+    } else {
+        s.fill(all, p.back);
+        s.shape(popup::corner_fill(l.close, 0.0, k), shade(p.pink));
+    }
+    popup::corner_sign(&mut s, l.close, popup::Mark::Cross, false, popup::sign_ink(p.pink, light));
+
+    s.text("Activity", Rect { l: px(HEAD_X), t: px(FIELD_Y - 1), r: px(FIELD_X), b: px(FIELD_Y + FIELD_H - 1) }, HEAD, p.text, Align::Left);
+    let field = field_rect(l.width, k);
+    let radius = (field.b - field.t) as f32 / 2.0;
+    s.ops.push(Op::Box { rect: field, radius, fill: Some(p.field.into()), border: Some(((2.5 * k).round(), p.edge.into())) });
+
+    /* a scrolled row never shows past the list */
+    let list = Rect { l: 0, t: l.top, r: l.width, b: l.bottom };
+    s.ops.push(Op::Clip { rect: list, radius: 0.0 });
+    let signs: Vec<(f32, Sign)> = l.items.iter().filter_map(|(n, r)| match rows[*n] {
+        Row::Line(e, _) => Some(((r.t + px(16)) as f32, sign(entries.get(e)?))),
+        Row::Day(_) => None,
+    }).collect();
+    track(&mut s, l, &p, list, &signs);
+    for (n, r) in &l.items {
+        match &rows[*n] {
+            Row::Day(label) => s.text(label, Rect { l: px(TEXT_X), t: r.t + px(12), r: right, b: r.t + px(30) }, DAY, p.muted, Align::Left),
+            Row::Line(at, count) => {
+                let Some(e) = entries.get(*at) else { continue };
+                if hot == Some(Hit::Line(*at)) {
+                    let rect = Rect { l: px(TEXT_X - 10), t: r.t, r: right + px(8), b: r.b - px(2) };
+                    s.ops.push(Op::Box { rect, radius: 10.0 * k, fill: Some(p.hover.into()), border: None });
                 }
-                Row::Line(e, count) => {
-                    let Some(e) = entries.get(*e) else { continue };
-                    if hot == Some(rows_entry(rows, *n)) {
-                        fill(hdc, *r, p.hover);
-                    }
-                    let tint = kind_colour(&e.kind, light);
-                    fill(hdc, Rect { l: px(PAD_X) - px(8), t: r.t + px(8), r: px(PAD_X) - px(8) + px(STRIP), b: r.b - px(8) }, tint);
-                    let time = e.ts.get(11..16).unwrap_or("");
-                    let tw = width_in(hdc, time, small) + px(8);
-                    let line1 = Rect { l: px(PAD_X), t: r.t + px(5), r: right, b: r.t + px(24) };
-                    text(hdc, time, line1, small, p.muted, true);
-                    text(hdc, &title(e), Rect { r: right - tw, ..line1 }, title_f, p.text, false);
-                    let line2 = Rect { l: px(PAD_X), t: r.t + px(23), r: right, b: r.t + px(40) };
-                    text(hdc, &what(e, *count), line2, small, p.muted, false);
-                }
+                let time = e.ts.get(11..16).unwrap_or("");
+                let tw = m.width(time, SMALL, k) + px(10);
+                let line1 = Rect { l: px(TEXT_X), t: r.t + px(5), r: right, b: r.t + px(25) };
+                s.text(time, line1, SMALL, p.muted, Align::Right);
+                s.text(&title(e), Rect { r: right - tw, ..line1 }, TITLE, p.text, Align::Left);
+                let line2 = Rect { l: px(TEXT_X), t: r.t + px(24), r: right, b: r.t + px(41) };
+                s.text(&what(e, *count), line2, SMALL, p.muted, Align::Left);
             }
         }
-        if l.items.is_empty() && !empty.is_empty() {
-            let r = Rect { l: px(PAD_X), t: l.top + px(16), r: right, b: l.top + px(40) };
-            text(hdc, empty, r, small, p.muted, false);
-        }
-        /* a slim scroll mark when the list is longer than the window */
-        let room = l.height - l.top;
-        if l.total > room && room > 0 {
-            let th = (room as i64 * room as i64 / l.total as i64).max(px(24) as i64) as i32;
-            let tt = l.top + ((room - th) as i64 * l.scroll as i64 / (l.total - room).max(1) as i64) as i32;
-            fill(hdc, Rect { l: l.width - px(BAR) - px(2), t: tt, r: l.width - px(2), b: tt + th }, p.rule);
-        }
-        /* the filter row, drawn last so a scrolled row never shows above it */
-        fill(hdc, Rect { l: 0, t: 0, r: l.width, b: l.top }, p.head);
-        fill(hdc, Rect { l: 0, t: l.top - 1, r: l.width, b: l.top }, p.rule);
-        let lab = Rect { l: px(PAD_X), t: px(EDIT_Y), r: px(EDIT_X) - px(6), b: px(EDIT_Y + EDIT_H) };
-        text(hdc, "Filter", lab, small, p.muted, false);
-        /* the box's accent frame; the EDIT control sits inside it */
-        let f = Rect { l: px(EDIT_X) - 1, t: px(EDIT_Y) - 1, r: l.width - px(PAD_X) + 1, b: px(EDIT_Y + EDIT_H) + 1 };
-        fill(hdc, f, p.accent);
-        fill(hdc, Rect { l: f.l + 1, t: f.t + 1, r: f.r - 1, b: f.b - 1 }, p.back);
-        for f in [title_f, small, day_f] {
-            DeleteObject(f as _);
+    }
+    if l.items.is_empty() && !empty.is_empty() {
+        let r = Rect { l: px(HEAD_X), t: l.top + px(12), r: right, b: l.top + px(32) };
+        s.text(empty, r, TITLE, p.muted, Align::Left);
+    }
+    s.ops.push(Op::Unclip);
+    /* a slim scroll mark when the list is longer than the window */
+    let room = l.bottom - l.top;
+    if l.total > room && room > 0 {
+        let th = (room as i64 * room as i64 / l.total as i64).max(px(24) as i64) as i32;
+        let tt = l.top + ((room - th) as i64 * l.scroll as i64 / (l.total - room).max(1) as i64) as i32;
+        let r = l.width - px(LINE + 5);
+        s.ops.push(Op::Box { rect: Rect { l: r - px(BAR), t: tt, r, b: tt + th }, radius: BAR as f32 * k / 2.0, fill: Some(p.edge.into()), border: None });
+    }
+    s
+}
+
+/* The one line through the events on screen and the sign of each: violet at the list's top
+   to blue at its foot, wherever it is scrolled to. A check stands in a gap of it. */
+fn track(s: &mut Scene, l: &Layout, p: &Palette, list: Rect, signs: &[(f32, Sign)]) {
+    let k = s.scale;
+    let x = TRACK_X as f32 * k;
+    let gap = |sign: Sign| if sign == Sign::Settled { 15.0 * k } else { 0.0 };
+    let (Some(first), Some(last)) = (signs.first(), signs.last()) else { return };
+    let far = ROW_H as f32 * 2.0 * k;
+    let mut stops: Vec<(f32, f32)> = signs.iter().map(|(y, sign)| (*y, gap(*sign))).collect();
+    if l.above {
+        stops.insert(0, (first.0 - far, 0.0));
+    }
+    if l.below {
+        stops.push((last.0 + far, 0.0));
+    }
+    let ramp = Fill::Gradient { from: (0.0, 1.0), to: (0.0, 0.0), stops: vec![(0.0, p.blue.into()), (1.0, p.violet.into())] };
+    for pair in stops.windows(2) {
+        let shape = Shape::from((x, pair[0].0 + pair[0].1)).to((x, pair[1].0 - pair[1].1));
+        s.ops.push(Op::Path { shape, area: list, fill: None, line: Some((TRACK as f32 * k, ramp.clone())) });
+    }
+    for (y, sign) in signs {
+        let at = (x, *y);
+        let mut ring = |tint: u32| {
+            s.shape(Shape::circle(at, 7.0 * k), p.back);
+            s.line(Shape::circle(at, 7.0 * k), 5.0 * k, tint);
+        };
+        match sign {
+            Sign::Asked => ring(p.blue),
+            Sign::Handoff => ring(p.pink),
+            Sign::Waits => s.shape(Shape::circle(at, 9.0 * k), p.amber),
+            Sign::Settled => s.line(popup::check(at, 0.85 * k), 4.8 * k, p.text),
+            Sign::Other => s.shape(Shape::circle(at, 5.5 * k), p.text),
         }
     }
 }
 
-fn rows_entry(rows: &[Row], n: usize) -> usize {
-    match rows[n] {
-        Row::Line(e, _) => e,
-        Row::Day(_) => usize::MAX,
-    }
+/* the filter's round field, device pixels */
+pub fn field_rect(width: i32, k: f32) -> Rect {
+    let px = |n: i32| (n as f32 * k).round() as i32;
+    Rect { l: px(FIELD_X), t: px(FIELD_Y), r: width - px(PAD_R), b: px(FIELD_Y + FIELD_H) }
 }
 
-/* the EDIT control's rect inside the filter row, device pixels */
+/* the system's text box inside it */
 pub fn edit_rect(width: i32, dpi: u32) -> Rect {
-    let s = scale_of(dpi);
-    let px = |n: i32| (n as f32 * s).round() as i32;
-    let inset = px(4);
-    Rect {
-        l: px(EDIT_X) + inset,
-        t: px(EDIT_Y) + px(5),
-        r: width - px(PAD_X) - inset,
-        b: px(EDIT_Y + EDIT_H) - px(3),
-    }
+    let k = scale_of(dpi);
+    let px = |n: i32| (n as f32 * k).round() as i32;
+    let f = field_rect(width, k);
+    Rect { l: f.l + px(15), t: f.t + px(8), r: f.r - px(14), b: f.b - px(7) }
 }
 
 #[cfg(test)]
@@ -778,19 +799,38 @@ mod tests {
     }
 
     #[test]
-    fn the_layout_clamps_its_scroll_and_hits_only_lines() {
+    fn the_layout_clamps_its_scroll_and_the_window_hears_each_part() {
         let held = sample();
         let r = rows(&held, "", "2026-10-21");
-        let l = layout(&r, 520, 200, 10_000, 96);
-        /* three days and three lines: 3 x 30 + 3 x 44 = 222, in 200 - 48 of room */
-        assert_eq!((l.top, l.total, l.scroll), (48, 222, 70));
+        let l = layout(&r, 520, 250, 10_000, 96, true);
+        assert_eq!(l.total, 3 * DAY_H + 3 * ROW_H);
+        assert_eq!(l.scroll, l.total - (l.bottom - l.top));
+        assert!(l.above && !l.below, "the line comes from above and ends with the last event");
         let at = |n: usize| l.items.iter().find(|(i, _)| *i == n).map(|(_, r)| *r).unwrap();
-        let line = at(5);
-        assert_eq!(hit(&l, &r, 40, line.t + 2), Some(2));
-        assert_eq!(hit(&l, &r, 40, at(4).t + 2), None, "a day heading opens nothing");
-        assert_eq!(hit(&l, &r, 40, 10), None, "the filter row opens nothing");
-        let big = layout(&r, 780, 300, 0, 144);
-        assert_eq!(big.top, 72);
-        assert_eq!(big.items.first().map(|(_, r)| r.t), Some(72));
+        assert_eq!(at(5).b, l.bottom, "the end of the list is there to read");
+        assert_eq!(hit(&l, &r, 90, at(5).t + 2), Some(Hit::Line(2)));
+        assert_eq!(hit(&l, &r, 90, at(4).b - 2), None, "a day heading opens nothing");
+        assert_eq!(hit(&l, &r, 90, l.bottom + 2), None, "nor does the outline");
+        assert_eq!(hit(&l, &r, 60, 20), Some(Hit::Head));
+        let c = l.close;
+        assert_eq!(hit(&l, &r, (c.l + c.r) / 2, (c.t + c.b) / 2), Some(Hit::Close));
+        assert!(c.r - c.l >= 24 && c.r <= 520);
+        let e = edit_rect(520, 96);
+        assert!(e.t > c.b - 6 && e.b < l.top, "the filter stands under the close button and over the list");
+        let start = layout(&r, 1040, 500, 0, 192, true);
+        assert!(!start.above && start.below);
+        assert_eq!((start.top, start.items[0].1.t), (l.top * 2, l.top * 2));
+    }
+
+    #[test]
+    fn an_event_wears_the_sign_of_what_happened() {
+        let of = |kind: &str, verb: &str, status: &str| sign(&Entry { kind: kind.into(), verb: verb.into(), status: status.into(), ..Entry::default() });
+        assert_eq!(of("question", "create", ""), Sign::Asked);
+        assert_eq!(of("question", "answer", "answered"), Sign::Settled);
+        assert_eq!(of("task", "edit", "done"), Sign::Settled);
+        assert_eq!(of("task", "edit", "blocked"), Sign::Waits);
+        assert_eq!(of("track", "handoff", ""), Sign::Handoff);
+        assert_eq!(of("task", "create", ""), Sign::Other);
+        assert_eq!(of("task", "note", ""), Sign::Other);
     }
 }

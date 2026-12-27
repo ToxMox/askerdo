@@ -16,8 +16,8 @@ const [{ Agent, request }, { readFileSync }, { homedir }, { isAbsolute, join }] 
 /* pure and import-free, so the launcher stays light */
 import { runsInCaller } from '../lib/caller-runs.mjs';
 
-/* What the commands read of the environment: the seams, the session's settings and the home. */
-const SENT = /^(ASKERDO_|CLAUDE_)/;
+/* What the commands read of the environment: the seams, the session's settings, the T3 chat with its provider's own id, and the home. */
+const SENT = /^(ASKERDO_|CLAUDE_)|^(T3CODE_THREAD_ID|CODEX_THREAD_ID|CODEX_HOME|ANTIGRAVITY_CONVERSATION_ID)$/;
 
 function callerEnv(env) {
   const out = {};

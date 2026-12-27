@@ -3,10 +3,10 @@
    it with no model turn, and Keep leaves the record as written. */
 import { createHash, scryptSync } from 'node:crypto';
 import { readTx, tx } from '../db.mjs';
-import { actorOf, addNote, guardHeadings, labelOf, logRow, logVerb, putRecord, sessionWords, stampNow, unguardHeadings } from '../records.mjs';
+import { actorOf, addNote, getMeta, guardHeadings, labelOf, logRow, logVerb, putRecord, sessionWords, setMeta, stampNow, unguardHeadings } from '../records.mjs';
 import { WEB } from '../paths.mjs';
 import { UsageError, loadEntry, resolveRecord } from './labels.mjs';
-import { WORK_KINDS, amendedStampFor, isImportFact, normalize, orderFront, sectionsOf, startedBy, withSection, withdrawnWhy } from './work.mjs';
+import { WORK_KINDS, amendedStampFor, editKnowledge, editRecord, isImportFact, normalize, orderFront, sectionsOf, startedBy, withSection, withdrawnWhy } from './work.mjs';
 import { addHistory, historyRef, usedBy } from './history.mjs';
 import { closeOf, closeText, inScope } from './upkeep.mjs';
 
@@ -152,6 +152,7 @@ function countOf(h, key) {
 const placesOf = (db, e, text) => countOf(hitsOf(db, e, text), e.key);
 
 function itemOf(db, kind, raw, ctx, named = new Set()) {
+  let unused = false;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('each item is { record, ... }');
   const id = String(raw.record ?? raw.id ?? '').trim();
   if (!id) throw new UsageError('each item names its record');
@@ -180,10 +181,8 @@ function itemOf(db, kind, raw, ctx, named = new Set()) {
     const now = touched(e, kind, p);
     for (const f of Object.keys(p)) if (same(now[f], p[f])) delete p[f];
     if (!Object.keys(p).length) throw refuse(label + ' already reads as proposed (a fix names ' + allowed.join(', ') + ')', { same: label });
-    /* unused, the record is rewritten in place: no press needed */
-    if (e.kind === 'task' && !startedBy(db, e)) throw refuse(label + ' has not started: rewrite it in place (task edit ' + label + ' --intent, --description, --name, --close)', { inPlace: label });
-    /* knowledge edit has no --words, so a words fix is asked even before use */
-    if (e.kind === 'knowledge' && !usedBy(db, e) && p.words === undefined) throw refuse(label + ' is not in use yet: rewrite it in place (knowledge edit ' + label + ' --name, --body)', { inPlace: label });
+    /* unused, the record is rewritten in place: no press needed. A decision's quoted words are asked even then */
+    unused = e.kind === 'task' ? !startedBy(db, e) : !usedBy(db, e) && p.words === undefined;
   } else if (kind === 'withdraw') {
     extra([]);
     /* an undone import's facts go in the same press as its rulings; any other fact ends by supersede */
@@ -203,7 +202,7 @@ function itemOf(db, kind, raw, ctx, named = new Set()) {
     p.text = text;
     if (!Object.keys(placesOf(db, e, text)).length) throw new UsageError(label + ' does not hold that text');
   }
-  return { e, label, proposed: p, hash: hashOf(touched(e, kind, p)), proposal: proposalOf(kind, p, e.key) };
+  return { e, label, proposed: p, hash: hashOf(touched(e, kind, p)), proposal: proposalOf(kind, p, e.key), unused };
 }
 
 /* The board's own measure of a request: how many records, which sections, how much text. */
@@ -312,6 +311,31 @@ const keptOn = (db, key, proposal) => {
 const ACT = { withdraw: 'Withdraw', fix: 'Fix', scrub: 'Scrub' };
 const DONE = { withdraw: 'withdrawn', fix: 'fixed', scrub: 'scrubbed' };
 
+const cutTo = (s, max) => (s.length <= max ? s : s.slice(0, max - 3).replace(/\s+\S*$/, '') + '...');
+
+/* The items asked, with those of each request of the same kind still waiting on one of their records:
+   one press then decides both. A second scrub text on a record is its own request, so it is left. */
+function withWaiting(db, kind, asked, keyOf, ctx) {
+  const raws = asked.map((r) => ({ ...r }));
+  const joined = [];
+  for (const key of asked.map(keyOf).filter(Boolean)) {
+    const held = db.stmt('SELECT request FROM override_items WHERE record = ?').get(key);
+    const req = held && requestRow(db, held.request);
+    if (!req || req.kind !== kind || staleWhy(req, ctx.date.getTime())) continue;
+    const olds = itemsOf(db, req.id);
+    const at = (k) => raws.find((r) => keyOf(r) === k);
+    if (kind === 'scrub' && olds.some((it) => at(it.key) && at(it.key).text !== it.proposed.text)) continue;
+    for (const it of olds) {
+      const old = kind === 'withdraw' ? {} : Object.fromEntries(Object.entries(it.proposed).map(([f, v]) => [f, typeof v === 'string' && kind === 'fix' ? unguardHeadings(v) : v]));
+      if (at(it.key)) Object.assign(at(it.key), { ...old, ...at(it.key) });
+      else raws.push({ record: it.key, ...old });
+    }
+    joined.push(req);
+    dropRequest(db, req, ctx, 'asked again with more');
+  }
+  return { raws, joined };
+}
+
 /* overrideRequest(db, { kind, reason, summary, items: [{ record, name?, description?,
    intent?, close?, body?, text? }], session, dryRun? }, actor): one pending row the
    user's press (its act, or Keep) decides. A dry run checks and measures, writing nothing. */
@@ -324,21 +348,26 @@ export function overrideRequest(db, input = {}, actor, opts) {
   if (!session) throw new UsageError('override request needs --session <own-id>: a session asks the user; a subagent reports to its session instead');
   const reason = textOf(o.reason).replace(/\s+/g, ' ');
   if (!reason) throw new UsageError('override request needs --reason: the bug that wrote the text, the ruling never made, the undone import, or the secret');
-  const summary = textOf(o.summary).replace(/\s+/g, ' ');
-  if (!summary) throw new UsageError('override request needs --summary: what the user decides, in about 200 characters');
-  if (summary.length > SUMMARY_MAX) throw new UsageError('--summary is ' + summary.length + ' characters; keep it to ' + SUMMARY_MAX + ' (the request page carries the whole before and after)');
-  const raws = Array.isArray(o.items) ? o.items : [];
-  if (!raws.length) throw new UsageError('override request names at least one record');
+  const said = textOf(o.summary).replace(/\s+/g, ' ');
+  if (!said) throw new UsageError('override request needs --summary: what the user decides, in about 200 characters');
+  const asked = Array.isArray(o.items) ? o.items : [];
+  if (!asked.length) throw new UsageError('override request names at least one record');
   const run = () => {
     const keyOf = (r) => { const f = r && typeof r === 'object' && !Array.isArray(r) ? resolveRecord(db, String(r.record ?? r.id ?? '').trim(), { day: ctx.day }) : null; return f && f.key; };
+    const { raws, joined } = withWaiting(db, kind, asked, keyOf, ctx);
+    /* the request page carries the whole before and after, so a long summary is cut to what a card shows */
+    const parts = [...new Set([...joined.map((r) => r.summary), said])];
+    const summary = parts.map((s) => cutTo(s, Math.floor((SUMMARY_MAX - 2 * (parts.length - 1)) / parts.length))).join('; ');
+    const why = [...new Set([...joined.map((r) => r.reason), reason])].join('; ');
     const named = new Set(raws.map(keyOf).filter(Boolean));
-    const items = raws.map((r) => itemOf(db, kind, r, ctx, named));
+    const all = raws.map((r) => itemOf(db, kind, r, ctx, named));
+    const items = all.filter((it) => !it.unused);
     const seen = new Set();
-    for (const it of items) {
+    for (const it of all) {
       if (seen.has(it.e.key)) throw new UsageError(it.label + ' is named twice');
       seen.add(it.e.key);
     }
-    if (kind === 'scrub' && items.some((it) => summary.includes(it.proposed.text) || reason.includes(it.proposed.text))) {
+    if (kind === 'scrub' && items.some((it) => [...parts, why].some((s) => s.includes(it.proposed.text)))) {
       throw new UsageError('the summary and the reason never carry the text a scrub removes');
     }
     for (const it of items) {
@@ -350,25 +379,28 @@ export function overrideRequest(db, input = {}, actor, opts) {
       const held = db.stmt('SELECT request FROM override_items WHERE record = ?').get(it.e.key);
       const req = held && requestRow(db, held.request);
       if (!req) continue;
-      const why = staleWhy(req, nowMs);
-      if (!why) {
+      const gone = staleWhy(req, nowMs);
+      if (!gone) {
         throw refuse(it.label + ' already has override #' + req.id + ' waiting, asked by ' + sessionWords(db, req.session) + ' on ' + req.at.slice(0, 10)
           + ': one request per record, and it waits on the user\'s ' + ACT[req.kind] + ' or Keep', { waiting: req.id });
       }
-      dropRequest(db, req, ctx, why + ', then asked again');
+      dropRequest(db, req, ctx, gone + ', then asked again');
     }
+    const edited = all.filter((it) => it.unused).map((it) => (it.e.kind === 'task' ? editRecord : editKnowledge)(db, { id: it.label, ...it.proposed }, actor).id);
+    if (!items.length) return { request: null, kind, records: [], edited, text: 'rewritten in place, since nothing has used ' + edited.join(', ') + ' yet' };
     const reversal = kind !== 'scrub' && items.some((it) => isRuling(it.e));
     const measure = measureOf(db, kind, items);
     const r = db.stmt('INSERT INTO overrides (kind, summary, reason, session, at, reversal, measure) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(kind, summary, reason, session, ctx.at, reversal ? 1 : 0, JSON.stringify(measure));
+      .run(kind, summary, why, session, ctx.at, reversal ? 1 : 0, JSON.stringify(measure));
     const n = Number(r.lastInsertRowid);
     const add = db.stmt('INSERT INTO override_items (record, request, position, proposed, hash) VALUES (?, ?, ?, ?, ?)');
     items.forEach((it, i) => add.run(it.e.key, n, i, JSON.stringify(it.proposed), it.hash));
     const req = { id: n, summary };
     const change = changeOf(kind, items);
     line(db, ctx, req, { asked: kind, records: [null, items.map((i) => i.label)], ...(reversal ? { reversal: 'yes' } : {}) },
-      { key: items.length === 1 ? items[0].e.key : undefined, note: reason });
+      { key: items.length === 1 ? items[0].e.key : undefined, note: why });
     return {
+      ...(edited.length ? { edited } : {}), ...(joined.length ? { joined: joined.map((r) => r.id) } : {}),
       request: n, kind, records: items.map((i) => i.label), hashes: Object.fromEntries(items.map((i) => [i.label, i.hash])), reversal, measure, text: summary + ' (' + measureText(kind, measure) + ')', page: WEB.override(n),
       /* the card closes on its own once this passes unanswered */
       expires: expiresAt(ctx.at),
@@ -438,7 +470,7 @@ function applyFix(db, it, req, ctx) {
   return { id: it.label };
 }
 
-function applyWithdraw(db, it, req, ctx) {
+function applyWithdraw(db, it, req, ctx, leaving) {
   const e = it.e;
   const front = normalize(WORK_KINDS.knowledge, { ...e.front });
   const was = front.status;
@@ -450,7 +482,22 @@ function applyWithdraw(db, it, req, ctx) {
   const why = 'withdrawn: ' + withdrawnWhy(front) + ' (override #' + req.id + ')';
   const h = addHistory(db, ctx, { key: e.key, field: 'status', old: was, next: 'withdrawn', why });
   logRow(db, ctx, { verb: 'edit', kind: e.kind, front: fields, changes: { status: [was, 'withdrawn'], history: historyRef([h]) }, note: why });
-  return { id: it.label };
+  return { id: it.label, restored: replacedBy(db, e.key, leaving).map((old) => bringBack(db, old, it.label, req, ctx)) };
+}
+
+/* What a record replaced and nothing else has replaced since, less what the same request withdraws. */
+const replacedBy = (db, key, leaving) => db.stmt("SELECT key FROM records WHERE kind = 'knowledge' AND json_extract(fields, '$.supersededBy') = ? AND json_extract(fields, '$.status') = 'superseded'")
+  .all(key).filter((r) => !leaving.has(r.key)).map((r) => loadEntry(db, r.key));
+
+/* The replacement was never ruled, so what it replaced never ended. */
+function bringBack(db, e, by, req, ctx) {
+  const { supersededBy, closed, ...kept } = normalize(WORK_KINDS.knowledge, { ...e.front });
+  const fields = orderFront(WORK_KINDS.knowledge, { ...kept, status: 'active', updated: ctx.at });
+  putRecord(db, { key: e.key, kind: e.kind, slug: e.slug, fields, body: e.body, layout: e.layout, track: e.track });
+  const why = 'back in force: ' + by + ', which replaced it, was withdrawn (override #' + req.id + ')';
+  const h = addHistory(db, ctx, { key: e.key, field: 'status', old: 'superseded', next: 'active', why });
+  logRow(db, ctx, { verb: 'edit', kind: e.kind, front: fields, changes: { status: ['superseded', 'active'], supersededBy: [supersededBy, null], history: historyRef([h]) }, note: why });
+  return e.label || e.key;
 }
 
 /* Every live copy at once: the record, its journal, its history, its activity
@@ -500,6 +547,12 @@ function keepNote(db, it, req, ctx) {
 
 /* ---- override decide: the user's press ---- */
 
+/* marks a request whose touched text moved; the asking session hears it */
+function markChanged(db, req, moved, ctx) {
+  db.stmt('UPDATE overrides SET changed = ? WHERE id = ?').run(ctx.at, req.id);
+  line(db, ctx, req, { changed: [null, moved], asker: req.session, act: req.kind }, { note: 'changed since asked' });
+}
+
 /* overrideDecide(db, { request, decision: 'allow' | 'keep' }, actor): only the
    user's act (the user actor). The decision may name the request's act (withdraw,
    fix, scrub), stored as allow. Allow applies every item or none; a touched text
@@ -534,25 +587,25 @@ export function overrideDecide(db, input = {}, actor, opts) {
       const ended = (it) => req.kind === 'fix' && it.e.kind === 'knowledge' && it.e.front.status !== 'active';
       const moved = items.filter((it) => !it.e || ended(it) || hashOf(touched(it.e, req.kind, it.proposed)) !== it.hash).map((it) => it.label);
       if (req.changed || moved.length) {
-        if (!req.changed) {
-          db.stmt('UPDATE overrides SET changed = ? WHERE id = ?').run(ctx.at, req.id);
-          /* the asking session hears the refusal, wherever Allow was pressed */
-          line(db, ctx, req, { changed: [null, moved], asker: req.session, act: req.kind }, { note: 'changed since asked' });
-        }
+        /* the asking session hears the refusal, wherever Allow was pressed */
+        if (!req.changed) markChanged(db, req, moved, ctx);
         refusal = 'override #' + req.id + ' changed since asked' + (moved.length ? ' (' + moved.join(', ') + ')' : '')
           + ': nothing was applied; Keep drops it, and the session asks again from the text as it stands';
         return null;
       }
     }
-    const applied = decision === 'allow' ? items.map((it) => APPLY[req.kind](db, it, req, ctx)) : [];
+    const leaving = new Set(items.map((it) => it.key));
+    const applied = decision === 'allow' ? items.map((it) => APPLY[req.kind](db, it, req, ctx, leaving)) : [];
+    const restored = decision === 'allow' && req.kind === 'withdraw' ? applied.flatMap((a) => a.restored) : null;
     /* a request that changed since asked was never decided on its text: Keep only clears it */
     if (decision === 'keep' && !req.changed) for (const it of items) if (it.e) keepNote(db, it, req, ctx);
     db.stmt('DELETE FROM overrides WHERE id = ?').run(req.id);
-    line(db, ctx, req, { decided: decision, records: [null, labels], asker: req.session, act: req.kind },
+    line(db, ctx, req, { decided: decision, records: [null, labels], asker: req.session, act: req.kind, ...(restored && restored.length ? { restored: [null, restored] } : {}) },
       { key: items.length === 1 ? items[0].key : undefined, note: decision === 'allow' ? DONE[req.kind] + ' by the user' : 'kept as written' });
     return {
       request: req.id, kind: req.kind, decision, records: labels, asker: req.session,
       ...(decision === 'allow' && req.kind === 'scrub' ? { scrubbed: applied, unreached: UNREACHED } : {}),
+      ...(restored ? { restored } : {}),
     };
   });
   if (refusal) throw new UsageError(refusal);
@@ -565,7 +618,7 @@ export function overrideDecide(db, input = {}, actor, opts) {
    copy the scrub changed, unless it changed again since (those are named). */
 export function overrideUnscrub(db, input = {}, actor, opts) {
   const ctx = actorOf(actor, opts);
-  if (!isUserAct(ctx.by)) throw new UsageError("override unscrub is the user's act (Unscrub on Home or its card, or --user <session> when they ask in chat)");
+  if (!isUserAct(ctx.by)) throw new UsageError("override unscrub is the user's act (Unscrub on Home or its card, or --user <session> when they ask in a message)");
   return tx(db, () => {
     let seal;
     if (input.seal !== undefined && input.seal !== null) seal = db.stmt('SELECT * FROM seals WHERE id = ?').get(Number(String(input.seal).replace(/^#/, '')));
@@ -620,6 +673,28 @@ export function overrideUnscrub(db, input = {}, actor, opts) {
   });
 }
 
+/* overrideAside(db, { seal }, actor): the user leaves a removal as it is, so its card goes. The seal keeps its
+   date, and an unscrub still puts the text back until then. */
+const ASIDE = 'seals.aside';
+/* with its time, since a purged seal's id is used again */
+const sealName = (s) => s.id + ' ' + s.at;
+const asideSeals = (db) => { try { return new Set(JSON.parse(getMeta(db, ASIDE) || '[]')); } catch { return new Set(); } };
+export function overrideAside(db, input = {}, actor, opts) {
+  const ctx = actorOf(actor, opts);
+  if (!isUserAct(ctx.by)) throw new UsageError("putting a removal's card away is the user's act, by its press");
+  return tx(db, () => {
+    const live = db.stmt('SELECT id, record, at FROM seals').all(), seal = live.find((s) => s.id === Number(input.seal));
+    if (!seal) throw new UsageError('that removal is no longer sealed: its card is gone already');
+    const put = asideSeals(db), who = labelOf(db, seal.record), already = put.has(sealName(seal));
+    if (!already) {
+      setMeta(db, ASIDE, JSON.stringify([...live.map(sealName).filter((s) => put.has(s)), sealName(seal)]));
+      const e = entryOf(db, seal.record);
+      logRow(db, ctx, { verb: 'edit', kind: e ? e.kind : 'record', front: e ? { id: e.label, key: e.key, name: e.front.name } : { id: who, key: seal.record }, note: 'the user left the removal of ' + seal.at.slice(0, 10) + ' as it is' });
+    }
+    return { id: who, aside: true, already };
+  });
+}
+
 /* The nightly backup's purge: a seal past its date goes before the copy is made. */
 
 /* The purged original leaves the live file too: the search index merges past its deleted
@@ -663,28 +738,101 @@ export function overrideCalls(db, session, scope, nowMs) {
     const wss = [...new Set(items.map(wsOf).filter(Boolean))].map((k) => ({ id: labelOf(db, k), name: (db.stmt('SELECT title FROM records WHERE key = ?').get(k) || {}).title || '' }));
     const what = req.kind === 'withdraw' ? 'withdraws ' : req.kind === 'scrub' ? 'scrubs the text from ' : 'rewrites ';
     const on = items.length === 1 ? items[0].label : items.length + ' records';
-    const keepDoes = expired || req.changed ? 'clears the request; the session asks again if it is still needed' : 'leaves ' + on + ' as written; the asking session hears it';
+    const back = req.kind === 'withdraw' ? items.flatMap((it) => replacedBy(db, it.record, new Set(items.map((i) => i.record)))).map((e) => e.label || e.key) : [];
+    const keepDoes = expired || req.changed ? 'clears the request; it is asked again if it is still needed' : 'leaves ' + on + ' as written; the one that asked is told';
     rows.push({
       kind: 'override', record: items.length ? items[0].record : null, id: items.length === 1 ? items[0].label : null, request: req.id, count: items.length,
       reversal: req.reversal === 1, changed: Boolean(req.changed), ...(expired ? { expired: true } : {}), url: WEB.override(req.id), since: req.at,
       text: (expired ? 'Expired unanswered after ' + EXPIRE_DAYS + ' days: ' : req.changed ? 'Changed since asked: ' : '') + req.summary + ' (' + measure + ')',
       change, summary: req.summary, reason: req.reason || '', measure, workstreams: wss, records: items.map((it) => it.label).filter(Boolean),
       presses: expired || req.changed ? [press('Keep', 'keep', keepDoes)]
-        : [press(ACT[req.kind], 'allow', what + on + ' now, with no model turn; the asking session hears it'), press('Keep', 'keep', keepDoes)],
+        : [press(ACT[req.kind], 'allow', what + on + ' now' + (back.length ? ' and brings ' + listWords(back) + ' back in force' : '') + '; the one that asked is told'), press('Keep', 'keep', keepDoes)],
       /* the asking session hears the press as a turn */
       ...(session && req.session === session ? { mine: true } : {}),
     });
   }
+  const aside = asideSeals(db);
   for (const s of db.stmt('SELECT id, record, at, until FROM seals ORDER BY id').all()) {
-    if (Date.parse(s.until) <= nowMs) continue;
+    if (Date.parse(s.until) <= nowMs || aside.has(sealName(s))) continue;
     const label = labelOf(db, s.record);
     rows.push({
       kind: 'scrub', record: s.record, id: label, seal: s.id, since: s.at, until: s.until,
       text: label + ': a text was scrubbed; the original is sealed until ' + s.until.slice(0, 10) + ', then purged. If it was a secret, rotate it.',
-      presses: [{ label: 'Unscrub', verb: 'overrideUnscrub', input: { seal: s.id }, does: 'puts the scrubbed text back where it was' }],
+      presses: [{ label: 'Unscrub', verb: 'overrideUnscrub', input: { seal: s.id }, does: 'puts the scrubbed text back where it was' },
+        { label: 'Leave it removed', verb: 'overrideAside', input: { seal: s.id }, does: 'puts this card away; the text can still be put back until ' + s.until.slice(0, 10) }],
     });
   }
   return rows;
+}
+
+/* ---- the track panel: pending task requests on one track, and their press ---- */
+
+const PANEL_TASKS = 20;
+const PANEL_REQUESTS = 20;
+
+/* One request as the panel may draw it, or null when it names a record off the track,
+   a handoff or knowledge, or too many tasks. A scrub can reach the journal,
+   so only scrubs bind the latest activity. Never bind the text to remove. */
+function panelEntry(db, track, req, nowMs) {
+  if (!['fix', 'scrub'].includes(req.kind) || !Number.isSafeInteger(req.id) || req.id < 1) return null;
+  const items = itemsOf(db, req.id);
+  if (!items.length || items.length > PANEL_TASKS) return null;
+  const member = db.stmt('SELECT 1 FROM track_items WHERE track = ? AND task = ?');
+  if (items.some((it) => !it.e || it.e.kind !== 'task' || !/^T-[1-9]\d*$/.test(it.label) || !member.get(track, it.key))) return null;
+  const moved = items.filter((it) => hashOf(touched(it.e, req.kind, it.proposed)) !== it.hash).map((it) => it.label);
+  const expired = nowMs - Date.parse(req.at) > EXPIRE_DAYS * DAY;
+  const stale = req.changed ? 'changed' : expired ? 'expired' : moved.length ? 'changed' : null;
+  const scrub = req.kind === 'scrub';
+  const measure = JSON.parse(req.measure);
+  if (scrub && (measure.sections?.elsewhere || items.some(it => !it.proposed.text))) return null;
+  const seq = scrub && db.stmt('SELECT max(seq) AS seq FROM activity WHERE record = ?');
+  const binding = ['askerdo-panel-override', track, req.id, req.kind, req.at, req.changed ?? null, stale,
+    items.map((it) => [it.key, scrub ? seq.get(it.key)?.seq ?? null : hashOf(it.proposed)])];
+  const tasks = items.map((it) => it.label);
+  return {
+    req, moved, unmarked: !req.changed && !expired && moved.length > 0,
+    view: {
+      request: req.id, kind: req.kind, tasks,
+      /* a scrub's own words may quote the secret: the panel draws generic ones */
+      summary: scrub ? 'Remove a saved text from ' + (tasks.length === 1 ? tasks[0] : tasks.length + ' tasks') : req.summary,
+      reason: scrub ? 'The asking session found text that should not stay on the board.' : req.reason,
+      measure: scrub ? 'text removed from ' + plural(tasks.length, 'task', 'tasks') : measureText(req.kind, measure),
+      ...(stale ? { stale } : {}),
+      revision: createHash('sha256').update(JSON.stringify(binding)).digest('hex'),
+    },
+  };
+}
+
+/* The track's pending task requests, oldest first, at most PANEL_REQUESTS. */
+export function panelOverrides(db, track, nowMs = Date.now()) {
+  const out = [];
+  for (const req of db.stmt(`SELECT DISTINCT o.id, o.kind, o.summary, o.reason, o.session, o.at, o.reversal, o.measure, o.changed
+    FROM overrides o JOIN override_items i ON i.request = o.id JOIN track_items t ON t.task = i.record AND t.track = ?
+    WHERE o.kind IN ('fix', 'scrub') ORDER BY o.id`).all(track)) {
+    const entry = panelEntry(db, track, req, nowMs);
+    if (entry) out.push(entry.view);
+    if (out.length === PANEL_REQUESTS) break;
+  }
+  return out;
+}
+
+/* The user's press on the panel, inside the caller's write: the request must still
+   draw on this track at the revision shown. A stale one takes Keep alone. */
+export function panelOverrideDecide(db, track, input, actor, opts) {
+  const { request, revision, decision } = input;
+  const ctx = actorOf(actor, opts);
+  const req = requestRow(db, request);
+  const entry = req && panelEntry(db, track, req, ctx.date.getTime());
+  if (!entry || entry.view.revision !== revision) throw new UsageError('Override changed. Refresh the track.');
+  if (decision !== 'keep' && (decision !== req.kind || entry.view.stale)) throw new UsageError('Override changed. Refresh the track.');
+  /* Keep on text that moved clears the request, as the panel said, with no Keep note */
+  if (decision === 'keep' && entry.unmarked) markChanged(db, req, entry.moved, ctx);
+  const result = overrideDecide(db, { request: req.id, decision }, actor, opts);
+  // Scrubs search all journal and activity rows. Another record could have
+  // acquired a copy since review. Roll back the whole leased transaction.
+  if (result.scrubbed?.some(item => item.reached.elsewhere))
+    throw new UsageError('Scrub reaches other records. Review it on the board.');
+  return { request: req.id, decision };
 }
 
 /* overrideView(db, { request }): every record's full before and after; a scrub

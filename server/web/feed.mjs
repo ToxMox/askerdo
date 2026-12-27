@@ -1,7 +1,7 @@
 /* The activity feed's words (the tray console's lines), for the app's
    Home and the board's activity page alike. The server image ships only server/, so
    they live here and lib/mod-core.mjs imports them back. */
-import { leftWords } from './draw.mjs';
+import { doneWords, leftWords } from './draw.mjs';
 
 const MID = ' · ';
 const flat = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -47,6 +47,13 @@ function runWord(changes) {
   const how = Array.isArray(changes.how) ? changes.how[1] : null;
   return how === 'taken_over' ? 'taken over' : how === 'handed_on' ? 'let go' : how === 'closed_idle' ? 'let go, closed by the app' : '';
 }
+/* An agent's run, which is no hand move: its start and how it ended */
+const AGENT_ENDS = { finished: 'agent finished', failed: 'agent failed', handed_on: 'agent handed back' };
+function agentWord(changes) {
+  const { run, how } = changes || {};
+  if (!Array.isArray(run) || !Array.isArray(changes.worker) || !changes.worker.includes('agent')) return '';
+  return run[1] ? 'agent started' : AGENT_ENDS[Array.isArray(how) ? how[1] : ''] || 'agent stopped';
+}
 /* the status a hand move brings with it, which its row leaves unsaid */
 const HAND_STATUS = { 'taken in hand': 'in progress', 'taken over': 'in progress', 'let go': 'open', 'let go, closed by the app': 'open' };
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -91,14 +98,14 @@ export const ageText = (msAgo) => {
 };
 
 /* Who a task's word names, where and since when, one wording for track show's rows
-   and a task's own head; a session as this one or a session, never its id. */
-export const runnerWords = (w, reader) => (w.worker === 'agent' ? 'agent ' + (w.job || 'with no job name') : w.session && w.session === reader ? 'this session' : 'a session');
+   and a task's own head; a session as this one, a session or a T3 thread, never its id. */
+export const runnerWords = (w, reader) => (w.worker === 'agent' ? 'agent ' + (w.job || 'with no job name') : w.session && w.session === reader ? 'this session' : /^t3-(?!worker-)/.test(w.session || '') ? 'a T3 thread' : 'a session');
 export function whoWords(w, now, reader) {
   const who = runnerWords(w, reader);
   if (w.is === 'unconfirmed') return who + (w.pc ? ' on ' + w.pc : '') + (w.since ? ', not heard since ' + atWords(w.since, now) : '');
   if (w.is === 'running') return who;
   if (w.is !== 'ready') return '';
-  return w.next === 'settle' ? who + ' finished' : w.next === 'continue' ? leftWords(who, w.how) : '';
+  return w.next === 'settle' ? doneWords(who, w) : w.next === 'continue' ? leftWords(who, w.how) : '';
 }
 
 /* A task's word on one line, for its show head and its block: "running for 40m: agent x",
@@ -155,7 +162,7 @@ export function feedEntry(l, wsNames = {}) {
   const pair = l.changes && l.changes.status;
   const status = String((Array.isArray(pair) ? pair[1] : '') || '').replace(/_/g, ' ');
   const hand = l.verb === 'edit' ? handWord(l.changes, status) : l.verb === 'run' ? runWord(l.changes) : '';
-  const word = hand || (l.kind === 'override' && l.verb === 'override' ? overrideWord(l.changes) : verbWord(l.verb));
+  const word = hand || (l.verb === 'run' && agentWord(l.changes)) || (l.kind === 'override' && l.verb === 'override' ? overrideWord(l.changes) : verbWord(l.verb));
   const project = lastPart(String(l.project || '').replace(/\\/g, '/'));
   const ws = l.ws ? (wsNames && wsNames[l.ws]) || l.ws : '';
   const said = status && l.verb !== 'create' && !word.includes(status) && status !== HAND_STATUS[hand];
@@ -164,6 +171,8 @@ export function feedEntry(l, wsNames = {}) {
   const name = flat(l.name) === String(l.id) ? '' : flat(l.name);
   return { at: String(l.at || ts + ' ' + l.id + ' ' + l.verb), ts, day: ts.slice(0, 10), time: ts.slice(11, 16),
     kind: String(l.kind), verb: String(l.verb || ''), id: String(l.id), key: typeof l.key === 'string' ? l.key : '', name, status, hand, project, ws,
+    /* which fields an edit changed, for a reader that says more than "edited" */
+    fields: l.verb === 'edit' || l.verb === 'update' ? Object.keys(l.changes || {}) : [],
     act, what: whatOf(act, project, ws), href: l.href ? cardHref(l.href) : '' };
 }
 const whatOf = (act, project, ws) => [act, project, ws].filter(Boolean).join(MID);
@@ -188,7 +197,7 @@ function merged(entries) {
     const p = last.has(k) && !(e.hand && out[last.get(k)].hand) ? out[last.get(k)] : null;
     if (p && follows(e, p)) continue;
     if (p && follows(p, e)) { out[last.get(k)] = { ...e, name: e.name || p.name, href: e.href || p.href, count: 1 }; continue; }
-    if (p && p.act === e.act) { p.count += 1; continue; }
+    if (p && p.act === e.act) { p.count += 1; p.fields = [...new Set([...p.fields, ...e.fields])]; continue; }
     if (p && echo(e, p)) continue;
     if (p && echo(p, e)) { out[last.get(k)] = { ...e, name: e.name || p.name, href: e.href || p.href, count: 1 }; continue; }
     last.set(k, out.length);

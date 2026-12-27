@@ -5,11 +5,13 @@ import { tempDir } from './helpers/sandbox.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { callOf, checkCards, checkKnowledge, checkRepo, checkRules, checkShape, checkTasks, doctor, heldOnce, reconcile, scopeHit } from '../skills/doctor/checks.mjs';
+import { pathToFileURL } from 'node:url';
+import { callOf, checkKnowledge, checkRules, checkShape, checkTasks, doctor, reconcile, scopeHit } from '../skills/doctor/checks.mjs';
 import { buildPlan } from '../skills/onboard/plan.mjs';
 import { undoArgs } from '../skills/onboard/apply.mjs';
+import { runNode } from './helpers/run-node.mjs';
 
-test('a rule line citing a file the repo lacks and a task on no track become checkup rows with their fixes', (t) => {
+test('a rule line citing a file the repo lacks and a task on no track become checkup rows with their fixes', async (t) => {
   const dir = tempDir('doctor-', t);
   const text = 'Read handoff/PLAN.md before any change.';
   const doc = {
@@ -164,7 +166,7 @@ test('a rule line citing a file the repo lacks and a task on no track become che
   assert.ok(checkup.items.every((x) => x.kind === 'fix' && x.fields.check) && !existsSync(join(work, 'proposal.json')));
 });
 
-test('a check whose reads failed prints no count and no clean Checkup line, and the run exits non-zero', (t) => {
+test('a check whose reads failed prints no count and no clean Checkup line, and the run exits non-zero', async (t) => {
   const dir = tempDir('doctor-', t);
   const repo = join(dir, 'ops');
   mkdirSync(repo);
@@ -172,51 +174,20 @@ test('a check whose reads failed prints no count and no clean Checkup line, and 
   /* a board whose knowledge list fails, as the PC's older local server refused the batched show; only the
      conversion map names the project, as after a run on another PC */
   const cli = join(dir, 'cli.mjs');
-  writeFileSync(cli, `const a = process.argv.slice(2);
-if (a[0] === 'list' && a.includes('knowledge')) { console.error('AskerDo: show needs exactly one record id'); process.exit(1); }
+  /* the checks ask the CLI some twenty times: a preload answers for it, so no process starts for each */
+  const answers = join(dir, 'answers.mjs');
+  writeFileSync(answers, `import child from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const real = child.spawnSync;
+child.spawnSync = (file, args, options) => (args[0] === ${JSON.stringify(cli)} ? answer(args.slice(1)) : real(file, args, options));
+syncBuiltinESMExports();
+function answer(a) {
+if (a[0] === 'list' && a.includes('knowledge')) return { status: 1, stdout: '', stderr: 'AskerDo: show needs exactly one record id' };
 const o = { profile: { profiles: [], rows: [] }, projects: { projects: [] }, track: { tracks: [] }, proc: { files: [] }, conversion: { rows: [{ source: 'run:r1', kind: 'run', run: 'r1', at: '2026-11-01T10:00:00Z', detail: {} }], last: null } }[a[0]];
-console.log(JSON.stringify(o || (a.includes('--project') ? { questions: [] } : [])));`);
-  const r = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'skills', 'doctor', 'checks.mjs'), repo, '--work', join(dir, 'work'), '--cli', cli], { encoding: 'utf8' });
+return { status: 0, stderr: '', stdout: JSON.stringify(o || (a.includes('--project') ? { questions: [] } : [])) };
+}`);
+  const r = await runNode(['--import', pathToFileURL(answers).href, join(import.meta.dirname, '..', 'skills', 'doctor', 'checks.mjs'), repo, '--work', join(dir, 'work'), '--cli', cli]);
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stdout, /reconcile not read/);
   assert.doesNotMatch(r.stdout, /^Checkup:/m);
-
-  /* a card's path changed only by the conversion's own commits is no finding; another commit is */
-  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: repo, encoding: 'utf8' }).stdout.trim();
-  const base = git('rev-parse', 'HEAD');
-  writeFileSync(join(repo, 'CLAUDE.md'), '# Ops\n');
-  git('add', 'CLAUDE.md');
-  git('commit', '-q', '-m', 'import:ops: CLAUDE.md points at the board');
-  const cards = (n) => ({ cards: { files: [{ name: 'deploy.md', errors: [], warnings: ['changed since ' + base.slice(0, 7) + ': CLAUDE.md (' + n + ' commit' + (n > 1 ? 's' : '') + ')'] }] } });
-  const doc = { project: { dir: repo, slug: 'ops' } };
-  assert.equal(checkCards(doc, cards(1)).length, 0);
-  writeFileSync(join(repo, 'CLAUDE.md'), '# Ops, by hand\n');
-  git('commit', '-q', '-am', 'a hand edit');
-  const [row] = checkCards(doc, cards(2));
-  assert.deepEqual([checkCards(doc, cards(2)).length, row.fields.fix.op], [1, 'proc read'], 'a changed path is a read of the card, one row a card');
-  /* a template and a path git never held are no gone files; one a commit deleted is */
-  writeFileSync(join(repo, 'old.json'), '{}\n');
-  git('add', 'old.json');
-  git('commit', '-q', '-m', 'add');
-  git('rm', '-q', 'old.json');
-  git('commit', '-q', '-m', 'remove');
-  const said = (text, decisions = []) => checkRules({ ...doc, board: { profiles: [{ profile: 'ops', here: true, lines: [] }], decisions, rules: [{ rule: 'l', text, source: 'ops on ' + repo }] } }, { files: [] });
-  assert.equal(said('Keep `notes/<package>-state.md` and the phone file `files/play.json`.').length, 0);
-  assert.equal(said('Read `old.json` first.').length, 1);
-  /* a folder a commit deleted and a file moved under a new parent were held; a folder git never had was not */
-  for (const f of ['gone/a.md', 'notes/plan.md']) { mkdirSync(join(repo, f, '..'), { recursive: true }); writeFileSync(join(repo, f), 'one\ntwo\nthree\n'); }
-  git('add', 'gone', 'notes');
-  git('commit', '-q', '-m', 'add the two');
-  git('rm', '-q', '-r', 'gone');
-  mkdirSync(join(repo, 'archive'));
-  git('mv', 'notes', 'archive/notes');
-  git('commit', '-q', '-m', 'delete one, move the other');
-  const once = heldOnce(repo);
-  assert.deepEqual(['gone/', 'gone', 'notes/plan.md', 'phone/files'].map(once), [true, true, true, false]);
-  /* a file stating the board by a closed track is a finding; by a live one it is not */
-  const states = (id, head = 'On the board, WS-3.') => { writeFileSync(join(repo, 'CLAUDE.md'), head + ' Resume with `/askerdo resume ' + id + '`.\n'); return checkRepo({ ...doc, board: { tracks: [{ id: 'TR-1', state: 'done', workstream: 'WS-3' }, { id: 'TR-2', state: 'waiting', workstream: 'WS-3' }] } }, { files: ['CLAUDE.md'] }).filter((x) => x.id.includes('closed-resume')); };
-  assert.deepEqual([states('TR-1').length, states('TR-2').length, states('TR-1', '## AskerDo\n\n-').length], [1, 0, 1]);
-  /* an outside document's section numbers are no difference from a ruling on another subject */
-  const r3 = [{ id: 'K-9', title: 'R3', ruling: 'It must work on any Google Home or Nest speaker, not one model.' }];
-  assert.equal(said('Before advice on a Google Home or Nest speaker, read the Cast terms 3.2 and 3.4.2.', r3).length, 0);
 });

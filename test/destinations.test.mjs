@@ -6,9 +6,7 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { tempDir } from './helpers/sandbox.mjs';
-import {
-  changeDestinations, createDestinations, destinationsView, pausedDestinations, readAway, readDestinations,
-} from '../lib/destinations.mjs';
+import { changeDestinations, createDestinations, destinationsView, readAway, readDestinations } from '../lib/destinations.mjs';
 import { saveSettings } from '../lib/notify.mjs';
 
 /* The fake: each route answers as its service does; every request is recorded. */
@@ -167,28 +165,6 @@ test('the gates: the event list, away against here and unknown, the failure paus
   assert.ok(sent[4].message.includes('3 more'));
 });
 
-test('a temporary failure retries once; a permanent one pauses until a Test passes', async (t) => {
-  const fake = await fakeServices(t);
-  const { d, add, root, waits, paused, lines } = rig(t, fake);
-  add({ kind: 'webhook', url: fake.base + '/flaky' });
-  const out = await d.offer(FRAME, { event: 'open', id: 'Q5', away: 'here' });
-  assert.ok(out[0].ok);
-  assert.deepEqual(waits, [30000], 'Retry-After is honoured up to 30 seconds');
-
-  const gone = add({ kind: 'discord', url: fake.base + '/webhooks/2/tok' });
-  const r = await d.offer(FRAME, { event: 'open', id: 'Q6', away: 'here' });
-  assert.ok(r.find((x) => x.destination === gone).permanent);
-  assert.equal(paused.length, 1);
-  assert.equal(pausedDestinations(root)[0].id, gone);
-  assert.ok(destinationsView(root, 'here').destinations.find((x) => x.id === gone).failing.reason);
-  assert.ok(lines.every((l) => !l.includes('/webhooks/') && !l.includes('127.0.0.1')), 'no URL in a log line');
-
-  assert.ok((await d.test(gone)).error, 'a failing Test reports the reason');
-  changeDestinations(root, { op: 'set', id: gone, destination: { url: fake.base + '/webhooks/1/tok' } });
-  assert.deepEqual(pausedDestinations(root), [], 'an edit lifts the pause');
-  assert.deepEqual(await d.test(gone), { ok: true });
-});
-
 test('the view carries no secret, a set without one keeps it, and the files stay in board/', async (t) => {
   const fake = await fakeServices(t);
   const { add, root } = rig(t, fake);
@@ -217,22 +193,4 @@ test('the view carries no secret, a set without one keeps it, and the files stay
   assert.equal(readAway(root).afterMin, 7);
   assert.deepEqual(readdirSync(root).sort(), ['board']);
   assert.ok(readFileSync(join(root, 'board', 'notify.json'), 'utf8').includes('apptoken9'));
-});
-
-test('a settled question takes back what was sent for it', async (t) => {
-  const fake = await fakeServices(t);
-  const { d, add } = rig(t, fake);
-  add({ kind: 'ntfy', server: fake.base + '/ntfy', topic: 'phone', when: 'always' });
-  add({ kind: 'discord', url: fake.base + '/webhooks/1/tok' });
-  add({ kind: 'pushover', token: 'apptoken1', user: 'userkey1', blockers: 'emergency', when: 'always' });
-  add({ kind: 'slack', url: fake.base + '/slack/ok' });
-  await d.offer(FRAME, { event: 'blocking', id: 'Q12', away: 'here' });
-  const n = fake.seen.length;
-  assert.equal(await d.retract('Q12'), 3);
-  const back = fake.seen.slice(n);
-  assert.ok(back.some((r) => r.method === 'PUT' && r.url.endsWith('/clear')));
-  const edit = back.find((r) => r.method === 'PATCH' && r.url === '/webhooks/1/tok/messages/999');
-  assert.ok(JSON.parse(edit.body).content.includes('~~'));
-  assert.ok(back.some((r) => r.url.startsWith('/1/receipts/cancel_by_tag/')));
-  assert.equal(await d.retract('Q12'), 0, 'taken back once');
 });

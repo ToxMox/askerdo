@@ -4,6 +4,8 @@ node_modules/
 .claude/
 scripts/viewer/.build/
 tray/target/
+# the Mac's menu bar app, built there (scripts/build-tray.mjs)
+assets/askerdo-tray
 /tsconfig.json
 # written by server/unraid/install.sh on the box from its tag
 server/build.json

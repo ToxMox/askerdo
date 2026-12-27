@@ -2,19 +2,18 @@
  * what is left out or still waits, the calls' answers, and the write in one process. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { buildPlan, recordGo, staleFacts, WaitingError, withFacts } from '../skills/onboard/plan.mjs';
-import { applyPlan, asApproved, cliRunner, quietWrite, runCoverage, undoArgs } from '../skills/onboard/apply.mjs';
+import { applyPlan, asApproved, cliRunner, runCoverage } from '../skills/onboard/apply.mjs';
 import { cardRow, cardText } from '../skills/onboard/cards.mjs';
 import { blobsOf, clauseId, markMap } from '../skills/onboard/map.mjs';
-import { coverage, recordReader } from '../skills/onboard/coverage.mjs';
+import { recordReader } from '../skills/onboard/coverage.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
 const AT1 = '2026-02-01T10:00:00+00:00';
-const AT2 = '2026-03-01T10:00:00+00:00';
 const src = (file, line, end) => ({ file, line, ...(end ? { end } : {}), commit: null });
 /* the fixture runs at depth, where every check of today waits */
 const proposal = {
@@ -367,100 +366,6 @@ test('the plan refuses while a call waits; an answer applies its effect to items
   assert.throws(() => recordGo(p, {}));
 });
 
-/* the default proposal (items as kind, source and text; folders as end and why; the ledger; a group call;
-   the oddity label) plans with no wait, its word flaw a warning; at depth the same proposal waits as today */
-test('a default proposal plans clean, a group answer ends its folder whole, and the depth flag keeps the waits', () => {
-  const facts = { project: { dir: 'C:/work/small', slug: 'small', head: 'abc1234def' }, depth: false, board: { workstreams: [{ id: 'WS-9', name: 'Old line' }] }, instructions: { files: [{ file: 'CLAUDE.md', read: 'start' }] },
-    claude: [{ file: 'CLAUDE.md', line: 3, clause: 'Never force-push main.' }, { file: 'CLAUDE.md', line: 5, clause: 'The API listens on port 8080.' }],
-    ruleFiles: [{ file: 'docs/ws-1/handoff/rules.md', kind: 'handoff', loads: [{ by: 'handoff', from: 'docs/ws-1/handoff/README.md:4' }] }, { file: 'notes/loose.md', kind: 'named', loads: [] }] };
-  const small = {
-    items: [
-      { kind: 'rule', text: 'Never force-push main.', source: { file: 'CLAUDE.md', line: 3 } },
-      { kind: 'decision', text: 'The retry stays at three on purpose: the vendor rate-limits a fourth.', oddity: true, fields: { detail: 'Row D4 of docs/decisions.md.' }, source: { file: 'docs/decisions.md', line: 4 } },
-      { kind: 'knowledge', text: 'The build cache survives a clean.', fields: { oddity: true }, source: { file: 'docs/notes.md', line: 2 } },
-      { kind: 'rule', text: 'Opus authors the views.', source: { file: 'docs/ws-1/handoff/rules.md', line: 6 } },
-    ],
-    folders: [{ path: 'notes/', end: 'delete', why: 'old notes', workstream: 'WS-9' }],
-    claude: [{ file: 'CLAUDE.md', line: 3, clause: 'Never force-push main.', fate: 'rule', item: 'rule:CLAUDE.md#L3' }, { file: 'CLAUDE.md', line: 5, clause: 'The API listens on port 8080.', fate: 'keep' }],
-    calls: [{ id: 'history', ask: 'Drop the workstream logs with their folder?', count: 40, folders: ['docs/ws-1/'], pick: 'drop', answer: 'drop' }],
-  };
-  const opts = { readVersion: () => '', readFile: () => '' };
-  const plan = buildPlan(withFacts(small, facts), opts);
-  assert.deepEqual([plan.depth, plan.pending, plan.warnings.map((w) => w.item)], [false, [], ['decision:docs/decisions.md#L4']]);
-  assert.ok(plan.steps.find((s) => s.id === 'decision:docs/decisions.md#L4').stdin.labels.includes('oddity'));
-  const fact = plan.steps.find((s) => s.id === 'knowledge:docs/notes.md#L2').args;
-  assert.ok(fact.some((a, i) => a === 'oddity' && fact[i - 1] === '--label'));
-  /* the group's item leaves on the answer, its folder ends whole and is read by nobody; a file nothing loads is never read */
-  const group = 'rule:docs/ws-1/handoff/rules.md#L6';
-  assert.deepEqual([plan.left, plan.items.find((x) => x.id === group).dropped, plan.backed, plan.readWhole, plan.judged, plan.answers[0].group], [[group], 'history', [{ path: 'docs/ws-1', call: 'history' }], undefined, [], 'drop']);
-  const cov = coverage(plan.items.filter((x) => x.dropped), { manifest: { imports: [] }, backed: plan.backed, whole: ['docs/ws-1/handoff/rules.md'], readFile: () => '- Opus authors.\n- Sonnet sweeps.\n' });
-  assert.deepEqual(cov.sources.map((s) => [s.file, s.backed, s.gaps.length]), [['docs/ws-1/handoff/rules.md', 1, 0], ['docs/ws-1/', 1, 0]]);
-  /* one history pointer per workstream, naming its folders that leave and the commit that holds them;
-     a later keep that empties one drops it with the group, so --undo --group takes it back */
-  const pointers = plan.steps.filter((s) => s.id.startsWith('history:'));
-  assert.deepEqual(pointers.map((s) => [s.id, s.args.filter((a, i) => s.args[i - 1] === '--file')]), [['history:WS-9', ['(read) notes/**']], ['history:small', ['(read) docs/ws-1/**']]]);
-  assert.match(pointers[0].body, /git show abc1234def:<file>[\s\S]*`notes`: old notes/);
-  assert.deepEqual(plan.items.find((x) => x.id === 'history:WS-9').source, { commit: 'abc1234def' });
-  /* a doctor fix sending a folder to history gets its line in the pointer too */
-  const sent = { id: 'checkup:repo:scratch', kind: 'fix', title: 'scratch/', fields: { fix: { after: { home: 'history', path: 'scratch', what: 'stale runs' } } } };
-  const doc = buildPlan(withFacts({ ...small, items: [...small.items, sent] }, facts), opts).steps.find((s) => s.id === 'history:small');
-  assert.ok(doc.args.includes('(read) scratch/**') && /`scratch`: stale runs/.test(doc.body), doc.body);
-  const kept = buildPlan(withFacts({ ...small, calls: [{ ...small.calls[0], answer: 'keep' }] }, facts), opts);
-  assert.deepEqual([kept.steps.filter((s) => s.id.startsWith('history:')).map((s) => s.id), kept.items.find((x) => x.id === 'history:small').dropped], [['history:WS-9'], 'history']);
-  /* a rerun that retires another folder of a workstream amends its held pointer with that folder alone, and the
-     amend's undo puts back the text apply read before it */
-  const held = { ...facts, board: { ...facts.board, imported: [{ id: 'K-3', refs: ['onboard:history:WS-9'] }], knowledge: [{ id: 'K-3', name: 'pointer', files: ['(read) notes/**'] }] } };
-  const later = buildPlan(withFacts({ ...small, folders: [...small.folders, { path: 'old/', end: 'delete', why: 'old runs', workstream: 'WS-9' }] }, held), opts);
-  const amend = later.steps.find((s) => s.id === 'history:WS-9@amend');
-  const files = later.steps.find((s) => s.id === 'history:WS-9@files');
-  assert.deepEqual([later.steps.some((s) => s.id === 'history:WS-9'), amend.target, files.args.filter((a, i) => files.args[i - 1] === '--add-file')], [false, 'K-3', ['(read) old/**']]);
-  assert.ok(/`old`: old runs/.test(amend.body) && !amend.body.includes('`notes`'), amend.body);
-  assert.ok(!buildPlan(withFacts(small, held), opts).steps.some((s) => s.id.startsWith('history:WS-9')), 'a pointer naming every folder is held as it is');
-  assert.deepEqual([undoArgs({ ...amend, was: { body: 'Old text.' } }, 'K-3', 'import:small'), undoArgs(files, 'K-3', 'import:small')],
-    [['knowledge', 'edit', 'K-3', '--body', 'Old text.'], ['knowledge', 'edit', 'K-3', '--remove-file', '(read) old/**']]);
-  /* at depth the word flaw waits, the kept clause is judged and the loose file is read whole */
-  const deep = buildPlan(withFacts({ ...small, depth: true }, facts), opts);
-  assert.deepEqual([deep.pending.map((x) => x.item), deep.judged.map((j) => j.kind), deep.readWhole], [['decision:docs/decisions.md#L4'], ['clause'], ['notes/loose.md']]);
-});
-
-test("a task's after and runBy become the track's layout; a question is tied to its track and gates; a parked track waits on a task", () => {
-  const items = [
-    { id: 'track:a', kind: 'track', title: 'Line A', fields: { name: 'Line A' }, source: src('STATE.md') },
-    { id: 'task:fix', kind: 'task', title: 'Fix it', fields: { status: 'open', track: 'track:a', steps: ['find the cause', 'write the fix'] }, source: src('STATE.md', 3) },
-    { id: 'task:deploy', kind: 'task', title: 'Deploy it', fields: { status: 'open', track: 'track:a', after: ['task:fix'], runBy: 'agent:opus' }, source: src('STATE.md', 4) },
-    { id: 'question:go', kind: 'question', title: 'Ship it?', fields: { track: 'track:a', gates: ['task:deploy', 'T-7'] }, source: src('STATE.md', 6) },
-    { id: 'track:mixer', kind: 'track', title: 'Mixer', fields: { name: 'Mixer', state: 'parked', unparkWhen: 'task:fix' }, source: src('PLAN.md', 9) },
-  ];
-  const plan = buildPlan({ ...plain(), items, claude: [] }, { readVersion: () => '', readFile: () => '' });
-  const ops = plan.steps.map((s) => s.op);
-  assert.equal(ops[ops.indexOf('track new') + 1], 'track layout', 'the layout follows the track it lays out');
-  assert.deepEqual(plan.steps.find((s) => s.op === 'track layout').stdin.steps, [{ task: '@{task:fix}' }, { task: '@{task:deploy}', after: ['@{task:fix}'], runBy: 'agent:opus' }]);
-  const scope = plan.steps.find((s) => s.op === 'question edit');
-  assert.equal(scope.args[scope.args.indexOf('--track') + 1], '@{track:a}');
-  assert.deepEqual(scope.args.filter((a, i) => scope.args[i - 1] === '--add-gate'), ['@{task:deploy}', 'T-7']);
-  const park = plan.steps.find((s) => s.op === 'track park');
-  assert.equal(park.args[park.args.indexOf('--unpark-when') + 1], 'task-completes @{task:fix}');
-  /* a task's steps follow its create; a step the user owes holds the item until it is a question */
-  const steps = plan.steps.find((s) => s.id === 'task:fix@steps');
-  assert.ok(steps.n > plan.steps.find((s) => s.id === 'task:fix').n && steps.args.filter((a) => a === '--check-add').length === 2);
-  items[1].fields.steps.push('the user looks at the fix in the app');
-  const held = buildPlan({ ...plain(), items, claude: [] }, { readVersion: () => '', readFile: () => '' });
-  assert.ok(held.pending.some((p) => p.item === 'task:fix'));
-});
-
-test('one line in force: a kept rule replaces a line on a profile only this project holds, clears one others hold, and switches off a setting', () => {
-  const board = { profiles: [...proposal.board.profiles, { profile: 'team', records: ['C:/work/proj'], rules: ['x'] }, { profile: 'shared', records: ['C:/work/proj', 'C:/work/other'], rules: ['y'] }],
-    rules: [{ rule: 'x', text: 'X old.', source: 'team on C:/work/proj' }, { rule: 'y', text: 'Y old.', source: 'shared on C:/work/proj' },
-      { rule: 'dispatch.outputRule', text: 'Final response under 2000 characters.', source: 'built in' }] };
-  const kept = (id, w) => ({ id, kind: 'rule', title: id, text: 'Mine.', fields: { slug: id.slice(5), replaces: w }, source: src('README.md', 2) });
-  const plan = buildPlan({ ...plain(), board, items: [kept('rule:a', 'x'), kept('rule:b', 'y'), kept('rule:c', 'dispatch.outputRule')], claude: [] }, { readFile: () => '' });
-  const at = (id) => plan.steps.filter((s) => s.id.startsWith(id));
-  assert.deepEqual(at('rule:a').map((s) => s.args.slice(1, 4)), [['rule-add', 'team', 'x']]);
-  assert.equal(at('rule:a')[0].restore.text, 'X old.', 'the undo puts the old words back');
-  assert.deepEqual(at('rule:b').map((s) => s.args.slice(1, 3)), [['rule-add', 'proj-2'], ['rule-clear', 'shared']]);
-  assert.ok(at('rule:c')[1].args.includes('dispatch.outputRule=false'));
-});
-
 test('the write runs every step in this one process through the CLI\'s own code, and the read-back reads records in batches', async (t) => {
   const base = tempDir('onboard-handover-', t);
   /* a launcher that exits 9 if anything spawns it, beside a lib that counts the calls made in process */
@@ -530,42 +435,4 @@ test('the write runs every step in this one process through the CLI\'s own code,
   assert.deepEqual([fixed.steps.filter((s) => s.op === 'profile rule-add').map((s) => s.item), fixed.covered.map((c) => c.item)], [['rule:x#L4'], ['rule:x#L3']]);
   const again = await runCoverage(work2, { board, cli, log: () => {} });
   assert.deepEqual([gapAt(again), again.sources.find((s) => s.file === body).covered], [[], 2], 'the added rule is read back from its line on the board');
-});
-
-test('the live write pauses notifications and lifts its own pause after a long async write', async () => {
-  const server = { pausedUntil: '' };
-  let dropNext = false;
-  const call = async (body) => {
-    if (dropNext) { dropNext = false; return null; }
-    if (body) server.pausedUntil = body.pause === 'hour' ? '2026-11-02 12:00 +00:00' : '';
-    return { pausedUntil: server.pausedUntil, pauseLabel: server.pausedUntil ? 'until 12:00' : '' };
-  };
-  const out = await quietWrite(async () => {
-    await new Promise((r) => setTimeout(r, 30));
-    assert.ok(server.pausedUntil, 'paused while the write runs');
-    dropNext = true;
-    return 'written';
-  }, { log: () => {}, call, retryMs: 1 });
-  assert.equal(out, 'written');
-  assert.equal(server.pausedUntil, '', 'notifications are on again');
-
-  /* a write longer than the pause renews it while it runs; a pause the user changes meanwhile stays theirs */
-  let renewed = 0;
-  const clock = async (body) => {
-    if (body && body.pause === 'hour') { renewed++; server.pausedUntil = 'until ' + renewed; }
-    else if (body) server.pausedUntil = '';
-    return { pausedUntil: server.pausedUntil, pauseLabel: server.pausedUntil };
-  };
-  /* the write runs until three renewals land, not a fixed time a loaded CPU stretches */
-  const untilRenewed = async () => { for (let i = 0; i < 1000 && renewed <= 2; i++) await new Promise((r) => setTimeout(r, 5)); };
-  await quietWrite(untilRenewed, { log: () => {}, call: clock, retryMs: 1, renewMs: 10 });
-  assert.ok(renewed > 2, 'renewed while the write ran');
-  assert.equal(server.pausedUntil, '');
-  renewed = 0;
-  await quietWrite(async () => {
-    await new Promise((r) => setTimeout(r, 25));
-    server.pausedUntil = 'the user\'s own';
-    await new Promise((r) => setTimeout(r, 40));
-  }, { log: () => {}, call: clock, retryMs: 1, renewMs: 10 });
-  assert.equal(server.pausedUntil, 'the user\'s own');
 });

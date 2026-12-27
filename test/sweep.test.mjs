@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { freshBoard } from './helpers/board-db.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
-const { candidatesOf, digestSession, boardScan } = await import('../lib/sweep.mjs');
+const { candidatesOf, digestSession, boardScan, runSweep, sweepText } = await import('../lib/sweep.mjs');
 const { putRecord } = await import('../server/records.mjs');
 const t = await import('../server/verbs/tracks.mjs');
 const w = await import('../server/verbs/work.mjs');
@@ -46,11 +46,11 @@ test("a digest keeps the user's words and the session's own turns, skipping side
   assert.ok(!lines.some((l) => l.includes('Fixed the clip') || l.includes('minutes later')), 'a done line and a later that is no plan pass');
 });
 
-test('the board scan picks a closed task whose last note names something left and passes one that does not', async () => {
+test('the board scan picks a closed task whose last note names something left and passes one that does not', async (c0) => {
   const db = freshBoard();
   putRecord(db, { key: 'ws000001', kind: 'workstream', fields: { id: 'WS-1', key: 'ws000001', name: 'Board', status: 'open', projectRepos: ['github.com/u/app'], labelHistory: ['WS-1 2026-10-25'] }, body: '' });
-  const s1 = { session: 's1' };
-  const track = t.newTrack(db, { name: 'Draw the views', workstream: 'WS-1', session: 's1' }, s1);
+  const s1 = { session: 't3-' + 'a'.repeat(64) };
+  const track = t.newTrack(db, { name: 'Draw the views', workstream: 'WS-1', ...s1 }, s1);
   /* the user's own captures, which the board never asks about */
   const left = t.capture(db, { track: track.id, name: 'Draw the band' }, 'cli');
   const done = t.capture(db, { track: track.id, name: 'Draw the pane' }, 'cli');
@@ -61,7 +61,14 @@ test('the board scan picks a closed task whose last note names something left an
   w.taskUpdate(db, { id: filed.id, status: 'done', note: '238 px is not measured.', leftovers: [{ name: 'Measure the tile', description: 'At 238 px.', runBy: 'fork', tier: 2, last: 'nothing else is open on the track' }] }, s1);
 
   const call = async (name, input) => JSON.parse(JSON.stringify(runVerb(db, name, input, 'cli')));
-  const scan = await boardScan(call, { track: track.id, sessions: [{ id: 's1', from: null, to: null }] });
+  const scan = await boardScan(call, { track: track.id, sessions: [{ id: s1.session, from: null, to: null }] });
   assert.equal(scan.checked, 3);
   assert.deepEqual(scan.closed.map((c) => c.id), [left.id]);
+
+  /* with no Claude Code here, a T3 chat's track still gets its board scan and is never called swept */
+  const data = tempDir('askerdo-sweep-', c0);
+  const r = await runSweep({ scope: { track: track.id }, call, cwd: data, data, transcripts: join(data, 'none') });
+  assert.deepEqual([r.sessions.t3, r.sessions.elsewhere, r.sessions.digested], [1, 0, 0]);
+  assert.match(sweepText(r), /Not read: 1 T3 thread/);
+  assert.match(sweepText(r), /brief\.md to one reader/);
 });

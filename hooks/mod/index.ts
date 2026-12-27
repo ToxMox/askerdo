@@ -6,17 +6,22 @@
  * answer delivery that replaces them, the depth meter and the agent guard.
  * Every store write goes through bin/askerdo.mjs, the one writer path. */
 import type { Register } from 'claude-code'
+import { delegateGuard, readDelegateBrief } from '../../lib/delegate-guard.mjs'
+import { linkedChat } from '../../lib/linked-chat.mjs'
+import { RULES_CHANGED, linesOf, sayRules, withoutChanges } from '../../server/rules-block.mjs'
+import { isDelegate, ownerOf } from '../../lib/t3-owner.mjs'
+import { DEFERRED_TOOLS, GO_ASKS, asksWhat, createBoardTools, isPlacement, notNamed, t3Pickup, toolsFor, usersAlone, withLegacy } from '../../lib/board-tools.mjs'
 import {
-  BAND_MAX, bandSection, COMMAND, COMMAND_DESCRIPTION, COMMAND_HINT, NEEDS_TRACK, OLD_PANE_IDS, PANE_ID, POLL_MS,
-  agentDenyReason, agentNote, agentStage, agentTokens, alertUrl, askPrompt, askResult,
+  bandSection, COMMAND, COMMAND_DESCRIPTION, COMMAND_HINT, NEEDS_TRACK, OLD_PANE_IDS, PANE_ID, POLL_MS,
+  afterMainCompact, agentNote, agentPlan, agentStage, agentTokens, alertUrl, askPrompt,
   withChipStates, bandSurfaces, closedLine, deliveryText, depthReading, guardChip, guardOf, guardText,
-  handoffAlert, handoffGate, pastWindow, isStateNoteCall, mainDepthNote, marksCrossed, marksFor, parseGuard, questionsModel,
+  handoffAlert, isStateNoteCall, mainDepthNote, marksCrossed, marksFor, parseGuard, questionsModel,
   readingFrom, rememberKeys, stateNoteFrom,
-  decisionQuestions, depthFrom, handoffAsk, handoffFilesNote, handoffPrompt, isRecordId, newlyWaiting, openSetText, tracksView,
-  USAGE, answerArgs, coverageArgs, parseAnswer, parseAskerdo, parseResume, parseTrack, reviewCoversArgs, shelfText, taskEditArgs, trackAlert, trackText,
-  threadNameOf, token, unquote, validateAsk, validateHandoff, waitingKeys, waitingToast,
+  decisionQuestions, depthFrom, handoffAsk, handoffPrompt, newlyWaiting, openSetText, tracksView,
+  USAGE, parseAnswer, parseAskerdo, parseResume, parseTrack, shelfText, trackAlert, trackText,
+  token, unquote, waitingKeys, waitingToast,
   commandLead, heldText, lostTrackNote,
-  AGENT_TOOLS, ASK_TOOL, agentChecks, firstTellingCard, flagLine, flagNote, hubLands, isHubShell, movesTrack, namesBoardId, replyChecks,
+  AGENT_TOOLS, agentChecks, firstTellingCard, flagLine, flagNote, hubLands, isHubShell, movesTrack, namesBoardId, replyChecks,
 } from '../../lib/mod-core.mjs'
 import { NOW_KEY_ROW, clashText, toldClash } from '../../lib/mod-core.mjs'
 import { closedFinished, inboxWaiting, withWaiting } from '../../lib/mod-core.mjs'
@@ -32,14 +37,16 @@ import { changedStub, longAsk, rewordResult, rewordedSince } from '../../lib/mod
 import { agentsBlockFor, briefPaths, dispatchRoles, withRules } from '../../lib/mod-core.mjs'
 import { dispatchMissed, handedOn, laneNote, latestLane, tasksOfDispatch } from '../../lib/mod-core.mjs'
 import { commandSuggestions } from '../../lib/mod-core.mjs'
-import { checksWords, copiedWords } from '../../lib/mod-core.mjs'
-import { pairRefused, placeArgs, placedWords, placeRefusal, refusedLeft } from '../../lib/mod-core.mjs'
-import { cardHref, recordHref, signedRoot } from '../../lib/mod-core.mjs'
+import { pairRefused, refusedLeft } from '../../lib/mod-core.mjs'
+import { cardHref, recordHref, settingsMapHref, signedRoot } from '../../lib/mod-core.mjs'
 import { DRAWN_PARTS, depthOpen, drawnText } from '../../lib/mod-core.mjs'
-import { commandLine, depthAnswer, editWords, filedWords, peerBody, resumeLine, rewoundNote, wholePercent } from '../../lib/mod-core.mjs'
+import { commandLine, depthAnswer, peerBody, resumeLine, rewoundNote, wholePercent } from '../../lib/mod-core.mjs'
 import { handoffCheckLine, verifyLines } from '../../lib/mod-core.mjs'
 import { noBandHere, noBandSection, surfacePick } from '../../lib/mod-core.mjs'
-import { carriesTold, resumeBlock, tellBlock, tellingParts } from '../../lib/mod-core.mjs'
+import { forT3 } from '../../lib/t3-text.mjs'
+import { saidMarks, withoutSaid } from '../../lib/told-answers.mjs'
+import { commentAdvice, commentsIn } from '../../integration/t3/answer-comments.mjs'
+import { carriesTold, tellBlock, tellingParts } from '../../lib/mod-core.mjs'
 import { capFirst, keepWhole, nameOf } from '../../lib/mod-core.mjs'
 import { carryBlock, offlineLine, withOffline } from '../../lib/mod-core.mjs'
 import { feedRows, updatedText } from '../../lib/mod-core.mjs'
@@ -54,22 +61,21 @@ import type { FlightCut } from './home.tsx'
 import { DRAW_CEILING, DRAW_NEAR, countsUnder, pageCounts } from '../../lib/mod-core.mjs'
 import { overrideTellingTree, underReply } from './questions.tsx'
 import { heldTrack, heldViews, homeGraph, localUrl, mineOf, statusModel, versionWords } from '../../lib/mod-core.mjs'
-import { NOW_FINISHED_MS, lastSentences, liveWords, namedSteps, nowTicks, rightNowModel, selfRing, stepClaims, testCount } from '../../lib/mod-core.mjs'
+import { NOW_FINISHED_MS, inHandHistory, lastSentences, liveWords, namedSteps, nowTicks, rightNowModel, selfRing, stepClaims, testCount } from '../../lib/mod-core.mjs'
 import { answeringOf } from '../../lib/mod-core.mjs'
 import { actLabel, callPressText, parseOverride } from '../../lib/mod-core.mjs'
-import { briefDecisionIds, forgedFiling, hubAnswers, namesQuestion, placedRelay, userMarked, isHubBoardWrite, isHubFactWrite, isHubOverride, isHubTaskWrite, seamedEnv, overrideArgs, overrideCard, overrideOn, overrideResult, overrideTold } from '../../lib/mod-core.mjs'
-import { FG_SHOW_MS, LIVE_AGENT, agentsModel, heldOver, heldWaitOf, agentsSegment, backgroundModel, bgRebuilt, flightWindows, flightsKept, flightsRebuilt, handoffOthers, handoffWrites, runningNames, runningWork, taskEnds } from '../../lib/mod-core.mjs'
-import { blockSettled, continueLineOf, dispatchRunBlock, heldRunsRefusal, keptStateNote, liveRunIds, replyAsks, reportsIn, runEndHow, settleWords, stateNoteNamed, stopReadyWords, stopSettleWords } from '../../lib/mod-core.mjs'
+import { briefDecisionIds, forgedFiling, hubAnswers, namesQuestion, userMarked, agentTaskCall, agentTaskShell, isHubBoardWrite, isHubFactWrite, isHubOverride, isHubTaskWrite, seamedEnv, overrideCard, overrideOn } from '../../lib/mod-core.mjs'
+import { FG_SHOW_MS, LIVE_AGENT, agentsModel, heldOver, heldWaitOf, agentsSegment, backgroundModel, bgRebuilt, flightWindows, flightsKept, flightsRebuilt, handoffOthers, handoffWrites, jsonIn, runningNames, runningWork, taskEnds } from '../../lib/mod-core.mjs'
+import { blockSettled, continueLineOf, dispatchRunBlock, heldRunsRefusal, keptStateNote, liveRunIds, reportsIn, runEndHow, settleWords, stateNoteNamed } from '../../lib/mod-core.mjs'
 import { closedInbox, commitsIn, dueAway, hubRan, inboxLeft, offTrackSlip, shellAskedIds } from '../../lib/mod-core.mjs'
 import { leftCalls, leftNote } from '../../lib/mod-core.mjs'
 import { noteHolder, noteWaits } from '../../lib/sender-words.mjs'
-import { rewriteOffer, droppedTexts, droppedWords, amendedWords, titleLine } from '../../lib/note-scope.mjs'
+import { answeredPick, answerToken, isEarlierAnswer } from '../../lib/answer-token.mjs'
 import { LINK_VERB, captureCommit, headsOf, repoCandidates, shaHint } from '../../lib/commit-capture.mjs'
-import { inboxLines, staleToolsLine, wakeIn } from '../../server/handoff-text.mjs'
+import { inboxLines, wakeIn } from '../../server/handoff-text.mjs'
 import { answerLetters, legacyOf } from '../../server/ask-shape.mjs'
-import { asleepWake, holdOn, settles } from '../../server/web/draw.mjs'
-import { STOP_FIRST, handoffCurrency, stepChanges, stepTool } from '../../lib/mod-core.mjs'
-import { updateProblems, wrappedLine } from '../../lib/handoff-payload.mjs'
+import { asleepWake, settles } from '../../server/web/draw.mjs'
+import { handoffCurrency, stepChanges, stepTool } from '../../lib/mod-core.mjs'
 import { AGENTS_COUNT, AGENTS_LINE, AGENT_LINE, CARD_COUNT, CARD_LINE, NOW_AT, NOW_LINE, NOW_TICK, agentLive, countLive, faultHoldBook, liveSetsBook, partCard, partsLive, statusFrame, statusRow, wordLink } from './status.tsx'
 import type { StatusRow } from './status.tsx'
 import { type NeedsDrop, bandTree, rowQuestion } from './band.tsx'
@@ -83,8 +89,9 @@ import { firstTellingTree, pinnedOf, questionsLoading, questionsTree, ringKey } 
 import type { QuestionsActions, QuestionsTrim, QuestionsView } from './questions.tsx'
 import { COMMAND_TOOLS, FILE_TOOLS, checkText, findText, matchCall, parseProc, procNote, procToast, ranText, recordsRun, scanText, testRun, unparsed } from '../../lib/proc-match.mjs'
 import { cardFault, cardFileOf } from '../../lib/proc-parse.mjs'
-import { READ_TOOLS, SEARCH_TOOLS, callSubject, decisionHits, turnCommands } from '../../lib/decision-match.mjs'
-import { decideArgs, factArgs, decidedText, decisionsBlock, pointerNotes, pointerToast, withDecisions } from '../../lib/mod-core.mjs'
+import { READ_TOOLS, SEARCH_TOOLS } from '../../lib/decision-match.mjs'
+import { callSubject, recordHits, turnCommands } from '../../lib/record-hits.mjs'
+import { decisionsBlock, pointerNotes, pointerToast, withDecisions } from '../../lib/mod-core.mjs'
 import { taskBlocks } from '../../lib/mod-core.mjs'
 import { runsInCaller } from '../../lib/caller-runs.mjs'
 
@@ -101,7 +108,20 @@ const deskCell = () => 7.8 / (paneFontOf() ? cellPx() : 8.45)
 /* the desktop band's left inset, in ch (about 4 px), so the mark
    sits over the composer's +; the right end already sits under the mic */
 const BAND_INSET = 0.5
+let delegated: ReturnType<typeof delegateGuard>
+let delegateLaunch: { cwd: string } | undefined
+let t3Parent: { thread: string, cwd: string, parent: true, dispatched?: { sid: string, yes: boolean } } | undefined
 
+const inT3 = () => !!(t3Parent || delegated)
+/* a chat another PC's chat sent here is a worker from its first prompt on, a restart of its engine included */
+const LINKED_KEY = 'linkedChats'
+async function linkedWorker($: any, text: any) {
+  const thread = !delegated && t3Parent?.thread
+  if (!thread || !linkedChat(thread, text)) return
+  delegated = delegateGuard(thread, true)
+  t3Parent = undefined
+  try { await $.store.set(LINKED_KEY, [...((await $.store.get(LINKED_KEY)) || []).filter((x: string) => x !== thread), thread].slice(-50)) } catch {}
+}
 /* stale: the note of a read the local server served from its offline cache */
 type Run = { ok: boolean; code: number; out: string; err: string; json?: any; stale?: string; late?: boolean; routeLost?: boolean }
 
@@ -252,7 +272,22 @@ const route: {
   starting?: Promise<string>; refused?: { key: string; text: string; why: string }
 } = {}
 /* what the launcher sends of its environment (bin/askerdo.mjs SENT) */
-const SENT = /^(ASKERDO_|CLAUDE_)|^(HOME|USERPROFILE)$/
+const SENT = /^(ASKERDO_|CLAUDE_)|^(HOME|USERPROFILE|T3CODE_THREAD_ID)$/
+
+/* A claude started in a T3 thread's shell inherits the thread's id and is still a session of its own. T3 clears Claude Code's
+   mark of a nested session and names itself before it starts one, so either sign gives the id up, here and in every shell
+   this process opens. A delegate's keeps it, so it still saves nothing. */
+async function leaveThread($: any): Promise<void> {
+  try {
+    const thread = await $.env.get('T3CODE_THREAD_ID')
+    if (!thread || isDelegate(thread)) return
+    const [child, entry] = [await $.env.get('CLAUDE_CODE_CHILD_SESSION'), await $.env.get('CLAUDE_CODE_ENTRYPOINT')]
+    if (!child && (!entry || entry === 't3-code')) return
+    await $.env.set('T3CODE_THREAD_ID', '')
+    await $.env.set('ASKERDO_PROC', '')
+    route.host = undefined
+  } catch {}
+}
 
 /* $.env.get takes literal names: the ones the commands read */
 function hostEnv($: any): Promise<Record<string, string>> {
@@ -265,6 +300,7 @@ function hostEnv($: any): Promise<Record<string, string>> {
         ['ASKERDO_BOARD_VERSION', $.env.get('ASKERDO_BOARD_VERSION')],
         ['CLAUDE_PLUGIN_DATA', $.env.get('CLAUDE_PLUGIN_DATA')], ['CLAUDE_CONFIG_DIR', $.env.get('CLAUDE_CONFIG_DIR')],
         ['HOME', $.env.get('HOME')], ['USERPROFILE', $.env.get('USERPROFILE')],
+        ['T3CODE_THREAD_ID', $.env.get('T3CODE_THREAD_ID')],
       ]
       const out: Record<string, string> = {}
       for (const [k, p] of got) {
@@ -336,11 +372,14 @@ function markDown(base: string): void {
 /* the mod's own limit, so a call the host never ends holds nothing for good: past the
    long poll's 20 s hold, under the host's 30 s */
 const ROUTE_MS = 25000
-async function routeFetch($: any, base: string, path: string, init: any): Promise<any> {
+async function routeFetch($: any, base: string, path: string, init: any, held = false): Promise<any> {
   let timer: any
+  /* the local server brings along what the thread held under its Claude id (docs/t3/one-owner.md) */
+  const thread = (await hostEnv($)).T3CODE_THREAD_ID
+  if (ownerOf(thread)) init = { ...init, headers: { ...(init.headers || {}), 'x-askerdo-t3-thread': thread, 'x-askerdo-native': await nativeId($).catch(() => '') } }
   try {
     const late = new Promise<'late'>((done) => { try { timer = $.clock.after(ROUTE_MS, () => done('late')) } catch {} })
-    return await Promise.race([$.http.fetch(slashed(base) + path, init), late])
+    return await Promise.race([held ? streamed($, slashed(base) + path, init) : $.http.fetch(slashed(base) + path, init), late])
   } catch (err: any) {
     const why = String((err && (err.code || err.message)) || err)
     if (!NOBODY.test(why)) return 'dropped'
@@ -349,6 +388,14 @@ async function routeFetch($: any, base: string, path: string, init: any): Promis
   } finally {
     try { if (timer) timer.cancel() } catch {}
   }
+}
+/* A headless Claude takes no new message while a fetch open at the turn's end is unanswered (measured 2.1.354);
+   a stream does not hold it, so the held request is one */
+async function streamed($: any, url: string, init: any): Promise<any> {
+  const feed = $.http.stream(url, init)
+  let text = ''
+  for await (const piece of feed) text += piece.text
+  return { ...await feed.result, text }
 }
 /* a call that may have run: dropped or late */
 const lost = (r: any): boolean => r === 'dropped' || r === 'late'
@@ -366,7 +413,7 @@ function routeVersion($: any, env: Record<string, string>): Promise<string> {
 }
 
 /* the scripts the local server runs in process (lib/mod-scripts.mjs) */
-const ROUTED_SCRIPTS = ['mod-alias', 'mod-contract', 'mod-inbox', 'mod-queue', 'rules', 'depth-marker', 'drift', 'mod-carrier', 'placement-press']
+const ROUTED_SCRIPTS = ['mod-alias', 'mod-contract', 'mod-inbox', 'mod-queue', 'rules', 'depth-marker', 'drift', 'mod-carrier', 'placement-press', 'checkout']
 
 /* Which route runs an argv, or null for a process. */
 function routeOf(argv: string[]): { path: string; args: string[] } | null {
@@ -486,16 +533,48 @@ const staleFirst = (text: string, ...runs: Run[]) => {
   return s ? s.stale + '\n' + text : text
 }
 
+/* The conversation's own id, for what it has been told and what its transcript holds */
+const nativeId = async ($: any): Promise<string> => String((await $.session.id()) || '')
+/* the one name of a T3 main thread, whatever Claude calls its conversation; null anywhere else */
+const threadOwner = async ($: any): Promise<string | null> => ownerOf((await hostEnv($)).T3CODE_THREAD_ID)
+
+/* every id a call from this session may name as its own */
+const ownNames = async ($: any): Promise<string[]> => (await Promise.all([sessionId($), nativeId($)]).catch(() => [] as string[])).filter(Boolean)
+
+/* Who this session is on the board and in the plugin's store */
 async function sessionId($: any): Promise<string> {
-  const id = await $.session.id()
+  const owner = await threadOwner($)
+  const id = owner || await $.session.id()
   if (mem.id !== id) {
     const was = mem.id
     mem.id = id; mem.track = undefined; mem.trackKey = undefined
+    if (owner) {
+      row.checked = owner
+      row.checking = $.session.id().then((native: string) => storeCarry($, native, owner)).catch(() => {}).finally(() => { row.checking = undefined })
     /* a new id in one process (not a /clear, which settle moves) is the same row */
-    if (id && !mem.clearedFrom) void rowCheck($, id, was).catch(() => {})
+    } else if (id && !mem.clearedFrom) void rowCheck($, id, was).catch(() => {})
   }
   if (row.checking) await row.checking.catch(() => {})
   return id
+}
+
+/* What the store kept for a T3 thread under its Claude id, before the thread had one name, goes on under that name */
+async function storeCarry($: any, from: string, to: string): Promise<void> {
+  if (!from) return
+  for (const k of ['local', 'liveHandoffs', 'closedSessions', 'engaged', TINTS_KEY]) {
+    const all: any = await $.store.get(k)
+    if (!all || all[from] === undefined) continue
+    const { [from]: kept, ...rest } = all
+    await $.store.set(k, { ...rest, [to]: rest[to] ?? (kept && kept.sid === from ? { ...kept, sid: to } : kept) })
+  }
+  for (const k of [FLIGHTS_KEY, RUN_SIDS_KEY, UNSETTLED_KEY, ENDS_OWED_KEY, FLAGS_KEY, DISPATCHED_KEY, PROC_KEY, POINTED_KEY]) {
+    const kept = await $.store.get(k + from)
+    if (kept === undefined || kept === null) continue
+    if ((await $.store.get(k + to) ?? null) === null) await $.store.set(k + to, kept)
+    await $.store.delete(k + from)
+  }
+  const told = await deliveredKeys($)
+  if (told.some((x: string) => x.startsWith(from + '|'))) await $.store.set('delivered', told.map((x: string) => x.startsWith(from + '|') ? to + x.slice(from.length) : x))
 }
 
 /* ---- the app's row keeps its holds across a new id ------- */
@@ -538,6 +617,7 @@ function rowCheck($: any, sid: string, before?: string): Promise<void> {
           + ' (its process mark ' + (theirs || 'unknown') + ', this one ' + mark + ', start ' + (mem.started || 'unknown') + ')')
         return
       }
+      await looseCarry($, was.sid, sid)
       let track: string | null = null
       let unread = false
       if (was.track) {
@@ -582,21 +662,27 @@ async function markOf($: any, sid: string): Promise<string> {
 async function takeFromGone($: any, from: string, to: string, held: { track: string | null; name?: string; tasks: string[]; why: string }): Promise<Moved> {
   const olds: any = await Promise.resolve($.store.get(RUN_SIDS_KEY + from)).catch(() => null)
   const lost: string[] = []
+  const mark = await procMark($)
   for (const s of [...new Set([from, ...(Array.isArray(olds) ? olds.filter((x: any) => typeof x === 'string' && x) : [])])]) {
     const r = await localVerb($, 'sessionRuns', { input: { session: s }, session: s })
     for (const run of r.ok && r.result && Array.isArray(r.result.runs) ? r.result.runs : []) {
-      if (!run || run.worker !== 'agent') continue
+      if (!run || run.worker !== 'agent' || !runGone(run, mark)) continue
       if (run.agentId) agentsGone.add(String(run.agentId))
       const e = await localVerb($, 'endRun', { input: { run: run.run, how: 'handed_on' }, session: s })
       if (e.ok) lost.push(String(run.job || run.agentId || 'run ' + run.run) + (Array.isArray(run.tasks) && run.tasks.length ? ' on ' + run.tasks.join(', ') : ''))
     }
   }
-  /* its flights and kept ids go with its process */
   await carryUnsettled($, from, to)
+  /* a note it never told goes with this session's next prompt; not awaited, since a flag waits for the new id this gives */
+  const flags: any = await Promise.resolve($.store.get(FLAGS_KEY + from)).catch(() => null)
+  for (const t of flags && Array.isArray(flags.texts) ? flags.texts : []) if (typeof t === 'string' && t) void flagLater($, t).catch(() => {})
+  /* its flights and kept ids go with its process */
+  try { if (flags) await $.store.delete(FLAGS_KEY + from) } catch {}
   try { await $.store.delete(FLIGHTS_KEY + from); await $.store.delete(RUN_SIDS_KEY + from) } catch {}
   if (!mem.lineage.includes(from)) mem.lineage.push(from)
   const moved: Moved = held.track || held.tasks.length ? await moveHolds($, from, to, held.track, held.tasks, held.why) : { track: null, tasks: [], left: { track: null, tasks: [] } }
   runTick.quiet = false
+  runTick.mayOwn = true
   debugLine($, 'AskerDo: ' + to + ' took over from ' + from + ' (' + held.why + '): ended ' + (lost.length ? lost.join('; ') : 'no agent run')
     + ', moved ' + ([moved.track, ...moved.tasks].filter(Boolean).join(', ') || 'nothing'))
   const note = rewoundNote({ track: moved.track, name: held.name, tasks: moved.tasks, lost, cli: rootPath($, 'bin/askerdo.mjs') })
@@ -604,8 +690,10 @@ async function takeFromGone($: any, from: string, to: string, held: { track: str
   return moved
 }
 
-/* the stop still refuses on an earlier id's unsettled runs, so they go on under the id that continues it */
+/* an earlier id's unsettled runs and kept handoff go on under the id that continues it */
 async function carryUnsettled($: any, from: string, to: string): Promise<void> {
+  const handoff = await keptHandoffOf($, from)
+  if (handoff) { await keptHandoffSet($, from, null); await keptHandoffSet($, to, handoff) }
   let kept: Unsettled[] = []
   await unsettledEdit($, from, (list) => { kept = list; return [] })
   if (!kept.length) return
@@ -743,8 +831,10 @@ async function followFolder($: any): Promise<void> {
   if (!moved) return
   /* the seam and the rules are keyed by the folder; these caches are dropped */
   procs.cards = undefined
+  procs.owed = undefined
   procs.scanned = false
   decs.rows = undefined
+  decs.owed = undefined
   feed.own = undefined
   /* the old project's scope too, so its Needs-you link goes with it */
   band.scope = undefined
@@ -929,10 +1019,12 @@ async function retitle($: any): Promise<void> {
 }
 
 /* lost, a track another session took over, told at this session's next prompt; gone, one this session lets go itself, which the board can release before the write answers */
-const lease: { lost?: string; gone?: string } = {}
+const lease: { lost?: string; gone?: string; told?: string } = {}
 
 /* the mod's own move onto a track (or off one, null) */
 function setTrack(id: string | null, key?: string | null): void {
+  if (id) runTick.mayOwn = true
+  if (id && lease.told === id) lease.told = undefined
   mem.gen++
   mem.track = id
   mem.trackKey = id ? key || null : null
@@ -982,6 +1074,10 @@ async function readMine($: any, sid: string): Promise<Run> {
   /* held on the board after the let-go was applied: taken again, as by a resume through the CLI */
   if (now && now === lease.gone && mem.track !== now) lease.gone = undefined
   mem.track = now
+  /* a chat's own claim reads as a loss until its pairing is proved */
+  if (now && lease.lost === now) lease.lost = undefined
+  if (now && lease.told === now) lease.told = undefined
+  if (now) runTick.mayOwn = true
   mem.trackKey = r.json.held ? r.json.key : null
   mem.trackErr = undefined
   band.mine = r.json
@@ -994,6 +1090,9 @@ async function readMine($: any, sid: string): Promise<Run> {
 async function boundTrack($: any, sid?: string, recheck = false): Promise<string | null> {
   const id = sid || (await sessionId($))
   if (mem.id === id && mem.track !== undefined && !(recheck && mem.track === null)) return mem.track
+  /* A passive lookup for rules would renew the lease through track mine.
+     The band still reads holdings, and explicit rechecks still ask the board. */
+  if (!recheck && mem.id === id && delegateOnly()) return null
   const r = await readMine($, id)
   return r.ok && r.json.held ? r.json.track : null
 }
@@ -1025,6 +1124,8 @@ async function markerRun($: any, sid: string, trackKey: string | null | undefine
     const before = JSON.stringify(guardChip(guard.state))
     const j = JSON.parse(String(r.stdout || ''))
     guard.state = guardOf(j)
+    const mode = guard.state.main.on && (guard.state.main.strategy || 'handoff')
+    for (let i = later.length - 1; i >= 0; i--) if (later[i].depth && later[i].depth !== mode) later.splice(i, 1)
     guard.track = trackKey || null
     guard.dir = dir
     debugLine($, guardReadLine(dir, trackKey, j))
@@ -1072,552 +1173,12 @@ async function settle($: any): Promise<void> {
   try { await mem.settling } finally { mem.settling = undefined }
 }
 
-/* a question in the shape of its kind; the answers carry their tokens, so the ask names none */
-const lines = (description: string) => ({ type: 'array', items: { type: 'string' }, description })
-const askSchema = (n: string) => ({
-  type: 'object',
-  additionalProperties: false,
-  required: ['kind', 'name', 'ask', 'blocking'],
-  properties: {
-    kind: { type: 'string', enum: ['look', 'choice', 'go', 'general'], description: 'look: ' + n + ' looks at finished work and says whether it is right; '
-      + 'choice: ' + n + ' picks one of two to six options; go: ' + n + ' approves a run of steps, part of it, or holds; general: anything that fits none of the three' },
-    name: { type: 'string', description: 'A short one-line hook for lists and the band, 8 words or fewer' },
-    ask: { type: 'string', description: 'The question as a person would say it: one short sentence ending in "?", 20 words or fewer, naming no options and no tokens (the answers carry them)' },
-    blocking: { type: 'boolean', description: 'true when work stops until ' + n + ' answers' },
-    waits: { type: 'string', description: 'Optional, one line: what waits on the answer, in ' + n + '\'s words; left out, it comes from blocking and gates' },
-    undo: { type: 'string', description: 'Optional, one line: how hard the answer is to undo; left out, a look and a go say it themselves' },
-    options: {
-      type: 'array',
-      description: 'The answers, each lettered a to z (unique); ' + n + ' answers with the question number and the letter. choice: 2 to 6; go: 2 to 4 (usually go, a partial go, hold); '
-        + 'general: 0 to 6, none making ' + n + '\'s words the answer; a look takes none, since the board supplies its two verdicts',
-      items: {
-        type: 'object',
-        required: ['type', 'option'],
-        properties: {
-          type: { type: 'string', description: 'One lowercase letter' },
-          option: { type: 'string', description: 'The answer in ' + n + '\'s voice, saying what it does, 6 words or fewer' },
-          then: { type: 'string', description: 'What happens after a press, one line; required on a choice and a go' },
-          catch: { type: 'string', description: 'Optional: what it costs or risks, one line; "one-way" when it cannot be taken back' },
-          go: { type: 'boolean', description: 'true on the one yes answer of a planned set of moves across tracks: answering it lets the session holding the gated task in hand file and move work with no further question until that task closes. Needs gates; only ' + n + ' can answer it; never on a look' },
-        },
-      },
-    },
-    pick: { type: ['string', 'null'], description: 'The letter you recommend; null when you recommend none on purpose. Required with options; a look takes none.' },
-    where: { type: 'string', description: 'look, required: where to look, one line' },
-    try: {
-      type: 'array',
-      description: 'look, required: 1 to 10 things to try, ticked on the card as done',
-      items: { type: 'object', required: ['do', 'expect'], properties: { do: { type: 'string', description: 'One action, a short imperative sentence' }, expect: { type: 'string', description: 'What ' + n + ' should see' } } },
-    },
-    checked: lines('look or go: what you already checked, up to 6 lines'),
-    offscreen: lines('look: what ' + n + ' cannot see from here, and why, up to 4 lines'),
-    because: { type: 'string', description: 'choice: why the pick, one line; required with a lettered pick' },
-    runs: {
-      type: 'array',
-      description: 'go, required: the 1 to 12 steps a go runs, in order',
-      items: { type: 'object', required: ['step'], properties: { step: { type: 'string' }, note: { type: 'string', description: 'Optional: a short word on the step' }, oneWay: { type: 'boolean', description: 'true on a step that cannot be taken back' } } },
-    },
-    unchecked: lines('go: what is not checked or not reviewed, up to 4 lines'),
-    why: { type: 'string', description: 'general, required: why the question came up and what decides it, in at most three plain sentences' },
-    steps: lines('general: up to 10 things to do or check before answering, ticked on the card as done'),
-    workstream: { type: 'string', description: 'WS-n; left out, the workstream of the track this session holds, else inherited from the session' },
-    track: { type: 'string', description: 'TR-n: the track the question belongs to' },
-    gates: { type: 'array', items: { type: 'string' }, description: 'T-n ids of the tasks this question gates' },
-    revisits: { type: 'array', items: { type: 'string' }, description: 'Q-n ids of the answered questions (rulings) this one reopens; needs reversal; stored blocking, and its card and telling lead with the reversal' },
-    cites: { type: 'array', items: { type: 'string' }, description: 'Q-n ids of answered questions this one only mentions' },
-    reversal: { type: 'string', description: 'With revisits: what changed since the ruling, short lines; the hub quotes the ruling and the costs ' + n + ' turned down' },
-    evidence: { type: 'array', items: { type: 'string' }, description: 'Files or links the answer rests on, drawn on the board page' }, topic: { type: 'string' },
-    edits: { type: 'string', description: 'Q-n, or the L-n of a kept question: reword this open, unanswered question in place, keeping its id, instead of asking a new one; send the whole reworded question (its kind may change), then paste the reworded block the result hands back in this reply' },
-  },
-})
-
-/* a repo's verify-first entry, as handoff_write takes it and handoff_update refreshes it */
-const VERIFY_ENTRY = {
-  path: { type: 'string', description: 'The repo, absolute' },
-  branch: { type: 'string', description: 'Leave out: the write reads it from git; one git disagrees with is not stored, and the result names it' },
-  worktree: { type: 'string', description: 'Where the branch is checked out when not at path, absolute; the checks then run there' },
-  commit: { type: 'string', description: 'Leave out: read from git, as the branch is' }, expectedDirty: { type: 'array', items: { type: 'string' } },
-  ownedByOthers: { type: 'array', items: { type: 'string' } },
-  files: {
-    type: 'array',
-    description: 'Only the untracked files new since the last handoff and kept ones due for review; one left out carries its last disposition here. A delete under a folder the conversion keeps is stored as a keep',
-    items: {
-      type: 'object', required: ['path', 'disposition'],
-      properties: {
-        path: { type: 'string', description: 'Relative to the repo' },
-        disposition: { type: 'string', enum: ['commit', 'ignore', 'delete', 'keep', 'undecided'] },
-        reason: { type: 'string' }, review: { type: 'string', description: 'YYYY-MM-DD; default 7 days on, and a keep given again once due takes a new one' },
-        suggest: { type: 'string', enum: ['commit', 'ignore', 'delete'] }, note: { type: 'string' },
-      },
-    },
-  },
-  worktrees: {
-    type: 'array',
-    description: 'A worktree holding work by its path, or a group: merged (the merged and clean worktrees with their branches) or branches (merged branches with no worktree); only new or due ones, the rest carry',
-    items: {
-      type: 'object', required: ['disposition'],
-      properties: {
-        path: { type: 'string', description: 'The worktree, absolute or relative to the repo' },
-        group: { type: 'string', enum: ['merged', 'branches'] },
-        disposition: { type: 'string', enum: ['remove', 'keep', 'undecided'] },
-        reason: { type: 'string' }, review: { type: 'string', description: 'YYYY-MM-DD, a kept one; default 7 days on' },
-      },
-    },
-  },
-}
-
-/* the places a filing names, as place, a close's leftovers and a handoff's take them: tier 2 on the held track lands unless sent last, any other asks */
-const TIER_LINES = 'tier 2: the track this session holds; it files at once. With before (the tasks on it that must not finish without it) it goes ahead of them; '
-  + 'with no before it is ready now and goes first among the track\'s ready work, so it is taken before any other ready task, its after kept and the closing review still after it. '
-  + 'Asking to put it last on that track (last, with why), on another track or a parked one an event opens (tier 3: track, or unparkWhen with newTrack), '
-  + 'in another workstream or project (tier 4: workstream with a track there, or wake for its inbox; a date wake says why that date in unplaced), '
-  + 'or for a later session (wake next-session) creates nothing: it asks the user, with the reason and with here naming the real place on the held track it would otherwise take (left out when nothing there waits on it), and their press creates it or not.'
-const PLACE_ANSWER = {
-  tier: { type: 'integer', enum: [2, 3, 4], description: 'Where the work goes. ' + TIER_LINES },
-  track: { type: 'string', description: 'TR-n: tier 3, another track in this workstream; tier 4, a track in the workstream named' },
-  workstream: { type: 'string', description: 'WS-n: tier 4, the other workstream' },
-  unparkWhen: { type: 'string', description: 'Tier 3: the event that opens a new parked track, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"' },
-  newTrack: { type: 'string', description: 'With unparkWhen: the parked track\'s name (left out, the work\'s name)' },
-  wake: { type: 'string', description: 'next-session at tier 2, at tier 3 with a track or at tier 4 with a track there: it waits on that track for a session other than this one. '
-    + 'Tier 4 with no track: the event that brings it back in that workstream\'s inbox; a date YYYY-MM-DD (tier 2 or 4) with unplaced saying why that date; a workstream with no open track also takes today, unplaced optional: its next track places it, and each kickoff on the project names it as due till then' },
-  unplaced: { type: 'string', description: 'With a date wake: why that date, one line' },
-  whyElsewhere: { type: 'string', description: 'Tier 3 or 4 from a session that holds a track: why the held track\'s real place does not fit, one line, shown to the user in the placement question' },
-  last: { type: 'string', description: 'Tier 2: asks to put it last on the held track (before its closing review), with why nothing there needs it sooner, one line, shown to the user in the placement question, which also offers ready now, with only the closing review waiting on it; here still names the real place, when one waits' },
-  here: { type: 'object', additionalProperties: false, description: 'With a place that asks (last, tier 3 or 4, a wake): the real place on the held track the work would otherwise take, '
-    + 'after what it needs and before the tasks that must not finish without it; the question offers it beside the place asked for. With no before (or one naming only the closing review) it is ready now, '
-    + 'and its press files the work first among the track\'s ready work. Left out, the question has no do-it-on-this-track press',
-    properties: { after: { type: 'array', items: { type: 'string' } }, before: { type: 'array', items: { type: 'string' } } } },
-}
-
-/* a leftover step, as handoff_write takes it; task_update's close adds check */
-const LEFTOVER_STEP = {
-  runBy: { type: 'string', description: 'Who runs the step, which the kickoff prints: orchestrator (the session itself, for what needs its judgment), '
-    + 'fork (the session\'s own fork on the session model, for work that needs its context, the briefs included early in the session), '
-    + 'or agent:<model> (mechanical work such as data-file edits and filing records, and the briefs for a large read or past the handoff window, since a fork inherits the session\'s depth)' },
-  name: { type: 'string', description: 'The step, one line' },
-  task: { type: 'string', description: 'T-n: an existing task, moved onto the track' },
-  after: { type: 'array', description: 'What it waits on: T-n ids, or the number of an earlier step here (1 first)', items: { anyOf: [{ type: 'string' }, { type: 'integer' }] } },
-  before: { type: 'array', description: 'What waits on it: T-n ids alone (a later step here names this one in its own after). A tier 2 step with none files ready now, first among the track\'s ready work; last asks the user', items: { type: 'string' } },
-  description: { type: 'string', description: 'Required for a new step: what the next worker needs to start, why it was left, what it touches, what done looks like; '
-    + 'a ruling is named by its K-n and statement, never quoted from the chat. A step filed by its check number takes that step\'s text, and one naming a task needs none' },
-  priority: { type: 'string', enum: ['high', 'medium', 'low'] },
-  ...PLACE_ANSWER,
-  tier: { type: 'integer', enum: [2, 3, 4], description: 'Where the step goes; a step naming a task already on this track needs none. ' + TIER_LINES },
-  newTrack: { type: 'string', description: 'With tier 3 and unparkWhen: the name of the parked track the event opens (steps naming the same name share it)' },
-  unparkWhen: { type: 'string', description: 'Tier 3: the event that opens a new parked track, "track-ends TR-n", "task-completes T-n" (or a leftover\'s number here) or "question-answered Q-n"' },
-}
-
-/* the tools' words name the configured user, n */
-const toolsFor = (n: string) => [
-  {
-    name: 'ask',
-    description: 'Register a question for ' + n + ' on the AskerDo board, at ask time, before telling it in the reply. '
-      + 'The session and project are filled in; the workstream, left out, is that of the track this session holds. '
-      + 'Answers with the question id, its answer tokens (106a, 106b) and the block to paste in the reply\'s footer, under its label, exactly, once: '
-      + 'its header line with the kind and what waits, then its reversal line, the ask, the kind\'s body and the answer table last. '
-      + 'Each question is one kind: a look (where, things to try each with what to expect, what you already checked, what is not on screen; the board supplies its two verdicts and no pick), '
-      + 'a choice (two to six options, each with then and catch, and because for the pick), a go (the steps a go runs in runs, a one-way one flagged, what is checked and what is not, '
-      + 'and answers such as go, a partial go and hold), or a general question for anything else (why in at most three plain sentences, optional steps, zero to six answers). '
-      + 'The ask is one short spoken sentence naming no options, since each answer carries its token; model asks: '
-      + '{"kind":"choice","name":"the meters after a rewind","ask":"After a rewind, what should the 5-hour and weekly rings show?","blocking":false,'
-      + '"options":[{"type":"a","option":"The last figures, dimmed","then":"the rings are never empty and go bright at the first fresh reading","catch":"a dimmed figure can trail the real one by minutes"},'
-      + '{"type":"b","option":"Nothing, as now","then":"only fresh figures ever show","catch":"empty rings after every rewind"}],'
-      + '"pick":"a","because":"the limits are the account\'s, so the last figures stay true until the next reading"} and '
-      + '{"kind":"look","name":"the new question cards","ask":"Do the new question cards look right?","blocking":false,"where":"this session\'s AskerDo pane",'
-      + '"try":[{"do":"Open the Questions tab.","expect":"each card leads with its kind"},{"do":"Tick a step on the card.","expect":"it stays ticked after a redraw"},'
-      + '{"do":"Drag the pane narrow.","expect":"nothing is cut off"}],"gates":["T-12"]}. '
-      + 'A question that reopens an answered one names it in revisits with a reversal, its ask leading with Reversal of Q-n, and may share a reply with other questions; one that only mentions an answered question lists it in cites. '
-      + 'A question whose answer a task needs gates it (gates). '
-      + 'A planned set of moves across tracks is asked once: take the task in hand first, then one ask with its yes answer marked go and that task in gates; its answer, which only ' + n + ' can give, carries every placement by the session holding that task until the task closes. '
-      + 'A look at finished work is one look question listing what needs ' + n + '\'s eye, never one per item, '
-      + 'gating its look task (labelled look); registering it ends this session\'s run on that task. '
-      + 'A subagent never calls it: its question goes to the session that dispatched it. '
-      + 'In a session that has not used AskerDo, the question stays with the session under a local label (L1, answered L1a) and is filed on the board only if the session uses AskerDo.',
-    inputSchema: askSchema(n),
-  },
-  {
-    name: 'override_request',
-    description: 'Ask ' + n + ' to override a record already in use, the one way to change it beyond an amend: fix (text a bug or an import wrote), '
-      + 'withdraw (a ruling ' + n + ' never made, or a knowledge record an undone import wrote) or scrub (a secret or personal detail); never for wording, scope or a change of mind (amend or supersede those). '
-      + 'Any other knowledge record that stops being true ends by knowledge retire K-n --reason, with no press; a record ' + n + ' asks to delete goes by knowledge delete K-n --words, with no press. '
-      + 'The session decides whether its change qualifies; a subagent never calls it and reports to its session instead. '
-      + 'One record with its corrected fields, or a batch as items. '
-      + 'Answers with the block to put in the reply as written, which ' + n + ' answers on the card under it with the request\'s act (Withdraw, Fix or Scrub) or Keep; a fix or withdraw of a ruling is a reversal, its block and card leading with it.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['kind', 'summary', 'reason'],
-      properties: {
-        kind: { type: 'string', enum: ['fix', 'withdraw', 'scrub'] },
-        record: { type: 'string', description: 'T-n or K-n: the one record; or items for a batch' },
-        summary: { type: 'string', description: 'What ' + n + ' decides, at most 200 characters; never the text a scrub removes' },
-        reason: { type: 'string', description: 'Why it qualifies: the bug that wrote the text, the ruling never made, the import undone, or the secret' },
-        name: { type: 'string', description: 'fix: the corrected name' },
-        description: { type: 'string', description: "fix: a task's corrected Description" },
-        intent: { type: 'string', description: "fix: a task's corrected Intent" },
-        close: { type: 'string', description: "fix: a task's close, as task edit --close takes it" },
-        body: { type: 'string', description: "fix: a knowledge record's corrected Body" },
-        words: { type: 'string', description: "fix: a decision's corrected quoted words" },
-        text: { type: 'string', description: 'scrub: the exact text to remove' },
-        items: {
-          type: 'array', description: 'A batch: each record with its own fields as above',
-          items: { type: 'object', required: ['record'], properties: {
-            record: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, intent: { type: 'string' },
-            close: { type: 'string' }, body: { type: 'string' }, words: { type: 'string' }, text: { type: 'string' } } },
-        },
-      },
-    },
-  },
-  {
-    name: 'note',
-    description: 'Append a stamped paragraph to the journal of a workstream, task, track or knowledge record; never a question, whose notes hold its answer '
-      + '(a remark about one goes on the decision that answers it or the task it gates). '
-      + 'When a task\'s work has changed, give the new title, description and intent with it (a track\'s new goal, when its aim changed): the text is replaced, '
-      + 'the note is the why, and the old text stays in the record\'s history. A note on a task saying why it waits settles its ended run. '
-      + 'A ruling it rests on is named by its K-n and statement; ' + n + '\'s words stay in that record. '
-      + 'An agent\'s notes on a task are refused: it reports to its session. '
-      + 'When the answer names another session\'s band and ' + n + ' should press the note in there, raise your hand and name that session and the note in your reply.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['id', 'body'],
-      properties: {
-        id: { type: 'string', description: 'WS-n, T-n, TR-n or K-n' }, body: { type: 'string' },
-        name: { type: 'string', description: 'A task: its new title, when the work changed what it is' },
-        description: { type: 'string', description: 'A task: its new description, what the work is now' },
-        intent: { type: 'string', description: 'A task: its new intent' },
-        goal: { type: 'string', description: 'A track: its new goal' },
-      },
-    },
-  },
-  {
-    name: 'answer',
-    description: 'Record an answer ' + n + ' typed in chat, at once: id is the question (a board Q-n, or a label this session keeps, L1), '
-      + 'pick the option letter, note ' + n + '\'s other words (a note alone is the answer). Each token typed is its own call: "L1a L2b" is two answers. '
-      + 'A decline is drop, with ' + n + '\'s reason as the note. An answer ' + n + ' gave on the band, a card or /askerdo is recorded already; never record it again.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['id'],
-      properties: {
-        id: { type: 'string', description: 'Q-n, or L-n for a question this session keeps' },
-        pick: { type: 'string', description: 'The option letter (b for 106b)' },
-        note: { type: 'string', description: n + '\'s other words, or the answer itself when no letter fits' },
-        drop: { type: 'boolean', description: 'true: ' + n + ' declined it; no pick' },
-      },
-    },
-  },
-  {
-    name: 'decide',
-    description: 'Record a ruling ' + n + ' made in chat, in the same turn: a choice meant to hold beyond the moment (how something is done, what something is). '
-      + 'An instruction for this turn, this day or one step is carried out, not recorded; one tied to a task goes as a note on that task, so it ends with the task. '
-      + 'Give a title stating only what ' + n + ' chose, ' + n + '\'s words quoted whole, '
-      + 'never cut, and what it governs (tasks, files, commands); the session\'s own picks go in the body, each named as the session\'s pick. '
-      + 'Words ending in a question back or a hedge (thoughts?, perhaps) leave the choice open: record only what they settle, or ask; '
-      + 'the result warns when they do. Left out, the track and workstream are the ones this session holds and the project is this one. '
-      + 'One that replaces an earlier decision names it in supersedes. Sessions holding its tasks or track are told, an edit or command '
-      + 'it governs gets a pointer to it, and the next leg\'s kickoff lists it. '
-      + 'A hold from ' + n + ' on a track is a decision labelled hold naming the track with ' + n + '\'s words: no stop is refused until a decision superseding it lifts it, and a later take of the track needs a new one. '
-      + 'The title, with the restatement in the body, is the statement tasks, briefs and notes carry with its K-n once ' + n + ' confirmed it (confirmed); ' + n + '\'s words stay in this record, and until it is confirmed a brief quotes them. '
-      + 'A subagent never calls it: a ruling it was told of goes in its report.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['title'],
-      properties: {
-        title: { type: 'string', description: 'The ruling, one line: only what ' + n + ' chose, never a pick of the session\'s' },
-        words: { type: 'string', description: n + '\'s words, quoted whole, never cut' },
-        body: { type: 'string', description: 'Optional: what it settles and why; the session\'s own picks, each named as the session\'s pick' },
-        tasks: { type: 'array', items: { type: 'string' }, description: 'T-n ids of the tasks it governs' },
-        tracks: { type: 'array', items: { type: 'string' }, description: 'TR-n ids; with tracks and workstreams left out, the track this session holds' },
-        workstreams: { type: 'array', items: { type: 'string' }, description: 'WS-n ids' },
-        files: { type: 'array', items: { type: 'string' }, description: 'Globs relative to the repo (lib/builder.js, docs/**/*.md) whose edits it governs; a leading (read), (search) or (edit read) names the calls that point instead: (read) docs/index.md for a file to read, (search) ** for every search. Left out, it governs no file: name each file it governs; [] for none' },
-        commands: { type: 'array', items: { type: 'string' }, description: 'Command fragments it governs (npm publish, or a script\'s name). With files also left out, the commands this turn ran, which the result says how to trim; [] for none' },
-        question: { type: 'string', description: 'Q-n: the question it answers; the words carrying its answer token (167a) record the answer too, else the result says it is still open' },
-        supersedes: { type: 'array', items: { type: 'string' }, description: 'K-n ids of the decisions it replaces' },
-        labels: { type: 'array', items: { type: 'string' }, description: 'hold, with tracks naming the track: records ' + n + '\'s hold on it' },
-        global: { type: 'boolean', description: 'true: it holds in every project' },
-        confirmed: { type: 'boolean', description: 'true: ' + n + ' said yes to the title as worded (the restatement put to them); one whose title is the option ' + n + ' pressed on the question it names is marked by the board itself' },
-      },
-    },
-  },
-  {
-    name: 'fact',
-    description: 'Record a fact about this project or its tools that a later session needs, in one call: how something behaves, a trap and its way round, '
-      + 'a measured number, what a research read found. Never a ruling ' + n + ' made (decide) and never work still to do (place, or a step with task_update checks.add); '
-      + 'a note holds neither. The project is this one and the workstream the one of the track this session holds, when that track is in this project; it is a knowledge record (K-n), '
-      + 'shown to the sessions whose calls touch its files. A subagent never calls it: a fact it finds goes in its report.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['title', 'body'],
-      properties: {
-        title: { type: 'string', description: 'The fact, one line' },
-        body: { type: 'string', description: 'The fact in full: what holds, where it was seen or measured, and what it means for the next session' },
-        files: { type: 'array', items: { type: 'string' }, description: 'Globs relative to the repo (lib/builder.js, docs/**/*.md) whose edits it bears on' },
-        refs: { type: 'array', items: { type: 'string' }, description: 'Ids or links it rests on (T-n, K-n, a commit, a doc path)' },
-        labels: { type: 'array', items: { type: 'string' } },
-      },
-    },
-  },
-  {
-    name: 'task_update',
-    description: 'Change a task on the board: its stored status (open, done or dropped), priority, name, labels or inbox wake, take it in hand for this session or let it go, '
-      + 'and optionally add a journal note in the same call. A task\'s word (running, ready, waiting) is computed from its runs, steps and edges, never set. '
-      + 'Taking a task in hand (inHand) opens this session\'s run on it and goes by the track\'s order: '
-      + 'a task that is not ready yet needs a reason, or the edge that is wrong removed. '
-      + 'A dispatch naming the task opens its agent\'s run, and no call here tags it; onto a task another session\'s run holds, take it over first (inHand with takeOver, on ' + n + '\'s word), then dispatch. '
-      + 'runEnded ends this session\'s own agent run on it that went silent, leaving the task open. '
-      + 'Closing a task carries its leftovers, so nothing found while doing it is left in the closing note. '
-      + 'Work for the task\'s own worker is a step on it (checks.add); a step its worker will not do moves with moveSteps. A close is refused while a step stays open, naming each: '
-      + 'settle it in the same call as done, struck with a word why, or a leftover naming it by check, or move it first. '
-      + 'An agent\'s own task writes are refused: it reports its steps by number and the session ticks them.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['id'],
-      properties: {
-        id: { type: 'string', description: 'T-n' },
-        status: { type: 'string', enum: ['open', 'dropped', 'done'] },
-        reason: { type: 'string', description: 'Why it starts before it is ready, or why it is dropped' },
-        priority: { type: 'string', enum: ['high', 'medium', 'low'] },
-        name: { type: 'string' },
-        addLabels: { type: 'array', items: { type: 'string' } },
-        removeLabels: { type: 'array', items: { type: 'string' } },
-        inHand: { type: 'boolean', description: 'true: this session takes it in hand and starts it (a session may hold several); false: let it go' },
-        takeOver: { type: 'boolean', description: 'with inHand true, or status done or dropped: take it from the session whose run holds it, which is told; only after ' + n + ' says so, or from this session\'s own earlier id after a rewind. '
-          + 'A dispatch onto a task another session\'s run holds is refused until this take-over' },
-        note: { type: 'string', description: 'A journal paragraph to add' },
-        description: { type: 'string', description: 'With note: the task\'s new description when its work changed, the note being why; the old text stays in its history' },
-        intent: { type: 'string', description: 'With note: the task\'s new intent, likewise' },
-        wake: { type: 'string', description: 'An inbox task\'s new wake, journalled on it: "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD still to come; '
-          + 'today in a workstream with no open track. A third wake in one inbox stay asks ' + n + ' instead. next-session sets the wait on the track the task is on' },
-        checks: {
-          type: 'object', additionalProperties: false,
-          description: 'Its checklist, shown as done of total: add new steps, done or strike steps by their number (a step keeps the number it was given)',
-          properties: {
-            add: { type: 'array', items: { type: 'string' }, description: 'Steps to add, one line each' },
-            done: {
-              type: 'array', description: 'Step numbers now done, or { step, word } for a word on one',
-              items: { anyOf: [{ type: 'integer' }, { type: 'object', additionalProperties: false, required: ['step', 'word'], properties: { step: { type: 'integer' }, word: { type: 'string' } } }] },
-            },
-            strike: {
-              type: 'array', description: 'Steps that will not be done, each with a word why; a struck step stays settled, never open',
-              items: { type: 'object', additionalProperties: false, required: ['step', 'why'], properties: { step: { type: 'integer' }, why: { type: 'string' } } },
-            },
-          },
-        },
-        leftovers: {
-          type: 'array',
-          description: 'With status done or dropped: the steps this close leaves, nothing filed or closed if one is refused. '
-            + 'Each names its place as place takes it: tier 2 on the held track files with the close (with no after, after the closing task; with no before, first among the ready work); '
-            + 'a step asked last, off the track or for a later session becomes ' + n + '\'s placement question, its block in the result and its card under the reply that pastes it, created only on their press, while the close lands. '
-            + 'The board checks each place and answers one that does not fit with the call that does',
-          items: {
-            type: 'object', additionalProperties: false, required: ['runBy'],
-            properties: {
-              ...LEFTOVER_STEP,
-              check: { type: 'integer', description: 'An open checklist step\'s number, in place of a name: the step files as a task with its text and is struck as left on this task' },
-            },
-          },
-        },
-        moveSteps: {
-          type: 'array',
-          description: 'Open steps this task\'s worker will not do, each moved by its number to one place and struck with where it went: '
-            + 'onto an open task (onto), to a question already asked (question), or filed as a new task with the place fields, as a leftover is: '
-            + 'at tier 2 on the held track it lands (with no before, first among the ready work), and last, anywhere else, or onto a task on another track asks ' + n + ' first. '
-            + 'A step moved to a question does not gate this task by itself: when the task needs its answer, the question gates the task (ask with gates naming it). '
-            + 'A refused move writes nothing; a close with leftovers goes in its own call',
-          items: {
-            type: 'object', additionalProperties: false, required: ['check'],
-            properties: {
-              check: { type: 'integer', description: 'The open step\'s number' },
-              onto: { type: 'string', description: 'T-n: the open task whose worker will do it' },
-              question: { type: 'string', description: 'Q-n: the open question it waits on' },
-              ...LEFTOVER_STEP,
-            },
-          },
-        },
-        runEnded: { type: 'string', enum: ['handed_on', 'failed'], description: 'Ends this session\'s own open agent run on the task (one whose agent went silent) as handed on or failed; the task stays open, ready to continue' },
-      },
-    },
-  },
-  {
-    name: 'place',
-    description: 'File found work, or place a task that has no home (an inbox task, a due one, an end). '
-      + TIER_LINES + ' '
-      + 'An asked filing answers with the question\'s id and the block to paste, as ask does, and its card draws under the reply that pastes the block; '
-      + 'after a talk (option c) the place settled is filed with question and ' + n + '\'s words, and work named in the note of a placement answer the same way, with the note\'s words: it lands once at the place that answer settled. A session that holds no track files as before. '
-      + 'Work for a task\'s own worker is a step on that task, in hand or not (task_update checks.add, or moveSteps onto it); an open task that covers it takes a note; '
-      + 'what only ' + n + ' can decide or do is a question (ask). '
-      + 'The board checks the place against what this session holds and answers one that does not fit with the call that does. '
-      + 'A subagent never calls it: found work goes in its report.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['tier'],
-      properties: {
-        task: { type: 'string', description: 'T-n: a task with no home to place (an inbox task, a due one, an end); or name and description for new work' },
-        name: { type: 'string', description: 'New work: one line' },
-        description: { type: 'string', description: 'New work: what the next worker needs to start, why it was found, what done looks like; a ruling is named by its K-n and statement, never quoted from the chat' },
-        intent: { type: 'string', description: 'New work: why it matters' },
-        priority: { type: 'string', enum: ['high', 'medium', 'low'] },
-        labels: { type: 'array', items: { type: 'string' } },
-        runBy: { type: 'string', description: 'New work: who runs it, orchestrator, fork or agent:<model>' },
-        ...PLACE_ANSWER,
-        after: { type: 'array', items: { type: 'string' }, description: 'Tier 2 or 3: T-n ids on that track it waits on' },
-        before: { type: 'array', items: { type: 'string' }, description: 'Tier 2 or 3: T-n ids on that track that must not finish without it; at tier 2, left out, the work is ready now and first among the track\'s ready work' },
-        question: { type: 'string', description: 'Q-n: the placement question a talk settled, or one whose answer\'s note names this work; with words, the one filing it lets through: at the place sent after a talk, at the place the answer settled for its note' },
-        words: { type: 'string', description: 'With question: ' + n + '\'s words that settled the place' },
-      },
-    },
-  },
-  {
-    name: 'handoff_write',
-    description: 'Write the next handoff of the track this session holds (or the track named; with none held, name a workstream and a track named from the focus is started there). '
-      + STOP_FIRST + ' Then: focus one line of at most 400 characters, '
-      + 'state at most 10 KB (a line over 400 characters is wrapped onto an indented continuation line), whereWeWere at most 4 KB in your own words (where the conversation with ' + n + ' stood); '
-      + 'a field over its budget is stored as sent and the result names the handoff_update patch that shortens it, never a second write; '
-      + 'rulings: only those ' + n + ' made in chat that decide could not record, '
-      + 'and verifyFirst with one entry per repo, '
-      + 'its files list naming only untracked files new since the last handoff and kept ones whose review date has passed, each commit, ignore, delete (asked with the count of files it removes, which git has no copy of; one under a folder the conversion keeps is stored as a keep), keep (with a reason) or undecided, '
-      + 'and its worktrees list likewise for each worktree holding work and the groups merged and branches (remove, keep with a reason, or undecided); '
-      + 'a path left out carries its last disposition and reason on this PC, a keep its review date (7 days on when none is given), and the write finds every untracked file, worktree and merged branch itself. '
-      + 'The write removes each merged, clean agent worktree (its branch tip in the checkout\'s branch, nothing uncommitted, never a locked one) with its branch, and each merged agent branch, after the board write, and its result lists them with any it had no time for, which the next write removes; '
-      + 'what is left (a worktree holding unmerged work, a loose file with no disposition, a proposal, a keep past its review day) you ask ' + n + ' about in this reply through the ask tool, after the write; the resume asks nothing. '
-      + 'The depth at handoff and the depth-guard marker are filled in; the track\'s tasks carry where it stands, so the state never retells the list, '
-      + 'and the steps left go in leftovers, never as a Next list in the state. '
-      + 'The track\'s lease goes with the handoff, and the write ends this session\'s runs as handed on, so their tasks read ready to continue for the next leg. '
-      + 'The result names each run whose branch is not on the remote: push it, or say in the handoff why it waits. It ends with the one resume block to close the reply with: the written track\'s own, or, when nextTrack names the track the next session should take instead, that track\'s. '
-      + 'While an agent or workflow this session started still runs, nothing is written: the result names what runs and gives no resume block, and you call handoff_write again once each has landed and you have checked what it left. '
-      + 'If a later turn changes state after it (a board or repo write, a ruling, an ask, an agent or a stopped process), keep it current with handoff_update (load it first with ToolSearch, query `select:mcp__askerdo__handoff_update`) before that turn ends; never write it again for that. '
-      + 'Open once the mod\'s depth note has come, '
-      + 'or before it once ' + n + ' asks: through /askerdo handoff or park, or in chat, which askedInChat carries; otherwise refused.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['focus', 'goal', 'state', 'verifyFirst'],
-      properties: {
-        track: { type: 'string', description: 'TR-n; left out, the track this session holds' },
-        workstream: { type: 'string', description: 'WS-n: with no track held or named, a track named from the focus is started here' },
-        askedInChat: { type: 'string', description: 'When ' + n + ' asked for this handoff in chat: ' + n + "'s words, quoted, one line; it opens a handoff before the mod's depth note and leads whereWeWere" },
-        focus: { type: 'string' },
-        goal: { type: 'string', description: 'What the track is doing now, in a sentence or two: said again as it stands, or restated when the work changed, which the board keeps with the old text in its history and the next kickoff names' },
-        state: { type: 'string' },
-        whereWeWere: { type: 'string', description: 'In your own words: ' + n + '\'s last exchange in their words, what was mid-thought, what was tried and dropped and what not to repeat, preferences learned this sitting' },
-        rulings: {
-          type: 'array',
-          description: 'Rulings ' + n + ' made in chat that decide could not record (record the rest with decide first), one line each; the kickoff carries them (R1, R2) until one comes back as { id, registered } with the Q id or decisions row that registered it',
-          items: {
-            anyOf: [
-              { type: 'string' },
-              { type: 'object', additionalProperties: false, required: ['registered'],
-                properties: { id: { type: 'string', description: 'Rn: a carried ruling' }, text: { type: 'string', description: 'a new ruling registered at once' }, registered: { type: 'string' } } },
-            ],
-          },
-        },
-        verifyFirst: { type: 'array', items: { type: 'object', required: ['path'], properties: VERIFY_ENTRY } },
-        waitingOnUser: {
-          type: 'array',
-          description: 'What waits on ' + n + ', one line each. The latest handoff\'s waits carry into this one on their own: give only new ones, and { drop: the line as written } for each one settled',
-          items: { anyOf: [{ type: 'string' }, { type: 'object', additionalProperties: false, required: ['drop'], properties: { drop: { type: 'string', description: 'A carried wait, as written, now settled' } } }] },
-        },
-        taskNotes: {
-          type: 'array',
-          description: 'A note for each task this session\'s open runs hold that this leg wrote nothing on: what was done and learned, with a new description or intent when its work changed (the note is the why); written before the write ends those runs. A task left silent is named in the result and the next kickoff',
-          items: { type: 'object', additionalProperties: false, required: ['id', 'note'], properties: {
-            id: { type: 'string', description: 'T-n' }, note: { type: 'string' },
-            description: { type: 'string', description: 'Its new description, what the work is now' }, intent: { type: 'string', description: 'Its new intent' } } },
-        },
-        leftovers: {
-          type: 'array',
-          description: 'The steps left, in order: each becomes a task on the track (a name matching an open task there is that task), waits on its after, and is waited on by its before, '
-            + 'so the next session takes the next step from the ready set. The state carries the thinking and never orders work. '
-            + 'Each new step names its place as place takes it: tier 2 lands on the track, ahead of its before, or with none first among the ready work; '
-            + 'one asked last, off the track or for a later session becomes ' + n + '\'s placement question on the track, its block in the result and its card under the reply that pastes it, created only on their press, while the handoff lands. '
-            + 'A leftover you cannot place at all (is it work) goes to ' + n + ' through ask',
-          items: { type: 'object', additionalProperties: false, required: ['runBy'], properties: LEFTOVER_STEP },
-        },
-        status: { type: 'string', enum: ['waiting', 'parked'] },
-        parkReason: { type: 'string' },
-        nextTrack: { type: 'string', description: 'TR-n: when the next session should take another track than this one (this track\'s next step waits on ' + n + ' or on that track), the track it takes; the close hands over that track\'s resume command in place of this one\'s, never both' },
-        nextPc: { type: 'string', description: 'When the next leg can only run on one PC: that PC\'s device name as askerdo status prints it (the board refuses a name it does not know); the resume block\'s label names it, and a resume on another PC takes the track only on the user\'s --here' },
-      },
-    },
-  },
-  {
-    name: 'handoff_update',
-    description: 'Patch the handoff this session wrote, in place, while it waits or is parked: it keeps its id (TR-n.m) and its depth. '
-      + 'When a turn changes state after its handoff, patch it before that turn ends with what the next leg needs; a turn that only answered or read needs no patch. '
-      + 'ops, applied in order: focus replaces the focus (one line of at most 400 characters); state replaces the section under its "## " heading, or appends it when new (the steps left stay tasks on the track, never a Next list); '
-      + 'whereWeWere adds one line (line), or replaces it whole (text); waitingOnUser adds or drops one line of what waits on ' + n + '; verifyFirst snapshots one repo again as the write does, its untracked files, worktrees and merged branches. '
-      + 'The write\'s prose order applies to the patched text; a field still over its budget is stored and the result names it. '
-      + 'Once the track is resumed the update is refused, naming the session holding it: put what changed in a note on the track (note, id TR-n), which reaches that session at its next prompt.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['ops'],
-      properties: {
-        track: { type: 'string', description: 'TR-n or TR-n.m; left out, the track this session holds, else the one it last wrote a handoff for' },
-        ops: {
-          type: 'array',
-          items: {
-            anyOf: [
-              { type: 'object', additionalProperties: false, required: ['op', 'text'], properties: {
-                op: { type: 'string', enum: ['focus'] }, text: { type: 'string', description: 'The focus, one line of at most 400 characters, replacing it' } } },
-              { type: 'object', additionalProperties: false, required: ['op', 'heading', 'text'], properties: {
-                op: { type: 'string', enum: ['state'] }, heading: { type: 'string', description: 'The section\'s heading, one line starting "## "' },
-                text: { type: 'string', description: 'The section\'s body under its heading, with no "## " line in it' } } },
-              { type: 'object', additionalProperties: false, required: ['op', 'line'], properties: {
-                op: { type: 'string', enum: ['whereWeWere'] }, line: { type: 'string', description: 'One line in your own words, added to whereWeWere' } } },
-              { type: 'object', additionalProperties: false, required: ['op', 'text'], properties: {
-                op: { type: 'string', enum: ['whereWeWere'] }, text: { type: 'string', description: 'The whole of whereWeWere, shorter, replacing it' } } },
-              { type: 'object', additionalProperties: false, required: ['op'], properties: {
-                op: { type: 'string', enum: ['waitingOnUser'] }, add: { type: 'string', description: 'One line to add' },
-                drop: { type: 'string', description: 'A line already there, as written, to drop' } } },
-              { type: 'object', additionalProperties: false, required: ['op', 'path'], properties: { op: { type: 'string', enum: ['verifyFirst'] }, ...VERIFY_ENTRY } },
-              { type: 'object', additionalProperties: false, required: ['op', 'pc'], properties: {
-                op: { type: 'string', enum: ['nextPc'] }, pc: { type: 'string', description: 'The device name of the PC the next leg runs on, or "" to clear it' } } },
-            ],
-          },
-        },
-      },
-    },
-  },
-  {
-    name: 'review_covers',
-    description: 'Set what a review task read: its covers list, the code tasks it covers, each through its newest commit now. '
-      + 'Left out, tasks is the default: every uncovered code task on its track finished before the review started (a project-wide review: the project\'s since the last one). '
-      + 'A review that completes with no list takes the default on its own; give the list when the review read less, or other work; none: true clears the list, so the review covers nothing. '
-      + 'A given list is kept: the review reopens only for a newer commit on a task in it, and work outside it waits for the next review.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['review'],
-      properties: {
-        review: { type: 'string', description: 'T-n: the review task' },
-        tasks: { type: 'array', items: { type: 'string' }, description: 'T-n ids of the code tasks it read' },
-        none: { type: 'boolean', description: 'true: clear the list (not with tasks)' },
-      },
-    },
-  },
-  {
-    name: 'coverage',
-    description: 'Read the review coverage of a track or a workstream: its code tasks with the review that covers each, its reviews, '
-      + 'the commits no task owns, and whether a review is due. Reads only, unless scan links the commits here whose subjects lead with a task id first.',
-    inputSchema: {
-      type: 'object', additionalProperties: false, required: ['scope'],
-      properties: {
-        scope: { type: 'string', description: 'TR-n or WS-n' },
-        scan: { type: 'boolean', description: 'true: first link the commits in the repos its handoffs name' },
-      },
-    },
-  },
-  {
-    name: 'depth',
-    description: 'Read this session\'s context depth as the band\'s C ring shows it: the whole percent, the tokens and the window, '
-      + 'and ' + n + '\'s two marks (the handoff window and the wrap line), which were told this session and whether a profile set them. Reads only. '
-      + 'The mod\'s notes at the window and the wrap line arrive on their own.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: { why: { type: 'string', description: 'A few words saying what the number is for' } } },
-  },
-  {
-    name: 'drawn',
-    description: 'Read what the AskerDo pane, band and status row last drew for this session, as text: each part\'s rows and folds, the columns it was drawn for and when. '
-      + 'Use it to check your own surfaces before asking the user to look at them. Reads only; nothing is drawn for the call.',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {
-      part: { type: 'string', enum: [...DRAWN_PARTS], description: 'One part only (a long Tracks tab stays out of a band read); left out, all three' } } },
-  },
-]
-
-/* Called a few times a leg, so they load through ToolSearch instead of riding every request;
-   a tool missing from this list rides every request */
-const DEFERRED_TOOLS = ['handoff_write', 'handoff_update', 'override_request', 'review_covers', 'coverage', 'drawn']
 
 async function registerAll($: any): Promise<void> {
   /* one global name, so nothing new can collide with it later */
   try { await $.command.register({ name: 'askerdo', description: COMMAND_DESCRIPTION, argumentHint: COMMAND_HINT }) } catch {}
   const n = nameOf()
-  for (const t of toolsFor(n)) { try { await $.tool.register({ ...t, isDeferred: DEFERRED_TOOLS.includes(t.name) }) } catch {} }
+  for (const t of toolsFor(n, { t3: inT3() })) { try { await $.tool.register({ ...t, isDeferred: DEFERRED_TOOLS.includes(t.name) }) } catch {} }
   await registerAlias($).catch(() => {})
 }
 
@@ -1917,6 +1478,7 @@ async function nearMine($: any, sid: string, near: any, gen: number): Promise<an
   const back = now !== null && now === lease.gone && mem.track !== now
   if (!back && mem.id === sid && gen === mem.gen && (mem.track === undefined || mem.track === now)) {
     mem.track = now
+    if (now) runTick.mayOwn = true
     mem.trackKey = m.held ? m.key : null
     mem.trackErr = undefined
     band.mine = m
@@ -1993,13 +1555,14 @@ function bypassArm($: any): void {
 
 /* a session's end or start tells the board, for a one-session switch; never a throw, and an older board has no verb */
 async function bypassEnd($: any, sid: string, reason: string): Promise<void> {
-  if (!sid) return
+  if (!sid || delegateOnly()) return
   await localVerb($, 'bypassEnded', { input: { session: sid, reason }, session: sid }).catch(() => {})
 }
 /* A hot reload runs session.start again in the same process, whose environment it keeps (the engine's
    plugin guide): only a start this process has not yet seen for this id counts. '*': a /clear changed the id here */
 async function bypassStart($: any): Promise<void> {
-  const sid = String((await $.session.id()) || '')
+  if (delegateOnly()) return
+  const sid = await sessionId($)
   if (!sid) return
   let was = ''
   try { was = String((await $.env.get('ASKERDO_BYPASS_SEEN')) || '') } catch {}
@@ -2066,6 +1629,9 @@ async function loadBand($: any): Promise<void> {
   lap('near')
   /* the local band says when the board stopped answering; its cache still draws */
   band.model = withOffline(band.model, offlineLine(near))
+  /* triggers a failed read still owes are read now, so the next call after an outage has them */
+  if (procs.owed) void procCards($).catch(() => {})
+  if (decs.owed) void decisionRows($).catch(() => {})
   const ws = found && found.workstream
   /* the graph rides the band; one for a track the cache has not caught up with is read apart;
      with no track held, the project's workstream the band carries */
@@ -2264,10 +1830,10 @@ function startPoll($: any): void {
 const WAIT_MS = 20000
 const wait: { live?: boolean; busy?: boolean; after?: number } = {}
 
-async function waitRead($: any, path: string): Promise<any> {
+async function waitRead($: any, path: string, held = false): Promise<any> {
   const base = await localBase($)
   if (!base) return null
-  const r = await routeFetch($, base, path, { method: 'GET' })
+  const r = await routeFetch($, base, path, { method: 'GET' }, held)
   try {
     const j = r && !lost(r) && r.ok ? JSON.parse(r.text) : null
     return j && j.ok === true && j.result && Number.isFinite(j.result.seq) ? j.result : null
@@ -2289,7 +1855,7 @@ async function waitOnce($: any): Promise<boolean> {
   }
   /* live from the moment the held request is out, so a prompt meanwhile trusts the band */
   wait.live = true
-  const r = await waitRead($, 'wait?after=' + after + '&ms=' + WAIT_MS)
+  const r = await waitRead($, 'wait?after=' + after + '&ms=' + WAIT_MS, true)
   if (!r) return false
   const frozen = FREEZE_CLOSED && closedAs(mem.id)
   /* a change a frozen band skipped is answered again once the wait is armed after the lift */
@@ -2409,13 +1975,17 @@ const askedThisTurn = (): boolean => thisTurn().asks.some((u) => {
 /* A row appended mid-turn moves at the next turn, rewriting the prompt cache and dropping the
    model's earlier reasoning, so a note waits for its loop's next call result or the next prompt */
 /* inbox: a take of this session's inbox, which an unridden drop puts back for the next take */
-type Later = { text: string; agentId?: string; done?: () => unknown; drop?: () => unknown; inbox?: boolean }
+type Later = { text: string; agentId?: string; done?: () => unknown; drop?: () => unknown; inbox?: boolean; depth?: string }
 const later: Later[] = []
 const LATER_KEPT = 40
 
 function noteLater(text: string, agentId?: string, done?: () => unknown, drop?: () => unknown, inbox = false): void {
   if (!text) return
-  later.push({ text, agentId, done, drop, ...(inbox ? { inbox } : {}) })
+  queueLater({ text, agentId, done, drop, ...(inbox ? { inbox } : {}) })
+}
+
+function queueLater(item: Later): void {
+  later.push(item)
   while (later.length > LATER_KEPT) { const x = later.shift(); try { if (x && x.drop) void x.drop() } catch {} }
 }
 
@@ -2428,11 +1998,74 @@ function pressCarried($: any): void {
   /* after a take still running, so its note is put back too */
   const carry = async () => {
     if (inbox.busy) await inbox.busy
-    const xs = later.filter((x) => x.inbox && x.agentId === undefined)
-    for (const x of xs) { later.splice(later.indexOf(x), 1); try { if (x.drop) void x.drop() } catch {} }
+    /* a message T3 holds for this chat starts its turn, and the note rides that */
+    if (t3Parent && (await t3Queued($) || mem.turn)) return
+    unridden()
     await submitWaiting($)
   }
   try { $.clock.after(0, ran('submit timer', () => { void carry().catch(() => {}) })) } catch {}
+}
+
+/* answers' notes no call carried go back to the inbox, for the next take */
+function unridden(): void {
+  const xs = later.filter((x) => x.inbox && x.agentId === undefined)
+  for (const x of xs) { later.splice(later.indexOf(x), 1); try { if (x.drop) void x.drop() } catch {} }
+}
+
+/* The app closes, and T3 ends an idle Claude process, while an agent's question or a landed handoff's note waits,
+   so a flag also waits in the store until a prompt or a call carries it */
+const FLAGS_KEY = 'flagsWaiting:'
+/* by session: read once a start, and from then on the store follows this list in order, so a flag still riding
+   one prompt is not told by the next, and its ack leaves the newer ones stored */
+type FlagsKept = { key: string; items: { text: string }[]; read?: Promise<void>; saved: Promise<unknown> }
+const flagsKept = new Map<string, FlagsKept>()
+async function flagsBack($: any): Promise<FlagsKept | undefined> {
+  const sid = await sessionId($)
+  if (!sid) return
+  let kept = flagsKept.get(sid)
+  if (!kept) flagsKept.set(sid, kept = { key: FLAGS_KEY + sid, items: [], saved: Promise.resolve() })
+  await (kept.read ||= flagsRead($, kept))
+  return kept
+}
+async function flagsRead($: any, kept: FlagsKept): Promise<void> {
+  try {
+    const v: any = await $.store.get(kept.key)
+    for (const t of v && Array.isArray(v.texts) ? v.texts : []) {
+      if (typeof t === 'string' && t && !kept.items.some((x) => x.text === t)) flagWaits($, kept, t)
+    }
+  } catch { kept.read = undefined }
+}
+function flagWaits($: any, kept: FlagsKept, text: string): void {
+  const item = { text }
+  const gone = () => { kept.items = kept.items.filter((x) => x !== item); return flagsSave($, kept) }
+  kept.items.push(item)
+  noteLater(text, undefined, gone, gone)
+}
+function flagsSave($: any, kept: FlagsKept): Promise<unknown> {
+  return kept.saved = kept.saved.then(() => kept.items.length
+    ? $.store.set(kept.key, { at: Date.now(), texts: kept.items.map((x) => x.text) }) : $.store.delete(kept.key)).catch(() => {})
+}
+/* The same restart loses whether this chat has dispatched. The mark waits under the thread's name, so a new process
+   checks for a waiting worker notice and a chat that never dispatched does not */
+const DISPATCHED_KEY = 'dispatched:'
+async function dispatchedHere($: any, parent: NonNullable<typeof t3Parent>, now: boolean): Promise<boolean> {
+  const sid = await sessionId($)
+  if (!sid) return false
+  if (now) {
+    parent.dispatched = { sid, yes: true }
+    await Promise.resolve($.store.set(DISPATCHED_KEY + sid, { at: Date.now(), thread: parent.thread })).catch(() => {})
+  } else if (parent.dispatched?.sid !== sid) {
+    const was: any = await $.store.get(DISPATCHED_KEY + sid)
+    /* a dispatch that landed during the read stands */
+    if (parent.dispatched?.sid !== sid) parent.dispatched = { sid, yes: !!was && was.thread === parent.thread }
+  }
+  return parent.dispatched.yes
+}
+async function flagLater($: any, text: string): Promise<void> {
+  const kept = await flagsBack($).catch(() => undefined)
+  if (!kept) return noteLater(text)
+  flagWaits($, kept, text)
+  await flagsSave($, kept)
 }
 
 function takeLater(agentId?: string): Later[] {
@@ -2483,7 +2116,9 @@ function ackKeys(box: string, keys: string[]): void {
 }
 const ack = (evs: any[]) => { for (const e of evs) if (!e.local) ackKeys(e.box, [e.orig.key]) }
 /* a delivery done, told or not: its keys can be taken again (unacked, they come back) */
-const landed = (evs: any[]) => { for (const e of evs) inbox.flying.delete(e.key) }
+const landed = (evs: any[]) => { for (const e of evs) for (const k of keysOf(e)) inbox.flying.delete(k) }
+/* a paired T3 chat has two boxes, and a board line in both carries one sequence: told from one, it is told */
+const keysOf = (e: any): string[] => (e.same && e.same !== e.key ? [e.key, e.same] : [e.key])
 
 /* This session's inbox and the ids it had before a /clear in one call, keyed
    by the inbox each came from (two sessions each hear the same answer); none told before. */
@@ -2503,19 +2138,29 @@ async function readInboxes($: any, verb: 'take' | 'peek', carried?: any[]): Prom
     for (const box of Object.keys(sent)) ackKeys(box, sent[box])
     if (!held.length) return null
   }
-  const all: any[] = (j && Array.isArray(j.events) ? j.events : []).map((e: any) => { const box = e.box || sid; return { ...e, key: box + '|' + e.key, box, orig: e } })
+  const all: any[] = (j && Array.isArray(j.events) ? j.events : []).map((e: any) => { const box = e.box || sid; return { ...e, key: box + '|' + e.key, box, orig: e, ...(/^seq:/.test(String(e.key)) ? { same: sid + '|' + e.key } : {}) } })
   /* a line one of this process's own ids wrote (its /clear take-over, a note or step on a task it
      follows, told into an earlier id's box) is not news to it: never counted, acked at the take */
   const own = [sid, ...mem.lineage]
   const selfMove = (e: any) => !!(e.raw && /^session:/.test(String(e.raw.by || '')) && own.includes(String(e.raw.by).slice(8)))
-  if (verb === 'take') ack(all.filter((e: any) => selfMove(e) || toldByTool(e)))
-  const got: any[] = all.filter((e: any) => !selfMove(e) && !toldByTool(e)).concat(held)
+  /* an answer pressed in T3 comes as its own message: once T3 has that the line is done, and while it is sent the line waits */
+  /* the note of the lost track (lostTrackNote) says the same */
+  const lostSaid = (e: any) => !!(e.raw && e.raw.kind === 'track-edit' && e.raw.id === lease.told && /^taken over/.test(String(e.raw.detail || '')))
+  const elsewhere = (e: any) => selfMove(e) || toldByTool(e) || lostSaid(e) || e.post === 'sent'
+  if (verb === 'take') ack(all.filter(elsewhere))
+  const got: any[] = all.filter((e: any) => !elsewhere(e) && e.post !== 'held').concat(held)
   if (!got.length) return []
   const kept = await deliveredKeys($)
-  if (verb === 'take') ack(got.filter((e: any) => kept.includes(e.key)))
-  const fresh = got.filter((e: any, i: number) => !kept.includes(e.key) && !inbox.flying.has(e.key) && got.findIndex((x: any) => x.key === e.key) === i)
+  if (verb === 'take') ack(got.filter((e: any) => keysOf(e).some((k) => kept.includes(k))))
+  const news = got.filter((e: any, i: number) => !keysOf(e).some((k) => kept.includes(k) || inbox.flying.has(k)) && got.findIndex((x: any) => x.key === e.key || (e.same && x.same === e.same)) === i)
+  /* an answer the user's own message tells is never told beside it */
+  const { rest: fresh, said, kept: marks } = withoutSaid(news, kept, sid)
+  if (verb === 'take' && marks !== kept) {
+    await Promise.resolve($.store.set('delivered', rememberKeys(marks, said.flatMap(keysOf)))).catch(() => {})
+    ack(said)
+  }
   await overrideHeard($, fresh).catch(() => {})
-  if (verb === 'take') for (const e of fresh) inbox.flying.add(e.key)
+  if (verb === 'take') for (const e of fresh) for (const k of keysOf(e)) inbox.flying.add(k)
   /* an answer taken before any peek saw it still toasts (a peek toasts in peekInbox) */
   if (verb === 'take') await toastArrived($, inboxWaiting(fresh, band.options)).catch(() => {})
   return fresh
@@ -2533,6 +2178,7 @@ async function learnOptions($: any, fresh: any[]): Promise<void> {
 /* the band's count, read and left in place. */
 async function peekInbox($: any, carried?: any[]): Promise<any> {
   const fresh = (await readInboxes($, 'peek', carried)) || []
+  if (t3Parent && !mem.turn && closedAs(mem.id) !== 'handed off' && fresh.some(agentEnded)) { pressOwed.on = true; pressCarried($) }
   await learnOptions($, fresh)
   const waiting = inboxWaiting(fresh, band.options, (band.near && band.near.here && band.near.here.pc) || '')
   await toastArrived($, waiting).catch(() => {})
@@ -2540,7 +2186,7 @@ async function peekInbox($: any, carried?: any[]): Promise<any> {
 }
 
 async function markTold($: any, evs: any[]): Promise<void> {
-  try { await $.store.set('delivered', rememberKeys(await deliveredKeys($), evs.map((e: any) => e.key))) } catch {}
+  try { await $.store.set('delivered', rememberKeys(await deliveredKeys($), evs.flatMap(keysOf))) } catch {}
   ack(evs)
   await localTold($, evs.filter((e: any) => e.local)).catch(() => {})
   band.inbox = null
@@ -2570,14 +2216,24 @@ async function deliverOnce($: any): Promise<void> {
   }
   const fresh = await readInboxes($, 'take')
   if (!fresh || !fresh.length) return
+  if (t3Parent && fresh.some((e) => pressedInT3(e) || agentEnded(e))) pressOwed.on = true
   let text = ''
   try {
     await learnOptions($, fresh).catch(() => {})
     text = deliveryText(fresh, band.options)
+    text = [text, commentAdvice(commentsIn(text))].filter(Boolean).join('\n\n')
   } finally { if (!text) landed(fresh) }
   /* acked once it rides; one never carried is not acked, so a later take answers it again */
   noteLater(text, undefined, async () => { try { received($, fresh); await markTold($, fresh) } finally { landed(fresh) } }, () => landed(fresh), true)
 }
+
+/* an answer pressed in T3 while this chat works is owed a turn as one pressed here is; one typed in the
+   running prompt is already told */
+const pressedInT3 = (e: any): boolean => !!(e.raw && e.raw.kind === 'answer' && e.raw.by === 'user:' + mem.id
+  && !userWords.some((w) => namesQuestion(w.text, e.raw.id, e.raw.id, [e.raw.pick])))
+
+/* an agent on another PC ended and T3 did not start the chat's turn, so this does */
+const agentEnded = (e: any): boolean => !!(e.raw && e.raw.kind === 'agent')
 
 function deliver($: any): Promise<void> {
   if (inbox.busy) { inbox.again = true; return inbox.busy }
@@ -2611,18 +2267,23 @@ async function submitWaiting($: any, owed = -1): Promise<void> {
 }
 
 /* The user's typed prompt carries what waits, as its context. */
-async function promptNote($: any): Promise<string> {
+async function promptNote($: any, text = ''): Promise<string> {
   if (inbox.busy) await inbox.busy
+  const marks = t3Parent ? saidMarks(await sessionId($), text, Date.now()) : []
+  if (marks.length) {
+    unridden()
+    await Promise.resolve($.store.set('delivered', rememberKeys(await deliveredKeys($), marks))).catch(() => {})
+  }
   const fresh = await readInboxes($, 'take')
   /* a take that answered covers the turn this prompt starts */
   inbox.prompted = fresh !== null
-  if (!fresh || !fresh.length) return ''
+  if (!fresh || !fresh.length) return commentAdvice(commentsIn(text))
   try {
     await learnOptions($, fresh).catch(() => {})
-    const text = deliveryText(fresh, band.options)
+    const waits = deliveryText(fresh, band.options)
     received($, fresh)
     await markTold($, fresh)
-    return text
+    return [waits, commentAdvice(commentsIn(text + '\n' + waits))].filter(Boolean).join('\n\n')
   } finally { landed(fresh) }
 }
 
@@ -3070,13 +2731,17 @@ async function boardCmd($: any): Promise<string> {
    changed since the last prompt go here: a note ahead of the turn, else `head` for the text's front */
 async function carryAhead($: any): Promise<{ head: string; undo: () => Promise<void> }> {
   await profilesRev($, true).catch(() => {})
-  const was = { ...(carry.told || {}) }
-  const changed = await carryNote($, false).catch(() => '')
+  // A band submission can precede the first typed prompt after reopening.
+  const resume = owedResume()
+  if (resume) await sentBlocks($, 'read').catch(() => null)
+  const was = { ...(carry.told || {}) }, changes = carry.changes && [...carry.changes]
+  const changed = await resumeBlocks($).catch(() => '') || await carryNote($).catch(() => '')
   const none = { head: '', undo: async () => {} }
   if (!changed || await appendNote($, changed)) return none
   return { head: changed + '\n\n', undo: async () => {
-    const told = carry.told || {}
-    for (const id of Object.keys(told)) if (told[id] !== was[id]) { if (id in was) told[id] = was[id]; else delete told[id] }
+    if (resume) carry.toldResume = false
+    carry.told = was
+    carry.changes = changes
     await keepSent($).catch(() => {})
   } }
 }
@@ -3285,7 +2950,7 @@ async function sentCommand($: any, e: any): Promise<string> {
   if (kind !== 'bridge' && userMarked(args)) {
     debugLine($, 'AskerDo origin: a prompt of ' + (await sessionId($)) + ' came from ' + kind + ' and its line ' + line + ' was not run')
     return 'AskerDo did not run this prompt\'s line ' + line + ': it is ' + nameOf() + '\'s own command and carries their mark, so it runs only when they type it themselves. '
-      + 'Ask them to type it, or to press the card; a token they type in chat goes through the answer tool.'
+      + 'Ask them to type it, or to press the card; a token they type in a message goes through the answer tool.'
   }
   debugLine($, 'AskerDo origin: a prompt of ' + (await sessionId($)) + ' came from ' + kind + ' and ran as ' + line)
   const r = await runAskerdo($, { args, origin: e.origin }, true)
@@ -3403,7 +3068,6 @@ async function parkCmd($: any, args: string): Promise<string> {
   const sid = await sessionId($)
   const track = await boundTrack($, sid, true)
   if (!track) return needTrack()
-  await handoffAsked($, sid)
   /* the model writes the parked handoff, so the next leg gets this leg's
      mind; a timer, as handoffCmd, since the command holds the turn */
   const running = await runningForAsk($)
@@ -3454,7 +3118,6 @@ async function submitAsk($: any, track: string, reason?: string, running = ''): 
 async function handoffCmd($: any): Promise<string> {
   const track = await boundTrack($, undefined, true)
   if (!track) return needTrack()
-  await handoffAsked($, await sessionId($))
   /* a prompt submitted inside command.run would wait on the turn the command
      holds (host check), so it goes from a timer once the command has answered */
   const running = await runningForAsk($)
@@ -3533,7 +3196,9 @@ const commandFailed = () => ({ text: PLUGIN + ': /' + COMMAND + ' failed before 
 type PicView = { level: number; ws: string; tr: string | null; sel: string | null }
 /* now, Where we stand shows Right now, its default until a press picks another view; nowOpen, its rows unfolded */
 const view: { tab: PaneTab; filter: string; filterSeed: string; chosen?: boolean; unfolded: Set<string>; pic: PicView | null; picOf?: string; done: boolean; bgDone: boolean; bgMore: Set<string>; seeded?: PaneTab;
-  now?: boolean; nowOpen?: Set<string>; agentsMore?: Set<string>; head?: string } = { tab: 'home', filter: '', filterSeed: '', unfolded: new Set(), pic: null, done: false, bgDone: false, bgMore: new Set(), now: true }
+  now?: boolean; nowOpen?: Set<string>; agentsMore?: Set<string>; head?: string;
+  /* the slice of a windowed picture an earlier or later press asked for, and the view it is of */
+  picWin?: { of: string; at: any } } = { tab: 'home', filter: '', filterSeed: '', unfolded: new Set(), pic: null, done: false, bgDone: false, bgMore: new Set(), now: true }
 
 /* the moment this PC last drew a workstream (or the Overview) before this session's first
    draw, asked once a session for each, which the since line reads */
@@ -4288,7 +3953,7 @@ function healthNow($: any): any {
     : proto ? 'protocol:' + proto.board : off ? 'offline:' + offSpell.n : ''
   const now = Date.now()
   if (healthDue(sig, now)) {
-    const args = ['status', '--json']
+    const args = ['status', '--json', '--pc-only']
     void checkHealth(sig, now, [() => spawn($, healthArgv($, args), { timeoutMs: 30000 }), () => healthProcess($, args)], sig.startsWith('offline:') ? spellKeeps : undefined)
       .then((moved) => { if (moved) laterRedraw($) }).catch(() => {})
   }
@@ -4585,7 +4250,8 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
     const read = settingsRead($)
     const held = heldNow()
     return Object.assign(m, { settings: { json: read && withOwnTint(read.json), error: read && read.error, track: held && held.id ? { id: held.id, name: held.name } : null,
-      project: read && read.dir ? whereParts(read.dir).name : undefined, bypass: band.near && band.near.bypass, naming: nameFacts() } })
+      project: read && read.dir ? whereParts(read.dir).name : undefined, bypass: band.near && band.near.bypass, naming: nameFacts(),
+      map: settingsMapHref(band.local, { track: held && held.id, workstream: (held && held.workstream) || (band.graph && band.graph.workstream) }) } })
   }
   if (tab === 'activity') {
     const wide = !!view.filter.trim()
@@ -4686,7 +4352,7 @@ function paneModelSig(m: any, live: PaneLive): string {
     body = [m.hm, m.b.fold.open, m.b.still, [...view.unfolded].sort(), m.sm && !m.head ? hintSig(homeStatus(m.sm), live.count) : null,
       m.openQ,
       [shaped ? nowPicSig(m.gm) : picSig(m.gm), m.graphOpen, m.line],
-      [flightSig(m.am, shaped, true), flightSig(m.bm, shaped, false), folds.open.agents, folds.open.background, view.done, view.bgDone, view.bgMore, running],
+      [flightSig(m.am, shaped, true), flightSig(m.bm, shaped, false), folds.open.agents, folds.open.background, view.done, view.bgDone, view.bgMore, running, view.picWin],
       plain ? faultHolds.words('Pane ' + m.surface, plainWords(m), m.now) : null,
       m.versions, m.drift, m.font]
   }
@@ -4728,6 +4394,9 @@ async function paneDraw($: any, e: any): Promise<any> {
   paneDrew.set(e.surface + ' ' + e.requestId, m)
   return paneTreeOf($, e, m)
 }
+/* the view a window on the picture is of, and the slice asked for on it: another view starts where the session is */
+const picViewOf = (gm: any): string => { const v = (gm && gm.view) || {}; return [v.level, v.ws, v.tr].join('|') }
+const picWinAt = (gm: any): any => (view.picWin && view.picWin.of === picViewOf(gm) ? view.picWin.at : null)
 const graphKept = new Map<string, { gm: any; key: string; tree: any }>()
 function paneTreeOf($: any, e: any, m: any): any {
   const els = $.ui.resolve(e)
@@ -4735,9 +4404,70 @@ function paneTreeOf($: any, e: any, m: any): any {
   const { cols, surface, now } = m
   let body: any
   let homeBuild: ((t: HomeTrim) => any) | undefined
+  const flightsBuilt = new Map<string, any>()
+  const flightsPart = (cut?: FlightCut): any => {
+    const { am, bm } = m
+    const stop = { state: stopState, press: (id: string, job: string) => stopPress($, id, job) }
+    const paused = faultHolds.held(e.component + ' ' + surface)
+    const agentsPart = am ? agentsTree(liveEls(els, e), am, foldOpen($, 'agents'), () => foldSet($, 'agents', !foldOpen($, 'agents')), surface, cols,
+      { open: view.done, toggle: () => { view.done = !view.done; qpaneRedraw($, PANE_ONLY) } }, stop, cut,
+      { has: (id: string) => !!view.agentsMore && view.agentsMore.has(id), toggle: (id: string) => {
+        const s = view.agentsMore || (view.agentsMore = new Set())
+        if (!s.delete(id)) s.add(id)
+        drawCause('zoom', 'agents-more')
+        qpaneRedraw($, PANE_ONLY)
+        void snapSave($)
+      } }, paused) : null
+    const bgPart = bm ? backgroundTree(liveEls(els, e), bm, foldOpen($, 'background'), () => foldSet($, 'background', !foldOpen($, 'background')), surface, cols, stop,
+      { has: (id: string) => view.bgMore.has(id), toggle: (id: string) => { if (!view.bgMore.delete(id)) view.bgMore.add(id); qpaneRedraw($, PANE_ONLY) } },
+      { open: view.bgDone, toggle: () => { view.bgDone = !view.bgDone; qpaneRedraw($, PANE_ONLY) } }, cut) : null
+    /* with no agents running, the reason line heads Background's rows */
+    const parts = [agentsPart || (bgPart && paused ? pausedLine(els, Number(cols) || 0) : null), bgPart].filter(Boolean)
+    return parts.length > 1 ? els.Box({ key: 'in-flight', flexDirection: 'column', rowGap: 1, children: parts }) : parts[0] || null
+  }
+  /* the two parts of Home a cut changes: the picture and the rows in flight */
+  const homeParts = (trim: HomeTrim): { graph: any; agents: any } => {
+    const openQ = new Set(m.openQ)
+    /* a press steps the view in the pane; a question open here opens its card; anything else is a page */
+    const picPress = (a: any): (() => void) | null => {
+      if (!a) return null
+      if (a.kind === 'zoom' && a.read) return () => { view.now = false; void zoomFar($, a).catch(() => {}) }
+      if (a.kind === 'select' || a.kind === 'zoom') return () => { picPressed += 1; drawCause('zoom', a.kind); view.now = false; view.pic = a.view; qpaneRedraw($, PANE_ONLY) }
+      if (a.kind === 'now') return () => { picPressed += 1; drawCause('zoom', 'now'); view.now = !!a.on; qpaneRedraw($, PANE_ONLY) }
+      if ((a.kind === 'open' || a.kind === 'answer') && openQ.has(a.id)) return () => { void openPane($, 'questions', a.id).catch(() => {}) }
+      return null
+    }
+    /* the picture's tree per picture model, its fold, width, cut and the questions open here */
+    const inboxOpen = view.unfolded.has('ws-inbox')
+    /* a live piece's fault draws the picture's live parts plain too */
+    const gels = liveEls(els, e)
+    const gkey = [surface, !!els.Svg, !!gels.Client, m.graphOpen, m.line, cols, inboxOpen, [...openQ].join(','), JSON.stringify([trim.pic, picWinAt(m.gm)])].join('|')
+    const gkAt = surface + '|' + JSON.stringify(trim.pic || '')
+    const gk = graphKept.get(gkAt)
+    const toTracks = () => { drawCause('tab', 'tracks'); view.tab = 'tracks'; view.chosen = true; qpaneRedraw($, PANE_ONLY) }
+    const cut = trim.pic && trim.pic !== 'line' ? { ...trim.pic, win: trim.pic.win ? picWindow() : undefined, tracks: toTracks,
+      step: (at: any) => { drawCause('zoom', 'window'); view.picWin = { of: picViewOf(m.gm), at }; qpaneRedraw($, PANE_ONLY) } } : undefined
+    const graph = trim.pic === 'line' ? graphLine(els, toTracks)
+      : gk && gk.gm === m.gm && gk.key === gkey ? gk.tree : graphTree(gels, m.gm, picPress, surface,
+      { open: m.graphOpen, toggle: () => foldSet($, 'graph', !foldOpen($, 'graph')), line: m.line, columns: cols, cut,
+        now: { toggle: (row: string, agent?: string) => nowToggle($, row, agent), press: picPress, stop: { state: stopState, press: (id: string, job: string) => stopPress($, id, job) } },
+        inbox: { open: inboxOpen, toggle: () => { if (!view.unfolded.delete('ws-inbox')) view.unfolded.add('ws-inbox'); qpaneRedraw($, PANE_ONLY) } } })
+    if (trim.pic !== 'line') {
+      for (const [k, v] of graphKept) if (v.gm !== m.gm && k.startsWith(surface + '|')) graphKept.delete(k)
+      graphKept.set(gkAt, { gm: m.gm, key: gkey, tree: graph })
+    }
+    /* the same rows whatever the picture gives, so each cut of them is built once a draw */
+    const cutKey = JSON.stringify(trim.cut || '')
+    if (!flightsBuilt.has(cutKey)) flightsBuilt.set(cutKey, flightsPart(trim.cut))
+    const agents = flightsBuilt.get(cutKey)
+    return { graph, agents }
+  }
   /* a tab with a ladder of its own builds from its trim */
   let tabBuild: ((t: any) => any) | undefined
-  let rungs: Rung[] = []
+  let rungs: Rung[] | (() => Rung[]) = []
+  /* the picture's window, cut only for a drawing past the ceiling */
+  let slice: any
+  const picWindow = () => (slice !== undefined ? slice : (slice = m.graphOpen && !m.gm.now && m.gm.picture && m.gm.picture.slice ? m.gm.picture.slice(picWinAt(m.gm)) : null))
   if (m.tab === 'questions') {
     const act = cardActions($, (id: string, letter: string, version?: number) => { void qpanePick($, id, letter, version).catch(() => {}) },
       (verb, id) => { void qpaneEnd($, verb, id).catch(() => {}) })
@@ -4778,6 +4508,7 @@ function paneTreeOf($: any, e: any, m: any): any {
     body = settingsTree(els, m.settings, sview, settingsActions($), cols, surface)
   } else homeBuild = (trim: HomeTrim): any => {
     const b = m.b
+    const { graph, agents } = homeParts(trim)
     const unfold = {
       open: (id: string) => !trim.fold && view.unfolded.has(id),
       toggle: (id: string) => {
@@ -4796,46 +4527,6 @@ function paneTreeOf($: any, e: any, m: any): any {
     const { guard: guardTap, shelf, agents: openAgents, health: fixHealth } = statusPresses($)
     /* the desktop's header carries the status row */
     const status = sm && !m.head ? statusKeptTree('home', liveEls(els, e), sm, null, { columns: inside, surface, guard: guardTap, shelf, agents: openAgents, health: fixHealth, wrap: true, cards: false }) : null
-    const openQ = new Set(m.openQ)
-    /* a press steps the view in the pane; a question open here opens its card; anything else is a page */
-    const picPress = (a: any): (() => void) | null => {
-      if (!a) return null
-      if (a.kind === 'zoom' && a.read) return () => { view.now = false; void zoomFar($, a).catch(() => {}) }
-      if (a.kind === 'select' || a.kind === 'zoom') return () => { picPressed += 1; drawCause('zoom', a.kind); view.now = false; view.pic = a.view; qpaneRedraw($, PANE_ONLY) }
-      if (a.kind === 'now') return () => { picPressed += 1; drawCause('zoom', 'now'); view.now = !!a.on; qpaneRedraw($, PANE_ONLY) }
-      if ((a.kind === 'open' || a.kind === 'answer') && openQ.has(a.id)) return () => { void openPane($, 'questions', a.id).catch(() => {}) }
-      return null
-    }
-    /* the picture's tree per picture model, its fold, width and the questions open here */
-    const inboxOpen = view.unfolded.has('ws-inbox')
-    /* a live piece's fault draws the picture's live parts plain too */
-    const gels = liveEls(els, e)
-    const gkey = [surface, !!els.Svg, !!gels.Client, m.graphOpen, m.line, cols, inboxOpen, [...openQ].join(','), trim.pic || ''].join('|')
-    const gk = graphKept.get(surface)
-    const graph = trim.pic === 'line' ? graphLine(els, () => { drawCause('tab', 'tracks'); view.tab = 'tracks'; view.chosen = true; qpaneRedraw($, PANE_ONLY) })
-      : gk && gk.gm === m.gm && gk.key === gkey ? gk.tree : graphTree(gels, m.gm, picPress, surface,
-      { open: m.graphOpen, toggle: () => foldSet($, 'graph', !foldOpen($, 'graph')), line: m.line, columns: cols, lean: trim.pic === 'lean',
-        now: { toggle: (row: string, agent?: string) => nowToggle($, row, agent), press: picPress, stop: { state: stopState, press: (id: string, job: string) => stopPress($, id, job) } },
-        inbox: { open: inboxOpen, toggle: () => { if (!view.unfolded.delete('ws-inbox')) view.unfolded.add('ws-inbox'); qpaneRedraw($, PANE_ONLY) } } })
-    if (trim.pic !== 'line') graphKept.set(surface, { gm: m.gm, key: gkey, tree: graph })
-    const { am, bm } = m
-    const stop = { state: stopState, press: (id: string, job: string) => stopPress($, id, job) }
-    const paused = faultHolds.held(e.component + ' ' + surface)
-    const agentsPart = am ? agentsTree(liveEls(els, e), am, foldOpen($, 'agents'), () => foldSet($, 'agents', !foldOpen($, 'agents')), surface, cols,
-      { open: view.done, toggle: () => { view.done = !view.done; qpaneRedraw($, PANE_ONLY) } }, stop, trim.cut,
-      { has: (id: string) => !!view.agentsMore && view.agentsMore.has(id), toggle: (id: string) => {
-        const s = view.agentsMore || (view.agentsMore = new Set())
-        if (!s.delete(id)) s.add(id)
-        drawCause('zoom', 'agents-more')
-        qpaneRedraw($, PANE_ONLY)
-        void snapSave($)
-      } }, paused) : null
-    const bgPart = bm ? backgroundTree(liveEls(els, e), bm, foldOpen($, 'background'), () => foldSet($, 'background', !foldOpen($, 'background')), surface, cols, stop,
-      { has: (id: string) => view.bgMore.has(id), toggle: (id: string) => { if (!view.bgMore.delete(id)) view.bgMore.add(id); qpaneRedraw($, PANE_ONLY) } },
-      { open: view.bgDone, toggle: () => { view.bgDone = !view.bgDone; qpaneRedraw($, PANE_ONLY) } }, trim.cut) : null
-    /* with no agents running, the reason line heads Background's rows */
-    const parts = [agentsPart || (bgPart && paused ? pausedLine(els, Number(cols) || 0) : null), bgPart].filter(Boolean)
-    const agents = parts.length > 1 ? els.Box({ key: 'in-flight', flexDirection: 'column', rowGap: 1, children: parts }) : parts[0] || null
     const folded = trim.fold ? els.Box({ key: 'copy-folded', children: [els.Text({ dimColor: true, wrap: 'wrap',
       children: 'The board\'s calls are drawn folded while Home holds this much; the board link above has each one whole.' })] }) : null
     const copy = [ours, folded, status]
@@ -4851,10 +4542,31 @@ function paneTreeOf($: any, e: any, m: any): any {
   const head = m.head && els.Svg ? headTree($, els, m, onTab) : null
   const wrap = (b: any) => handedKeys(askerdoPane(els, m.tab, m.counts, cardHref(m.link) || undefined, onTab, b, head ? null : projectLine(els, m.project), cols, head), surface, 'pane')
   const last = () => wrap(tooLarge(els, m.tab))
-  /* Home folds its calls only for a call open, never for the picture's inbox fold alone */
-  if (homeBuild) rungs = homeRungs(Math.max(m.am ? m.am.rows.length : 0, m.bm ? m.bm.rows.length : 0), [...view.unfolded].some((id) => id !== 'ws-inbox'))
+  if (homeBuild) rungs = () => {
+    const flights = [m.am, m.bm].filter(Boolean).map((f: any) => f.rows)
+    const drawn = m.graphOpen && !m.gm.now
+    return homeRungs({ runs: Math.max(0, ...flights.map((l: any[]) => l.filter((r: any) => !r.done && !r.ended).length)), ended: flights.some((l: any[]) => l.some((r: any) => r.done || r.ended)),
+      win: !!picWindow(), look: drawn && !!(m.gm.picture && m.gm.picture.zones.length), lean: drawn && !!(m.gm.inbox || m.gm.strip || (m.gm.legend || []).length),
+      /* Home folds its calls only for a call open, never for the picture's inbox fold alone */
+      unfolded: [...view.unfolded].some((id) => id !== 'ws-inbox') })
+  }
+  /* a Home cut's counts from its two parts and what stands round them, read from a drawing built with the calls open or
+     folded alike, so a cut with no room is passed over without building the tab around it */
+  const round = new Map<boolean, any>()
+  const partsOf = (t: HomeTrim): any[] => { const p = homeParts(t); return [p.graph, p.agents].map((x) => partCounts(x, surface)) }
+  const sized = homeBuild && ((t: HomeTrim): any => {
+    const at = round.get(!!t.fold)
+    if (!at) return null
+    if (at.tree) round.set(!!t.fold, Object.assign(at, less(countsOf(at.tree), partsOf(at.of)), { tree: undefined }))
+    return less(at, partsOf(t), -1)
+  })
   const build = tabBuild || homeBuild
-  return ladderGuard(surface + '|' + m.tab, build ? (t: any) => wrap((build as any)(t)) : () => wrap(body), rungs, last).tree
+  const built = (t: any) => {
+    const tree = wrap((build as any)(t))
+    if (sized && !round.has(!!t.fold)) round.set(!!t.fold, { tree, of: t })
+    return tree
+  }
+  return ladderGuard(surface + '|' + m.tab, build ? built : () => wrap(body), rungs, last, undefined, sized).tree
 }
 
 /* the header's presses: a tab's switches the tab, the board's is its link, a band part's opens its card
@@ -4889,7 +4601,8 @@ function homeStatus(sm: any): any {
 }
 
 /* ---- no drawing past the desktop page's bounds (pageCounts in mod-core) ---- */
-type HomeTrim = { cut?: FlightCut; pic?: 'lean' | 'line'; fold?: boolean }
+type PicTrim = { win?: boolean; look?: boolean; lean?: boolean }
+type HomeTrim = { cut?: FlightCut; pic?: PicTrim | 'line'; fold?: boolean }
 type ActivityTrim = { rows?: number }
 /* each drawing's counts, so its timing rows count it once */
 const drawnCounts = new WeakMap<object, { nodes: number; depth: number; chars: number; text: number; gave?: number; words?: string[]; builds?: number; from?: { nodes: number; chars: number; text: number } }>()
@@ -4899,6 +4612,16 @@ const countsOf = (tree: any) => {
   if (!c) { c = pageCounts(tree); drawnCounts.set(tree, c) }
   return c
 }
+/* a part of a drawing counted as it is drawn, its keys handed, once however many cuts hold it */
+const partKept = new WeakMap<object, any>()
+function partCounts(part: any, surface: string): any {
+  if (!part || typeof part !== 'object') return pageCounts(part)
+  let c = partKept.get(part)
+  if (!c) { c = pageCounts(handedKeys(part, surface, 'pane')); partKept.set(part, c) }
+  return c
+}
+/* counts with parts taken off (by -1, put on); the depth is left to the drawing itself */
+const less = (c: any, parts: any[], by = 1): any => Object.fromEntries(['nodes', 'chars', 'text', 'depth'].map((d) => [d, d === 'depth' ? 0 : parts.reduce((n, p) => n - by * p[d], c[d])]))
 /* the newest k of the Activity tab's entries, a day heading left with no row under it dropped, and how many rows went */
 function feedCut(rows: any[] | null, k?: number): { rows: any[] | null; more: number } {
   if (!Array.isArray(rows) || !(Number(k) >= 0) || (k as number) >= rows.length) return { rows, more: 0 }
@@ -4933,9 +4656,10 @@ function bandRoom($: any, e: any): void {
   const ours = rows.find((r: any) => r && r.plugin === PLUGIN)
   if (!ours || bandGave.get(e.surface) || !countsUnder(pageCounts(ours.tree), guardCeil(e.surface))) siteRedraw($, ['band'])
 }
-/* A rung cuts a part past a count k (0 to hi) and names, whole, what is left out at k (-1: none fit). `n`: the
-   count the drawing before the rung holds, so its counts and k 0's place the cut without a search */
-type Rung = { step: number; hi: number; n?: number; trim: (k: number) => any; words: (k: number) => string[] }
+/* A rung cuts a part past a count k (lo, else 0, to hi) and names, whole, what is left out at k (-1: none fit). `n`: the
+   count the drawing before the rung holds, so its counts and k 0's place the cut without a search. `apart`: it cuts
+   something else than the rung before it, so it can hold more than that one */
+type Rung = { step: number; hi: number; lo?: number; n?: number; apart?: boolean; trim: (k: number) => any; words: (k: number) => string[] }
 type Built = { tree: any; c: any }
 /* the k between two built counts where each count meets the ceiling, read as a straight line */
 function kAt(a: { k: number; y: Built }, b: { k: number; y: Built }, ceil: any): number {
@@ -4946,56 +4670,73 @@ function kAt(a: { k: number; y: Built }, b: { k: number; y: Built }, ceil: any):
   }
   return k
 }
-/* each surface and tab's last rung and k, where its next draw past the ceiling starts */
+/* each surface and tab's last rung and k, which a milder one replaces only with room to spare */
 const ladderKept = new Map<string, { i: number; step: number; k: number }>()
-/* A tab past the ceiling gives way rung by rung, decided on counts, and only the last build goes out; the
-   last drawing when every rung is spent. Built once under the ceiling; past it, the last draw's rung and k
-   first, else each rung's k 0 and the k its counts place, a step back when that misses (at most three) */
-/* end: the last drawing's step and words, for a surface whose last drawing is not the pane's short one */
-function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: () => any, end?: { step: number; words: string[] }): { tree: any; gave: string[] } {
+/* A tab past the ceiling gives way by the first rung, mildest first, that fits on this draw, decided on counts; only the
+   last build goes out, and the last drawing when every rung is spent. A count k is placed by the counts, a step back when
+   that misses (at most three).
+   to stop a flip from one draw to the next at the bound, a drawing milder than the last draw's goes out only under
+   the near mark; short of it the next rung that fits does, so at most one step more than needed is ever held */
+/* end: the last drawing's step and words, for a surface whose last drawing is not the pane's short one;
+   sized: a cut's counts without its drawing, null when they are not known, so only a cut with room is built */
+function ladderGuard(key: string, build: (t: any) => any, rungsOf: Rung[] | (() => Rung[]), last: () => any, end?: { step: number; words: string[] }, sized?: (t: any) => any): { tree: any; gave: string[] } {
   let builds = 0
-  const at = (t: any): Built => { builds++; const tree = build(t); return { tree, c: countsOf(tree) } }
+  /* the mildest cut most often fits, so it is built outright; past it the cuts are sized first */
+  let deep = false
+  const at = (t: any): Built => {
+    const c = deep && sized ? sized(t) : null
+    if (c && !countsUnder(c, ceil)) return { tree: null, c }
+    builds++
+    const tree = build(t)
+    return { tree, c: countsOf(tree) }
+  }
   const band = key.startsWith('band|') ? key.slice(5) : ''
   const ceil = guardCeil(band || undefined)
-  const fits = (y: Built) => countsUnder(y.c, ceil)
-  let x = at({})
+  const near = { nodes: ceil.nodes * DRAW_NEAR.nodes / DRAW_CEILING.nodes, depth: DRAW_NEAR.depth, chars: ceil.chars * DRAW_NEAR.chars / DRAW_CEILING.chars, text: ceil.text * DRAW_NEAR.text / DRAW_CEILING.text }
+  const fits = (y: Built) => countsUnder(y.c, ceil), roomy = (y: Built) => countsUnder(y.c, near)
+  const x = at({})
   if (band) bandGave.set(band, !fits(x))
   const kept = ladderKept.get(key)
-  const r0 = kept && kept.i >= 0 && rungs[kept.i] && rungs[kept.i].step === kept.step && rungs[kept.i].hi >= 0 ? rungs[kept.i] : null
-  /* a drawing that gave way stays cut until the whole one falls under the near mark, so a tab at the
-     bound (the Activity tab) does not grow and shrink by its rows from one draw to the next under the wheel */
-  const near = { nodes: ceil.nodes * DRAW_NEAR.nodes / DRAW_CEILING.nodes, depth: DRAW_NEAR.depth, chars: ceil.chars * DRAW_NEAR.chars / DRAW_CEILING.chars, text: ceil.text * DRAW_NEAR.text / DRAW_CEILING.text }
-  if (fits(x) && (!r0 || countsUnder(x.c, near))) { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
-  const from = { nodes: x.c.nodes, chars: x.c.chars, text: x.c.text }
-  let gave: string[] = []
-  const done = (step: number, k: number, i = -1) => {
-    ladderKept.set(key, { i, step, k })
-    Object.assign(countsOf(x.tree), { gave: step, words: gave, from, builds })
-    return { tree: x.tree, gave }
+  const whole = () => { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
+  if (fits(x) && (!kept || roomy(x))) return whole()
+  const rungs = typeof rungsOf === 'function' ? rungsOf() : rungsOf
+  const was = kept && rungs[kept.i] && rungs[kept.i].step === kept.step && rungs[kept.i].hi >= 0 ? kept.i : -1
+  if (fits(x) && was < 0) return whole()
+  deep = was > 0
+  const done = (tree: any, step: number, gave: string[]) => {
+    Object.assign(countsOf(tree), { gave: step, words: gave, from: { nodes: x.c.nodes, chars: x.c.chars, text: x.c.text }, builds })
+    return { tree, gave }
   }
-  /* the last drawing is not kept: a rung that fits again is found at the next draw */
-  const lastly = () => {
-    gave = end ? end.words : [...gave, 'the whole tab']
-    const tree = last(); x = { tree, c: countsOf(tree) }; const out = done(end ? end.step : 6, 0); ladderKept.delete(key); return out
-  }
-  if (r0 && kept) {
-    const k = Math.min(kept.k, r0.hi)
-    const y = at(r0.trim(k))
-    if (fits(y)) { x = y; gave = r0.words(k); return done(r0.step, k, kept.i) }
-  }
-  /* the whole drawing fits, short of the near mark: it goes out whole rather than searched for a new cut */
-  if (fits(x)) { ladderKept.delete(key); return { tree: x.tree, gave: [] } }
+  type Got = { i: number; k: number; y: Built }
+  const take = (g: Got) => { ladderKept.set(key, { i: g.i, step: rungs[g.i].step, k: g.k }); return done(g.y.tree, rungs[g.i].step, rungs[g.i].words(g.k)) }
+  /* where each rung cuts deeper than the one before, the last draw's still short of room says every milder one is over */
+  const held = was >= 0 && !sized && !rungs[was].apart ? { i: was, k: Math.max(rungs[was].lo || 0, Math.min(kept!.k, rungs[was].hi)) } : null
+  const heldY = held && at(rungs[was].trim(held.k))
+  if (held && heldY && fits(heldY) && !roomy(heldY)) return take({ ...held, y: heldY })
+  /* the last build of a rung that did not fit, whose count the next rung may start from */
   let prev = x
-  for (const [i, r] of rungs.entries()) {
-    if (r.hi < 0) continue
-    const y0 = at(r.trim(0))
-    if (!fits(y0)) { gave = r.words(-1); prev = y0; continue }
-    let lo = { k: 0, y: y0 }
-    let up: { k: number; y: Built } | null = r.n !== undefined && r.n > 0 ? { k: r.n, y: prev } : null
-    if (!up && r.hi > 0) {
-      const yh = at(r.trim(r.hi))
-      if (fits(yh)) lo = { k: r.hi, y: yh }
-      else up = { k: r.hi, y: yh }
+  const on = (i: number): (Got & { room: boolean }) | null => {
+    const r = rungs[i], least = r.lo || 0
+    if (r.hi < least) return null
+    let lo: { k: number; y: Built } | null = null, up: { k: number; y: Built } | null = null
+    if (i === was) {
+      const k = Math.max(least, Math.min(kept!.k, r.hi)), y = heldY || at(r.trim(k))
+      if (fits(y) && (k >= r.hi || !roomy(y))) return { i, k, y, room: true }
+      if (fits(y)) lo = { k, y }
+      else up = { k, y }
+    }
+    let room = true
+    if (!lo) {
+      const y = up && up.k === least ? up.y : at(r.trim(least))
+      if (!fits(y)) { prev = y; return null }
+      lo = { k: least, y }
+      room = roomy(y)
+    }
+    if (!up && r.n !== undefined && r.n > lo.k) up = { k: r.n, y: prev }
+    if (!up && r.hi > lo.k) {
+      const y = at(r.trim(r.hi))
+      if (fits(y)) lo = { k: r.hi, y }
+      else up = { k: r.hi, y }
     }
     for (let t = 0; up && t < 3; t++) {
       const k = Math.min(kAt(lo, up, ceil), r.hi, up.k - 1)
@@ -5004,29 +4745,51 @@ function ladderGuard(key: string, build: (t: any) => any, rungs: Rung[], last: (
       if (fits(y)) { lo = { k, y }; break }
       up = { k, y }
     }
-    x = lo.y
-    gave = r.words(lo.k)
-    return done(r.step, lo.k, i)
+    return { i, k: lo.k, y: lo.y, room }
   }
-  return lastly()
+  let spare: (() => { tree: any; gave: string[] }) | null = fits(x) ? whole : null
+  for (let i = 0; i < rungs.length; i++) {
+    const g = on(i)
+    deep = true
+    if (!g) continue
+    if (i < was && !g.room && !spare) spare = () => take(g)
+    else return take(g)
+  }
+  if (spare) return spare()
+  /* the last drawing is not kept: a rung that fits again is found at the next draw */
+  ladderKept.delete(key)
+  const spent = rungs.filter((r) => r.hi >= (r.lo || 0)).pop()
+  return done(last(), end ? end.step : 6, end ? end.words : [...(spent ? spent.words(-1) : []), 'the whole tab'])
 }
-/* Home gives way: the finished flights, the running past a count, the picture's side parts, the picture; then,
-   with a call open, the same with the calls folded (folded alone first, step 7). Each part leaves a line on Home saying so */
-function homeRungs(runs: number, unfolded: boolean): Rung[] {
+/* fewer running rows than this are never cut while the picture draws */
+const RUNS_LEAST = 8
+/* Home gives way, mildest first: the picture by its window, its tasks' presses and its side parts; the finished
+   flights; the running rows past a count; the picture last. Each harsher part is tried with every milder one put back
+   first, so no part goes that the drawing has room for. Then, with a call open, the same with the calls folded */
+function homeRungs(p: { runs: number; ended: boolean; win: boolean; look: boolean; lean: boolean; unfolded: boolean }): Rung[] {
+  const seen = new Set<string>()
+  const pics = ([{}, { win: true }, { win: true, look: true }, { win: true, lean: true }, { win: true, look: true, lean: true }] as PicTrim[])
+    .map((t) => ({ ...(t.win && p.win ? { win: true } : {}), ...(t.look && p.look ? { look: true } : {}), ...(t.lean && p.lean ? { lean: true } : {}) }))
+    .filter((t) => { const k = JSON.stringify(t); return !seen.has(k) && !!seen.add(k) })
+  const picWords = (t: PicTrim) => [t.win ? 'the picture outside its window' : '', t.look ? 'the picture\'s presses' : '', t.lean ? 'the picture\'s side parts' : ''].filter(Boolean)
+  const flights = 'the finished agents and background tasks'
+  const running = (k: number) => (k > 0 ? 'the running rows past the first ' + k : 'every running row')
   const pass = (fold: boolean): Rung[] => {
     const f: HomeTrim = fold ? { fold } : {}
-    const before = fold ? ['the open calls\' text'] : []
-    const flights = [...before, 'the finished agents and background tasks']
-    const running = [...flights, 'every running row']
-    const rungs: Rung[] = fold ? [{ step: 7, hi: 0, trim: () => f, words: () => before }] : []
-    rungs.push({ step: 2, hi: 0, trim: () => ({ ...f, cut: { done: true } }), words: () => flights },
-      { step: 3, hi: Math.max(0, runs), n: runs, trim: (r) => ({ ...f, cut: { done: true, run: r } }),
-        words: (r) => [...flights, r > 0 ? 'the running rows past the first ' + r : 'every running row'] },
-      { step: 4, hi: 0, trim: () => ({ ...f, cut: { done: true, run: 0 }, pic: 'lean' }), words: () => [...running, 'the picture\'s side parts'] },
-      { step: 5, hi: 0, trim: () => ({ ...f, cut: { done: true, run: 0 }, pic: 'line' }), words: () => [...running, 'the picture\'s side parts', 'the picture'] })
-    return rungs
+    const calls = fold ? ['the open calls\' text'] : []
+    const out: Rung[] = []
+    const one = (step: number, trim: HomeTrim, said: string[]) => out.push({ step, hi: 0, trim: () => ({ ...f, ...trim }), words: () => [...calls, ...said] })
+    const picOf = (t: PicTrim): HomeTrim => (Object.keys(t).length ? { pic: t } : {})
+    for (const t of pics) if (fold || Object.keys(t).length) one(t.lean ? 4 : t.look ? 19 : t.win ? 18 : 7, picOf(t), picWords(t))
+    if (p.ended) for (const t of pics) one(2, { ...picOf(t), cut: { done: true } }, [...picWords(t), flights])
+    const cut = p.ended ? { done: true } : {}, ended = p.ended ? [flights] : []
+    if (p.runs > RUNS_LEAST) for (const t of pics) out.push({ step: 3, lo: RUNS_LEAST, hi: p.runs - 1, trim: (k) => ({ ...f, ...picOf(t), cut: { ...cut, run: k } }), words: (k) => [...calls, ...picWords(t), ...ended, running(k)] })
+    one(5, { pic: 'line' }, ['the picture'])
+    if (p.ended) one(5, { pic: 'line', cut }, ['the picture', flights])
+    out.push({ step: 5, hi: Math.max(0, p.runs - 1), trim: (k) => ({ ...f, pic: 'line', cut: { ...cut, run: k } }), words: (k) => [...calls, 'the picture', ...ended, running(k)] })
+    return out
   }
-  return [...pass(false), ...(unfolded ? pass(true) : [])]
+  return [...pass(false), ...(p.unfolded ? pass(true) : [])]
 }
 /* the Activity tab gives way by its oldest rows past a count, its left out line saying how many */
 function activityRungs(n: number): Rung[] {
@@ -5064,7 +4827,7 @@ function questionsRungs(qm: any, asleepOpen: boolean): Rung[] {
   const list = (k: number) => [...sleep(0), ...(k >= n ? [] : [k > 0 ? 'the questions past the first ' + k + ' of the list' : 'every question in the list'])]
   const rungs: Rung[] = a ? [{ step: 17, hi: a - 1, n: a, trim: (k) => ({ asleep: k }), words: sleep }] : []
   rungs.push({ step: 11, hi: n - 1, n, trim: (k) => ({ ...z, rows: k }), words: list })
-  if (pinned) rungs.push({ step: 12, hi: n, trim: (k) => ({ ...z, rows: k, fold: true }), words: (k) => ['the open card\'s long words', ...list(Math.max(0, k))] })
+  if (pinned) rungs.push({ step: 12, hi: n, apart: true, trim: (k) => ({ ...z, rows: k, fold: true }), words: (k) => ['the open card\'s long words', ...list(Math.max(0, k))] })
   return rungs
 }
 /* The band's hover cards past a count: qs the mark's questions from elsewhere, run the agents card's running
@@ -5343,6 +5106,8 @@ const answerQueue = {
   sending: false,
   /* ids whose record call ran out of time: it may have landed, so a later Send counts the same pick standing as its own */
   late: new Set<string>(),
+  /* ASKLIFE: the pick and note each late call sent, in memory only, so a change queued since is told apart from what landed */
+  lateSent: new Map<string, { letter: string; note: string }>(),
   saveFailed: false,
   due: false,
   list: (): QueuedAnswer[] => [...answerQueue.items.values()],
@@ -5457,7 +5222,7 @@ async function sendQueued($: any, mark?: any, lead: Site = 'band'): Promise<void
     owing = oweHold()
     const before = mark ? (mark.before === null ? null : { seq: mark.before }) : await waitRead($, 'state')
     const sending = await sendMark($, before, mark)
-    const sent: string[] = [], dropped: string[] = [], kept: string[] = []
+    const sent: string[] = [], dropped: string[] = [], kept: string[] = [], unsure: string[] = []
     const lines: Array<{ id?: string; key?: string }> = []
     let here = false
     /* the batch, the recording loop alone: the answers go with no passive draw, load or wait on the
@@ -5477,10 +5242,30 @@ async function sendQueued($: any, mark?: any, lead: Site = 'band'): Promise<void
       const call = Date.now() - t0
       let told = 0
       chipDone(q.id, q.letter, r)
-      /* resumed, or after a call that ran out of time, the same pick standing is this send's own write */
-      const own = !!((mark || answerQueue.late.has(q.id)) && r.ok && r.stood && r.sent && r.pick === q.letter)
-      if (r.ok) answerQueue.late.delete(q.id)
-      if (r.ok && (!r.stood || own)) {
+      /* resumed, the same pick standing is this send's own write */
+      const own = !!(mark && r.ok && r.stood && r.sent && r.pick === q.letter)
+      /* after a call that ran out of time, what stands is this send's only with proof (lateProof) */
+      const late = !mark && answerQueue.late.has(q.id) && r.ok && !!r.stood
+      const known = answerQueue.lateSent.get(q.id), was = known || { letter: q.letter, note: q.note || '' }
+      if (r.ok) { answerQueue.late.delete(q.id); answerQueue.lateSent.delete(q.id) }
+      const got = late ? await cli($, ['show', q.key || q.id, '--json']).catch(() => null) : null
+      const s = got && got.ok && got.json ? got.json : null
+      if (late && !s) {
+        /* the board's answer unread: still not confirmed, queued and late for the next read to settle */
+        answerQueue.late.add(q.id)
+        if (known) answerQueue.lateSent.set(q.id, known)
+        unsure.push(tok)
+      } else if (late) {
+        if (await lateProof($, q, s, was)) {
+          const owned = r.owned !== undefined ? r.owned : ownerHere(s)
+          sent.push(landedWords(s.id || q.id, s.name, was) + lateChange(q, was))
+          if (owned) here = true
+          sendDone($, sending, q.id, owned)
+          noteGone(q.id)
+          if (q.useId && !q.local && was.letter) { const t = Date.now(); await cardSent($, q.useId, token(q.id, was.letter)); told = Date.now() - t }
+        } else dropped.push(lateUnproven(q, s, known))
+        left(q.id)
+      } else if (r.ok && (!r.stood || own)) {
         sent.push(own ? r.sent! : r.text)
         if (r.owned) here = true
         if (r.lands && !r.stood && !isLocalId(q.id)) lines.push({ id: r.id, key: r.key })
@@ -5491,11 +5276,13 @@ async function sendQueued($: any, mark?: any, lead: Site = 'band'): Promise<void
       } else if (r.ok || r.gone) {
         dropped.push('Your queued ' + tok + ' was not recorded and left the queue: ' + failWhy(r.text))
         left(q.id)
-      } else kept.push(tok + ' (' + failWhy(r.text).replace(/[.]$/, '') + ')')
+      } else if (r.late) unsure.push(tok)
+      else kept.push(tok + ' (' + failWhy(r.text).replace(/[.]$/, '') + ')')
       if (lagged.sends.length < 10) lagged.sends.push([call, told, Date.now() - t0 - call - told, r.late ? 1 : 0])
       /* a server that stopped answering: the rest stay queued untried rather than each wait out the limit */
       if (r.late) {
         answerQueue.late.add(q.id)
+        answerQueue.lateSent.set(q.id, { letter: q.letter, note: q.note || '' })
         for (const rest of list.slice(i + 1)) { delete answers.chips[rest.id + '|' + rest.letter]; kept.push(token(rest.id, rest.letter) + ' (not tried)') }
         break
       }
@@ -5506,17 +5293,20 @@ async function sendQueued($: any, mark?: any, lead: Site = 'band'): Promise<void
     oweLoad($)
     const delivered = here || mark ? inboxHolds($, lines).then(() => deliverAsked($, before, 'pane')) : Promise.resolve()
     const n = sent.length
+    /* a call that ran out of time may have landed, so it is never called unrecorded */
     const said = [n ? 'Sent ' + n + (n === 1 ? ' answer.' : ' answers.') : '', ...sent, ...dropped,
+      unsure.length ? 'Still queued, not confirmed: ' + unsure.join(', ') + ' may have been recorded, but this PC could not read it back; the next read of the board settles it, and Send again records it once' : '',
       kept.length ? 'Still queued, not recorded: ' + kept.join(', ') + '; press Send again.' : ''].filter(Boolean)
     if (said.length) toast($, said.map((t) => (/[.!?]$/.test(t) ? t : t + '.')).join(' '), 'press')
     qpane.answering = answeringOf(answers.chips)
     touch('view')
     const cards = list.map((q) => qCount(q.id))
     /* one not recorded shows at once, its chip back */
-    if (kept.length) qpaneRedraw($, cards, 'cards')
+    const stays = kept.length + unsure.length
+    if (stays) qpaneRedraw($, cards, 'cards')
     const gen = owing
     owing = -1
-    oweLet($, gen, kept.length ? [] : cards)
+    oweLet($, gen, stays ? [] : cards)
     await Promise.all([refresh($), delivered])
     drew = true
   } finally {
@@ -5607,27 +5397,86 @@ async function queueFollow($: any, near: any): Promise<void> {
 function queueLeave($: any, id: string, s?: any): void {
   answerQueue.touched.add(id)
   const q = answerQueue.items.get(id)
-  const late = answerQueue.late.delete(id)
+  const late = answerQueue.late.delete(id), was = answerQueue.lateSent.get(id)
+  answerQueue.lateSent.delete(id)
   if (!q || !answerQueue.items.delete(id)) return
   queueDrawn()
   laterRedraw($, [...queueCards(id), 'band', 'pane'], 'queue')
   void queueSave($).catch(() => {})
-  if (late && s && s.status === 'answered') void lateLanded($, q, s).catch(() => {})
+  if (late && s && s.status === 'answered') void lateLanded($, q, s, was).catch(() => {})
 }
-/* a Send's call that ran out of time and landed with the queued pick is that Send's: one
-   toast, the card told, and the turn the Send would have started */
-async function lateLanded($: any, q: QueuedAnswer, s: any): Promise<void> {
-  const said = String(s.answer || '').trim().split(/\r?\n/)[0]
-  const m = /^\s*\d+([a-z])\b/.exec(said)
-  if ((m ? m[1] : '') !== q.letter) return
-  const label = s.id || q.id
-  toast($, 'Answered ' + label + (s.name ? ' (' + s.name + ')' : '') + ': ' + (q.letter ? token(label, q.letter) : said) + ', recorded after all.', 'press')
+/* a Send's call that ran out of time and landed as sent is that Send's: one toast, the card
+   told, and the turn the Send would have started; without proof the user's words are said, nothing claimed */
+async function lateLanded($: any, q: QueuedAnswer, s: any, was?: Sent): Promise<void> {
+  const sent = was || { letter: q.letter, note: q.note || '' }
+  if (!(await lateProof($, q, s, sent))) { toast($, lateUnproven(q, s, was), 'press'); return }
+  toast($, landedWords(s.id || q.id, s.name, sent) + lateChange(q, sent), 'press')
   noteGone(q.id)
-  if (q.useId && !q.local) await cardSent($, q.useId, token(q.id, q.letter))
+  if (q.useId && !q.local && sent.letter) await cardSent($, q.useId, token(q.id, sent.letter))
+  if (ownerHere(s)) userDelivers($, 'pane')
+}
+type Sent = { letter: string; note: string }
+/* ASKLIFE: proof that a late call landed as sent: the board's whole answer reads as sent, and this session's
+   inbox holds the user's press from here with that pick and its note's excerpt, no other answer line after it */
+async function lateProof($: any, q: QueuedAnswer, s: any, sent: Sent): Promise<boolean> {
+  if (!s || s.status !== 'answered' || !readsAs(s, sent)) return false
   const sid = await sessionId($)
+  const by = [sid, ...mem.lineage].map((x) => 'user:' + x)
+  const ids = [s.id, s.key, q.id, q.key].filter(Boolean)
+  const evs = ((await readInboxes($, 'peek').catch(() => null)) || [])
+    .filter((e: any) => e && e.raw && e.raw.kind === 'answer' && (ids.includes(e.raw.id) || ids.includes(e.raw.key)))
+  const e = evs[evs.length - 1]
+  return !!e && !e.raw.amended && by.includes(String(e.raw.by)) && String(e.raw.pick || '') === sent.letter && excerptOf(e.raw.note, sent.note)
+}
+/* an inbox note is the board's excerpt (records.mjs): whitespace run together and cut past 200 characters, a cut
+   row read whole again or marked cut; it names the press, while the show's whole answer proves the words */
+function excerptOf(line: any, note: string): boolean {
+  const flat = (t: any) => String(t ?? '').replace(/\s+/g, ' ').trim()
+  const got = flat(line), want = flat(note)
+  if (got === want) return true
+  if (want.length <= 200) return false
+  const excerpt = want.slice(0, 197).trimEnd() + '...'
+  return got.replace(/ \(cut; show \S+ --full reads it whole\)$/, '') === excerpt
+}
+/* the board's current answer (its paragraphs before any earlier answer) is the line the sent pick and note
+   make, by the board's own rule (answerLine, answerParas), so a note of several paragraphs or with ". Why: " reads whole */
+const answerParasOf = (t: string): string[] => String(t ?? '').replace(/\r\n/g, '\n').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+function readsAs(s: any, sent: Sent): boolean {
+  const paras = answerParasOf(s.answer)
+  const cut = paras.findIndex(isEarlierAnswer)
+  const now = paras.slice(0, cut < 0 ? paras.length : cut).join(' ').trim()
+  let line = sent.note
+  if (sent.letter) {
+    const hit = (Array.isArray(s.options) ? s.options : []).find((o: any) => o && o.type === sent.letter)
+    const head = hit ? answerToken(s.id, hit.type) + (hit.option ? ', ' + hit.option : '') : sent.letter
+    line = head + (sent.note ? '. Why: ' + sent.note : '.')
+  }
+  return !!line && answerParasOf(line).join(' ').trim() === now
+}
+/* the board's owner, as show names it: the track's holder when it is on a track, a placement's asker, else the asker */
+function ownerHere(s: any): boolean {
+  const own = [mem.id, ...mem.lineage].filter(Boolean)
   const held = band.mine && band.mine.held ? band.mine.track : undefined
-  /* the board's owner: the track's holder, else the asker */
-  if ((s.track && s.track === held) || ownsIt({ session: s.session }, sid)) userDelivers($, 'pane')
+  if (s.track && !isPlacement(s)) return s.track === held
+  return !s.session || own.includes(s.session)
+}
+const landedWords = (label: string, name: string | undefined, sent: Sent): string =>
+  'Answered ' + label + (name ? ' (' + name + ')' : '') + ': ' + (sent.letter ? token(label, sent.letter) : '"' + sent.note + '"') + ', recorded after all.'
+const queuedWords = (q: QueuedAnswer): string =>
+  q.letter ? token(q.id, q.letter) + (q.note ? ' with the note "' + q.note + '"' : '') : 'typed answer "' + q.note + '"'
+/* ASKLIFE: the queued answer changed after the late call went, which the board refused: its words, said once */
+function lateChange(q: QueuedAnswer, sent: Sent): string {
+  return sent.letter === q.letter && sent.note === (q.note || '') ? '' : ' Your change to ' + queuedWords(q) + ' was not recorded.'
+}
+/* no proof: what the board holds and the queued words, claiming nothing; known: what the late call sent, so a
+   change since is surely unsent, while the sent answer itself stays uncertain */
+function lateUnproven(q: QueuedAnswer, s: any, known?: Sent): string {
+  const label = (s && s.id) || q.id
+  const unsent = !!known && (known.letter !== q.letter || known.note !== (q.note || ''))
+  const head = s && s.status === 'answered' ? answeredWords(label, s.name, String(s.answer || '').trim().split(/\r?\n/)[0]) : label + ' could not be read.'
+  if (unsent) return head + ' This PC could not confirm whether your earlier Send recorded it. Your change to ' + queuedWords(q) + ' was not recorded.'
+  if (s && s.status === 'answered' && readsAs(s, { letter: q.letter, note: q.note || '' })) return head + ' It reads as you queued it, but this PC could not confirm which press recorded it.'
+  return head + ' This PC could not confirm whether your queued ' + queuedWords(q) + ' was recorded.'
 }
 
 /* a failed answer's reason without its "Answering Q-n failed" lead */
@@ -6247,7 +6096,7 @@ async function drawnTool($: any, input: any): Promise<any> {
   const part = input && typeof input.part === 'string' ? input.part.trim() : ''
   if (part && !DRAWN_PARTS.includes(part)) return { deny: 'drawn refused: part is one of ' + DRAWN_PARTS.join(', ') + ', or left out for all three' }
   if (guard.state === undefined) await refresh($).catch(() => {})
-  const told = await toldMarks($, await sessionId($))
+  const told = await toldMarks($, await nativeId($))
   const st = drawnLast.status
   const keys = st ? keysIn(st.tree, /^status-([a-z]+)$/) : []
   const drawn = { ...drawnLast, ...(st ? { status: { ...st, keys: keys.length ? keys : null } } : {}) }
@@ -6559,7 +6408,7 @@ async function qpaneEnd($: any, verb: 'drop' | 'snooze' | 'answer', id: string):
 }
 
 /* Both cards' three ends; an empty field records nothing and says what to write. */
-async function cardEnd($: any, verb: 'drop' | 'snooze' | 'answer', id: string, words: string, site: PressSite, shown?: string): Promise<{ ok: boolean; text: string }> {
+async function cardEnd($: any, verb: 'drop' | 'snooze' | 'answer', id: string, words: string, site: PressSite, shown?: string): Promise<{ ok: boolean; text: string; stood?: boolean }> {
   if (verb === 'snooze' && !words) return { ok: false, text: SNOOZE_HOW }
   if (verb === 'answer' && !words) return { ok: false, text: 'Type your answer in the field, then press Answer or Enter.' }
   if (verb === 'answer') return recordAnswer($, id, '', site, words, shown)
@@ -6784,73 +6633,101 @@ function hintSig(m: any, live: boolean): string {
 
 /* ---- tools ------------------------------------------------------------- */
 
-async function askTool($: any, input: any, useId?: string): Promise<any> {
-  /* the tool asks in a kind's shape only; its length notes ride the result */
-  const v = validateAsk(input)
-  if (v.error) return { deny: 'ask refused: ' + v.error }
-  const sid = await sessionId($)
-  if (v.payload.edits && isLocalId(v.payload.edits)) return localReword($, sid, v.payload, useId, v.notes)
-  if (v.payload.edits) return rewordAsk($, sid, v.payload, useId, v.notes)
-  await boundTrack($, sid)
-  /* a session not engaged keeps its question; asking engages nothing. So does a spare */
-  if (!(await isEngaged($)) || isSpare(await projectDir($))) return localAsk($, sid, v.payload, useId)
-  const payload = await boardPayload($, sid, await boundTrack($, sid, true), v.payload)
-  const r = await cli($, ['register', '--json'], JSON.stringify(withLegacy(payload)))
-  if (!r.ok) return { deny: failed('ask', r) }
-  const board = boardLines(r.json)
-  if (useId && r.json && r.json.id) {
-    const reverses = r.json.reverses ? { reverses: r.json.reverses, blocking: true } : {}
+/* What each tool is and does lives in lib/board-tools.mjs, one set for every provider. Here is what a call moves on
+   this plugin's own surfaces: the cards, the band, the kept handoff and the rules read again */
+const pathTold = new Set<string>()
+const boardTools = ($: any): any => createBoardTools({
+  pathTold, queued,
+  cli: (argv: string[], stdin?: string) => cli($, argv, stdin),
+  sid: () => sessionId($),
+  version: () => ownVersion($),
+  project: () => projectOf($),
+  held: async () => {
+    const track = await boundTrack($, await sessionId($), true)
+    const own = !!(band.mine && band.mine.held)
+    return track ? { track, key: mem.trackKey, name: own ? band.mine.name : '', workstream: band.mine ? band.mine.workstream : null } : null
+  },
+  verb: (name: string, input: any, session: string) => localVerb($, name, { input, session }),
+  undoLine: !!t3Parent,
+  ...(t3Parent ? { pickup: t3Pickup } : {}),
+  changed: () => { kick($, true) },
+  engaged: () => { mem.engaged = true },
+  keepQuestion: async (v: any, cx: any) => {
+    const sid = await sessionId($)
+    if (v.payload.edits) return isLocalId(v.payload.edits) ? localReword($, sid, v.payload, cx.useId, v.notes) : undefined
+    await boundTrack($, sid)
+    /* a question in a T3 chat is saved whether or not the chat holds a track (docs/t3/one-owner.md) */
+    if (t3Parent) { mem.engaged = true; return undefined }
+    /* a session not engaged keeps its question; asking engages nothing. So does a spare */
+    return !(await isEngaged($)) || isSpare(await projectDir($)) ? localAsk($, sid, v.payload, cx.useId) : undefined
+  },
+  asked: async ({ payload, json: j, board }: any, cx: any) => {
+    if (!cx.useId || !j.id) return
+    const reverses = j.reverses ? { reverses: j.reverses, blocking: true } : {}
     /* the card's head reads the registered ask, its tokens numbered */
-    await keepTold($, useId, { ...payload, ...reverses, ...board, id: r.json.id, key: r.json.key, name: r.json.name || payload.name, ask: r.json.ask || payload.ask, boardUrl: r.json.boardUrl, workstream: r.json.workstream || payload.workstream })
-  }
-  kick($, true)
-  /* a look's two verdicts are its kind's, so the tokens come from the shape */
-  const letters = answerLetters(payload)
-  return { result: askResult(r.json, { letters, pick: payload.pick, notes: v.notes, block: tellBlock({ ...payload, ...board, id: r.json.id, name: r.json.name || payload.name, reverses: r.json.reverses }, letters) }) }
-}
-
-/* a kind's payload carries the fields a board one release behind reads (a gist, each answer's two
-   columns); a current board recomputes them. An older kept payload with no kind goes as it was */
-const withLegacy = (p: any): any => (p && p.kind ? { ...p, ...legacyOf(p) } : p)
-/* the board's own lines (the go line, a release's found-this-arc line) the register result returns, for the block and the card */
-const boardLines = (j: any): { board?: string[] } => {
-  const b = j && j.board
-  const list = (Array.isArray(b) ? b : typeof b === 'string' ? b.split('\n') : []).map((l: any) => String(l || '').trim()).filter(Boolean)
-  return list.length ? { board: list } : {}
-}
-/* the answers a kept question offers by letter, a look's two verdicts included, with the columns an inbox line names */
-const keptOptions = (p: any): any[] => (p && p.kind ? legacyOf(p).options || [] : (p && p.options) || [])
-
-/* `edits` rewords an open question in place through the CLI, keeping its id.
-   It names a board question, so it engages; its earlier tellings go to their changed stub at
-   once, and this reply tells the new wording as a first telling does. */
-async function rewordAsk($: any, sid: string, raw: any, useId?: string, notes: string[] = []): Promise<any> {
-  const { edits, ...rest } = raw
-  mem.engaged = true
-  /* the question keeps its own workstream, track and gates, so none is filled in here */
-  const payload: any = { ...rest, session: sid, ...(await projectOf($)) }
-  const r = await cli($, ['question', 'edit', edits, '--json'], JSON.stringify(withLegacy(payload)))
-  if (!r.ok) return { deny: failed('ask (rewording ' + edits + ')', r) }
-  const j = r.json || {}
-  const board = boardLines(j)
-  /* a reworded question's ticks go */
-  if (j.id && (j.reworded || []).length && qpane.ticks) delete qpane.ticks[j.id]
-  if (useId && j.id && (j.reworded || []).length) {
+    await keepTold($, cx.useId, { ...payload, ...reverses, ...board, id: j.id, key: j.key, name: j.name || payload.name, ask: j.ask || payload.ask, boardUrl: j.boardUrl, workstream: j.workstream || payload.workstream })
+  },
+  /* the earlier tellings go to their changed stub at once, and this reply tells the new wording as a first telling does */
+  reworded: async ({ payload, json: j, board }: any, cx: any) => {
+    if (!j.id || !(j.reworded || []).length) return
+    /* a reworded question's ticks go */
+    if (qpane.ticks) delete qpane.ticks[j.id]
+    if (!cx.useId) return
     await loadTold($)
     const now = { reworded: { version: j.version } }
     const same = (q: any) => !!q && (j.key ? q.key === j.key : q.id === j.id)
     for (const [u, q] of [...told]) {
-      if (u !== useId && same(q) && !changedStub(q) && rewordedSince(q, now)) { q.reworded = now.reworded; await keepTold($, u, q) }
+      if (u !== cx.useId && same(q) && !changedStub(q) && rewordedSince(q, now)) { q.reworded = now.reworded; await keepTold($, u, q) }
     }
     const reverses = j.reverses ? { reverses: j.reverses, blocking: true } : {}
-    await keepTold($, useId, { ...payload, ...reverses, ...board, id: j.id, key: j.key, name: j.name || payload.name,
+    await keepTold($, cx.useId, { ...payload, ...reverses, ...board, id: j.id, key: j.key, name: j.name || payload.name,
       ask: j.ask || payload.ask, boardUrl: j.boardUrl, version: j.version, reworded: now.reworded })
     laterRedraw($)
-  }
-  kick($, true)
-  const letters = answerLetters(payload)
-  return { result: rewordResult(j, { letters, pick: payload.pick, notes, block: tellBlock({ ...payload, ...board, id: j.id, name: j.name || payload.name, reverses: j.reverses }, letters) }) }
-}
+  },
+  /* the request's page through the local server's signed root, so the browser lands signed in */
+  pages: async () => signedRoot(await localBase($)),
+  override: async (o: any, cx: any) => { if (cx.useId) await keepTold($, cx.useId, o) },
+  /* read only after the write; the task's read is the one leftFlags would make */
+  noteHolder: async (id: string) => {
+    const shown = /^T-\d+$/.test(id) ? cli($, ['show', id, '--json']) : null
+    return { shown, waits: /^TR?-\d+$/.test(id) ? await inTime($, noteHeld($, id, shown).catch(() => ''), HOLDER_MS, '') : '' }
+  },
+  answerKept: async (a: any) => {
+    if (!isLocalId(a.id)) return undefined
+    /* a kept go files with the user's mark, so the session records only what their message named */
+    const kept = (await localRead($, await sessionId($))).qs.find((x) => x.label === a.id)
+    if (kept && keptGo(kept) && !userNamed(localCard(kept, ''), a.id)) return { done: { deny: notNamed(a.id, a.id, GO_ASKS) } }
+    const r = await localAnswer($, a.id, a.letter, a.note, null, a.drop, true)
+    if (!r.filed) return { done: r.ok ? { result: r.text } : { deny: 'answer refused: ' + r.text } }
+    return { id: r.filed.key || r.filed.id, shown: r.filed.id }
+  },
+  userNamed,
+  answeredAlone: (x: any) => { toolTold.push(x); if (toolTold.length > 20) toolTold.shift() },
+  turnCommands: () => turnCommands(current.steps.map((s) => s.call)),
+  decided: (j: any) => {
+    decs.stale = true
+    void decisionRows($).catch(() => {})
+    // an answer it recorded moves the question off the band now, not at the next poll
+    if (j.answered) kick($, true)
+  },
+  /* one with files joins the triggers a call's pointer reads */
+  learned: (files: boolean) => { if (files) decs.stale = true },
+  ids: () => [...runTick.sids],
+  runEnded: (mine: any, got: any) => {
+    runTick.open = runTick.open.filter((x: any) => !(x && x.run === mine.run))
+    if (got && got.run) { runTick.ended.push(got.run); if (runTick.ended.length > RUN_ENDED_KEPT) runTick.ended.shift() }
+  },
+  refused: refusedNow,
+  landed: landedNow,
+  // a start, status or hand change moves the track's now set and the task the rules are read for
+  taskMoved: () => { rules.loading = undefined },
+  placementAsked: async (q: any, useId?: string) => {
+    if (!useId) return
+    await keepTold($, useId, q)
+    if (told.has(useId)) thisTurn().asks.push(useId)
+  },
+  ...handoffHooks($),
+})
 
 /* the folder an ask files under; a spare sends none */
 async function projectOf($: any): Promise<{ projectDir?: string }> {
@@ -6858,32 +6735,16 @@ async function projectOf($: any): Promise<{ projectDir?: string }> {
   return isSpare(dir) ? {} : { projectDir: dir }
 }
 
-/* The payload as register takes it. Filed under the held track's workstream, as it was
-   under the bound thread */
+/* the answers a kept question offers by letter, a look's two verdicts included, with the columns an inbox line names */
+const keptOptions = (p: any): any[] => (p && p.kind ? legacyOf(p).options || [] : (p && p.options) || [])
+
+/* The payload as register takes it for a question kept here and filed later */
 async function boardPayload($: any, sid: string, held: string | null, raw: any): Promise<any> {
   const payload: any = { ...raw, session: sid, ...(await projectOf($)) }
   /* a question kept before the fill still files; a kind's columns come from withLegacy */
   if (!payload.kind && Array.isArray(payload.options)) payload.options = withColumns(payload.options)
   if (!payload.workstream && held && (!payload.track || payload.track === held) && band.mine && band.mine.workstream) payload.workstream = band.mine.workstream
   return payload
-}
-
-/* an override request, one round trip like ask; the reply tells its block,
-   which the desktop draws as the card under it */
-async function overrideTool($: any, input: any, useId?: string): Promise<any> {
-  const v = overrideArgs(input)
-  if (v.error) return { deny: 'override_request refused: ' + v.error }
-  mem.engaged = true
-  const sid = await sessionId($)
-  const r = await cli($, ['override', 'request', '--session', sid, '--json'], JSON.stringify(v.payload))
-  if (!r.ok) return { deny: failed('override_request', r) }
-  /* the request's page through the local server's signed root, so the browser lands signed in */
-  const root = signedRoot(await localBase($))
-  const page = r.json && r.json.page ? String(r.json.page).replace(/^\/+/, '') : ''
-  const o = overrideTold(r.json, root && page ? root + page : '')
-  if (useId) await keepTold($, useId, o)
-  kick($, true)
-  return { result: overrideResult(o) }
 }
 
 /* the card's press saving, by its telling */
@@ -6931,35 +6792,6 @@ async function overrideHeard($: any, evs: any[]): Promise<void> {
     }
   }
   if (moved) laterRedraw($)
-}
-
-/* a rewrite the board dropped exits non-zero with the result on stdout: the note itself landed */
-function noteLanded(r: Run): any {
-  if (!/did not amend/.test(r.err)) return null
-  try { return JSON.parse(r.out) } catch { return null }
-}
-
-async function noteTool($: any, input: any): Promise<any> {
-  if (!input || !isRecordId(input.id) || /^Q\d/.test(input.id)) return { deny: 'note refused: id is WS-n, T-n, TR-n or K-n; a remark about a question goes on the decision that answers it or the task it gates' }
-  if (typeof input.body !== 'string' || !input.body.trim()) return { deny: 'note refused: body is required' }
-  const texts: string[] = []
-  for (const f of ['name', 'description', 'intent', 'goal']) {
-    if (input[f] === undefined) continue
-    if (typeof input[f] !== 'string' || !input[f].trim()) return { deny: 'note refused: ' + f + ' is text' }
-    texts.push('--' + f, input[f])
-  }
-  const r = await cli($, ['note', input.id, ...texts, '--session', await sessionId($), '--json'], input.body)
-  const j = r.ok ? r.json || {} : noteLanded(r)
-  if (!j) return { deny: failed('note', r) }
-  const offer = rewriteOffer(j, input.body, true)
-  const dropped = droppedTexts(j, input)
-  const copied = copiedWords(j)
-  const title = titleLine(j, true)
-  /* read only after the write; the task's read is the one leftFlags would make */
-  const shown = /^T-\d+$/.test(input.id) ? cli($, ['show', input.id, '--json']) : null
-  const waits = /^TR?-\d+$/.test(input.id) ? await inTime($, noteHeld($, input.id, shown).catch(() => ''), HOLDER_MS, '') : ''
-  return { result: 'Noted on ' + input.id + amendedWords(j) + '.' + (copied ? ' ' + copied : '') + (waits ? '\n' + waits : '') + (title ? '\n' + title : '') + (offer ? '\n' + offer : '')
-    + (dropped.length ? '\n' + droppedWords(input.id, dropped, true) : ''), copied: Array.isArray(j.copied) ? j.copied : null, shown }
 }
 
 /* a read slower than this leaves the answer as it was */
@@ -7011,7 +6843,7 @@ async function leftFlags($: any, e: any, copied?: string[] | null, shown?: Promi
   }
   return out
 }
-/* a task whose ended run is kept unsettled is one the stop asks a why-it-waits note on */
+/* a task whose ended run is kept unsettled is one the settle words ask a why-it-waits note on */
 async function heldWait($: any, id: string): Promise<boolean> {
   const mine = [...new Set([await sessionId($), ...runTick.sids])].filter(Boolean)
   return (await Promise.all(mine.map((s) => unsettledRead($, s)))).some((l) => l.some((x) => x.tasks.includes(id)))
@@ -7037,15 +6869,7 @@ function userSaid(e: any): void {
   typedSeq++
   if (userWords.length > 40) userWords.shift()
 }
-const isPlacement = (q: any) => !!q && ((Array.isArray(q.labels) && q.labels.includes('placement')) || !!q.placement)
-/* a go question frees a session's placement, so like a placement question only the user answers it */
-const isGo = (q: any) => !!q && typeof q.goOption === 'string' && !!q.goOption
-const usersAlone = (q: any) => isPlacement(q) || isGo(q)
 const keptGo = (q: any) => Array.isArray(q.payload && q.payload.options) && q.payload.options.some((o: any) => o && o.go === true)
-const GO_ASKS = 'whether this session may file and move work across tracks'
-const asksWhat = (q: any) => (isGo(q) ? GO_ASKS : 'where found work goes')
-const notNamed = (id: string, n: string, what: string) => 'answer refused: ' + id + ' asks ' + nameOf() + ' ' + what + ', and no message of theirs since it was asked names it. '
-  + 'Have them press its card or the band, or type its token (' + n + 'a, ' + n + 'b and on) in chat; then record what they typed.'
 const userNamed = (q: any, label: string) => {
   const since = Date.parse(String(q.created || '')) || 0
   const letters = (Array.isArray(q.options) ? q.options : []).map((o: any) => o && o.type)
@@ -7061,191 +6885,10 @@ async function shellPlacementAnswer($: any, cmd: string): Promise<string> {
   return ''
 }
 
-async function answerTool($: any, input: any): Promise<any> {
-  const a = answerArgs(input)
-  if (a.error) return { deny: 'answer refused: ' + a.error }
-  let id = a.id
-  let shown = a.id
-  if (isLocalId(a.id)) {
-    /* a kept go files with the user's mark, so the session records only what their message named */
-    const kept = (await localRead($, await sessionId($))).qs.find((x) => x.label === a.id)
-    if (kept && keptGo(kept) && !userNamed(localCard(kept, ''), a.id)) return { deny: notNamed(a.id, a.id, GO_ASKS) }
-    const r = await localAnswer($, a.id, a.letter, a.note, null, a.drop, true)
-    if (!r.filed) return r.ok ? { result: r.text } : { deny: 'answer refused: ' + r.text }
-    id = r.filed.key || r.filed.id
-    shown = r.filed.id
-  }
-  mem.engaged = true
-  /* a placement question takes the answer only when the user's own message since it was asked names it */
-  const q = await cli($, ['show', id, '--json']).catch(() => null)
-  if (q && q.ok && usersAlone(q.json) && !userNamed(q.json, a.id)) {
-    return { deny: notNamed(String(q.json.id || shown), String(q.json.id || shown).replace(/^Q/, ''), asksWhat(q.json)) }
-  }
-  const sid = await sessionId($)
-  const argv = a.drop ? ['drop', id] : ['answer', id, ...(a.letter ? ['--pick', a.letter] : [])]
-  if (a.note) argv.push('--note', a.note)
-  /* the board takes a placement answer only with the user's mark, sent once their message named it */
-  const placing = !!(q && q.ok && usersAlone(q.json))
-  const r = await queued(() => cli($, [...argv, placing ? '--user' : '--session', sid, '--json']))
-  if (!r.ok) return { deny: failed((a.drop ? 'Dropping ' : 'Answering ') + shown, r) }
-  const label = (r.json && r.json.id) || shown
-  if (placing) {
-    toolTold.push({ id: label, kind: a.drop ? 'drop' : 'answer' })
-    if (toolTold.length > 20) toolTold.shift()
-  }
-  kick($, true)
-  const name = r.json && r.json.name ? ' (' + r.json.name + ')' : ''
-  /* the inbox line the user mark sends here is not told again, so the result carries what the answer did */
-  const placed = placing && isPlacement(q.json) ? toolPlaced(label, (r.json && r.json.name) || q.json.name, a.drop ? { outcome: 'drop' } : (r.json && r.json.placement) || {}, q.json.placement) : ''
-  if (a.drop) return { result: 'Dropped ' + label + name + (a.note ? ': ' + a.note : '') + '.' + placed }
-  return { result: 'Answered ' + label + name + ': ' + (a.letter ? token(label, a.letter) + '.' + (a.note ? ' Note: ' + a.note : '') : a.note) + placed }
-}
 /* placement answers the answer tool sent with the user's mark, whose inbox lines its result already told */
 const toolTold: { id: string; kind: string }[] = []
 const toldByTool = (e: any) => !!(e && e.raw && e.raw.amended !== true && /^user:/.test(String(e.raw.by || ''))
   && toolTold.some((t) => t.id === e.raw.id && t.kind === e.raw.kind))
-/* what a placement answer did, in placedRelay's words, from the answer's result and the question's placement */
-function toolPlaced(id: string, name: string, got: any, p: any): string {
-  const how = p && p.task ? 'moved' : got.outcome === 'asked' && p && p.asked && p.asked.onto ? 'step' : undefined
-  const said = placedRelay({ raw: { id, name, outcome: got.outcome, created: got.created, how } })
-  return said ? ' ' + said : ''
-}
-
-/* one call records a ruling with its links; the watcher reads the triggers again */
-async function decideTool($: any, input: any): Promise<any> {
-  const d = decideArgs(input)
-  if (d.error) return { deny: 'decide refused: ' + d.error }
-  /* files and commands both left out take the main loop's commands this turn, never its edited files */
-  const t = d.payload.files === undefined && d.payload.commands === undefined ? turnCommands(current.steps.map((s) => s.call)) : []
-  if (t.length) d.payload.commands = t
-  const r = await cli($, ['decide', '--session', await sessionId($), '--json'], JSON.stringify(d.payload))
-  if (!r.ok) return { deny: failed('decide', r) }
-  decs.stale = true
-  void decisionRows($).catch(() => {})
-  // an answer it recorded moves the question off the band now, not at the next poll
-  if (r.json && r.json.answered) kick($, true)
-  return { result: decidedText({ ...(r.json || {}), proposed: t.length > 0 }) }
-}
-
-/* a fact in one call, through knowledge new; the board fills the workstream from the track this session holds */
-async function factTool($: any, input: any): Promise<any> {
-  const f = factArgs(input)
-  if (f.error) return { deny: 'fact refused: ' + f.error }
-  const r = await cli($, [...f.args, '--session', await sessionId($), '--json'], f.body)
-  if (!r.ok) return { deny: failed('fact', r) }
-  /* one with files joins the triggers a call's pointer reads */
-  if (f.args.includes('--file')) decs.stale = true
-  const j = r.json || {}
-  return { result: (j.id || 'The fact') + ' recorded: ' + flatWords(String(j.name || input.title)).slice(0, 200) + '.' + (j.boardUrl ? ' ' + j.boardUrl : '') }
-}
-
-/* The session ends its own open agent run on a task, one whose agent went silent,
-   as that run's session (this id or an earlier one of this process); another session's run moves only by a take-over */
-async function ownRunEnd($: any, id: string, how: string, sid: string): Promise<{ deny?: string; said?: string }> {
-  const r = await localVerb($, 'taskRuns', { input: { task: id }, session: sid })
-  if (!r.ok) return { deny: 'task_update refused: the board did not read ' + id + '\'s runs (' + flatWords(String(r.error || 'no answer')).slice(0, 200) + '). Nothing was ended.' }
-  const open = (r.result && Array.isArray(r.result.runs) ? r.result.runs : []).filter((x: any) => x && !x.ended && x.worker === 'agent')
-  const mine = open.find((x: any) => x.session === sid || runTick.sids.has(String(x.session)))
-  if (!mine) {
-    const other = open[0]
-    return { deny: 'task_update refused: ' + id + (other ? ' has no open agent run of this session; run ' + other.run + ' (agent ' + flatWords(String(other.job || 'with no job name')).slice(0, 80)
-      + ') is another session\'s and moves only by a take-over on ' + nameOf() + '\'s word' : ' has no open agent run to end') + '. Nothing was ended.' }
-  }
-  const e = await localVerb($, 'endRun', { input: { run: mine.run, how }, session: mine.session })
-  if (!e.ok) return { deny: 'task_update refused: ' + flatWords(String(e.error || 'the board did not end run ' + mine.run)).slice(0, 300) + '. Nothing was ended.' }
-  runTick.open = runTick.open.filter((x: any) => !(x && x.run === mine.run))
-  if (e.result && e.result.run) { runTick.ended.push(e.result.run); if (runTick.ended.length > RUN_ENDED_KEPT) runTick.ended.shift() }
-  kick($, true)
-  return { said: 'ended run ' + mine.run + ' (agent ' + flatWords(String(mine.job || '')).slice(0, 80) + ') ' + how.replace('_', ' ') + '; ' + id + ' stays open' }
-}
-
-async function taskTool($: any, input: any, agentId?: string, useId?: string): Promise<any> {
-  const t = taskEditArgs(input)
-  if (t.error) return { deny: 'task_update refused: ' + t.error }
-  const sid = await sessionId($)
-  const own = t.runEnded ? await ownRunEnd($, t.id, t.runEnded, sid) : null
-  if (own && own.deny) return own
-  if (own && !t.args.length) return { result: own.said }
-  /* one board call; starting goes by the track's order, so a task not ready needs a reason */
-  const r = await cli($, ['task', 'update', t.id, ...t.args, '--session', sid, '--json'], t.stdin)
-  const j = r.ok ? r.json || {} : noteLanded(r)
-  if (!j) {
-    /* a leftover the ladder refused carries the call that fits, worded in the tool's fields */
-    const said = placeRefusal(r.out, 'task_update', true)
-    if (said && agentId === undefined) refusedNow('the leftovers of ' + t.id + "'s close", said.call, said.free)
-    return { deny: said ? said.deny + ' Nothing was filed or closed.' : failed('task_update', r) }
-  }
-  /* the board's `hand` says a take or a let-go in words, as the CLI words it, and where each leftover of a close went */
-  /* an asked move has no destination yet: its card and block follow under Step n */
-  const moved = Array.isArray(j.moves) && j.moves.length ? 'moved ' + j.moves.map((m: any) => m.asked ? 'step ' + m.check + ' asked as ' + (m.asked.id || 'a question') : 'step ' + m.check + ' to ' + m.to + (m.step ? ' step ' + m.step : '')
-    + (m.track ? ' on ' + m.track : '') + (m.inbox ? ' in the inbox' : '')).join(', ') : ''
-  /* a third wake stores none and asks the user, as task edit's does under the place tool */
-  const woke = j.edit && j.edit.placed && j.edit.placed.asked && j.edit.placed.asked.id ? j.edit.placed : null
-  const third = woke && agentId === undefined ? await placementTold($, { ...woke.asked, wake: woke.waits ? 'waits' : 'asked' }, useId, t.id) : ''
-  const said = [own ? own.said : '', moved, third,
-    j.edit && !woke ? editWords({ ...j.edit, hand: j.edit.hand || j.hand }, ' unchanged') + (j.edit.placed && j.edit.placed.wake ? ', wakes ' + j.edit.placed.wake : '') + (j.leftovers ? '; ' + filedWords(j.leftovers) : '') : '',
-    j.note ? 'noted on ' + t.id + amendedWords(j.note) : ''].filter(Boolean)
-  /* the checklist after its checks, and where a note's "left for T-n" sentences were copied */
-  const tail = [checksWords(j), j.note ? copiedWords(j.note) : '', j.note ? titleLine(j.note, true) : ''].filter(Boolean)
-  const offer = j.note ? rewriteOffer(j.note, input.note, true) : ''
-  const dropped = j.note ? droppedTexts(j.note, input) : []
-  // a start, status or hand change moves the track's now set and the task the rules are read for
-  rules.loading = undefined
-  kick($, true)
-  /* a take or a start brings the task's block, rulings with their words in it */
-  const held = typeof j.block === 'string' ? j.block : ''
-  const asked = agentId === undefined ? await stepsAsked($, j.steps, useId) : ''
-  /* only a note's sentences are copied: a close with no note copied nothing */
-  return { result: (said.join('; ') || t.id + ' unchanged') + (tail.length ? '\n' + tail.join('\n') : '') + (held ? '\n' + held : '') + (offer ? '\n' + offer : '')
-    + (dropped.length ? '\n' + droppedWords(t.id, dropped, true) : '') + (asked ? '\n' + asked : ''), copied: j.note ? (Array.isArray(j.note.copied) ? j.note.copied : null) : [] }
-}
-
-/* the placement question a filing's result carries ({ asked }), on stdout either way */
-function askedOf(r: Run): any {
-  let j: any = r.json
-  if (!j) { try { j = JSON.parse(r.out) } catch {} }
-  /* a third wake through task edit answers under placed, waits set when its question is already out */
-  const a = j && (j.asked || (j.placed && j.placed.asked))
-  if (!a || typeof a !== 'object' || !a.id) return null
-  return j.asked ? a : { ...a, wake: j.placed.waits ? 'waits' : 'asked' }
-}
-
-/* a filing the board asked about keeps its question's card under the call, as ask's does,
-   and answers with the block to paste; register returns no options, so the question is read for them */
-/* the go path rides a session's first asked filing */
-const pathTold = new Set<string>()
-async function placementTold($: any, given: any, useId?: string, work = 'it'): Promise<string> {
-  const { wake, path, ...asked } = given
-  const sid = await sessionId($).catch(() => mem.id || '')
-  const way = typeof path === 'string' && path && !pathTold.has(sid) ? path.trim() + ' ' : ''
-  if (way) pathTold.add(sid)
-  let q: any = asked
-  if (!Array.isArray(q.options)) {
-    const s = await cli($, ['show', q.key || q.id, '--json']).catch(() => null)
-    if (s && s.ok && s.json && Array.isArray(s.json.options)) q = { ...s.json, ...asked }
-  }
-  if (useId) {
-    await keepTold($, useId, { ...q, id: asked.id, key: asked.key, name: asked.name || q.name, ask: asked.ask || q.ask })
-    if (told.has(useId)) thisTurn().asks.push(useId)
-  }
-  kick($, true)
-  const letters = answerLetters(q)
-  return (wake ? work + ' was woken twice in this inbox stay, so the board stored no third wake: ' + nameOf() + ' is asked where it goes, and it waits on their press. '
-    : 'Nothing was created: ' + nameOf() + ' is asked where it goes, and their press creates it or not. ')
-    + way + askResult(q, { letters, pick: q.pick, block: tellBlock(q, letters) })
-}
-
-/* each asked step of a close, a move or a handoff keeps its own card, `<tool_use_id>#<step>` */
-async function stepsAsked($: any, steps: any, useId?: string): Promise<string> {
-  const out: string[] = []
-  for (const s of Array.isArray(steps) ? steps : []) {
-    if (!s || !s.asked || !s.asked.id) continue
-    out.push('Step ' + s.step + ': ' + await placementTold($, s.asked, useId ? useId + '#' + s.step : undefined))
-  }
-  if (out.length) landedNow()
-  return out.join('\n\n')
-}
-
 /* a placement question a shell filing raised keeps its card and hands back its block, as the place tool's;
    only this session's own open one, and one card per question */
 async function shellAsked($: any, ids: string[], useId?: string): Promise<string> {
@@ -7256,54 +6899,10 @@ async function shellAsked($: any, ids: string[], useId?: string): Promise<string
     const s = await cli($, ['show', id, '--json']).catch(() => null)
     const q: any = s && s.ok ? s.json : null
     if (!q || q.status !== 'open' || !(Array.isArray(q.labels) && q.labels.includes('placement')) || (q.session && sid && q.session !== sid)) continue
-    out.push(await placementTold($, { ...q, wake: undefined, path: undefined }, useId ? (ids.length > 1 ? useId + '#' + (i + 1) : useId) : undefined, id))
+    out.push(await boardTools($).placementTold({ ...q, wake: undefined, path: undefined }, useId ? (ids.length > 1 ? useId + '#' + (i + 1) : useId) : undefined, id))
   }
   if (out.length) landedNow()
   return out.join('\n\n')
-}
-
-/* found work filed by its tier through task create or task edit; the result says where the ladder put it */
-async function placeTool($: any, input: any, useId?: string): Promise<any> {
-  const p: any = placeArgs(input)
-  if (p.error) {
-    const work = input && typeof (input.task || input.name) === 'string' ? String(input.task || input.name).trim() : 'the work'
-    refusedNow(work, 'place with what the refusal names')
-    return { deny: 'place refused: ' + p.error }
-  }
-  const sid = await sessionId($)
-  const r = await cli($, [...p.argv, '--session', sid, '--json'], p.stdin)
-  const asked = askedOf(r)
-  if (asked) {
-    landedNow(p.work)
-    /* its question already went to the user: told once, so no second card */
-    if (asked.wake === 'waits') return { result: p.work + ' already waits on the answer to ' + asked.id + ', which went to ' + nameOf() + ': no new wake until it comes.' }
-    return { result: await placementTold($, asked, useId, p.work) }
-  }
-  if (!r.ok) {
-    const said = placeRefusal(r.out)
-    refusedNow(p.work, said ? said.call : 'place with what the refusal names', Boolean(said && said.free))
-    return { deny: said ? said.deny : failed('place', r) }
-  }
-  const j = r.json || {}
-  /* a create takes no runBy, so it rides an edit of the new task */
-  let run = ''
-  if (p.runBy && j.id) {
-    const b = await cli($, ['task', 'edit', j.id, '--run-by', p.runBy, '--session', sid, '--json'])
-    if (!b.ok) run = '\nIts runBy was not set: ' + failed('task edit --run-by', b)
-  }
-  landedNow(p.work)
-  kick($, true)
-  return { result: placedWords(j) + run }
-}
-
-/* the engine's own reading as the band shows it; nothing is written */
-/* a session records what a review read, and reads the coverage, without the CLI */
-async function coverageTool($: any, name: string, input: any): Promise<any> {
-  const a = name === 'review_covers' ? reviewCoversArgs(input) : coverageArgs(input)
-  if (a.error) return { deny: name + ' refused: ' + a.error }
-  const r = await cli($, [...a.args, '--session', await sessionId($)])
-  if (!r.ok) return { deny: failed(name, r) }
-  return { result: r.out.trim() }
 }
 
 async function depthTool($: any, input: any): Promise<any> {
@@ -7311,7 +6910,7 @@ async function depthTool($: any, input: any): Promise<any> {
   if (!reading) { try { reading = depthReading(((await $.session.usage()) || {}).context) } catch {} }
   /* the marks come from the profiles the band's load reads */
   if (guard.state === undefined) await refresh($).catch(() => {})
-  const told = await toldMarks($, await sessionId($))
+  const told = await toldMarks($, await nativeId($))
   const main = guard.state && guard.state.main
   const why = input && typeof input.why === 'string' ? input.why.trim() : ''
   /* a read before the first note is logged with its reason, for the timings */
@@ -7337,64 +6936,105 @@ function letGo(row: any): void {
   band.shelf = [...(band.shelf || []).filter((s: any) => s && s.track !== row.track), row]
 }
 
-/* the leftovers the board laid out, each with what it waits on; one on a new parked track names it */
-function laidOutNote(steps: any, track: string, parked?: any): string {
-  if (!Array.isArray(steps) || !steps.length) return ''
-  const later = (Array.isArray(parked) ? parked : []).map((p: any) => p.id + ' ' + p.name + ' parked' + (p.unpark ? ', opens ' + p.unpark : ''))
-  return 'Laid out on ' + track + ': ' + steps.map((s: any) => s.id + ' ' + s.name + (s.created ? '' : ' (already there)')
-    + (s.tier !== undefined ? ', tier ' + s.tier : '')
-    + (s.track ? ', on ' + s.track : '')
-    + (s.runBy ? ', run by ' + s.runBy : '')
-    + (s.edges && s.edges.length ? ', after ' + s.edges.map((e: any) => e.on).join(', ') : '')
-    + (s.before && s.before.length ? ', before ' + s.before.map((e: any) => e.task).join(', ') : '')).join('; ') + '.'
-    + (later.length ? ' New track' + (later.length > 1 ? 's' : '') + ': ' + later.join('; ') + '.' : '')
+/* a run that may have written: the route's late or dropped answer, a failed server call, a killed CLI, or the
+   CLI's own lost reply, which opens its sentence with "It may have run" */
+const mayHaveRun = (r: Run): boolean => !!r.late || /\bit may have run\b/i.test(r.err) || !Number.isInteger(r.code) || r.code < 0
+
+/* what the board's full read of a handoff does not confirm of the payload sent, as the board
+   normalises it (trimmed text, rounded depth, its spelling of the PC, slashed paths); the record keeps no
+   leftovers, task notes, next track, waits, rulings or a repo's local options as sent, so a payload with any
+   is never confirmed; case folds only in a Windows path */
+function handoffUnconfirmed(read: any, payload: any, sid: string): string[] {
+  if (!read || read.kind !== 'handoff' || typeof read.state !== 'string' || typeof read.focus !== 'string' || !Array.isArray(read.verify)) return ['the full read']
+  const text = (v: any) => String(v ?? '').split('\n').map((l) => l.trimEnd()).join('\n').trim()
+  const one = (p: any) => { const v = String(p || '').trim().replace(/\\/g, '/').replace(/(.)\/+$/, '$1'); return /^([a-z]:|\/\/)/i.test(v) ? v.toLowerCase() : v }
+  const paths = (list: any[]) => JSON.stringify((Array.isArray(list) ? list : []).map((x: any) => one(x && x.path)).sort())
+  const given = (v: any) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && v !== '')
+  const d = payload.depthAtHandoff || null
+  const rd = read.depthAtHandoff || {}
+  const off: string[] = []
+  if (read.fromSession !== sid) off.push('session')
+  for (const k of ['focus', 'state', 'whereWeWere', 'goal', 'parkReason']) if (text(read[k]) !== text(payload[k])) off.push(k)
+  if (read.status !== (payload.status || 'waiting')) off.push('status')
+  if (text(read.nextPc).toLowerCase() !== text(payload.nextPc).toLowerCase()) off.push('nextPc')
+  if (d && ['tokens', 'percent'].some((k) => d[k] !== undefined && Math.round(d[k]) !== rd[k])) off.push('depthAtHandoff')
+  const local = (Array.isArray(payload.verifyFirst) ? payload.verifyFirst : []).some((e: any) => e && Object.keys(e).some((k) => k !== 'path' && given(e[k])))
+  if (local || paths(read.verify) !== paths(payload.verifyFirst)) off.push('verifyFirst')
+  for (const k of ['leftovers', 'taskNotes', 'nextTrack', 'waitingOnUser', 'rulings']) if (given(payload[k])) off.push(k)
+  return off
 }
 
-/* a run that may have written: the route's late or dropped answer, a failed server call, a killed CLI */
-const mayHaveRun = (r: Run): boolean => !!r.late || /it may have run/.test(r.err) || !Number.isInteger(r.code) || r.code < 0
-
-/* this session's handoff on the track with this focus, written since `since` (5 s for clock skew),
-   asked of the board now and once more 5 s later, with whether the session still holds the track; null when none shows */
-async function handoffLanded($: any, track: string, sid: string, since: number, focus: string): Promise<any> {
+/* a lost write asked of the board now and once more 5 s later. The newest handoff on the track,
+   created since `since` (5 s for clock skew), counts only when its full read confirms every part sent;
+   that confirms the board's content, never which call wrote it. Else `unsure` with the rows and why */
+async function handoffLanded($: any, track: string, sid: string, since: number, payload: any): Promise<any> {
+  let read = false
   for (const wait of [0, 5000]) {
     if (wait) await new Promise((ok) => { try { $.clock.after(wait, () => ok(null)) } catch { ok(null) } })
     const t = await cli($, ['track', 'show', track, '--json'])
-    const list = t.ok && t.json && Array.isArray(t.json.handoffs) ? t.json.handoffs : []
-    const h = list.filter((x: any) => x && x.fromSession === sid && String(x.focus || '').trim() === String(focus || '').trim()
-      && Date.parse(x.created) >= since - 5000).pop()
-    if (!h) continue
-    const m = await cli($, ['track', 'mine', '--session', sid, '--json'])
-    /* the verify lines this PC worded at the write, kept beside its lists */
+    if (!(t.ok && t.json && Array.isArray(t.json.handoffs))) continue
+    read = true
+    const list = t.json.handoffs.filter((x: any) => x && x.id)
+    const fresh = list.filter((x: any) => Date.parse(x.created) >= since - 5000)
+    if (!fresh.length) continue
+    const h = list[list.length - 1]
+    if (!fresh.includes(h)) return { unsure: fresh, why: 'a newer handoff sits after them' }
+    if (h.fromSession !== sid) return { unsure: fresh, why: h.id + ' is not this session\'s' }
     const full = await cli($, ['track', 'show', h.id, '--json'])
-    const lines = full.ok && full.json ? { ...(full.json.gitLine ? { gitLine: full.json.gitLine } : {}), ...(full.json.keptLine ? { keptLine: full.json.keptLine } : {}) } : {}
-    return { id: h.id, status: h.status, created: h.created, track, released: m.ok && !(m.json.held && m.json.track === track), ...lines }
+    const off = handoffUnconfirmed(full.ok ? full.json : null, payload, sid)
+    if (off.length) return { unsure: fresh, why: off[0] === 'the full read' ? 'reading ' + h.id + ' in full failed' : h.id + ' does not confirm this write\'s ' + off.join(', ') }
+    /* a session that holds the track again, or one the board cannot say, gets no resume for it */
+    const m = await cli($, ['track', 'mine', '--session', sid, '--json'])
+    if (!(m.ok && m.json)) return { unsure: fresh, why: 'whether this session still holds ' + track + ' could not be read' }
+    if (m.json.held && m.json.track === track) return { unsure: fresh, why: 'this session holds ' + track + ' again' }
+    /* the verify lines this PC worded at the write, kept beside its lists */
+    const lines = { ...(full.json.gitLine ? { gitLine: full.json.gitLine } : {}), ...(full.json.keptLine ? { keptLine: full.json.keptLine } : {}) }
+    return { id: h.id, status: h.status, created: h.created, track, released: true, ...lines }
   }
-  return null
+  return read ? null : { unsure: [], why: 'the board could not be read' }
 }
 
-/* what a handoff write gets while the session's work runs, from the tool or the shell;
-   the session's own arms the landing note */
-function handoffHeld(list: any[], agentId?: string): string {
-  const names = runningNames(list)
-  let noted = false
-  let untracked: any[] = []
-  if (agentId === undefined) {
-    const mine = (x: any) => flight.has(x.id) || bgTasks.has(x.id)
-    const ids = list.filter(mine).map((x) => x.id)
-    untracked = list.filter((x) => !mine(x))
-    /* the note comes after they land, so it names them without the time they had now */
-    if (ids.length) { landing.ids = ids; landing.jobs = runningNames(list.filter(mine), null); noted = true }
+/* a handoff asked for while the session's work runs is kept in the store and written by itself once the last
+   has landed, so nothing is refused and none is written early; a later handoff_write replaces what is kept */
+const KEPT_HANDOFF_KEY = 'keptHandoff:'
+type KeptHandoff = { at: number; input: any; jobs: string }
+const keptHandoff: { sid?: string; v?: KeptHandoff | null; busy?: boolean } = {}
+async function keptHandoffSet($: any, sid: string, v: KeptHandoff | null): Promise<void> {
+  Object.assign(keptHandoff, { sid, v })
+  try { if (v) await $.store.set(KEPT_HANDOFF_KEY + sid, v); else await $.store.delete(KEPT_HANDOFF_KEY + sid) } catch {}
+}
+async function keptHandoffOf($: any, sid: string): Promise<KeptHandoff | null> {
+  if (keptHandoff.sid !== sid) {
+    const v: any = await $.store.get(KEPT_HANDOFF_KEY + sid)
+    if (keptHandoff.sid !== sid) Object.assign(keptHandoff, { sid, v: v && v.input ? v : null })
   }
-  /* only work the mod tracks lands a note; an agent known only from the engine's list never does */
-  const note = !noted ? 'No note comes when they land: call handoff_write again once each has ended; it answers this way while any still runs. '
-    : untracked.length ? 'A note comes when the ones this session tracks have landed (' + landing.jobs + '); ' + runningNames(untracked, null)
-      + ' this session does not track, so no note comes for ' + (untracked.length === 1 ? 'it' : 'them') + ': call handoff_write again once each has ended. '
-    : 'A note comes when the last has landed. '
-  return 'Nothing was written: the handoff waits for the work this session started, still running: ' + names + '. '
-    + 'Let each land and check what it left, then call handoff_write again with the state brought up to date; that write gives the resume block. '
-    + note
-    + 'To hand off at once, ' + nameOf() + ' presses Stop on an agent\'s row in the AskerDo pane; a stopped agent counts as landed. '
-    + 'Until then the track stays with this session, and the reply gives no resume command.'
+  return keptHandoff.v || null
+}
+/* at each end of the session's work, and each minute for an agent only the engine's list knows */
+async function keptLanded($: any): Promise<void> {
+  if (keptHandoff.busy) return
+  keptHandoff.busy = true
+  try {
+    const sid = await sessionId($)
+    const kept = sid ? await keptHandoffOf($, sid) : null
+    if (!kept) return
+    /* each end's own board write goes first, so neither the wait nor the handoff counts its run as open */
+    await endsWait($, [...runEnding.values()].map((x) => x.p))
+    if ((await handoffWaits($)).list.length) return
+    if (keptHandoff.v !== kept) return
+    await keptHandoffSet($, sid, null)
+    const after = 'Written once these had landed: ' + kept.jobs + '. Read what each left before going on.'
+    const r = await handoffTool($, { ...kept.input, whereWeWere: [kept.input.whereWeWere, after].filter(Boolean).join('\n\n') })
+    await flagLater($, 'AskerDo: the work the handoff waited for has landed (' + kept.jobs + '), so the handoff ' + nameOf() + ' asked for '
+      + (r.deny ? 'was sent and did not land.\n' + r.deny : 'is written. Check what each left; if it changes the handoff, patch it with handoff_update.\n' + r.result))
+  } finally { keptHandoff.busy = false }
+}
+async function handoffKept($: any, sid: string, input: any, list: any[]): Promise<string> {
+  await keptHandoffSet($, sid, { at: Date.now(), input, jobs: runningNames(list, null) })
+  return 'The handoff is kept and not written yet: work this session started still runs: ' + runningNames(list) + '. '
+    + 'AskerDo writes it by itself once the last has landed, and a note here carries the resume block then; the track stays with this session until that. '
+    + 'Tell ' + nameOf() + ' so, with no resume command in this reply. Another handoff_write replaces the kept one, and handoff_update with ops [{ "op": "cancel" }] drops it. '
+    + 'Stop on an agent\'s row in the AskerDo pane ends the wait for it.'
 }
 /* a main loop shell call whose CLI `handoff write` names the held track while work runs: the
    tool's answer, and the call does not run; '' lets it run (nothing runs, another track, no list) */
@@ -7407,155 +7047,113 @@ async function shellHandoffHeld($: any, e: any): Promise<string> {
   const fly = await handoffWaits($)
   if (!fly.list.length) return ''
   /* the whole command is held, so a step beside the write must be run again */
-  return (handoffOthers(toolInput(e).command) ? 'None of this command ran, its other steps included: run them again. ' : '') + handoffHeld(fly.list)
+  const others = handoffOthers(toolInput(e).command) ? 'None of this command ran, its other steps included: run them again. ' : ''
+  const sent = jsonIn(toolInput(e).command)
+  const r = sent ? await handoffTool($, { ...sent, track: tracks[0].replace(/\.\d+$/, '') }) : null
+  return others + (r ? r.result || r.deny : 'Work this session started still runs (' + runningNames(fly.list) + '), so nothing was written. '
+    + 'Send the handoff with its JSON inside the command: AskerDo then keeps it and writes it by itself once the last has landed.')
 }
 
-async function handoffTool($: any, input: any, agentId?: string, useId?: string): Promise<any> {
-  const v = validateHandoff(input, { version: ownVersion($) })
-  if (v.error) return { deny: 'handoff_write refused: ' + v.error }
-  const sid = await sessionId($)
-  const held = await boundTrack($, sid, true)
-  let track = v.track || held
-  const payload: any = { ...v.payload }
-  try {
-    const d = depthFrom(await $.session.usage())
-    if (d) payload.depthAtHandoff = d
-  } catch {}
-  /* below the window only the user's ask opens a handoff */
-  const told = await toldMarks($, sid)
-  const gate = handoffGate({ percent: payload.depthAtHandoff && payload.depthAtHandoff.percent,
-    main: guard.state && guard.state.main, told, asked: marks.asked || v.asked })
-  if (!gate.open) return { deny: gate.deny }
-  /* an ask in chat counts as /askerdo handoff, so the reply check agrees */
-  if (v.asked && !marks.asked) await handoffAsked($, sid)
-  /* while the session's agents or workflows run nothing is written and no resume
-     block is given: an answer, never a refusal, so the model waits rather than routes around it */
-  const fly = await handoffWaits($, agentId)
-  if (fly.list.length) return { result: handoffHeld(fly.list, agentId) }
-  const unchecked = fly.checked ? '' : '\nThe check for running agents could not run (the engine\'s agent list did not answer), so this was written without it.'
-  /* a session holding no track starts one from the focus, in the workstream named */
-  let started = ''
-  let key = track === held ? mem.trackKey : null
-  let name = track === held && band.mine && band.mine.held ? band.mine.name : ''
-  let ws = track === held && band.mine && band.mine.held ? band.mine.workstream : v.workstream
-  if (!track) {
-    if (!v.workstream) return { deny: 'handoff_write refused: this session holds no track; name the track (track: TR-n) or the workstream to start one in (workstream: WS-n)' }
-    name = threadNameOf(payload.focus)
-    const n = await cli($, ['track', 'new', '--workstream', v.workstream, '--name', name, '--goal', payload.goal || payload.focus, '--session', sid, '--json'])
-    if (!n.ok) return unwritten(agentId, failed('Starting a track for the handoff', n), { workstream: v.workstream, ...v.payload })
-    track = n.json.id as string
-    key = n.json.key || null
-    setTrack(track, key)
-    started = 'Started ' + track + ' ' + name + ' in ' + v.workstream + '. '
-  }
-  const wasHeld = track === mem.track
-  if (wasHeld) lettingGo(track)
-  const began = Date.now()
-  let r = await cli($, ['handoff', 'write', track as string, '--session', sid, '--json'], JSON.stringify(payload))
+/* What a handoff moves here: the depth it carries, the write kept for running work, the read back of a lost one,
+   the track let go and the band closed on it */
+const handoffHooks = ($: any): any => ({
+  beforeHandoff: async ({ payload }: any, cx: any) => {
+    try {
+      const d = depthFrom(await $.session.usage())
+      if (d) payload.depthAtHandoff = d
+    } catch {}
+    const sid = await sessionId($)
+    const fly = await handoffWaits($)
+    if (fly.list.length) return { stop: { result: await handoffKept($, sid, cx.input, fly.list) } }
+    if (await keptHandoffOf($, sid)) await keptHandoffSet($, sid, null)
+    return { note: fly.checked ? '' : '\nThe check for running agents could not run (the engine\'s agent list did not answer), so this was written without it.' }
+  },
+  unwritten: (why: string, input: any, said: string) => unwritten(undefined, why, input, said),
+  /* the start may have landed and left this session holding a track no reply named */
+  lostStart: async (n: Run) => {
+    if (!mayHaveRun(n)) return ''
+    const sid = await sessionId($)
+    const m = await cli($, ['track', 'mine', '--session', sid, '--json'])
+    const holds = m.ok && m.json && m.json.held ? m.json.track + ' (' + (m.json.name || 'no name') + ')' : ''
+    return 'The start may have run. '
+      + (holds ? 'This session now holds ' + holds + ': if it is the track started for this handoff, write it there with track ' + m.json.track + ' rather than starting another.'
+        : m.ok ? 'The board shows this session holding no track yet: run `askerdo track mine --session ' + sid + '` before starting another.'
+          : 'Whether it holds a track could not be read: run `askerdo track mine --session ' + sid + '` before starting another.')
+  },
+  took: (track: string, key: string | null) => { setTrack(track, key) },
+  letting: (track: string) => { const was = track === mem.track; if (was) lettingGo(track); return was },
+  kept: (track: string) => { keptHold(track) },
   /* a call the route lost may have landed, so the board is asked before anything is dropped or written again */
-  let readBack = false
-  if (!r.ok && mayHaveRun(r)) {
-    const h = await handoffLanded($, track as string, sid, began, payload.focus)
-    if (h) {
-      r = { ...r, ok: true, json: h }
-      readBack = true
-    } else {
-      keptHold(track)
-      if (started) kick($, true)
-      return unwritten(agentId, failed('handoff_write', r), { track, ...v.payload }, 'The board shows no handoff from this session on ' + track
-        + ' since the call began, but the call may still land: run `askerdo track show ' + track + '` before writing it again.'
-        + (started ? ' ' + track + ', started for it, stays with this session, so a second write lands on it.' : ''))
+  lostWrite: async ({ run, track, began, payload, started }: any) => {
+    if (!mayHaveRun(run)) return undefined
+    const sid = await sessionId($)
+    const h = await handoffLanded($, track, sid, began, payload)
+    if (h && !h.unsure) {
+      /* the CLI's step that keeps this PC's lists for the handoff it named, which the read-back confirmed */
+      const step = /To keep its lists on this PC, pipe (\[.*?\]) to askerdo handoff update (TR-\d+\.\d+)\./.exec(run.err || '')
+      if (step && step[2] === h.id) h.keepStep = 'To keep its lists on this PC as the write would have, pipe ' + step[1] + ' to `askerdo handoff update ' + h.id + '`.'
+      return { json: h }
     }
-  }
-  if (!r.ok) {
     keptHold(track)
-    /* the board answered no (server/verbs/handoffs.mjs REFUSED), so nothing was written and
-       nothing needs carrying; a track started for it stays held, so the next send lands on it */
-    if (/the board refused this handoff and wrote nothing/.test(r.err)) {
-      if (started) kick($, true)
-      /* a leftover the ladder refused carries the call that fits, worded as that step's own fields */
-      const said = placeRefusal(r.out, 'handoff_write', true)
-      return { deny: (said ? said.deny.replace(/^handoff_write refused: /, 'handoff_write: ') : 'handoff_write: ' + r.err.replace(/[.\s]+$/, '') + '.') + '\nFix what it names (a leftover: that step) and call handoff_write again; '
-        + 'nothing needs carrying in your reply.' + (started ? '\n' + started + 'It stays with this session, so the next handoff_write lands on ' + track + '.' : '') }
+    if (started) kick($, true)
+    if (!h) return { said: 'The board shows no handoff from this session on ' + track
+      + ' since the call began, but the call may still land: run `askerdo track show ' + track + '` before writing it again.'
+      + (started ? ' ' + track + ', started for it, stays with this session, so a second write lands on it.' : '') }
+    const rows = h.unsure.map((x: any) => x.id + ' (' + x.status + (x.fromSession === sid ? ', this session' : x.fromSession ? ', another session' : ', no session')
+      + ', focus "' + String(x.focus || '').trim() + '")').join('; ')
+    return { said: 'The board does not confirm this handoff: ' + h.why + '. '
+      + (rows ? 'New on ' + track + ' since the call began: ' + rows + '. Run `askerdo track show ' + track + '` and read ' + (h.unsure.length === 1 ? 'it' : 'them')
+        : 'Run `askerdo track show ' + track + '` once the board answers') + ' before writing again.' }
+  },
+  lostDrop: (d: Run, track: string) => (mayHaveRun(d) ? track + ', started for it, may have been dropped: the drop\'s reply was lost. Run `askerdo track show ' + track + '` before writing again.' : ''),
+  dropped: () => { setTrack(null); kick($, true) },
+  wrote: async ({ json: j, track, key, name, workstream: ws, payload, was, readBack }: any) => {
+    const sid = await sessionId($)
+    checks.carry = undefined
+    /* a handoff touches the board, so the band stays engaged once the track is let go */
+    mem.engaged = true
+    /* the lease goes with the handoff (parked too), so the session holds no track now */
+    const freed = was && (j.released || j.status === 'parked')
+    if (freed) setTrack(null)
+    else keptHold(track)
+    await writeMarker($, sid, key)
+    /* the track let go, the session's own guard is read again; the freeze below stops the
+       band's read, so without this the shield would keep the track's state after a handoff */
+    if (freed && key) await markerRun($, sid, null, [])
+    band.own = j.id
+    /* the main loop's waiting handoff of its held track freezes the band; park never */
+    if (was && j.status === 'waiting') {
+      if (j.released) letGo({ track, key, name, workstream: ws || null, state: 'waiting', handoff: j.id, handoffStatus: 'waiting',
+        focus: payload.focus, created: j.created || new Date().toISOString(), age: '', resume: '/askerdo resume ' + track })
+      await keepClosed($, sid, 'handed off')
+      laterRedraw($)
     }
-    if (!started) return unwritten(agentId, failed('handoff_write', r), { track, ...v.payload })
-    /* the track started for it carries nothing, so it is let go */
-    lettingGo(track)
-    const d = await cli($, ['track', 'drop', track as string, '--reason', 'its first handoff did not write', '--session', sid, '--json'])
-    if (!d.ok) {
-      keptHold(track)
-      return unwritten(agentId, failed('handoff_write', r), { track, ...v.payload }, track + ', started for it, is still held: dropping it failed too (' + (d.err || 'exit ' + d.code) + ').')
-    }
-    setTrack(null)
+    toast($, 'Handoff ' + j.id + (readBack ? ' read back (' : ' written (') + j.status + ') on ' + track + '.', 'press')
+    const percent = payload.depthAtHandoff ? payload.depthAtHandoff.percent : undefined
+    void (async () => {
+      await sendAlert($, handoffAlert({ name, track, id: j.id, percent, focus: payload.focus, names: await alertNames($, ws) }))
+    })().catch(() => {})
     kick($, true)
-    return unwritten(agentId, failed('handoff_write', r), { workstream: v.workstream, ...v.payload }, track + ', started for it, was dropped, so this session holds no track.')
-  }
-  if (agentId === undefined) checks.carry = undefined
-  /* a handoff touches the board, so the band stays engaged once the track is let go */
-  mem.engaged = true
-  /* the lease goes with the handoff (parked too), so the session holds no track now */
-  /* never `letGo`: the shelf's function below */
-  const freed = wasHeld && (r.json.released || r.json.status === 'parked')
-  if (freed) setTrack(null)
-  else keptHold(track)
-  await writeMarker($, sid, key)
-  /* the track let go, the session's own guard is read again; the freeze below stops the
-     band's read, so without this the shield would keep the track's state after a handoff */
-  if (freed && key) await markerRun($, sid, null, [])
-  band.own = r.json.id
-  /* the main loop's waiting handoff of its held track freezes the band; park never */
-  if (agentId === undefined && wasHeld && r.json.status === 'waiting') {
-    if (r.json.released) letGo({ track: track as string, key, name, workstream: ws || null, state: 'waiting', handoff: r.json.id, handoffStatus: 'waiting',
-      focus: payload.focus, created: r.json.created || new Date().toISOString(), age: '', resume: '/askerdo resume ' + track })
-    await keepClosed($, sid, 'handed off')
-    laterRedraw($)
-  }
-  toast($, 'Handoff ' + r.json.id + ' written (' + r.json.status + ') on ' + track + '.', 'press')
-  const percent = payload.depthAtHandoff ? payload.depthAtHandoff.percent : undefined
-  const id = track as string
-  void (async () => {
-    await sendAlert($, handoffAlert({ name, track: id, id: r.json.id, percent, focus: payload.focus, names: await alertNames($, ws) }))
-  })().catch(() => {})
-  kick($, true)
-  /* the close hands over the track named as next, else this one, or an untaken track in its place */
-  const nextTrack = r.json.nextTrack && r.json.nextTrack.id ? String(r.json.nextTrack.id) : ''
-  const instead = nextTrack ? [] : (Array.isArray(r.json.untaken) ? r.json.untaken : []).map((t: any) => String((t && t.id) || '')).filter(Boolean)
-  /* replyCheck reads this turn's reply for the resume block */
-  if (agentId === undefined) checks.resume = [nextTrack || id, ...instead]
-  if (agentId === undefined) keepInbox(id, r.json.inbox, false, undefined, r.json.workstream)
-  /* from here the turn's steps are checked against this handoff */
-  if (agentId === undefined) await keepWrote($, { sid, id: r.json.id, track: id, status: r.json.status, turn: mem.turn, held: mem.track || null })
-  const folders = folderFlag($, r.json.handoffChecks)
-  /* a leftover asked of the user is a placement question, its card under the reply that pastes its block; the handoff landed */
-  const asked = agentId === undefined ? await stepsAsked($, r.json.steps, useId) : ''
-  return {
-    result: started + 'Wrote ' + r.json.id + ' (' + r.json.status + ') on ' + id
-      + (r.json.superseded && r.json.superseded.length ? ', superseding ' + r.json.superseded.join(', ') : '') + '.'
-      + (r.json.released ? ' This session let ' + id + ' go with it.' : '')
-      + (v.wrapped ? '\n' + wrappedLine(v.wrapped) : '')
-      + (r.json.overLine ? '\n' + r.json.overLine : '')
-      + (readBack ? '\nThe local server answered late, so this was read back from the board: the handoff landed once. The write\'s own lines (removals, leftovers, inbox) are not here; `askerdo track show ' + r.json.id + '` prints the handoff.' : '')
-      + (laidOutNote(r.json.laidOut, id) ? '\n' + laidOutNote(r.json.laidOut, id, r.json.parkedTracks) : '')
-      + (r.json.leavesLine ? '\n' + r.json.leavesLine : '')
-      + (r.json.reviewLine ? '\n' + r.json.reviewLine : '')
-      + (r.json.waitsLine ? '\n' + r.json.waitsLine : '')
-      + (r.json.silentLine ? '\n' + r.json.silentLine : '')
-      + (r.json.unpushedLine ? '\n' + r.json.unpushedLine : '')
-      + (Array.isArray(r.json.verify) ? r.json.verify : []).filter((x: any) => x && x.ok === false).map((x: any) => '\nverify first: ' + x.path + ' FAILS: ' + (x.problems || []).join('; ')).join('')
-      + (r.json.gitLine ? '\nWARNING: ' + r.json.gitLine : '')
-      + (r.json.keptLine ? '\n' + r.json.keptLine : '')
-      + inboxText(r.json.inbox, r.json.workstream)
-      + (r.json.untakenLine ? '\n' + r.json.untakenLine : '')
-      + (r.json.warning ? '\nWARNING: ' + r.json.warning : '')
-      + (handoffFilesNote(r.json, true) ? '\n' + handoffFilesNote(r.json, true) : '')
-      + (folders ? '\n' + folders : '')
-      + unchecked
-      + (asked ? '\n' + asked : '')
-      + '\n\n' + (nextTrack ? 'The next session takes ' + nextTrack + ' (nextTrack), so its command is the one to hand over. ' : '')
-      + 'Close your reply with this block exactly as written, just above the footer: never inline and never the kickoff text, which the resume prints.'
-      + (instead.length ? ' When the next leg belongs on one of the untaken tracks above instead (' + instead.join(', ') + '), that track\'s block takes its place, worded the same; never both.' : '')
-      + '\n\n' + (nextTrack ? resumeBlock(nextTrack) : resumeBlock(id, r.json.nextPc || payload.nextPc)),
-  }
+    /* replyCheck reads this turn's reply for the resume block of any track the close may hand over */
+    const next = j.nextTrack && j.nextTrack.id ? String(j.nextTrack.id) : ''
+    checks.resume = [next || track, ...(next ? [] : (Array.isArray(j.untaken) ? j.untaken : []).map((t: any) => String((t && t.id) || '')).filter(Boolean))]
+    keepInbox(track, j.inbox, false, undefined, j.workstream)
+    /* from here the turn's steps are checked against this handoff */
+    await keepWrote($, { sid, id: j.id, track, status: j.status, turn: mem.turn, held: mem.track || null })
+  },
+  log: (line: string) => { try { $.ui.log(line) } catch {} },
+  liveHandoff: async () => {
+    await liveHandoff($)
+    return current.wrote && current.wrote.sid === await sessionId($) ? current.wrote.track : ''
+  },
+  handoffGone: async (track: string) => {
+    const w = current.wrote
+    if (w && !w.gone && w.sid === await sessionId($) && trackOf(w.track) === trackOf(track)) await keepWrote($, { ...w, gone: true })
+  },
+})
+
+async function handoffTool($: any, input: any, useId?: string): Promise<any> {
+  return boardTools($).handoff_write(input, { useId, input })
 }
 
 /* ---- the handoff kept current ---------------------------------- */
@@ -7604,38 +7202,14 @@ const trackOf = (id: string) => String(id || '').trim().replace(/\.\d+$/, '').to
 
 /* the live handoff patched in place, keeping its id; the ops are checked before any board call */
 async function updateTool($: any, input: any): Promise<any> {
-  const { track: named, ...patch } = input && typeof input === 'object' && !Array.isArray(input) ? input : ({} as any)
-  const bad = [...Object.keys(patch).filter((k) => k !== 'ops').map((k) => 'unknown field "' + k + '"'), ...updateProblems(patch)]
-  /* an unknown top-level name gets the line the ops' own unknowns already carry */
-  if (Object.keys(patch).some((k) => k !== 'ops') && !bad.some((x) => x.includes('new session'))) bad.push(staleToolsLine(ownVersion($)))
-  if (named !== undefined && !(typeof named === 'string' && /^TR-\d+(\.\d+)?$/i.test(named.trim()))) bad.unshift('track is TR-n or TR-n.m')
-  if (bad.length) return { deny: 'handoff_update refused: ' + bad.join('; ') }
-  const sid = await sessionId($)
-  await liveHandoff($)
-  const wrote = current.wrote && current.wrote.sid === sid ? current.wrote : null
-  const track = (named && named.trim()) || (await boundTrack($, sid)) || (wrote ? wrote.track : '')
-  if (!track) return { deny: 'handoff_update refused: this session holds no track and wrote no handoff; name the track (track: TR-n)' }
-  const r = await cli($, ['handoff', 'update', track, '--session', sid, '--json'], JSON.stringify({ ops: patch.ops }))
-  if (!r.ok) {
-    if (!/the board refused this update and changed nothing/.test(r.err)) return { deny: failed('handoff_update', r) }
-    /* resumed or closed since: the board names the holder and the note that reaches it */
-    if (wrote && !wrote.gone && trackOf(wrote.track) === trackOf(track) && /no longer patched|a closed track/.test(r.err)) await keepWrote($, { ...wrote, gone: true })
-    return { deny: 'handoff_update: ' + r.err.replace(/[.\s]+$/, '') + '.' }
+  const ops = input && input.ops
+  if (Array.isArray(ops) && ops.length === 1 && ops[0] && ops[0].op === 'cancel') {
+    const sid = await sessionId($)
+    if (!(await keptHandoffOf($, sid))) return { deny: 'handoff_update: no handoff is kept for running work, so nothing was dropped.' }
+    await keptHandoffSet($, sid, null)
+    return { result: 'The kept handoff is dropped; the track stays with this session.' }
   }
-  const j = r.json || {}
-  kick($, true)
-  const ch = j.changed && typeof j.changed === 'object' ? j.changed : {}
-  const said = Object.entries(ch).map(([k, v]) => k + ': ' + v)
-  const fails = (Array.isArray(j.verify) ? j.verify : []).filter((v: any) => v && v.ok === false && String(ch.verifyFirst || '').includes(v.path))
-  const files = handoffFilesNote(j)
-  return {
-    result: 'Updated ' + j.id + ' (' + j.status + ') on ' + j.track + ' in place, keeping its id: ' + (said.join('; ') || 'nothing changed') + '.'
-      + fails.map((v: any) => '\nverify first: ' + v.path + ' FAILS: ' + (v.problems || []).join('; ')).join('')
-      + (j.gitLine ? '\nWARNING: ' + j.gitLine : '')
-      + (j.keptLine ? '\n' + j.keptLine : '')
-      + (j.overLine ? '\n' + j.overLine : '')
-      + (files ? '\n' + files : ''),
-  }
+  return boardTools($).handoff_update(input)
 }
 
 /* ---- the depth meter and the agent guard ---------------- */
@@ -7664,12 +7238,10 @@ async function guardPress($: any): Promise<void> {
 
 async function toldMarks($: any, sid: string): Promise<Array<string | number>> {
   if (marks.told && marks.sid === sid) return marks.told
-  let all: any = {}, asked: any = {}
+  let all: any = {}
   try { all = (await $.store.get('marks')) || {} } catch {}
-  try { asked = (await $.store.get('handoffAsked')) || {} } catch {}
   marks.sid = sid
   marks.told = Array.isArray(all[sid]) ? all[sid] : []
-  marks.asked = asked[sid] === true
   return marks.told as Array<string | number>
 }
 
@@ -7682,12 +7254,6 @@ async function saveMarks($: any, sid: string, value: any, key = 'marks'): Promis
     for (const k of keys.slice(0, Math.max(0, keys.length - 50))) delete all[k]
     await $.store.set(key, all)
   } catch {}
-}
-
-async function handoffAsked($: any, sid: string): Promise<void> {
-  await toldMarks($, sid)
-  marks.asked = true
-  await saveMarks($, sid, true, 'handoffAsked')
 }
 
 /* the band's meter from 30 percent, and one note per mark the model reads;
@@ -7711,20 +7277,38 @@ async function depthOnce($: any, r: any): Promise<void> {
   if (face !== marks.face) { marks.face = face; quietRedraw($, STATUS) }
   /* the meter draws, but its handoff notes wait for engagement; a mark passed
      meanwhile is told at the first measure after it */
-  if (!(await isEngaged($))) return
-  const sid = await sessionId($)
+  if (delegated || !(await isEngaged($))) return
+  const sid = await nativeId($)
   const told = await toldMarks($, sid)
   const won = main && main.on === false ? [] : marksCrossed(r, told, mk)
   if (!won.length) return
   /* told by kind, so a mark moved since is never told twice */
   marks.told = told.concat(won.map((m: any) => m.kind))
   await saveMarks($, sid, marks.told)
-  noteLater(mainDepthNote(r, won, mem.track, runningHere()))
+  if (guard.state?.main?.on !== false && guard.state?.main?.strategy === main?.strategy && marks.sid === sid)
+    queueLater({ text: mainDepthNote(r, won, mem.track, runningHere()), depth: main?.strategy || 'handoff' })
 }
 
-/* last: the tokens at the last note (agent-depth.mjs's stamp); deny: past hard with hardDeny; a dispatch
+/* Queue behind older readings. Only a compact on the same main session can
+   rearm checkpoint reminders. Leave the handoff and the user's ask intact. */
+function rearmCheckpoints($: any, event: any): Promise<void> {
+  const sid = marks.sid
+  if (!sid || event.agent_id != null || event.agentId != null || event.session_id !== sid) return Promise.resolve()
+  marks.chain = (marks.chain || Promise.resolve()).then(async () => {
+    if (marks.sid !== sid || await $.session.id() !== sid) return
+    const old = await toldMarks($, sid)
+    const next = afterMainCompact(old)
+    if (old.length === next.length || marks.sid !== sid) return
+    for (let i = later.length - 1; i >= 0; i--) if (later[i].depth === 'checkpoint') later.splice(i, 1)
+    marks.told = next
+    await saveMarks($, sid, next)
+  }).catch(() => {})
+  return marks.chain
+}
+
+/* last: the tokens at the last note (agent-depth.mjs's stamp); a dispatch
    with a run is kept from its spawn, so its lane size is journaled at its end */
-const agents = new Map<string, { last: number; tokens: number; deny?: boolean }>()
+const agents = new Map<string, { last: number; tokens: number }>()
 /* this session's agents in flight by agentId: the job, model, calls, the tool
    in use and depth; a finished one stays, dimmed in Home's done fold, while another runs.
    start and end stamp its running time, in Date.now()'s ms as the draws read it */
@@ -7809,7 +7393,7 @@ function flightWrite($: any): void {
   }).catch(() => {})
 }
 /* the other sessions' copies past FLIGHTS_AGE, and the one shared map an older mod wrote; by the same age
-   the other sessions' unsettled runs (by the newest end) and stop-named tasks (by their write) */
+   the other sessions' unsettled runs (by the newest end), kept handoffs, an older mod's stop marks, waiting flags and dispatch marks (by their write) */
 async function flightTrim($: any, sid: string): Promise<void> {
   const keys = await $.store.keys()
   if (!Array.isArray(keys)) return
@@ -7819,10 +7403,10 @@ async function flightTrim($: any, sid: string): Promise<void> {
     : k.startsWith(UNSETTLED_KEY) ? Math.max(0, ...(Array.isArray(v) ? v : []).map((x: any) => Date.parse(x && x.ended) || 0))
       : Number(v && v.at) || 0
   for (const k of keys.map(String)) {
-    const kind = [FLIGHTS_KEY, UNSETTLED_KEY, STOP_NAMED_KEY, PROC_KEY].find((p) => k.startsWith(p))
+    const kind = [FLIGHTS_KEY, UNSETTLED_KEY, KEPT_HANDOFF_KEY, 'stopNamed:', PROC_KEY, FLAGS_KEY, DISPATCHED_KEY, POINTED_KEY].find((p) => k.startsWith(p))
     if (k !== 'flights' && (!kind || mine.has(k.slice(kind.length)))) continue
-    /* a process mark outlives the flights, so a reopen days later is still known */
-    if (ageOf(k, await $.store.get(k)) < (kind === PROC_KEY ? Date.now() - PROC_AGE : cut)) await $.store.delete(k)
+    /* process and dispatch marks and the records told outlive the flights, so a reopen days later is still known */
+    if (ageOf(k, await $.store.get(k)) < (kind === PROC_KEY || kind === DISPATCHED_KEY || kind === POINTED_KEY ? Date.now() - PROC_AGE : cut)) await $.store.delete(k)
   }
 }
 /* at each load: what the store kept, checked against the engine's own list; events since the load win */
@@ -7896,6 +7480,7 @@ function bgStart($: any, e: any, res: any, since?: number): void {
     const r = res && !res.isError && !res.deny && res.result && typeof res.result === 'object' ? res.result : null
     const id = r && (COMMAND_TOOLS.includes(e.tool) ? r.backgroundTaskId : e.tool === 'Monitor' || e.tool === 'Workflow' ? r.taskId : undefined)
     if (!id) return
+    if (e.agentId === undefined && guard.state?.on) delegated?.background(id)
     const i = toolInput(e)
     const kind = e.tool === 'Monitor' ? 'monitor' : e.tool === 'Workflow' ? 'workflow' : 'shell'
     const command = kind === 'shell' ? i.command : kind === 'monitor' ? i.command || (i.ws && i.ws.url) : r.workflowName || i.name || r.scriptPath
@@ -7929,7 +7514,7 @@ function bgEnd($: any, id: string, status?: string, durationMs?: number, guess =
   flightKeep()
   flightRedraw($, true)
   flightSave($)
-  landedCheck()
+  void keptLanded($).catch(() => {})
 }
 /* the engine's own list at each Stop and SubagentStop: what it runs stays, what it does not has ended */
 function bgReconcile($: any, listed: any): void {
@@ -7946,7 +7531,7 @@ function bgReconcile($: any, listed: any): void {
   if (JSON.stringify([flightList(), bgList()]) === before) return
   flightRedraw($, true)
   flightSave($)
-  landedCheck()
+  void keptLanded($).catch(() => {})
 }
 
 /* The stop column's presses: the first arms the button for STOP_ARM_MS, the second runs
@@ -8090,7 +7675,7 @@ function flightEnd($: any, agentId: string): void {
   flightKeep()
   flightRedraw($, true)
   flightSave($)
-  landedCheck()
+  void keptLanded($).catch(() => {})
 }
 /* an agent the engine ended with no turn.complete (killed, failed) leaves at the main loop's next turn,
    at the run timer's tick, which hands in the list it read, and at the end watch. The watch ends it at its
@@ -8320,7 +7905,7 @@ function messageTaken(id: string, name: any, prompt: any): boolean {
   }
   return taken
 }
-/* an end left pending for an agent already gone would hold every stop for the cap; one whose run is still ending settles there */
+/* an end left pending for an agent already gone would keep every read of the ends waiting for the cap; one whose run is still ending settles there */
 function goneSettle(agentId: string): void {
   if (!goneEnding.has(agentId)) endSettled(agentId)
 }
@@ -8330,26 +7915,31 @@ function goneSettle(agentId: string): void {
    list could not be read and nothing kept runs */
 const flightLoad: { done?: Promise<void> } = {}
 const flightEnded = new Set<string>()
-async function handoffWaits($: any, agentId?: string): Promise<{ list: any[]; checked: boolean }> {
+async function handoffWaits($: any): Promise<{ list: any[]; checked: boolean }> {
   await (flightLoad.done || (flightLoad.done = flightRebuild($).catch(() => {})))
   let listed: any = null
   try { listed = await $.agent.list() } catch {}
-  const list = runningWork(flightList(), bgList(), listed, agentId, flightEnded)
+  const list = runningWork(flightList(), bgList(), listed, undefined, flightEnded)
+  if (!list.length && t3Parent) {
+    const far = await t3Working($, t3Parent.thread)
+    if (far) return { list: far, checked: true }
+  }
   return { list, checked: Array.isArray(listed) || list.length > 0 }
+}
+/* The engine never lists an agent sent through T3, so the local server says which still work, as it does for a
+   Codex thread. Null: nobody answered. */
+async function t3Working($: any, thread: string): Promise<any[] | null> {
+  const base = await localBase($).catch(() => '')
+  const r = base && await routeFetch($, base, 't3-tool', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'working', thread }) })
+  if (!r || lost(r)) return null
+  try {
+    const { ok, result } = JSON.parse(r.text)
+    if (!ok || !result || result.jobs === undefined) return null
+    return (result.jobs || ['an agent T3 has not named yet']).map((job: any) => ({ kind: 'agent', job: String(job) }))
+  } catch { return null }
 }
 /* the session's work running now, from the module alone (a reply's end, a note) */
 const runningHere = (): string => runningNames(runningWork(flightList(), bgList(), null, undefined, flightEnded))
-
-/* one note once everything a refused-for-now write named has landed; kept in the module only */
-const landing: { ids?: string[]; jobs?: string } = {}
-function landedCheck(): void {
-  if (!landing.ids) return
-  const runs = (id: string) => { const f = flight.get(id) || bgTasks.get(id); return !!f && !f.done }
-  if (landing.ids.some(runs)) return
-  const jobs = landing.jobs
-  landing.ids = landing.jobs = undefined
-  noteLater('AskerDo: the work the handoff waited for has landed (' + jobs + '). Check what each left, then call handoff_write.')
-}
 
 async function agentStateNote($: any, agentId: string): Promise<string> {
   try {
@@ -8368,13 +7958,12 @@ async function agentCheck($: any, agentId: string, usage: any): Promise<void> {
   if (a) a.tokens = tokens
   if (!g || !g.on) return
   if (!a) agents.set(agentId, a = { last: 0, tokens })
-  if (tokens >= g.hard && g.hardDeny) a.deny = true
-  const stage = agentStage(tokens, g, a.last)
+  /* Standalone child usage has no verified auto-compact limit. Never borrow
+     the main session's window or infer a reset from lower token counts. */
+  const stage = agentStage(tokens, agentPlan(g).guard, a.last)
   if (!stage) return
   a.last = tokens
   flightSave($)
-  /* past hard with hardDeny the refusal on each call carries it */
-  if (stage === 'hard' && g.hardDeny) return
   const note = await agentStateNote($, agentId)
   noteLater(agentNote(stage, { tokens, guard: g, note }), agentId)
 }
@@ -8493,20 +8082,10 @@ function nowSave($: any): void {
 /* a task the last read drew that this one leaves out, done on the road, keeps a finished line */
 function nowFinished(result: any): boolean {
   if (!result || result.error || !Array.isArray(result.cards)) return false
-  const road = new Map<string, any>((result.road || []).map((t: any) => [t && t.id, t]))
-  const shown = new Set(result.cards.map((c: any) => c.id))
-  let moved = false
-  for (const [id, l] of Object.entries(nowKept.looked)) {
-    const t = road.get(id)
-    if (shown.has(id) || !t || t.is !== 'done' || nowKept.finished[id]) continue
-    const local = nowKept.commits[id]
-    const c = local && (!l.commit || Date.parse(local.at) >= Date.parse(l.commit.at)) ? local : l.commit
-    nowKept.finished[id] = { name: l.name || t.name || '', sha: c ? String(c.sha) : '', at: Date.now(), ...(c && c.at ? { done: c.at } : {}) }
-    moved = true
-  }
-  const looked = Object.fromEntries(result.cards.map((c: any) => [c.id, { name: String(c.name || ''), commit: c.commit ? { sha: String(c.commit.sha), at: String(c.commit.at) } : null }]))
-  if (JSON.stringify(looked) !== JSON.stringify(nowKept.looked)) { nowKept.looked = looked; moved = true }
-  return moved
+  const next = inHandHistory(result, nowKept)
+  if (JSON.stringify(next) === JSON.stringify({ looked: nowKept.looked, finished: nowKept.finished })) return false
+  Object.assign(nowKept, next)
+  return true
 }
 /* the view moved: the pane redraws where its drawing differs */
 function nowPoke($: any): void {
@@ -8674,8 +8253,13 @@ function nowTickAnswer(rest: string): any {
 function nowToggle($: any, row: string, agent?: string): () => void {
   return () => {
     const open = view.nowOpen || (view.nowOpen = new Set())
-    const shut = open.delete(row)
+    let shut = open.delete(row)
+    // Fold by task even as workers join or leave. Honor an earlier saved
+    // worker fold until the task is closed for the first time.
+    const members = [...nowRows.values()].filter(r => r.task === row)
+    for (const member of members) if (open.delete(member.key)) shut = true
     if (!shut) open.add(row)
+    if (!shut) for (const member of members) if (member.agent) void nowWordsRead($, member.agent)
     if (!shut && agent) void nowWordsRead($, agent)
     drawCause('zoom', 'now')
     qpaneRedraw($, PANE_ONLY)
@@ -8787,7 +8371,7 @@ function runOpen($: any, agentId: any, job: string, tasks: string[], stateNote =
       const sid = (last && last.session) || await sessionId($)
       if (!sid) return
       const at = await runPlace($, id, last, place)
-      const input = { ...(tasks.length ? { tasks } : {}), job, agentId: String(agentId), ...at, ...(stateNote ? { stateNote } : {}) }
+      const input = { ...(tasks.length ? { tasks } : {}), job, agentId: String(agentId), lives: LIVES + await procMark($), ...at, ...(stateNote ? { stateNote } : {}) }
       const r = await localVerb($, 'openRun', { input, session: sid })
       if (r.ok) return runKept(sid, r.result && r.result.run)
       /* a race the read missed or a board refusal: the agent runs with no run on the board */
@@ -8841,11 +8425,15 @@ function spawnOpen($: any, e: any, res: any, s: SpawnRun | null): void {
 /* the task ids a run serves, as the board gives them */
 const runTaskIds = (run: any): string[] => (run && Array.isArray(run.tasks) ? run.tasks : []).map((t: any) => String((t && (t.id || t)) || '')).filter(Boolean)
 
+function topAgent(agentId: string): string {
+  let id = agentId
+  for (let i = 0, f = flight.get(id); f && f.parent && i < 10; i++, f = flight.get(id)) id = f.parent
+  return id
+}
 /* the open run a loop works under: its top agent's (a workflow agent's is its Workflow call's row),
    from the tick's kept runs, else one read of the session's; null when none */
 async function agentRun($: any, agentId: string, sid: string): Promise<any> {
-  let id = agentId
-  for (let i = 0, f = flight.get(id); f && f.parent && i < 10; i++, f = flight.get(id)) id = f.parent
+  let id = topAgent(agentId)
   const top = flight.get(id)
   if (top && top.wf) {
     const w = bgList().find((b) => b.kind === 'workflow' && ((top.call && b.call === top.call) || (top.run && b.run === top.run)))
@@ -8938,8 +8526,8 @@ async function endsOwedSend($: any, sids: string[], live: string[]): Promise<voi
   }
 }
 
-/* An ended run whose tasks are not settled is kept in the store under the session, so a reload
-   and the stop check read it, and the settle words ride the next prompt or call; one block read per task */
+/* An ended run whose tasks are not settled is told once, on the next prompt or call, and kept in the store under
+   the session so a report still on its way is told after a reload too; one block read per task */
 const UNSETTLED_KEY = 'unsettled:'
 const UNSETTLED_KEPT = 20
 /* owed: a background agent's run that ended before its report reached the session; noReport: it left none */
@@ -8953,9 +8541,6 @@ function reportsHeard(text: string): void {
   for (const id of [...r.names.map((n: string) => agentNames.get(n) || n), ...r.ids]) reported.add(String(id))
   while (reported.size > 200) reported.delete(reported.values().next().value as string)
 }
-/* an owed run is left out of the stop for this long, in case its report never comes */
-const OWED_MS = 10 * 60000
-const owedNow = (x: Unsettled): boolean => !!x.owed && !(x.agentId && reported.has(x.agentId)) && Date.now() - (Date.parse(x.ended) || 0) < OWED_MS
 async function blocksOf($: any, tasks: string[]): Promise<any[]> {
   const rs = await Promise.all(tasks.map((t) => cli($, ['task', 'block', t, '--json']).catch(() => ({ ok: false } as any))))
   return rs.map((r) => (r.ok && r.json && r.json.id ? r.json : null))
@@ -8997,7 +8582,7 @@ async function settleAfter($: any, ended: any, sid: string, stopped = false): Pr
       ...(id ? { agentId: id } : {}), ...(owed ? { owed } : {}), ...(ended.report ? {} : { noReport: true }),
       ...(ended.stateNote ? { stateNote: String(ended.stateNote) } : {}), ...(ended.branch ? { branch: String(ended.branch) } : {}) }]
   })
-  if (!owed) noteLater(settleWords(blocks, [ended], mine.filter((x) => x !== sid)))
+  if (!owed) await flagLater($, settleWords(blocks, [ended], mine.filter((x) => x !== sid)))
 }
 /* a report that came after its run's end: its settle words ride the prompt carrying it */
 async function owedSettle($: any): Promise<void> {
@@ -9012,81 +8597,36 @@ async function owedSettle($: any): Promise<void> {
   const { left, blocks } = await unsettledSweep($, sid)
   const runs = left.filter((x) => due.some((d) => d.run === x.run))
   const words = settleWords([...new Set(runs.flatMap((x) => x.tasks))].map((t) => blocks.get(t)).filter(Boolean), runs, [...new Set(runTick.sids)].filter((x) => x !== sid))
-  if (words) noteLater(words)
+  if (words) await flagLater($, words)
 }
-/* a settle through task_update drops the kept runs whose tasks all read settled now; `at` the id they are kept under
-   (the stop reads each earlier id of this process too); answers what is left with its blocks */
-async function unsettledSweep($: any, sid: string, at = sid): Promise<{ left: Unsettled[]; blocks: Map<string, any> }> {
-  const list = await unsettledRead($, at)
+/* a settle through task_update drops the kept runs whose tasks all read settled now; answers what is left with its blocks */
+async function unsettledSweep($: any, sid: string): Promise<{ left: Unsettled[]; blocks: Map<string, any> }> {
+  const list = await unsettledRead($, sid)
   const blocks = new Map<string, any>()
   if (!list.length) return { left: [], blocks }
-  const mine = [...new Set([sid, at, ...runTick.sids])]
+  const mine = [...new Set([sid, ...runTick.sids])]
   const ids = [...new Set(list.flatMap((x) => x.tasks))]
   ;(await blocksOf($, ids)).forEach((b, i) => blocks.set(ids[i], b))
   /* the blocks are read outside the chain; an entry kept meanwhile, whose tasks were not read, stays as it is */
-  const left = await unsettledEdit($, at, (now) => now.map((x) => ({ ...x, tasks: x.tasks.filter((t) => !blocks.has(t) || !blockSettled(blocks.get(t), x.ended, mine)) })).filter((x) => x.tasks.length))
+  const left = await unsettledEdit($, sid, (now) => now.map((x) => ({ ...x, tasks: x.tasks.filter((t) => !blocks.has(t) || !blockSettled(blocks.get(t), x.ended, mine)) })).filter((x) => x.tasks.length))
   return { left, blocks }
 }
 
-/* the main loop's stop. '' lets it through, else the refusal's words. Never
-   throws: a failed read lets the stop through. The pick: an unsettled ended run refuses with or without workers in flight */
-async function stopCheck($: any, e: any): Promise<string> {
+/* T3's own server for this chat lists its queue. Asked only where the chat may use that tool unasked; a chat
+   that cannot read it keeps its reminder. The messages themselves are never kept; null: not read */
+async function t3Queued($: any): Promise<boolean | null> {
+  let timer: any
   try {
-    if (e && e.stop_hook_active) return ''
-    const sid = await sessionId($)
-    if (!sid) return ''
-    /* an agent's end still landing (its recheck, its run's end) is kept before the stop reads, capped */
-    await endsWait($, [...runEnding.values()].map((x) => x.p))
-    const mine = [...new Set([sid, ...runTick.sids])]
-    const kept = (await Promise.all(mine.map((s) => unsettledRead($, s)))).some((l) => l.length)
-    const track = mem.track
-    if (!track && !kept) return ''
-    await readClosed($, sid)
-    if (closedAs(sid) === 'handed off') return ''
-    const [view, held] = track ? await stopReads($, sid, track) : [null, null]
-    const v = view && view.ok && view.result ? view.result : null
-    if (track && holdHere(sid, track, v, held)) return ''
-    if (kept) {
-      const left = (await Promise.all(mine.map((s) => unsettledSweep($, sid, s))))
-      const runs = left.flatMap((x) => x.left).filter((x) => !owedNow(x))
-      const blocks = [...new Set(runs.flatMap((x) => x.tasks))].map((t) => left.map((x) => x.blocks.get(t)).find(Boolean)).filter(Boolean)
-      if (blocks.length) return stopSettleWords(settleWords(blocks, runs, mine.filter((x) => x !== sid)))
-    }
-    if (workersOut(e) || !v || waitsOnUser(sid, mine, e)) return ''
-    const ready = (Array.isArray(v.readySet) ? v.readySet : []).filter((t: any) => t && t.id)
-    const key = STOP_NAMED_KEY + sid
-    const named: string[] = await Promise.resolve($.store.get(key)).then((x: any) => (x && Array.isArray(x.ids) ? x.ids : [])).catch(() => [])
-    const fresh = ready.filter((t: any) => !named.includes(String(t.id)))
-    if (!fresh.length) return ''
-    /* `at` lets a later session's load trim it once this one is gone */
-    try { await $.store.set(key, { at: Date.now(), ids: [...named, ...fresh.map((t: any) => String(t.id))].slice(-200) }) } catch {}
-    return stopReadyWords(fresh, track)
-  } catch { return '' }
+    if (!await $.env.get('T3CODE_THREAD_ID')) return null
+    const input = { action: 'list', limit: 1 }
+    if ((await $.tool.check({ tool: 'mcp__t3-code__t3_queue', input })).decision !== 'allow') return null
+    const late = new Promise<null>((done) => { timer = $.clock.after(3000, () => done(null)) })
+    const r: any = await Promise.race([$.mcp.call('t3-code', 't3_queue', input), late])
+    if (!r || r.isError) return null
+    const items = (r.structuredContent ?? JSON.parse(r.content[0].text)).items
+    return Array.isArray(items) ? items.length > 0 : null
+  } catch { return null } finally { try { if (timer) timer.cancel() } catch {} }
 }
-const STOP_NAMED_KEY = 'stopNamed:'
-/* workers in flight: an agent of the module's, a workflow row, or the engine's own list naming a running one */
-function workersOut(e: any): boolean {
-  if (flightList().some((f) => !f.done) || bgList().some((b) => b.kind === 'workflow' && !b.done)) return true
-  return (Array.isArray(e && e.background_tasks) ? e.background_tasks : [])
-    .some((t: any) => t && ['subagent', 'workflow'].includes(String(t.type)) && LIVE_AGENT.includes(String(t.status)))
-}
-/* the session waits on the user: an open question it asked, a kept one, or a reply that asks */
-function waitsOnUser(sid: string, mine: string[], e: any): boolean {
-  const asked = (band.questions || []).some((q: any) => q && mine.includes(q.session) && (!q.status || ['open', 'snoozed'].includes(q.status)))
-  return asked || (local.sid === sid && localOpen().length > 0) || replyAsks(e && e.last_assistant_message)
-}
-/* the user's hold on the track: a decision labelled hold, since this session took it */
-function holdHere(sid: string, track: string, v: any, r: any): boolean {
-  if (!r || !r.ok) return false
-  const h = v && v.holder
-  return holdOn(Array.isArray(r.result) ? r.result : [], track, h && h.session === sid ? h.since : '')
-}
-/* the stop's two board reads at once; the turn's start sends them too, so the stop
-   finds them in the local server's cache instead of waiting on the board at the turn's end */
-function stopReads($: any, sid: string, track: string): Promise<[any, any]> {
-  return Promise.all([localVerb($, 'trackView', { input: { track }, session: sid }), localVerb($, 'decisionsFor', { input: { track }, session: sid })])
-}
-
 /* a main loop workflow's run ends with its notification's or the list's word */
 function bgRunEnd($: any, b: Bg): void {
   if (b.kind !== 'workflow' || b.agent !== undefined) return
@@ -9099,8 +8639,13 @@ function bgRunEnd($: any, b: Bg): void {
 const RUN_TICK_MS = 60000
 const RUN_SIDS_KEY = 'runSessions:'
 /* open: the last answer's open runs; ended: the runs this process ended, newest last (for the commit join) */
-const runTick: { timer?: { cancel: () => void }; last?: number; busy?: boolean; quiet?: boolean; open: any[]; ended: any[]; sids: Set<string>; older: string[] } =
+const runTick: { timer?: { cancel: () => void }; last?: number; busy?: boolean; quiet?: boolean; mayOwn?: boolean; open: any[]; ended: any[]; sids: Set<string>; older: string[] } =
   { open: [], ended: [], sids: new Set(), older: [] }
+/* Only suppress owner traffic for a fresh delegate. Keep normal handling once it
+   may have acquired its own work, including the final bypass notification. */
+function delegateOnly(): boolean {
+  return !!delegated && !runTick.mayOwn && !mem.track && !band.hand?.length
+}
 const RUN_ENDED_KEPT = 50
 function runKept(sid: string, run: any): void {
   runTick.quiet = false
@@ -9131,19 +8676,29 @@ async function runTickNow($: any): Promise<void> {
   try {
     const sid = await sessionId($)
     if (!sid) return
+    void keptLanded($).catch(() => {})
     let listed: any = null
     try { listed = await $.agent.list() } catch {}
     /* the sweep's work: an agent the list shows ended with no turn.complete seen */
     if (Array.isArray(listed)) { void flightSweep($, listed).catch(() => {}); heldSweep($, listed, await clockNow($), heldWaitOf(await seamEnv($).catch(() => undefined))) }
     const agentIds = liveRunIds(listed, flightList(), bgList())
     await endsOwedSend($, [sid, ...runTick.sids], agentIds).catch(() => {})
-    /* a session with no lease, no open run and nothing live writes nothing; the first tick always writes */
-    if (runTick.quiet && !agentIds.length && !mem.track && !(band.hand && band.hand.length)) { runTick.last = Date.now(); return }
-    const r = await localVerb($, 'renewLease', { input: { session: sid, agentIds }, session: sid })
+    /* The T3 owner maintains the lease. A delegate only renews its own nested work.
+       An empty selection would renew every run in the session. */
+    const nestedOnly = delegateOnly()
+    if (!agentIds.length && (nestedOnly || (runTick.quiet && !mem.track && !band.hand?.length))) {
+      if (nestedOnly) await runOlder($, sid, agentIds)
+      runTick.last = Date.now()
+      return
+    }
+    const r = nestedOnly
+      ? await localVerb($, 'renewRuns', { input: { agentIds }, session: sid })
+      : await localVerb($, 'renewLease', { input: { session: sid, agentIds }, session: sid })
     /* offline or refused: nothing said, the next minute tries again */
     if (!r.ok) { runTick.quiet = false; return }
     runTick.last = Date.now()
     const open = r.result && Array.isArray(r.result.runs) ? r.result.runs : []
+    if (open.some((x: any) => x?.worker === 'session')) runTick.mayOwn = true
     runTick.open = open
     /* after a reload only the open put this id in sids: an agent run under it is renewed as it after a /clear */
     if (open.some((x: any) => x && x.worker === 'agent')) runTick.sids.add(sid)
@@ -9180,7 +8735,7 @@ async function runReload($: any): Promise<void> {
   if (await reopened($)) return runReopen($, sid)
   let listed: any = null
   try { listed = await $.agent.list() } catch {}
-  if (!Array.isArray(listed)) return
+  if (!Array.isArray(listed) || (delegateOnly() && !listed.length)) return
   const status = new Map<string, string>(listed.filter((a: any) => a && a.id).map((a: any) => [String(a.id), String(a.status)]))
   for (const s of [...new Set([sid, ...runTick.sids])]) {
     const r = await localVerb($, 'sessionRuns', { input: { session: s }, session: s })
@@ -9192,13 +8747,21 @@ async function runReload($: any): Promise<void> {
     }
   }
 }
+/* a T3 helper is a chat of its own that outlives this process. The paired helper renews and ends its run by
+   T3's word (integration/t3/companion.mjs), so no load ends one; with no pairing it goes unheard and reads unconfirmed */
+const t3HelperRun = (run: any): boolean => /^t3-worker-[0-9a-f]{64}$/.test(String((run && run.agentId) || ''))
+/* A run says where its agent lives: only one inside a Claude process other than this one is gone at a reopen.
+   A run from before that was recorded is taken for this session's own, unless it is a T3 agent's */
+const LIVES = 'claude:'
+const runGone = (run: any, mark: string): boolean => run.lives ? String(run.lives).startsWith(LIVES) && run.lives !== LIVES + mark : !t3HelperRun(run)
 /* at a reopen no agent of the old process lives, so each open agent run of this session
-   and its older ids ends handed on, with no report */
+   and its older ids ends handed on, with no report; a T3 helper's stays open */
 async function runReopen($: any, sid: string): Promise<void> {
+  const mark = await procMark($)
   for (const s of [...new Set([sid, ...runTick.sids])]) {
     const r = await localVerb($, 'sessionRuns', { input: { session: s }, session: s })
     for (const run of r.ok && r.result && Array.isArray(r.result.runs) ? r.result.runs : []) {
-      if (!run || run.worker !== 'agent') continue
+      if (!run || run.worker !== 'agent' || !runGone(run, mark)) continue
       if (run.agentId) agentsGone.add(String(run.agentId))
       await localVerb($, 'endRun', { input: { run: run.run, how: 'handed_on' }, session: s })
     }
@@ -9246,8 +8809,9 @@ function reopened($: any): Promise<boolean> {
     const mark = await procMark($)
     const flights: any = await Promise.resolve($.store.get(FLIGHTS_KEY + sid)).catch(() => null)
     const was = (await procSeen($, sid)) || (flights && typeof flights.proc === 'string' ? flights.proc : '')
+    if (was) runTick.mayOwn = true
     return !!was && was !== mark
-  })().catch(() => false))
+  })().catch(() => { runTick.mayOwn = true; return false }))
 }
 /* a /clear's new id keeps this process's mark too, so its own reopen is known */
 async function procKeep($: any): Promise<void> {
@@ -9352,7 +8916,7 @@ function cardModel(useId: string, q: any, sid: string | undefined, now: number):
   const c = firstTellingCard(q, sid, now, band.local)
   if (!c) return null
   const stub = changedStub(q)
-  return { id, c, view: cardView(q.id), opts: { answered: q.answered, ended: q.ended, changed: stub ? stub.line : undefined, here: hereNow() } }
+  return { id, c, view: cardView(q.id), opts: { answered: q.answered, note: noteFor(useId, q), ended: q.ended, changed: stub ? stub.line : undefined, here: hereNow() } }
 }
 const only = (m: any, id: string): any => (m && id in m ? { [id]: m[id] } : {})
 /* the pane's view as one card reads it: its question's entries only, the whole queue under an open strip
@@ -9446,13 +9010,51 @@ async function placeTelling($: any, asks: string[], at?: string, key?: string): 
   } catch {}
 }
 
+/* a telling only the turn's end placed is marked with its session, since the store holds every session's */
+async function markLoose($: any, asks: string[]): Promise<void> {
+  if (!asks.length) return
+  const sid = mem.id || await sessionId($)
+  for (const u of asks) { const q = told.get(u); if (q) { q.loose = sid; await keepTold($, u, q) } }
+}
+/* the app's row going on under a new id keeps its marks, so a reply after a restart still takes the card */
+async function looseCarry($: any, from: string, to: string): Promise<void> {
+  await loadTold($)
+  for (const [u, q] of [...told]) if (q.loose === from) { q.loose = to; await keepTold($, u, q) }
+}
+/* the whole block, not a later line that only names the question behind the same mark */
+function carriesBlock(text: string, q: any): boolean {
+  const flat = (x: unknown) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
+  return carriesTold(text, q) && (!!q.override || (!!flat(q.ask) && flat(text).includes(flat(q.ask))) || answerLetters(q).some((l: string) => text.includes('|' + token(q.id, l))))
+}
+/* It moves once, to the first later reply that carries its block: the board is read first, since a card under an
+   unseen row follows no answer, and an answered card moves too, else the block reads as asking still. A reworded
+   one stays: its block is the old words */
+async function placeLoose($: any, text: string, at: string | undefined, key?: string): Promise<void> {
+  await loadTold($)
+  const loose = [...told].filter(([, q]) => q.loose && q.loose === mem.id && !q.decided && !changedStub(q) && carriesBlock(text, q))
+  const moves: string[] = []
+  for (const [u, q] of loose) {
+    delete q.loose
+    if (!q.local && !q.override && !cardSettled(q)) {
+      const r = await cli($, ['show', q.key || q.id, '--json'])
+      if (r.ok && r.json) toldNow(q, r.json)
+    }
+    await keepTold($, u, q)
+    if (!changedStub(q)) moves.push(u)
+  }
+  await placeTelling($, moves, at, key)
+}
+
 /* the telling's drop, snooze and typed answer, kept on the told record. */
 async function tellingEnd($: any, useId: string, q: any, verb: 'drop' | 'snooze' | 'answer'): Promise<void> {
   const words = (qpane.notes[q.id] || '').trim()
   const r = await cardEnd($, verb, q.key || q.id, words, 'card', q.id)
   toast($, r.text, 'press')
   if (r.ok) {
-    if (verb === 'answer') q.answered = words.replace(/\s+/g, ' ').slice(0, 80)
+    if (verb === 'answer') {
+      q.answered = words.replace(/\s+/g, ' ').slice(0, 80)
+      if (!r.stood) follow.notes.set(useId, words)
+    }
     else q.ended = r.text
     /* a snooze is the one ending that wakes, so the card goes live again */
     if (verb === 'snooze') q.snoozed = true
@@ -9470,6 +9072,8 @@ async function tellingPick($: any, useId: string, q: any, letter: string): Promi
   const r = await pressAnswer($, q.id, letter, () => recordAnswer($, q.key || q.id, letter, 'card', note || undefined, q.id, q.local ? undefined : q.version || 1), 'cards',
     async (r) => {
       q.answered = token(q.id, r.pick || letter)
+      /* what this press saved; an answer that already stood is read instead */
+      if (!r.stood) follow.notes.set(useId, note)
       noteGone(q.id)
       const moved = queueDrop($, q.id, true)
       await keepTold($, useId, q)
@@ -9482,8 +9086,68 @@ async function tellingPick($: any, useId: string, q: any, letter: string): Promi
 
 /* a card under a reply follows the band, so one answered there does not stay live.
    drawn: the told records a reply drew live or snoozed; open: the band's last open set;
-   seen: the store marker each was last shown at, so one show per card per store change */
-const follow: { drawn: Set<string>; open?: Set<string>; seen: Map<string, string>; chain?: Promise<boolean> } = { drawn: new Set(), seen: new Map() }
+   seen: the store marker each was last shown at, so one show per card per store change;
+   notes: each answered card's note as the board holds it, in memory alone, so a reload reads it again */
+const follow: { drawn: Set<string>; open?: Set<string>; seen: Map<string, string>; notes: Map<string, string>; chain?: Promise<boolean> } = { drawn: new Set(), seen: new Map(), notes: new Map() }
+
+/* An answered card's saved note: a kept question's from this session's own store, a board one's as last read. */
+function noteFor(useId: string, q: any): string | undefined {
+  if (!q || !q.answered) return undefined
+  const kept = q.local && local.sid === mem.id && local.entry ? local.entry.qs.find((x) => x.label === q.id && x.created === q.created) : undefined
+  return (kept ? kept.note : follow.notes.get(useId)) || undefined
+}
+
+/* The answer that stands in a shown question, as a card says it: the Answer section up to the first
+   earlier answer, its "token, option. Why: " lead taken off the note; with no letter it is all note. */
+function answerStands(q: any, s: any): { answered: string; note: string } {
+  const paras = String(s.answer || '').replace(/\r\n/g, '\n').split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+  const cut = paras.findIndex(isEarlierAnswer)
+  const said = paras.slice(0, cut < 0 ? paras.length : cut).join('\n\n')
+  const options = Array.isArray(s.options) && s.options.length ? s.options : q.options || []
+  const letter = answeredPick({ id: s.id || q.id, answer: said, options })
+  if (!letter) return { answered: said.replace(/\s+/g, ' ').slice(0, 80) || q.id, note: said }
+  const o = options.find((x: any) => String(x.type || '').toLowerCase() === letter)
+  /* past the option's own words, which may hold a "Why:" of their own */
+  const words = String((o && o.option) || '')
+  const at = words ? said.indexOf(words) : -1
+  const from = said.indexOf('. Why: ', at < 0 ? 0 : at + words.length)
+  return { answered: token(q.id, letter), note: from < 0 ? '' : said.slice(from + 7).trim() }
+}
+
+/* An answered card takes the answer that stands: a correction's letter, its note, or a note gone. */
+async function answerRead($: any, useId: string, q: any, s: any): Promise<boolean> {
+  const now = answerStands(q, s)
+  const was = q.answered
+  const note = follow.notes.get(useId) || ''
+  follow.notes.set(useId, now.note)
+  if (was === now.answered && note === now.note) return false
+  if (was !== now.answered) { q.answered = now.answered; await keepTold($, useId, q) }
+  /* a settled card is compared by no model, so its own count is asked */
+  laterRedraw($, [cardCount(useId, q)], 'cards')
+  return true
+}
+
+/* The answered cards drawn, read in one call per store change, the newest the told map keeps.
+   One the board no longer knows fails the call, so each is then read alone. */
+async function followAnswered($: any, uses: string[]): Promise<void> {
+  const mark = band.marker || ''
+  const due = uses.filter((u) => follow.seen.get(u) !== mark).slice(-TOLD_KEEP)
+  if (!due.length) return
+  const handle = (u: string) => { const q = told.get(u); return q.key || q.id }
+  const ids = [...new Set(due.map(handle))]
+  const shown = new Map<string, any>()
+  const r = await cli($, ['show', ...ids, '--json'])
+  if (r.ok) (Array.isArray(r.json) ? r.json : [r.json]).forEach((s: any, i: number) => shown.set(ids[i], s))
+  /* a board out of reach answers none of them: the next load asks again */
+  else if (!GONE.test(r.err)) return
+  else if (ids.length > 1) for (const id of ids) { const one = await cli($, ['show', id, '--json']); if (one.ok) shown.set(id, one.json) }
+  for (const u of due) {
+    const q = told.get(u)
+    follow.seen.set(u, mark)
+    const s = q && shown.get(q.key || q.id)
+    if (q && q.answered && s && s.status === 'answered') await answerRead($, u, q, s)
+  }
+}
 
 /* The told record as its question now stands, written as the card's own presses write it. */
 function toldNow(q: any, s: any): boolean {
@@ -9505,16 +9169,14 @@ function toldNow(q: any, s: any): boolean {
     q.snoozed = true
     return true
   }
-  /* the Answer section's first paragraph is the answer that stands */
-  const said = String(s.answer || '').split(/\r?\n\s*\r?\n/)[0].replace(/\s+/g, ' ').trim()
   if (st === 'answered') {
-    const m = /^\d+([a-z])\b/.exec(said)
-    q.answered = m ? token(q.id, m[1]) : said.slice(0, 80) || q.id
+    q.answered = answerStands(q, s).answered
     delete q.ended
     delete q.snoozed
     return true
   }
   if (st !== 'dropped') return false
+  const said = String(s.answer || '').split(/\r?\n\s*\r?\n/)[0].replace(/\s+/g, ' ').trim()
   const why = said.replace(/^Dropped\.\s*/, '')
   q.ended = 'Dropped ' + q.id + (why ? ': ' + why : '') + '.'
   delete q.snoozed
@@ -9525,11 +9187,14 @@ async function followTold($: any): Promise<boolean> {
   const open = follow.open
   if (!open) return false
   let moved = false
+  const answered: string[] = []
   for (const useId of [...follow.drawn]) {
     const q = told.get(useId)
-    if (!q || q.answered || (q.ended && !q.snoozed) || changedStub(q)) { follow.drawn.delete(useId); continue }
+    if (!q || (q.ended && !q.snoozed) || changedStub(q)) { follow.drawn.delete(useId); continue }
     /* a kept question's card follows the mod's own store until it is filed */
     if (q.local) continue
+    /* a correction changes an answered card's letter or note, so it is read again */
+    if (q.answered) { answered.push(useId); continue }
     const handle = q.key || q.id
     let s: any = null
     /* the band's row carries a rewording, so an open card learns it with no read */
@@ -9540,8 +9205,13 @@ async function followTold($: any): Promise<boolean> {
       const r = await cli($, ['show', handle, '--json'])
       s = r.ok ? r.json : null
     }
-    if (s && toldNow(q, s)) { await keepTold($, useId, q); moved = true }
+    if (s && toldNow(q, s)) {
+      if (q.answered) follow.notes.set(useId, answerStands(q, s).note)
+      await keepTold($, useId, q)
+      moved = true
+    }
   }
+  await followAnswered($, answered)
   return moved
 }
 
@@ -9649,7 +9319,7 @@ async function localReword($: any, sid: string, raw: any, useId?: string, notes:
     }
     return { q, changed }
   })
-  if (out.filed) return rewordAsk($, sid, { ...raw, edits: out.filed.id }, useId, notes)
+  if (out.filed) return boardTools($).reword({ payload: { ...raw, edits: out.filed.id }, notes }, { useId })
   if (out.deny) return { deny: 'ask refused: ' + out.deny }
   const q: LocalQ = out.q
   /* a reworded question's ticks go */
@@ -9871,34 +9541,63 @@ function textsOf(m: any): string[] {
 
 /* the rules in force, read again only when the session, its track or the board's
    profiles revision changes (the guard's read where no local board says it); never per tool call */
-/* a failed read is asked again after 30 s, doubling to 10 min while it keeps failing (no board at all),
+/* a failed read is asked again when the band finds the service back, else after 30 s, doubling to 10 min while it keeps failing (no board at all),
    so a slow board at start costs no session its rules and a missing one costs no spawn per call */
 const RULES_RETRY_MS = 30000
 const RULES_RETRY_MOST = 600000
-const rules: { key?: string; guard?: any; rev?: number; loading?: Promise<any>; failedAt?: number; fails?: number } = {}
+const rules: { key?: string; guard?: any; rev?: number; loading?: Promise<any>; failedAt?: number; fails?: number; seen?: string } = {}
+/* A paired T3 Claude root holds its track as the pairing, never as its native session, so with no
+   track of its own it asks the pairing for the rules, for this exact session; refused or unpaired, the project's.
+   pass: one per prompt and per dispatch, since one credential path can move to another track or lose its lease */
+const paired: { file?: string; pass: number } = { pass: 0 }
+/* rules the pairing itself answered for this session: the one proof a T3 root is paired now */
+async function pairedOn($: any): Promise<boolean> {
+  if (!t3Parent) return false
+  return !paired.file || (await $.fs.exists(paired.file).catch(() => false))
+}
+async function pairedRules($: any, sid: string): Promise<any> {
+  if (!t3Parent || !sid || !(await pairedOn($))) return null
+  const script = $.plugin.root + '/integration/t3/claude-brief.mjs'
+  if (!(await $.fs.exists(script))) return null
+  const { thread, cwd } = t3Parent
+  const r = await $.process.run(['node', script], { cwd, timeoutMs: 6000,
+    stdin: JSON.stringify({ thread, session: await nativeId($), cwd, parent: true, rules: true }) })
+  if (r.exitCode !== 0 || !r.stdout) return null
+  const reply = JSON.parse(String(r.stdout))
+  if (typeof reply.file === 'string' && /[a-f0-9]{64}\.work$/.test(reply.file)) paired.file = reply.file
+  const j = reply.block
+  return j && typeof j.text === 'string' ? j : null
+}
+
 async function readRules($: any): Promise<any> {
   const sid = await sessionId($)
   const tr = await boundTrack($, sid)
   const dir = await projectDir($)
-  const key = sid + '|' + (tr || '') + '|' + dir
+  /* a pairing that starts or ends reads the rules again */
+  const pair = !tr && t3Parent ? (await pairedOn($) ? 'paired ' + paired.pass : 'unpaired') : ''
+  const key = sid + '|' + (tr || '') + '|' + dir + '|' + (delegated ? 'message ' + delegated.messages : pair)
   const rev = guard.profilesAt
   const wait = Math.min(RULES_RETRY_MS * 2 ** Math.max(0, (rules.fails || 1) - 1), RULES_RETRY_MOST)
-  const stale = rules.failedAt !== undefined && (await clockNow($)) - rules.failedAt >= wait
+  const seen = serviceSeen()
+  const stale = rules.failedAt !== undefined && (rules.seen !== seen || (await clockNow($)) - rules.failedAt >= wait)
   if (rules.loading && !stale && rules.key === key && (rev !== undefined ? rules.rev === rev : rules.guard === guard.state)) return rules.loading
   rules.key = key
   rules.guard = guard.state
   rules.rev = rev
   rules.failedAt = undefined
   const p: Promise<any> = (async () => {
+    if (pair.startsWith('paired')) { const j = await pairedRules($, sid).catch(() => null); if (j) return j }
     const argv = ['node', $.plugin.root + '/scripts/rules.mjs', '--cwd', dir, '--session', sid]
     if (tr) argv.push('--track', tr)
+    /* a T3 agent's are its task's, which its thread tells */
+    if (delegated) argv.push('--thread', delegated.thread)
     const r = await spawn($, [...argv, '--json'], { timeoutMs: 15000 })
     let j: any = null
     try { j = JSON.parse(String(r.stdout || '')) } catch {}
     return r.exitCode === 0 && j && typeof j.text === 'string' ? j : null
   })().catch(() => null).then(async (j) => {
     const at = j ? undefined : await clockNow($)
-    if (rules.loading === p) { rules.failedAt = at; rules.fails = j ? 0 : (rules.fails || 0) + 1 }
+    if (rules.loading === p) { rules.failedAt = at; rules.seen = seen; rules.fails = j ? 0 : (rules.fails || 0) + 1 }
     return j
   })
   rules.loading = p
@@ -9910,14 +9609,18 @@ async function readRules($: any): Promise<any> {
    engine's own context_management section; a compose-appended one never reaches the record again */
 const CARRIER = 'context_management'
 /* sent: the blocks as first sent this session, with the facts they were built for; told: each block's text
-   the session has, sent or told since; composed: the session a main prompt was last composed for */
+   the session has, sent or told since; rode: they went out beside a prompt, never in the system prompt;
+   changes: the texts since told that the rules now rest on, each naming only what changed;
+   held: the rules as last read here, which stand while a read fails; rebuilt: the session a compaction rebuilt;
+   composed: the session a main prompt was last composed for */
 type Facts = { surfaces: string[]; tools: string[] }
 const carry: { facts?: Facts; resumed?: 'prime' | 'primed' | 'told'; toldResume?: boolean; marked?: string
-  sent?: any[]; sentFacts?: Facts; told?: Record<string, string>; sid?: string; composed?: string; loading?: Promise<any[]> } = {}
+  sent?: any[]; sentFacts?: Facts; told?: Record<string, string>; changes?: string[]; rode?: boolean; unread?: boolean; held?: { sid: string; text?: string }; rebuilt?: string; sid?: string; composed?: string; loading?: Promise<any[]> } = {}
+const RULES_ID = PLUGIN + ':rules'
 const joined = (blocks: any[]) => blocks.map((b) => b.text).join('\n\n')
 
-function invalidateCarrier($: any): void {
-  try { $.ui.invalidate('prompt.section') } catch {}
+function invalidateCarrier($: any, name = 'prompt.section'): void {
+  try { $.ui.invalidate(name) } catch {}
 }
 
 /* a main prompt with no carrier means the engine renamed it, so the blocks reach a recorded
@@ -9972,11 +9675,11 @@ async function offBlocks($: any): Promise<string> {
   if (half.was === undefined) { try { half.was = !!(await $.store.get('promptOff')) } catch { half.was = false } }
   if (!half.off && !half.was) return ''
   /* once a session: a /clear's new id takes them again */
-  const sid = await sessionId($).catch(() => '')
+  const sid = await nativeId($).catch(() => '')
   if (half.told === sid) return ''
   half.told = sid
-  const blocks = await sentBlocks($).catch(() => null)
-  return blocks && blocks.length ? OFF_LEAD + '\n\n' + joined(blocks) : ''
+  const text = await giveAll($, carry.facts || { surfaces: mem.surfaces || [], tools: [] }).catch(() => '')
+  return text ? OFF_LEAD + '\n\n' + text : ''
 }
 
 /* a thread resumed in a new process sends its old record at the first request, where the
@@ -9989,12 +9692,52 @@ function afterPrime($: any): void {
   invalidateCarrier($)
 }
 
+/* A resumed thread sends its recorded prompt again, so with a record of what it has only the changes go
+   (carryNote): a block told since is told again where the transcript lost it. With none, every block goes */
 async function resumeBlocks($: any): Promise<string> {
-  if (!carry.resumed || carry.toldResume) return ''
+  if (!owedResume()) return ''
   carry.toldResume = true
   let surfaces: string[] = mem.surfaces || []
-  try { if (!surfaces.length) surfaces = await $.session.surfaces() } catch {}
-  return joined(await modBlocks($, surfaces, []))
+  try { if (!surfaces.length) surfaces = (await $.session.surfaces()) || [] } catch {}
+  const sent = await sentBlocks($, 'read')
+  // A mobile surface can be attached before compose reports the desktop session tools.
+  const tools = sent ? carry.sentFacts?.tools || [] : []
+  const live = carry.facts || (surfaces.length ? { surfaces, tools } : undefined)
+  if (!sent) {
+    const all = await giveAll($, live || { surfaces, tools: [] })
+    return all && REOPENED_NOTE + '\n\n' + all
+  }
+  if (live) carry.sentFacts = live
+  const told = carry.told || (carry.told = {})
+  const first = carry.rode ? {} : Object.fromEntries(sent.map((b: any) => [b.id, b.text]))
+  const unsure = Object.keys(told).filter((id) => told[id] !== first[id])
+  if (unsure.length) {
+    const held = await transcriptText($)
+    /* a record from before the rules were told by their changes has none */
+    const parts = (id: string) => id !== RULES_ID || !carry.changes ? [told[id]] : [...(carry.rode ? sent.filter((b: any) => b.id === id).map((b: any) => b.text) : []), ...carry.changes]
+    for (const id of unsure) if (!parts(id).every((t) => held.includes(t))) told[id] = ''
+  }
+  return ''
+}
+
+/* until a resume's first prompt settles what the thread has, an answer must not record blocks as sent */
+const owedResume = () => !!carry.resumed && !carry.toldResume
+
+/* what the next request carries beside the system prompt; '' when it cannot be read, which tells again */
+async function transcriptText($: any): Promise<string> {
+  try {
+    const rows = await $.session.messages({ as: 'api' })
+    return (Array.isArray(rows) ? rows : []).flatMap((m: any) => m.content || []).map((b: any) => (b && b.type === 'text' ? b.text : '')).join('\n')
+  } catch { return '' }
+}
+
+/* every block as it is now, for a prompt's context, kept as what the session has */
+async function giveAll($: any, f: Facts): Promise<string> {
+  const sid = await nativeId($).catch(() => mem.id || '')
+  const blocks = await modBlocks($, f.surfaces, f.tools)
+  Object.assign(carry, { sid, sent: blocks, sentFacts: f, told: Object.fromEntries(blocks.map((b: any) => [b.id, b.text])), changes: [], rode: true })
+  await keepSent($)
+  return joined(noted(blocks))
 }
 
 /* each block's first line says as of when its text last changed, so where a recorded
@@ -10013,6 +9756,10 @@ function textHash(t: string): string {
 async function asOfNow($: any): Promise<string> {
   let ms = Date.now()
   try { const t = Number(await $.clock.now()); if (Number.isFinite(t)) ms = t } catch {}
+  return asOfAt(ms)
+}
+
+function asOfAt(ms: number): string {
   const d = new Date(ms)
   const two = (n: number) => String(n).padStart(2, '0')
   return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds())
@@ -10024,14 +9771,22 @@ async function stamped($: any, blocks: any[]): Promise<any[]> {
     stamps.read = true
     try { stamps.all = { ...((await $.store.get('blockStamps')) || {}), ...stamps.all } } catch {}
   }
-  const sid = await sessionId($).catch(() => mem.id || '')
+  const sid = await nativeId($).catch(() => mem.id || '')
   let moved = false
   const at = await asOfNow($)
   const out = blocks.map((b) => {
     const key = sid + '|' + b.id
     const hash = textHash(b.text)
     let st = stamps.all[key]
-    if (!st || st.hash !== hash) { delete stamps.all[key]; st = stamps.all[key] = { hash, at }; moved = true }
+    if (!st || st.hash !== hash) {
+      /* Add one second to the displayed digits. Local date arithmetic can go backwards
+         at the end of daylight saving time, even when incrementing by one second. */
+      const previous = st && at <= st.at ? Date.parse(st.at.replace(' ', 'T') + 'Z') : NaN
+      const next = Number.isFinite(previous) ? new Date(previous + 1000).toISOString().slice(0, 19).replace('T', ' ') : at
+      delete stamps.all[key]
+      st = stamps.all[key] = { hash, at: next }
+      moved = true
+    }
     return { ...b, text: 'As of ' + st.at + '.\n' + b.text }
   })
   if (moved) {
@@ -10044,19 +9799,34 @@ async function stamped($: any, blocks: any[]): Promise<any[]> {
 
 /* The mod's blocks for the main prompt, stamped: the band, surface and no-band sections once engaged, then the rules */
 async function modBlocks($: any, surfaces: string[], tools: string[]): Promise<any[]> {
-  return stamped($, await rawBlocks($, surfaces, tools))
+  const out = await stamped($, await rawBlocks($, surfaces, tools))
+  const sid = await nativeId($).catch(() => mem.id || '')
+  const id = PLUGIN + ':rules'
+  if (!carry.unread) {
+    carry.held = { sid, text: out.find((b) => b.id === id)?.text }
+    return out
+  }
+  if (!carry.held?.text || carry.held.sid !== sid) return out
+  return [...(out.length ? out : [{ id: PLUGIN + ':as-of', text: AS_OF, scope: 'session' }]), { id, text: carry.held.text, scope: 'session' }]
 }
 
 async function rawBlocks($: any, surfaces: string[], tools: string[]): Promise<any[]> {
   /* the session's rules in force; its own block, without the lines for its agents alone */
   const r = await readRules($).catch(() => null)
-  const ruleText = r && r.session && r.session.text ? r.session.text : r && r.text
-  const own = ruleText ? [{ id: PLUGIN + ':rules', text: ruleText, scope: 'session' }] : []
+  carry.unread = !r
+  /* a T3 delegate is a worker: its role's agents block, or none under injection off */
+  const ruleText = delegated ? delegated.rules(r) : r && r.session && r.session.text ? r.session.text : r && r.text
+  const own = ruleText ? [{ id: RULES_ID, text: ruleText, scope: 'session' }] : []
   const c = await readContract($).catch(() => null)
   /* the session's one per-surface section rides from the first request, engaged or
      not, since the style's two are cut wherever it does (styleCut) */
-  const side = c && c.section && c.surfaces ? c.surfaces[surfacePick(surfaces, tools)] : null
+  const side = inT3() && c && c.t3 ? c.t3.surface : c && c.section && c.surfaces ? c.surfaces[surfacePick(surfaces, tools)] : null
   const mine = side ? [{ id: PLUGIN + ':surface', text: side, scope: 'session' }] : []
+  /* T3 draws none of the mod's own screen, so its section stands in the band's place from the first request */
+  if (inT3() && c && c.t3) {
+    const text = delegated ? c.t3.worker : c.t3.thread
+    return [{ id: PLUGIN + ':band', text, scope: 'session' }, ...mine, ...own]
+  }
   /* the mod's sections arrive once the session is engaged, whatever the surfaces read:
      a desktop session another session started composes with none even while its band draws */
   if (!(await isEngaged($))) return [...mine, ...own]
@@ -10069,13 +9839,42 @@ async function rawBlocks($: any, surfaces: string[], tools: string[]): Promise<a
 /* The blocks stay as first sent for the session: a changed system prompt rewrites the prompt cache
    and drops the model's earlier reasoning, so a change reaches the session as a note (carryNote) */
 const SENT_KEPT = 5
-const CHANGED_NOTE = 'An AskerDo block changed since this session\'s system prompt was sent. The block below takes the place of the one of its kind there (the later as-of time wins) until the next session starts, when the system prompt carries it.'
+const REPLACES = 'Each block below replaces every earlier block of its kind in full, the one in the system prompt included: '
+  + 'an earlier line it does not repeat no longer applies. It stands until a block of its kind with a later as-of time; resuming this session shows the old system prompt again and does not bring the old block back.'
+const CHANGED_NOTE = 'An AskerDo block changed since this session first had it. ' + REPLACES
+const REOPENED_NOTE = 'This session was reopened, and these are its AskerDo blocks as they are now. ' + REPLACES
+/* a rules block with no line left is a bare heading, which alone would not lift the earlier rules */
+const NO_RULES = 'None. No rule from any earlier AskerDo rules block applies to this session now.'
+const noted = (blocks: any[]) => blocks.map((b) => (b.id === RULES_ID && !b.text.includes('\n- ') ? { ...b, text: b.text + '\n' + NO_RULES } : b))
+
+/* A compaction keeps the prompt it ran ahead of, note included. A note whose every block is in the rebuilt
+   system prompt word for word is left out of the request; one block it lacks keeps the whole note */
+const NOTE_LEAD = /^(\S+ hook additional context: ?)?\s*$/
+async function stripRebuiltNote($: any, whole: string): Promise<string | null> {
+  const lead = [CHANGED_NOTE, REOPENED_NOTE].find((l) => whole.includes(l + '\n\n'))
+  if (!lead && !whole.includes(RULES_CHANGED)) return whole
+  const sid = await nativeId($)
+  const sent = await sentBlocks($, sid && carry.rebuilt === sid ? 'build' : 'read')
+  /* only a record that says they went out in the system prompt */
+  if (!sent || carry.rode !== false) return whole
+  /* a rule change the prompt's own block holds by now */
+  const text = withoutChanges(whole, carry.changes || [])
+  if (text !== whole && NOTE_LEAD.test(text)) return null
+  if (!lead) return text
+  const at = text.indexOf(lead)
+  const held = noted(sent).map((b: any) => '\n\n' + b.text)
+  let rest = text.slice(at + lead.length)
+  for (let b; (b = held.find((h: string) => rest === h || rest.startsWith(h + '\n')));) rest = rest.slice(b.length)
+  if (/^\n\nAs of |^\n(?!\n)/.test(rest) || rest.length === text.length - at - lead.length) return text
+  const before = text.slice(0, at)
+  return !rest.trim() && NOTE_LEAD.test(before) ? null : before + rest.trimStart()
+}
 
 async function keepSent($: any): Promise<void> {
   try {
     const all: any = (await $.store.get('carrierSent')) || {}
     delete all[carry.sid as string]
-    all[carry.sid as string] = { sent: carry.sent, facts: carry.sentFacts, told: carry.told }
+    all[carry.sid as string] = { sent: carry.sent, facts: carry.sentFacts, told: carry.told, changes: carry.changes, rode: carry.rode }
     const keys = Object.keys(all)
     for (const k of keys.slice(0, Math.max(0, keys.length - SENT_KEPT))) delete all[k]
     await $.store.set('carrierSent', all)
@@ -10085,7 +9884,7 @@ async function keepSent($: any): Promise<void> {
 /* this session's sent blocks from memory or the store (a reload keeps them); with none, built now,
    or read: none, or empty: a carrier this module never answered, so it holds none of them */
 async function sentBlocks($: any, mode: 'build' | 'read' | 'empty' = 'build'): Promise<any[] | null> {
-  const sid = await sessionId($).catch(() => mem.id || '')
+  const sid = await nativeId($).catch(() => mem.id || '')
   if (carry.sent && carry.sid === sid) return carry.sent
   if (carry.loading && carry.sid === sid) return carry.loading
   carry.sid = sid
@@ -10096,13 +9895,21 @@ async function sentBlocks($: any, mode: 'build' | 'read' | 'empty' = 'build'): P
     if (kept && Array.isArray(kept.sent)) {
       carry.sentFacts = kept.facts
       carry.told = kept.told || {}
+      carry.changes = kept.changes
+      /* a record from before rode says neither */
+      carry.rode = kept.rode
+      if (carry.held?.sid !== sid) carry.held = { sid, text: carry.told![RULES_ID] }
       return (carry.sent = kept.sent)
     }
     if (mode === 'read') return null as any
     const f = carry.facts || { surfaces: mem.surfaces || [], tools: [] }
-    const blocks = mode === 'empty' ? [] : await modBlocks($, f.surfaces, f.tools)
+    const all = mode === 'empty' ? [] : await modBlocks($, f.surfaces, f.tools)
+    /* an agent whose brief holds its rules has them until a compaction */
+    const blocks = delegated?.briefed && carry.rebuilt !== sid ? all.filter((b: any) => b.id !== RULES_ID) : all
     carry.sentFacts = f
-    carry.told = Object.fromEntries(blocks.map((b: any) => [b.id, b.text]))
+    carry.told = Object.fromEntries(all.map((b: any) => [b.id, b.text]))
+    carry.changes = []
+    carry.rode = false
     carry.sent = blocks
     await keepSent($)
     return blocks
@@ -10111,20 +9918,33 @@ async function sentBlocks($: any, mode: 'build' | 'read' | 'empty' = 'build'): P
   try { return await run } finally { if (carry.loading === run) carry.loading = undefined }
 }
 
-/* Once a prompt: the blocks that changed since the session last had them, as one note; quiet when
-   a resumed thread's context carries them all */
-async function carryNote($: any, quiet: boolean): Promise<string> {
+/* Once a prompt: the blocks that changed since the session last had them, as one note, and of the rules only
+   the lines that changed. A block that could not be read is no change: what was told stands */
+async function carryNote($: any): Promise<string> {
   /* a request went out with a carrier this module never answered (loaded mid-session): it tells them all */
-  const sent = await sentBlocks($, carry.composed && carry.composed === await sessionId($).catch(() => '') && !carry.resumed ? 'empty' : 'read')
+  const sent = await sentBlocks($, carry.composed && carry.composed === await nativeId($).catch(() => '') && !carry.resumed ? 'empty' : 'read')
   if (!sent) return ''
   const f = carry.sentFacts || carry.facts || { surfaces: mem.surfaces || [], tools: [] }
   const now = await modBlocks($, f.surfaces, f.tools)
   const told = carry.told || (carry.told = {})
+  /* an agent whose rules were turned off has none left to read */
+  if (linesOf(told[RULES_ID]).length && !carry.unread && !now.some((b: any) => b.id === RULES_ID)) now.push({ id: RULES_ID, text: 'As of ' + await asOfNow($) + '.\n' })
   const moved = now.filter((b: any) => told[b.id] !== b.text)
   if (!moved.length) return ''
+  const rules = moved.find((b: any) => b.id === RULES_ID && told[RULES_ID])
+  let change = ''
+  if (rules) {
+    const at = rules.text.indexOf('\n') + 1
+    const said = sayRules(linesOf(told[RULES_ID]), rules.text.slice(at))
+    change = said && rules.text.slice(0, at) + said
+    if (!carry.changes) carry.changes = told[RULES_ID] === sent.find((b: any) => b.id === RULES_ID)?.text ? [] : [told[RULES_ID]]
+    if (change) carry.changes.push(change)
+  }
+  const whole = noted(moved.filter((b: any) => b !== rules))
+  for (const b of whole) if (b.id === RULES_ID) carry.changes = [b.text]
   for (const b of moved) told[b.id] = b.text
   await keepSent($)
-  return quiet ? '' : CHANGED_NOTE + '\n\n' + joined(moved)
+  return [change, whole.length ? CHANGED_NOTE + '\n\n' + joined(whole) : ''].filter(Boolean).join('\n\n')
 }
 
 /* The contract's per-surface sections by their headings (lib/builder.js): each runs from its heading
@@ -10151,24 +9971,32 @@ async function styleCut($: any): Promise<boolean> {
   const sent = await sentBlocks($, 'read').catch(() => null)
   if (sent) return sent.some((b: any) => b.id === PLUGIN + ':surface')
   const c = await readContract($).catch(() => null)
-  return !!(c && c.section && c.surfaces && c.surfaces.desktop && c.surfaces.terminal)
+  return !!(c && (inT3() && c.t3 || c.section && c.surfaces && c.surfaces.desktop && c.surfaces.terminal))
 }
 
 /* a compaction rewrites the whole prompt anyway, so the system prompt takes the blocks as they are now */
 async function carrierFresh($: any): Promise<void> {
-  const sid = await sessionId($).catch(() => mem.id || '')
+  const sid = await nativeId($).catch(() => mem.id || '')
+  /* the record's rules are held first, for a rebuild that cannot read them */
+  await sentBlocks($, 'read').catch(() => null)
+  await profilesRev($, true).catch(() => {})
   carry.sent = undefined
   carry.sid = undefined
+  carry.rebuilt = sid
+  /* a resume's old record is gone, so the next answer is sent and must hold the blocks */
+  carry.resumed = undefined
   /* no compose since, so a prompt before the next request reads no carrier as unanswered */
   carry.composed = undefined
   try { const all: any = (await $.store.get('carrierSent')) || {}; delete all[sid]; await $.store.set('carrierSent', all) } catch {}
   invalidateCarrier($)
+  invalidateCarrier($, 'prompt.attachment')
 }
 
 /* the profiles revision from the local board's state, read once per prompt and per
    dispatch, so a profile edit reaches the rules and the guard whether or not the band is live;
    marker: the guard is read again here on a move (a dispatch reads it anyway) */
 async function profilesRev($: any, marker: boolean): Promise<void> {
+  paired.pass++
   const st = await waitRead($, 'state').catch(() => null)
   if (!st || !Number.isFinite(st.profilesAt)) return
   const moved = guard.profilesAt !== undefined && guard.profilesAt !== st.profilesAt
@@ -10293,13 +10121,11 @@ async function replyCheck($: any, e: any): Promise<void> {
   for (const r of due) owed.splice(owed.indexOf(r), 1)
   const c = await readContract($)
   if (c && c.checks && !e.isAborted) {
-    const told = await toldMarks($, await sessionId($))
-    const windowTold = pastWindow({ percent: lastReading() ? wholePercent(lastReading()) : undefined, main: guard.state && guard.state.main, told })
     const engaged = await isEngaged($)
     const held = (await boundTrack($).catch(() => null)) || ''
     const left = await stillInbox($, closed, gated)
     const slips = replyChecks({ answer: e.answer, all: texts.length ? texts.join('\n\n') : e.answer,
-      checks: c.checks, band: await bandHere($), windowTold, handoffAsked: !!marks.asked,
+      checks: c.checks, band: !inT3() && await bandHere($),
       /* the receipt rule rides the mod section alone */
       receipts: engaged ? due.map((r) => ({ token: r.token, after: r.turn === mem.turn && r.at > 0 ? texts[r.at] : undefined })) : [], resume, carry, held, inbox: left.name, due: left.due, running: runningHere(), left: shellLeft })
     if (slips.length) {
@@ -10331,33 +10157,88 @@ async function replyCheck($: any, e: any): Promise<void> {
     items.push({ what: 'this turn', slips: [unfiled] })
   }
   if (!items.length) return
-  noteLater(flagNote(items))
+  await flagLater($, flagNote(items))
 }
 
 /* ---- procedures ------------------------------------------------- */
 
+/* A trigger read that failed is owed: never kept as an empty list, and asked again once the band's
+   own reading of the service turns, else after the rules' wait; never per tool call */
+type Owed = { seen: string; at: number; fails: number; scan?: boolean }
+const serviceSeen = () => (band.marker === undefined ? 'unread' : band.model && band.model.offline ? 'offline' : 'online')
+/* A board write can repair a failed trigger read even if the service stayed online. */
+const triggerRevision = () => serviceSeen() + '|' + (band.marker ?? '')
+async function owedRead($: any, was: Owed | undefined, seen: string): Promise<Owed> {
+  return { seen, at: await clockNow($), fails: was && was.seen === seen ? was.fails + 1 : 1 }
+}
+async function owedWaits($: any, o: Owed | undefined): Promise<boolean> {
+  return !!o && o.seen === triggerRevision() && (await clockNow($)) - o.at < Math.min(RULES_RETRY_MS * 2 ** (o.fails - 1), RULES_RETRY_MOST)
+}
+
 /* The cards' triggers, read again when the store moves; the project is scanned
    once per process. A card points each loop at its file once, and toasts once. */
-const procs: { cards?: any[]; mark?: string; scanned?: boolean; loading?: Promise<void>; told: Set<string>; toasted: Set<string>; unread: Set<string> } = {
-  told: new Set(), toasted: new Set(), unread: new Set(),
+const procs: { cards?: any[]; mark?: string; scanned?: boolean; owed?: Owed; loading?: Promise<void>; toasted: Set<string>; unread: Set<string> } = {
+  toasted: new Set(), unread: new Set(),
+}
+
+/* the records each loop of a session was pointed at ("main K-1", an agent's by its id), kept in the store: a
+   restart of the process tells none again, a compaction takes that loop's, whose text is gone with it. A rewind comes as
+   a restart too, so what the conversation no longer holds is told again; one that cannot be read leaves all as told */
+const POINTED_KEY = 'pointed:'
+const POINTED_KEPT = 1000
+const pointed: { sid?: string; told: Set<string>; loading?: Promise<void> } = { told: new Set() }
+async function pointedTo($: any): Promise<Set<string>> {
+  const sid = await sessionId($).catch(() => '')
+  if (pointed.sid !== sid) {
+    pointed.sid = sid
+    const told = pointed.told = new Set<string>()
+    pointed.loading = (async () => {
+      const kept: any = sid ? await $.store.get(POINTED_KEY + sid) : null
+      const keys: string[] = kept && Array.isArray(kept.told) ? kept.told.map(String) : []
+      const rows = keys.length ? await Promise.resolve($.session.messages({ as: 'api' })).catch(() => []) : []
+      /* a note rides in a text or inside a tool's result, so the rows are read whole */
+      const held = Array.isArray(rows) && rows.length ? new Set(Array.from(JSON.stringify(rows).matchAll(/(?:decision|knowledge|procedure) ([A-Z]+-\d+)\b/g), (m) => m[1])) : null
+      for (const k of keys) if (!held || !k.startsWith('main ') || held.has(k.slice(5))) told.add(k)
+    })().catch(() => {})
+  }
+  await pointed.loading
+  return pointed.told
+}
+function pointedSave($: any): void {
+  if (!pointed.sid) return
+  void Promise.resolve($.store.set(POINTED_KEY + pointed.sid, { at: Date.now(), told: [...pointed.told].slice(-POINTED_KEPT) })).catch(() => {})
+}
+async function pointedLost($: any, loop: string): Promise<void> {
+  const told = await pointedTo($)
+  for (const k of [...told]) if (k.startsWith(loop + ' ')) told.delete(k)
+  pointedSave($)
 }
 
 /* never awaited on a tool call; before the first read lands a call gets no card */
 async function procCards($: any): Promise<any[]> {
-  /* cards read before the band knew the store's marker count as of its first one */
-  if (procs.cards && procs.mark === undefined) procs.mark = band.marker
-  if (procs.cards && procs.mark === band.marker) return procs.cards
-  if (!procs.loading) {
+  /* cards read before the band knew the store's marker are as of none: the store may have moved since */
+  const waits = await owedWaits($, procs.owed)
+  if (procs.cards && procs.mark === band.marker && (!procs.owed || waits)) return procs.cards
+  /* a scan that waits holds back the scan alone: cards still follow the store */
+  if (!procs.loading && (!waits || procs.owed?.scan)) {
     procs.loading = (async () => {
-      const mark = band.marker
+      const mark = band.marker, seen = triggerRevision()
       /* --project always, so a worktree's cards show at its own paths */
       const dir = await projectDir($)
       const argv = ['proc', 'triggers', '--project', dir, '--json']
-      if (procs.scanned) argv.push('--no-scan')
-      procs.scanned = true
-      const r = await cli($, argv)
+      const scans = !procs.scanned && !waits
+      if (!scans) argv.push('--no-scan')
+      const r = await cli($, argv).catch(() => null)
       if (dir !== mem.cwd) return
-      procs.cards = r.ok && Array.isArray(r.json) ? r.json : (procs.cards || [])
+      const read = !!r && r.ok && Array.isArray(r.json)
+      /* the cards can come from the cache while the scan's write found the board offline */
+      const scanned = procs.scanned || (scans && read && !/^proc scan: /m.test(r.err))
+      const owed = read && scanned ? undefined : (read && !scans ? procs.owed : { ...await owedRead($, procs.owed, seen), scan: read })
+      if (dir !== mem.cwd) return
+      procs.owed = owed
+      if (!read) return
+      procs.scanned = scanned
+      procs.cards = r.json
       procs.mark = mark
     })().catch(() => {}).finally(() => { procs.loading = undefined })
   }
@@ -10374,10 +10255,12 @@ async function procWatch($: any, e: any, ran: any[] = []): Promise<string[]> {
   const hits = matchCall(cards, { tool: e.tool, input: toolInput(e), cwd: await projectDir($) })
   const test = hits.some((h) => recordsRun(h.card, e.tool)) && testRun(toolInput(e).command, await shellDirs($, e))
   ran.push(...hits.filter((h) => recordsRun(h.card, e.tool) && !test))
+  const before = hits.length ? await pointedTo($) : new Set<string>()
   for (const h of hits) {
     const k = (e.agentId || 'main') + ' ' + h.card.id
-    if (procs.told.has(k)) continue
-    procs.told.add(k)
+    if (before.has(k)) continue
+    before.add(k)
+    pointedSave($)
     if (!procs.toasted.has(h.card.id)) {
       procs.toasted.add(h.card.id)
       toast($, procToast(h.card), 'ambient', 8000)
@@ -10441,21 +10324,25 @@ function procRecord($: any, e: any, res: any, hits: any[]): void {
 
 /* the decisions governing files or commands, read again when the store moves (as
    procCards); a pointer costs tokens, so each fires once per decision per loop of a session */
-const decs: { rows?: any[]; mark?: string; stale?: boolean; loading?: Promise<void>; told: Set<string>; toasted: Set<string> } = {
-  told: new Set(), toasted: new Set(),
+const decs: { rows?: any[]; mark?: string; stale?: boolean; owed?: Owed; loading?: Promise<void>; toasted: Set<string> } = {
+  toasted: new Set(),
 }
 
 async function decisionRows($: any): Promise<any[]> {
-  if (decs.rows && decs.mark === undefined) decs.mark = band.marker
-  if (decs.rows && decs.mark === band.marker && !decs.stale) return decs.rows
-  if (!decs.loading) {
+  if (decs.rows && decs.mark === band.marker && !decs.stale && !decs.owed) return decs.rows
+  if ((decs.stale || !(await owedWaits($, decs.owed))) && !decs.loading) {
     decs.stale = false
     decs.loading = (async () => {
-      const mark = band.marker
+      const mark = band.marker, seen = triggerRevision()
       const dir = await projectDir($)
-      const r = await cli($, ['decisions', 'triggers', '--project', dir, '--json'])
+      const r = await cli($, ['decisions', 'triggers', '--project', dir, '--json']).catch(() => null)
       if (dir !== mem.cwd) return
-      decs.rows = r.ok && Array.isArray(r.json) ? r.json : (decs.rows || [])
+      const read = !!r && r.ok && Array.isArray(r.json)
+      const owed = read ? undefined : await owedRead($, decs.owed, seen)
+      if (dir !== mem.cwd) return
+      decs.owed = owed
+      if (!read) return
+      decs.rows = r.json
       decs.mark = mark
     })().catch(() => {}).finally(() => { decs.loading = undefined })
   }
@@ -10463,10 +10350,31 @@ async function decisionRows($: any): Promise<any[]> {
 }
 
 /* a knowledge record's file globs point too, unless the rules in force switch pointers.knowledge off;
-   the prompt's own cached rules read, and with no board the setting is its default, on */
+   the prompt's own cached rules read. Unread rules cannot say, so the pointer waits for a later call, untold */
 async function knowledgeOn($: any): Promise<boolean> {
   const r = await readRules($).catch(() => null)
-  return !(r && r.values && r.values['pointers.knowledge'] === false)
+  return !!r && !(r.values && r.values['pointers.knowledge'] === false)
+}
+
+/* the checkout a file lies in, asked once a folder. Inside the project only a worktree kept there is another.
+   A folder in none is asked again after a minute, since a worktree can be made there meanwhile. */
+const checkouts = new Map<string, Promise<string>>()
+const NO_CHECKOUT_MS = 60000
+function checkoutOf($: any, cwd: string, path: string): Promise<string> | string {
+  const flat = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const file = flat(path), home = flat(cwd)
+  if (file.startsWith(home + '/') && !/\/\.?worktrees\//.test(file.slice(home.length))) return ''
+  const k = home + '|' + file.slice(0, file.lastIndexOf('/'))
+  if (!checkouts.has(k)) {
+    if (checkouts.size > 500) checkouts.clear()
+    checkouts.set(k, (async () => {
+      const r = await spawn($, ['node', $.plugin.root + '/scripts/checkout.mjs', '--cwd', cwd, path], { timeoutMs: 5000 })
+      const top = String(JSON.parse(String(r.stdout || ''))[0] || '')
+      if (!top) try { $.clock.after(NO_CHECKOUT_MS, () => { checkouts.delete(k) }) } catch { checkouts.delete(k) }
+      return top
+    })().catch(() => { checkouts.delete(k); return '' }))
+  }
+  return checkouts.get(k) as Promise<string>
 }
 
 async function decisionWatch($: any, e: any): Promise<string[]> {
@@ -10478,24 +10386,26 @@ async function decisionWatch($: any, e: any): Promise<string[]> {
   let shellCwd = cwd
   if (COMMAND_TOOLS.includes(e.tool) && e.agentId === undefined) try { shellCwd = String(await $.session.cwd() || cwd) } catch {}
   const t0 = performance.now()
-  const hits = decisionHits(rows, { tool: e.tool, input, cwd, shellCwd })
+  const hits = await recordHits(rows, { tool: e.tool, input, cwd, shellCwd }, (path: string) => checkoutOf($, cwd, path))
   matchTimed(e.agentId !== undefined, performance.now() - t0)
   let factsOn: boolean | undefined
   /* the call's hits gathered first, then told as one: notes, one toast, one read */
   const told: any[] = []
+  const before = hits.length ? await pointedTo($) : new Set<string>()
   for (const h of hits) {
-    const k = (mem.id || '') + ' ' + (e.agentId || 'main') + ' ' + h.decision.id
-    if (decs.told.has(k)) continue
+    const k = (e.agentId || 'main') + ' ' + h.decision.id
+    if (before.has(k)) continue
     /* a row with no type comes from a board that hands out decisions alone */
     const fact = h.decision.type !== undefined && h.decision.type !== 'decision'
     if (fact) {
       if (factsOn === undefined) factsOn = await knowledgeOn($)
       if (!factsOn) continue
     }
-    decs.told.add(k)
+    before.add(k)
     told.push({ ...h, fact })
   }
   if (!told.length) return out
+  pointedSave($)
   const subject = callSubject(e.tool, input, cwd)
   const fresh = told.filter((h) => !decs.toasted.has(h.decision.id))
   for (const h of fresh) decs.toasted.add(h.decision.id)
@@ -10553,6 +10463,7 @@ async function procCmd($: any, args: string): Promise<string> {
   if (p.sub === 'scan') {
     const r = await cli($, ['proc', 'scan', '--project', cwd, '--json'])
     procs.cards = undefined
+    procs.owed = undefined
     void procCards($).catch(() => {})
     return r.ok ? scanText(r.json) : failed('Reading the procedures', r)
   }
@@ -10565,6 +10476,7 @@ async function procCmd($: any, args: string): Promise<string> {
     if (p.filed) argv.push('--filed', p.filed)
     const r = await cli($, argv)
     procs.cards = undefined
+    procs.owed = undefined
     void procCards($).catch(() => {})
     return r.ok ? ranText(r.json) : failed('Recording the run of ' + p.name, r)
   }
@@ -10580,37 +10492,66 @@ function toolInput(e: any): any {
   return input
 }
 
-const subagentAsk = (n: string) => "ask refused: a subagent's question goes to the session that dispatched it, not to " + n + '. '
-  + 'Send it there (a message to main, or in your final result) and carry on with what does not need the answer.'
-const subagentOverride = (n: string) => 'override refused: a subagent never asks ' + n + ' for an override; report it to your session '
-  + '(a message to main, or in your final result), which decides whether the change qualifies and asks.'
-const subagentPlace = 'place refused: a subagent files nothing. Found work goes in your report (a message to main, or in your final result), '
-  + 'and your session places each item the turn the report arrives; carry on with the work in hand.'
-const subagentDecide = (n: string) => 'decide refused: a subagent records no ruling, since only its session saw ' + n + '\'s words. A ruling you were told of goes in your report (a message to main, or in your final result), '
-  + 'and your session records it; carry on with the work in hand.'
-const subagentFact = 'fact refused: a subagent records nothing. A fact you found goes in your report (a message to main, or in your final result), '
-  + 'and your session records it the turn the report arrives; carry on with the work in hand.'
-/* an agent's own task writes are refused; it reports its steps by number for the session to tick */
-const subagentTaskWrite = 'refused: an agent writes no task. Report each step of your task by its number in your final result (done, with the evidence, '
-  + 'or not done and why) and anything found; your session ticks the steps and writes the board. Carry on with the work in hand.'
+/* what only the session does (a question, an answer, found work, a ruling, a fact, a handoff, a removal request) goes on to it by itself */
+async function passOn($: any, e: any, what: string, then: string, sent: any = toolInput(e)): Promise<string> {
+  const f = flight.get(String(e.agentId))
+  await flagLater($, 'AskerDo: agent "' + flatWords((f && f.job) || String(e.agentId)).slice(0, 80) + '" sent ' + what + ' for this session: '
+    + (typeof sent === 'string' ? sent : JSON.stringify(sent)).slice(0, 6000) + '\n' + then)
+  return 'Passed to your session, which decides on it; nothing is on the board yet. Carry on with what does not wait for it, and name it in your report.'
+}
+const passed = {
+  ask: () => ['a question', 'Ask ' + nameOf() + ' with the ask tool if it still stands, and send the agent the answer.'],
+  answer: () => ['an answer', 'Record it with the answer tool only when ' + nameOf() + ' gave it here.'],
+  handoff: () => ['a handoff', 'The track is yours: write it with handoff_write only if ' + nameOf() + ' asked for a handoff.'],
+  patch: () => ['a change to the handoff', 'Make it with handoff_update if it stands.'],
+  override: () => ['a request to change or remove a record', 'Ask with override_request if the change qualifies.'],
+  place: () => ['found work', 'File it with place if it stands.'],
+  decide: () => ['a ruling', 'Record it with decide only when ' + nameOf() + ' said it here.'],
+  fact: () => ['a fact', 'Record it with the fact tool if a later session needs it.'],
+} as Record<string, () => string[]>
+const passTool = async ($: any, e: any, kind: string) => { const [what, then] = passed[kind](); return { result: await passOn($, e, what, then) } }
+/* an agent keeps the task it was sent on current; every other task write is its session's */
+const taskReport = ' Put what this was for in your report; your session does it. Carry on with the work in hand.'
+const subagentTaskWrite = 'refused: on a task an agent adds a note or a step, ticks or strikes a step and renames it, and it closes one nobody is on. '
+  + 'It never takes or releases a task, moves work, files a task or changes the rest.' + taskReport
 const subagentFactWrite = 'refused: an agent records no fact or ruling on the board. What you found goes in your report (a message to main, or in your final result), '
   + 'and your session records it the turn the report arrives; carry on with the work in hand.'
 const subagentBoardWrite = 'refused: an agent never writes the live board. Put what the write was for in your report; your session writes the board. Carry on with the work in hand.'
 const scratchHint = ' A rehearsal writes a scratch board: export ASKERDO_ROOT (a sandbox store), ASKERDO_SANDBOX_HOME (a scratch dir) and ASKERDO_BOARD_URL=file:<scratch>/lane.db, '
   + 'each on a line of its own before the CLI runs, never after a && that can fail.'
+/* why an agent's own task calls are refused, or ''. An agent shares its session's id, so the board would take
+   its close of running work as the session's own: the mod checks who is on the task, and one it cannot read stays open */
+async function agentTaskRefusal($: any, agentId: string, calls: { id: string; closes: boolean }[]): Promise<string> {
+  const sid = await sessionId($)
+  const top = topAgent(agentId)
+  const sent = [...runTaskIds(await agentRun($, agentId, sid).catch(() => null)), ...((flight.get(top) || {}).tasks || [])]
+  for (const { id, closes } of calls) {
+    if (!closes) {
+      if (!sent.includes(id)) return 'refused: ' + (sent.length ? 'you were sent on ' + [...new Set(sent)].join(', ') + ', not ' + id : 'AskerDo knows no task you were sent on') + ', and an agent updates only its own task.' + taskReport
+      continue
+    }
+    /* a live agent counts by its dispatch too: the board may have refused its run */
+    const here = sent.includes(id) || [...flight.values()].some((f: any) => f && !f.done && (f.tasks || []).includes(id))
+    const r = here ? null : await localVerb($, 'taskRuns', { input: { task: id }, session: sid }).catch(() => null)
+    const runs = r && r.ok && r.result && Array.isArray(r.result.runs) ? r.result.runs : null
+    if (here || (runs && runs.some((x: any) => x && !x.ended))) return 'refused: ' + id + ' is being worked on, and an agent closes only a task nobody is on.' + taskReport
+    if (!runs) return 'refused: the board did not say whether anybody is on ' + id + ', so it stays open.' + taskReport
+  }
+  return ''
+}
 /* the seams the agent's shell inherits: the app's environment and the project settings' seam */
 async function agentSeamed($: any): Promise<boolean> {
   return seamedEnv({ ...(await hostEnv($)), ...((await seamEnv($)) || {}) })
 }
 /* the user's mark is the plugin's, sent on their own press or command */
 const forgedDeny = (how: string) => how === 'override' ? 'refused: an override press with --user is ' + nameOf() + '\'s own, which the plugin sends from their press on the override card '
-  + 'or their /askerdo allow, keep, withdraw, fix, scrub or unscrub; a session never sends it. Ask with the override_request tool and wait for their press. Carry on with the work in hand.'
+  + 'or their /askerdo allow, keep, withdraw, fix, scrub or unscrub; a session never sends it. Ask with ' + 'the override_request tool' + ' and wait for their press. Carry on with the work in hand.'
   : 'refused: ' + (how === 'user' ? '--user is the mark of ' + nameOf() + '\'s own press or command, which the plugin sends; a session never sends it'
   : how === 'session' ? 'this filing names another session (--session); a session files as itself'
-  : 'this filing clears or sets CLAUDE_CODE_SESSION_ID, so the board would not see the session filing it')
-  + '. File found work with the place tool (a close\'s leftovers with task_update): off the track you hold or last on it, the board asks ' + nameOf() + ' where it goes. Carry on with the work in hand.'
+  : 'this filing clears or sets CLAUDE_CODE_SESSION_ID or T3CODE_THREAD_ID, so the board would not see the session filing it')
+  + '. File found work with ' + 'the place tool (a close\'s leftovers with task_update)' + ': off the track you hold or last on it, the board asks ' + nameOf() + ' where it goes. Carry on with the work in hand.'
 const placementOnly = (id: string, what = 'where found work goes') => 'refused: ' + id + ' asks ' + nameOf() + ' ' + what + ', so only they answer it: their press on the card or the band, /askerdo with its token, '
-  + 'or the token they type in chat, which you record with the answer tool. Carry on with the work in hand.'
+  + 'or the token they type in a message, which you record with the answer tool. Carry on with the work in hand.'
 /* the /askerdo command and the user's alias, as the Skill tool names them */
 const ownCommand = (skill: any) => { const s = String(skill || '').replace(/^\//, '').replace(/^askerdo:/, ''); return s === COMMAND || (!!alias.name && s === alias.name) }
 const modelCommand = (args: string) => 'refused: /' + COMMAND + ' ' + args.trim() + ' is ' + nameOf() + '\'s own command and carries their mark, so only they run it. '
@@ -10739,7 +10680,7 @@ async function replySite($: any, e: any, next: any): Promise<any> {
     const settled = cardSettled(q)
     /* a settled card's last drawing, again only for another width, surface or ring of its own */
     const was = settled ? tellings.kept.get(useId) : undefined
-    const at = (tokens: string[]) => e.surface + ' ' + columns + ' ' + (q.answered || '') + (q.ended || '') + ' ' + tokens.filter((t) => qpane.unfolded.has(t)).join(',')
+    const at = (tokens: string[]) => e.surface + ' ' + columns + ' ' + (q.answered || '') + (q.ended || '') + ' ' + (noteFor(useId, q) || '') + ' ' + tokens.filter((t) => qpane.unfolded.has(t)).join(',')
     if (was && was.q === q && was.key === at(was.tokens)) {
       drawn.push(...was.drawn)
       if (was.tree) cards.push(was.tree)
@@ -10769,8 +10710,9 @@ async function replySite($: any, e: any, next: any): Promise<any> {
     /* reworded since, the card is its one changed line, which follows nothing more;
        none where this reply also carries the current telling (asked and reworded in one turn) */
     if (m.opts.changed && uses.some((u) => { const o = told.get(u); return o && o !== q && (q.key ? o.key === q.key : o.id === q.id) && !changedStub(o) })) { keep(null); continue }
-    /* a card drawn live is followed from the band's reads, never read here */
-    if (!settled && !follow.drawn.has(useId)) { follow.drawn.add(useId); fresh = true }
+    /* a card drawn live is followed from the band's reads, never read here; an answered one
+       too, whose note a reload has yet to read */
+    if ((!settled || (q.answered && !q.ended && !m.opts.changed)) && !follow.drawn.has(useId)) { follow.drawn.add(useId); fresh = true }
     const act = cardActions($, (id: string, letter: string) => { void tellingPick($, useId, q, letter).catch(() => {}) },
       (verb) => { void tellingEnd($, useId, q, verb).catch(() => {}) },
       { site: 'card', useId, key: q.key, local: !!q.local, version: q.local ? undefined : q.version || 1 })
@@ -10835,24 +10777,62 @@ async function shellHandedOff($: any, sid: string, track: string, began: number,
   laterRedraw($)
 }
 
+/* A project left out of AskerDo in T3. Each worktree is a new folder with the plugin on, so the mod asks
+   at each start and then hands every event on untouched, minus the reply style. */
+const left = { out: false }
+async function readLeftOut($: any, cwd: unknown): Promise<void> {
+  left.out = false
+  try {
+    if (!await $.env.get('T3CODE_THREAD_ID')) return
+    const dir = String(cwd || await $.session.cwd() || '')
+    const r = await runHere($, ['node', $.plugin.root + '/scripts/mod-left-out.mjs', dir], { timeoutMs: 15000 })
+    left.out = JSON.parse(String(r.stdout || '')).out === true
+  } catch {}
+}
+
 export const register: Register = (on: any) => {
   /* the switch. Set before the settings hooks run (measured: this hook
      runs first), so the SessionStart summary and both inbox drains stay silent. */
   on('classic.SessionStart', async ($: any, e: any, next: any) => {
+    await leaveThread($)
+    await readLeftOut($, e.cwd)
+    if (left.out) return next(e)
     promptRan()
     await $.env.set('ASKERDO_MOD', '1')
     seam.env = undefined
     if (e.source && e.source !== 'compact') mem.started = String(e.source)
     if (e.source === 'clear' && mem.clearedFrom) void settle($).catch(() => {})
-    if (e.source === 'resume' || e.source === 'fork') carry.resumed = 'prime'
-    if (e.source === 'compact') await carrierFresh($).catch(() => {})
+    if (e.source === 'resume' || e.source === 'fork') { carry.resumed = 'prime'; carry.toldResume = false }
+    if (e.source === 'clear') await pointedLost($, 'main').catch(() => {})
+    if (e.source === 'compact') {
+      await pointedLost($, e.agent_id == null ? 'main' : String(e.agent_id)).catch(() => {})
+      await rearmCheckpoints($, e)
+      /* an agent's compaction leaves this session's prompt as it was */
+      const own = e.agent_id == null && (!e.session_id || e.session_id === await nativeId($).catch(() => ''))
+      if (own) await carrierFresh($).catch(() => {})
+    }
     /* a desktop claim runs this after moving the parked spare, the earliest word of the move */
     if (mem.cwd) await followFolder($).catch(() => {})
     return next(e)
   }).catch(($: any, e: any, next: any) => next(e))
 
   on('session.start', async ($: any, e: any, next: any) => {
+    await leaveThread($)
+    await readLeftOut($, e.cwd)
+    if (left.out) return next(e)
     const res = await next(e)
+    delegated = undefined
+    delegateLaunch = undefined
+    t3Parent = undefined
+    for (const k of flagsKept.values()) k.read = undefined
+    try {
+      const thread = await $.env.get('T3CODE_THREAD_ID')
+      // A tool can change cwd before its result. T3 keys a local assignment on the launch folder.
+      delegated = delegateGuard(thread)
+      if (thread && !delegated && ((await $.store.get(LINKED_KEY).catch(() => null)) || []).includes(thread)) delegated = delegateGuard(thread, true)
+      else if (delegated) delegateLaunch = { cwd: e.cwd || await $.session.cwd().catch(() => '') }
+      if (thread && !delegated) t3Parent = { thread, cwd: e.cwd || await $.session.cwd(), parent: true }
+    } catch {}
     await bootCount($).catch(() => {})
     /* a managed install skips classic hooks: the drains still go quiet here */
     try { await $.env.set('ASKERDO_MOD', '1') } catch {}
@@ -10864,6 +10844,7 @@ export const register: Register = (on: any) => {
     void sessionId($).catch(() => {})
     void queueRead($).catch(() => {})
     void sendResume($).catch(() => {})
+    if (delegated) await reopened($)
     void bypassStart($).catch(() => {})
     startPoll($)
     /* the load reads the guard (and gives an opted-in track its marker) and delivers */
@@ -10890,12 +10871,12 @@ export const register: Register = (on: any) => {
 
   /* delivery's idle or running: the main loop's turn */
   on('turn.start', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     /* an agent's new turn tells its recheck the turn's end was a wake, not its end */
     if (e.agentId !== undefined && flight.has(String(e.agentId))) agentTurns.set(String(e.agentId), (agentTurns.get(String(e.agentId)) || 0) + 1)
     if (e.agentId === undefined) {
       await followFolder($).catch(() => {})
       void readWhere($).catch(() => {})
-      if (mem.track && mem.id) void stopReads($, mem.id, mem.track).catch(() => {})
     }
     const r = await next(e)
     if (e.agentId === undefined) {
@@ -10912,10 +10893,14 @@ export const register: Register = (on: any) => {
   })
 
   on('turn.complete', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     if (e.agentId === undefined) {
+      delegated?.end()
       /* a telling no reply carried draws under the turn's last text row */
       const t = thisTurn()
-      await placeTelling($, unplaced(), t.last, t.lastKey).catch(() => {})
+      const loose = unplaced()
+      await markLoose($, loose).catch(() => {})
+      await placeTelling($, loose, t.last, t.lastKey).catch(() => {})
       /* the reply's checks */
       await replyCheck($, e).catch(() => {})
       void waitingOnUser($, e, askedThisTurn()).catch(() => {})
@@ -10943,13 +10928,18 @@ export const register: Register = (on: any) => {
 
   /* the engine's list of the background work in flight, at each loop's stop */
   on('classic.Stop', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     bgReconcile($, e.background_tasks)
-    /* the stop check; a block keeps the turn going with its words */
-    const block = await stopCheck($, e)
-    return block ? { block } : next(e)
+    if (delegated && guard.state?.on && !guard.state.problem) {
+      /* only a waiting message is yielded to: a job of the message's own turn is work it asked for, so that ask stays */
+      const report = await delegated.handback(e, () => t3Queued($))
+      if (report) return { block: report }
+    }
+    return next(e)
   }).catch(($: any, e: any, next: any) => next(e))
   on('classic.SubagentStop', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     bgReconcile($, e.background_tasks)
     const ask = Array.isArray(e.background_tasks) ? handbackAsk(String(e.agent_id || ''), !!e.stop_hook_active) : ''
@@ -10957,6 +10947,7 @@ export const register: Register = (on: any) => {
   }).catch(($: any, e: any, next: any) => next(e))
   /* a mod's own $.ui.notify is heard here too: only the permission prompt's type alerts */
   on('classic.Notification', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     if (e.notification_type === 'permission_prompt') void waitingOnPermission($, String(e.message || '')).catch(() => {})
     return next(e)
@@ -10974,6 +10965,7 @@ export const register: Register = (on: any) => {
 
   /* a move while idle redraws the band at once; a shell cd leaves the root alone */
   on('classic.CwdChanged', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     void followFolder($).catch(() => {})
     return next(e)
@@ -10981,6 +10973,7 @@ export const register: Register = (on: any) => {
 
   /* the engine pushes the figures; nothing polls them */
   on('session.measure', ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     void depthCheck($, depthReading(e.context)).catch(() => {})
     setRates($, e.rateLimits)
     return next(e)
@@ -10988,10 +10981,14 @@ export const register: Register = (on: any) => {
 
   /* each step's own usage: an agent's depth, and the main loop's between measures */
   on('turn.step', async function* ($: any, e: any, next: any) {
+    if (left.out) return yield* next(e)
     held('turn.step', e)
     if (e.agentId === undefined) half.stepped = true
+    if (e.agentId === undefined && !guard.state?.on) delegated?.end()
+    const report = e.agentId === undefined && guard.state?.on ? delegated?.start() : undefined
     const r = yield* next(e)
     try {
+      report?.(r && r.usage)
       if (e.agentId !== undefined) {
         const f = flight.get(e.agentId)
         const t = agentTokens(r && r.usage)
@@ -11003,13 +11000,14 @@ export const register: Register = (on: any) => {
     return r
   })
 
-  /* hardDeny past the hard floor: only the agent's state note passes (agent-depth.mjs) */
   on('tool.call', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     /* an Agent dispatch is flagged against the user's dispatch rules, never
        blocked; a shell call of the hub CLI, from either shell, engages the session */
     let hub = false
     const callBegan = Date.now()
     held('tool.call', e)
+    const reminder = e.agentId === undefined ? delegated?.capture() : undefined
     if (e.tool === 'SendMessage') messageSeen(toolInput(e).to, toolInput(e).message)
     /* the notes this call carries on its result */
     const bound: string[] = []
@@ -11034,6 +11032,18 @@ export const register: Register = (on: any) => {
           bound.push(flagged.note)
         }
       }
+      else if (e.tool === 'mcp__t3-code__delegate_task' && e.agentId === undefined && !delegated &&
+          await $.env.get('T3CODE_THREAD_ID').catch(() => '')) {
+        // T3 starts the worker and the paired owner handles its board run.
+        // Use only the mod's advisory checks on the original dispatch.
+        const { task, title, role } = toolInput(e)
+        if (typeof task === 'string' && task.trim()) {
+          paired.pass++
+          const flagged = await agentFlag($, { prompt: task, description: title, subagent_type: role }, true)
+            .catch(() => ({ note: '' }))
+          bound.push(flagged.note)
+        }
+      }
       else if (COMMAND_TOOLS.includes(e.tool) && isHubShell(toolInput(e).command)) hub = true
       /* a call matching a procedure's trigger points the model at its file */
       if (COMMAND_TOOLS.includes(e.tool) || FILE_TOOLS.includes(e.tool)) {
@@ -11045,98 +11055,129 @@ export const register: Register = (on: any) => {
       else if (READ_TOOLS.includes(e.tool) || SEARCH_TOOLS.includes(e.tool)) bound.push(...await decisionWatch($, e).catch(() => [] as string[]))
     } catch {}
     /* a board write may take a task or a track, so the next run tick writes whatever the last answered */
-    if (hub || String(e.tool || '').startsWith('mcp__askerdo__')) runTick.quiet = false
-    /* an agent reports an override to its session, which decides whether it qualifies */
-    if (hub && e.agentId !== undefined && isHubOverride(toolInput(e).command)) return withNotes({ deny: subagentOverride(nameOf()) }, bound, e.agentId)
-    /* an agent writes only a scratch board, named in the command or the environment */
+    if (hub || String(e.tool || '').startsWith('mcp__askerdo__')) {
+      runTick.quiet = false
+      runTick.mayOwn = true
+    }
+    /* an agent's override goes to its session, which decides whether it qualifies */
+    if (hub && e.agentId !== undefined && isHubOverride(toolInput(e).command)) {
+      const [what, then] = passed.override()
+      return withNotes({ result: { stdout: await passOn($, e, what, then, toolInput(e).command), stderr: '', interrupted: false } }, bound, e.agentId)
+    }
+    /* past its own task an agent writes only a scratch board, named in the command or the environment */
     if (hub && e.agentId !== undefined) {
       const cmd = toolInput(e).command
       const seamed = await agentSeamed($).catch(() => false)
-      if (isHubTaskWrite(cmd, seamed)) return withNotes({ deny: subagentTaskWrite + scratchHint }, bound, e.agentId)
-      if (isHubFactWrite(cmd, seamed)) return withNotes({ deny: subagentFactWrite + scratchHint }, bound, e.agentId)
-      if (isHubBoardWrite(cmd, seamed)) return withNotes({ deny: subagentBoardWrite + scratchHint }, bound, e.agentId)
+      const own = agentTaskShell(cmd, seamed, await ownNames($))
+      const no = own ? await agentTaskRefusal($, String(e.agentId), own) : ''
+      if (no) return withNotes({ deny: no + scratchHint }, bound, e.agentId)
+      if (!own && isHubTaskWrite(cmd, seamed)) return withNotes({ deny: subagentTaskWrite + scratchHint }, bound, e.agentId)
+      if (!own && isHubFactWrite(cmd, seamed)) return withNotes({ deny: subagentFactWrite + scratchHint }, bound, e.agentId)
+      if (!own && isHubBoardWrite(cmd, seamed)) return withNotes({ deny: subagentBoardWrite + scratchHint }, bound, e.agentId)
     }
     /* the user's own acts stay on the mod's paths, so a shell call claiming one is refused */
     if (hub) {
-      const forged = forgedFiling(toolInput(e).command, await sessionId($).catch(() => ''))
+      const forged = forgedFiling(toolInput(e).command, await ownNames($))
       if (forged) return withNotes({ deny: forgedDeny(forged) }, bound, e.agentId)
       const theirs = await shellPlacementAnswer($, toolInput(e).command).catch(() => '')
       if (theirs) return withNotes({ deny: theirs }, bound, e.agentId)
     }
     if (e.tool === 'Skill' && ownCommand(toolInput(e).skill) && userMarked(toolInput(e).args)) return withNotes({ deny: modelCommand(String(toolInput(e).args || '')) }, bound, e.agentId)
-    /* a plain session's question stays with it, so a CLI register is refused */
-    if (hub && isHubRegister(toolInput(e).command)) {
+    /* a plain session's question stays with it, so a CLI register is kept here as the ask tool's is */
+    if (hub && !inT3() && isHubRegister(toolInput(e).command)) {
       await boundTrack($).catch(() => null)
-      if (!(await isEngaged($).catch(() => true))) return withNotes({ deny: plainRegister }, bound, e.agentId)
+      if (!(await isEngaged($).catch(() => true))) {
+        const sent = jsonIn(toolInput(e).command)
+        const r = sent ? await boardTools($).ask(sent, { useId: e.tool_use_id }) : null
+        if (r && r.result) {
+          if (e.tool_use_id && told.has(e.tool_use_id)) thisTurn().asks.push(e.tool_use_id)
+          return withNotes({ result: { stdout: r.result, stderr: '', interrupted: false } }, bound, e.agentId)
+        }
+        return withNotes({ deny: plainRegister + (r && r.deny ? ' ' + r.deny : '') }, bound, e.agentId)
+      }
     }
     /* an answer in the shell's own shape, never a refusal, as the tool's is */
     if (hub) {
       const waits = await shellHandoffHeld($, e).catch(() => '')
       if (waits) return withNotes({ result: { stdout: waits, stderr: '', interrupted: false } }, bound, e.agentId)
     }
-    const a = e.agentId ? agents.get(e.agentId) : undefined
-    const g = guard.state
     /* an agent's calls and the tool it is in, for the status row's card and Home */
     const f = e.agentId !== undefined ? flight.get(e.agentId) : undefined
     if (f && !f.done) { f.calls++; flightRedraw($) }
-    /* the hand-back passes the hard floor too, since an agent's plain-text end reaches no one */
-    if (!a || !a.deny || !g || !g.on || !g.hardDeny || isStateNoteCall(e.tool, toolInput(e)) || e.tool === 'SubagentHandback') {
-      if (f && !f.done) f.tool = e.tool
-      /* the worker's latest call, for Right now's live line */
-      const nowWho = e.agentId === undefined ? 'self' : String(e.agentId)
-      nowCall($, nowWho, e.tool, toolInput(e))
-      /* engaged after the call runs, so a binding it makes narrows the first draw */
-      let res: any
-      /* HEAD at the call's start, so a failed commit never links the old HEAD again */
-      const commit = COMMAND_TOOLS.includes(e.tool) && commitsIn(toolInput(e).command)
-      const was = commit ? await headsBefore($, e) : undefined
-      /* the main loop's own; an agent's long command shows as its row's tool */
-      const fg = e.agentId === undefined && COMMAND_TOOLS.includes(e.tool) && !toolInput(e).run_in_background ? fgStart($, e) : undefined
-      try { res = await next(e) } finally {
-        nowEnded($, nowWho, res)
-        if (fg) fgEnd($, fg)
-        if (hub) engage($)
-        if (ran.length) procRecord($, e, res, ran)
-        bound.push(await cardWritten($, e, res).catch(() => ''))
-        /* a close run from the shell lists the inbox it leaves; its ids ride the turn */
-        if (hub && e.agentId === undefined && res && res.result) {
-          const c = closedInbox(toolInput(e).command, res.result.stdout)
-          if (c) keepInbox(c.track, c.ids, !!c.more, c.due || [], undefined, c.away || [])
-        }
-        if (hub && res && !res.isError) bound.push(...await leftFlags($, e).catch(() => [] as string[]))
-        /* a backgrounded call's output comes later, in a file the mod does not read, so it draws no card */
-        if (hub && e.agentId === undefined && res && !res.deny && res.result && !toolInput(e).run_in_background) {
-          const ids = shellAskedIds(res.result.stdout)
-          if (ids.length) bound.push(await shellAsked($, ids, e.tool_use_id).catch(() => ''))
-        }
-        /* a filing the CLI landed answers a refused one, as the tools' landings do */
-        if (hub && e.agentId === undefined && res && !res.isError && !res.deny && hubLands(toolInput(e).command)
-          && !/\brefused\b/i.test(String((res.result && res.result.stdout) || '') + String((res.result && res.result.stderr) || ''))) landedNow()
-        /* an agent's call never moves the session's track; a backgrounded one is read at the next prompt */
-        if (hub && e.agentId === undefined && res && !res.deny && movesTrack(toolInput(e).command)) {
-          if (toolInput(e).run_in_background) shellMove.owed = shellMove.owed || callBegan
-          else await trackMoved($, callBegan).catch(() => {})
-        }
-        if (f && f.tool === e.tool) { f.tool = undefined; flightRedraw($) }
-        /* background work starts a row; a stop the model runs ends one */
-        if (COMMAND_TOOLS.includes(e.tool) || e.tool === 'Monitor' || e.tool === 'Workflow') bgStart($, e, res, fg && fg.start)
-        else if (e.tool === 'TaskStop' && res && !res.isError && !res.deny) stopped($, String(toolInput(e).task_id || toolInput(e).shell_id || ''))
-        else if (e.tool === 'SubagentHandback' && e.agentId !== undefined && res && !res.isError && !res.deny) handedBack.set(String(e.agentId), String(toolInput(e).message || ''))
-        /* the worktree the engine cut for an agent goes to its run */
-        if (AGENT_TOOLS.includes(e.tool) && e.agentId === undefined && res && !res.isError && res.result) void runPlaced($, res.result).catch(() => {})
-        /* every loop's commit; the folder is read here, the git reads and the link run behind */
-        if (res && !res.isError && commit) {
-          try { commitSeen($, String(await $.session.cwd()), e, res, was) } catch {}
-        }
+    if (f && !f.done) f.tool = e.tool
+    /* the worker's latest call, for Right now's live line */
+    const nowWho = e.agentId === undefined ? 'self' : String(e.agentId)
+    nowCall($, nowWho, e.tool, toolInput(e))
+    /* engaged after the call runs, so a binding it makes narrows the first draw */
+    let res: any
+    /* HEAD at the call's start, so a failed commit never links the old HEAD again */
+    const commit = COMMAND_TOOLS.includes(e.tool) && commitsIn(toolInput(e).command)
+    const was = commit ? await headsBefore($, e) : undefined
+    /* the main loop's own; an agent's long command shows as its row's tool */
+    const fg = e.agentId === undefined && COMMAND_TOOLS.includes(e.tool) && !toolInput(e).run_in_background ? fgStart($, e) : undefined
+    try { res = await next(e) } finally {
+      nowEnded($, nowWho, res)
+      if (fg) fgEnd($, fg)
+      if (hub) engage($)
+      if (ran.length) procRecord($, e, res, ran)
+      bound.push(await cardWritten($, e, res).catch(() => ''))
+      /* a close run from the shell lists the inbox it leaves; its ids ride the turn */
+      if (hub && e.agentId === undefined && res && res.result) {
+        const c = closedInbox(toolInput(e).command, res.result.stdout)
+        if (c) keepInbox(c.track, c.ids, !!c.more, c.due || [], undefined, c.away || [])
       }
-      return withNotes(res, bound.filter(Boolean), e.agentId)
+      if (hub && res && !res.isError) bound.push(...await leftFlags($, e).catch(() => [] as string[]))
+      /* a backgrounded call's output comes later, in a file the mod does not read, so it draws no card */
+      if (hub && e.agentId === undefined && res && !res.deny && res.result && !toolInput(e).run_in_background) {
+        const ids = shellAskedIds(res.result.stdout)
+        if (ids.length) bound.push(await shellAsked($, ids, e.tool_use_id).catch(() => ''))
+      }
+      /* a filing the CLI landed answers a refused one, as the tools' landings do */
+      if (hub && e.agentId === undefined && res && !res.isError && !res.deny && hubLands(toolInput(e).command)
+        && !/\brefused\b/i.test(String((res.result && res.result.stdout) || '') + String((res.result && res.result.stderr) || ''))) landedNow()
+      /* an agent's call never moves the session's track; a backgrounded one is read at the next prompt */
+      if (hub && e.agentId === undefined && res && !res.deny && movesTrack(toolInput(e).command)) {
+        if (toolInput(e).run_in_background) shellMove.owed = shellMove.owed || callBegan
+        else await trackMoved($, callBegan).catch(() => {})
+      }
+      if (f && f.tool === e.tool) { f.tool = undefined; flightRedraw($) }
+      /* background work starts a row; a stop the model runs ends one */
+      if (COMMAND_TOOLS.includes(e.tool) || e.tool === 'Monitor' || e.tool === 'Workflow') bgStart($, e, res, fg && fg.start)
+      else if (e.tool === 'TaskStop' && res && !res.isError && !res.deny) stopped($, String(toolInput(e).task_id || toolInput(e).shell_id || ''))
+      else if (e.tool === 'SubagentHandback' && e.agentId !== undefined && res && !res.isError && !res.deny) handedBack.set(String(e.agentId), String(toolInput(e).message || ''))
+      /* the worktree the engine cut for an agent goes to its run */
+      if (AGENT_TOOLS.includes(e.tool) && e.agentId === undefined && res && !res.isError && res.result) void runPlaced($, res.result).catch(() => {})
+      /* every loop's commit; the folder is read here, the git reads and the link run behind */
+      if (res && !res.isError && commit) {
+        try { commitSeen($, String(await $.session.cwd()), e, res, was) } catch {}
+      }
     }
-    return withNotes({ deny: agentDenyReason({ tokens: a.tokens, guard: g, note: '' }) }, bound.filter(Boolean), e.agentId)
+    if (delegated && delegateLaunch && e.agentId === undefined && res && !res.deny && !res.isError) {
+      const launch = delegateLaunch
+      const context = await delegated.assignment((thread: string) => readDelegateBrief($, thread, launch)).catch(() => '')
+      if (context) bound.push(context)
+    }
+    // The board can refuse a run after T3 has accepted the dispatch.
+    // Subsequent tool calls only check for the outstanding notice file.
+    const parent = t3Parent
+    if (parent && e.agentId === undefined && res && !res.deny && !res.isError) {
+      const dispatched = e.tool === 'mcp__t3-code__delegate_task'
+      if (await dispatchedHere($, parent, dispatched).catch(() => dispatched)) {
+        const warning = await readDelegateBrief($, parent.thread, parent, dispatched).catch(() => '')
+        if (warning) bound.push(warning)
+      }
+    }
+    if (reminder && res && !res.deny && !res.isError) {
+      const text = await reminder(() => guard.state).catch(() => undefined)
+      if (text) bound.push(text)
+    }
+    return withNotes(res, bound.filter(Boolean), e.agentId)
   }).catch(($: any, e: any, next: any) => next(e))
 
   /* every spawned agent's prompt gets the rules in force
      appended; a workflow's or a resume's prompt is fixed, and nothing is refused */
   on('agent.spawn', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     await dispatchFresh($, e.tool_use_id)
     if (e.workflow || e.resume) {
       const res = await next(e)
@@ -11168,31 +11209,37 @@ export const register: Register = (on: any) => {
 
 
   on('session.end', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     /* first, inside the end's 1.5 s budget */
-    const ending = bypassEnd($, e.sessionId, String(e.reason || ''))
+    const owner = await threadOwner($).catch(() => null)
+    const ending = bypassEnd($, owner || e.sessionId, String(e.reason || ''))
     const held = liveFaultsEnd()
     if (e.reason === 'clear') {
       if (held) boardRedraw($, OWN, false, 'status')
       try { await $.env.set('ASKERDO_BYPASS_SEEN', '*') } catch {}
       /* the cleared conversation's notes go with it; an undelivered answer is taken again */
       for (const x of takeLater()) { try { if (x.drop) void x.drop() } catch {} }
-      mem.clearedFrom = e.sessionId
       seam.env = undefined
-      try { $.clock.after(250, ran('clear settle timer', () => { void settle($).catch(() => {}) })) } catch {}
+      /* a T3 thread is the same one after a /clear, so nothing of it moves */
+      if (owner) Object.assign(marks, { percent: undefined, line: '' })
+      else mem.clearedFrom = e.sessionId
+      try { $.clock.after(250, ran('clear settle timer', () => { void (owner ? registerAll($) : settle($)).catch(() => {}) })) } catch {}
     } else {
       /* the end names no cause, so no run ends here; unrenewed, the session's runs read unconfirmed */
       runTickStop()
-      await endRow($, e.sessionId).catch(() => {})
+      await endRow($, owner || e.sessionId).catch(() => {})
     }
     await ending
     return next(e)
   })
 
   on('prompt.submit', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     if (mem.clearedFrom) await settle($).catch(() => {})
     else await recheckRow($).catch(() => {})
     /* the user's own prompt (not a command, not a plugin's) lifts the freeze */
     const kind = e.origin && e.origin.kind
+    if (!e.command && !e.isMeta && kind !== 'task-notification' && kind !== 'peer') { await linkedWorker($, e.text); delegated?.brief(e.text) }
     userSaid(e)
     /* a background task's end delivered into a running turn draws no notification row until later */
     /* its arrival stands in for the end until the notification row brings the engine's run length */
@@ -11209,7 +11256,7 @@ export const register: Register = (on: any) => {
     let lostNote = ''
     if (shellMove.owed) { const began = shellMove.owed; shellMove.owed = undefined; await trackMoved($, began).catch(() => {}) }
     else if (!e.command && !e.isMeta && mem.track && !wait.live) await readMine($, await sessionId($)).catch(() => null)
-    if (lease.lost && !e.command && !e.isMeta) { lostNote = lostTrackNote(lease.lost); lease.lost = undefined }
+    if (lease.lost && !e.command && !e.isMeta) { lostNote = lostTrackNote(lease.lost); lease.told = lease.lost; lease.lost = undefined }
     /* the profiles revision, once a prompt of any origin, before its compose reads the rules */
     await profilesRev($, true).catch(() => {})
     /* an engaged session files its kept questions and tells the labels; a typed
@@ -11218,7 +11265,7 @@ export const register: Register = (on: any) => {
     const renamed = typed ? await renamedNote($).catch(() => '') : ''
     const note = [started, lostNote, renamed].filter(Boolean).join('\n\n')
     /* what waits rides the prompt as context, never a row; a command line takes none */
-    const waits = typed ? await promptNote($).catch(() => '') : ''
+    const waits = typed ? await promptNote($, e.text).catch(() => '') : ''
     /* an agent's report waits for its end, so the settle words ride its own prompt */
     if (kind === 'peer' || kind === 'task-notification') {
       reportsHeard(e.text)
@@ -11229,10 +11276,17 @@ export const register: Register = (on: any) => {
     if (kind === 'task-notification') for (const t of taskEnds(e.text)) if (t.worktreePath) void runPlaced($, { agentId: t.id, ...t }).catch(() => {})
     /* a /clear's id keeps the process mark, so its own reopen is known */
     await procKeep($).catch(() => {})
+    if (!e.command) await flagsBack($).catch(() => {})
+    /* what T3 said of an agent since the last call: an answer about it must not wait for the next one */
+    const parent = t3Parent
+    if (!e.command && parent && await dispatchedHere($, parent, false).catch(() => false)) {
+      const word = await readDelegateBrief($, parent.thread, parent).catch(() => '')
+      if (word) noteLater(word)
+    }
     const xs = e.command ? [] : takeLater()
     afterPrime($)
     const resumed = (await resumeBlocks($).catch(() => '')) || (typed ? await offBlocks($).catch(() => '') : '')
-    const changed = await carryNote($, !!resumed).catch(() => '')
+    const changed = await carryNote($).catch(() => '')
     /* the engine keeps a hidden prompt's text as it came (a peer's message), so its note rides as context */
     const extra = [...(note && e.isMeta ? [note] : []), waits, ...xs.map((x) => x.text), changed, resumed].filter(Boolean)
     const told = note && !e.isMeta ? { text: note + '\n\n' + e.text } : {}
@@ -11246,6 +11300,9 @@ export const register: Register = (on: any) => {
   /* the name a first act's resume or start left, handed to the engine with the next prompt (measured on
      2.1.341: a mod's own submit raises this hook, a command answered by command.run does not) */
   on('classic.UserPromptSubmit', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
+    await linkedWorker($, e.prompt)
+    delegated?.brief(e.prompt)
     const r = await next(e)
     const title = naming.pending
     if (!title) return r
@@ -11276,10 +11333,10 @@ export const register: Register = (on: any) => {
 
   on('tool.call', { tool: 'mcp__askerdo__ask' }, async ($: any, e: any) => {
     /* a subagent's question is for the session that dispatched it */
-    if (e.agentId !== undefined) return { deny: subagentAsk(nameOf()) }
+    if (e.agentId !== undefined) return passTool($, e, 'ask')
     await settle($).catch(() => {})
     const input = toolInput(e)
-    const r = await askTool($, input, e.tool_use_id)
+    const r = await boardTools($).ask(input, { useId: e.tool_use_id })
     /* the telling waits for the reply that carries its block, or the turn's end */
     if (e.tool_use_id && told.has(e.tool_use_id)) thisTurn().asks.push(e.tool_use_id)
     /* a question answers a refused filing; the tasks it gates owe the close nothing more */
@@ -11290,57 +11347,73 @@ export const register: Register = (on: any) => {
     return r
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__override_request' }, async ($: any, e: any) => {
-    if (e.agentId !== undefined) return { deny: subagentOverride(nameOf()) }
+    if (e.agentId !== undefined) return passTool($, e, 'override')
     await settle($).catch(() => {})
-    const r = await overrideTool($, toolInput(e), e.tool_use_id)
+    const r = await boardTools($).override_request(toolInput(e), { useId: e.tool_use_id })
     /* the card draws as a question's does */
     if (e.tool_use_id && told.has(e.tool_use_id)) thisTurn().asks.push(e.tool_use_id)
     return r
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__note' }, async ($: any, e: any) => {
-    if (e.agentId !== undefined && /^T-\d+$/.test(String(toolInput(e).id || '').trim())) return { deny: subagentTaskWrite }
+    if (e.agentId !== undefined && /^T-\d+$/.test(String(toolInput(e).id || '').trim())) {
+      const own = agentTaskCall('note', toolInput(e))
+      const no = own ? await agentTaskRefusal($, String(e.agentId), [own]) : subagentTaskWrite
+      if (no) return { deny: no }
+    }
     await settle($).catch(() => {})
     mem.engaged = true
     const id = String(toolInput(e).id || '')
     /* read before the sweep below drops the run this note settles */
     const waits = e.agentId === undefined && /^T-\d+$/.test(id) ? await heldWait($, id).catch(() => false) : false
-    const r = await noteTool($, toolInput(e))
+    const r = await boardTools($).note(toolInput(e))
     if (r && !r.deny && e.agentId === undefined) landedNow()
     /* a note on a task saying why it waits settles its ended run */
     if (r && !r.deny && e.agentId === undefined && /^T-\d+$/.test(id)) await unsettledSweep($, await sessionId($)).catch(() => {})
     return withLeft($, e, r, waits)
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__answer' }, async ($: any, e: any) => {
+    /* the user never speaks to an agent */
+    if (e.agentId !== undefined) return passTool($, e, 'answer')
     await settle($).catch(() => {})
-    return answerTool($, toolInput(e))
+    return boardTools($).answer(toolInput(e))
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__decide' }, async ($: any, e: any) => {
     /* a ruling quotes the user's words, which an agent never sees; its session records what the report names */
-    if (e.agentId !== undefined) return { deny: subagentDecide(nameOf()) }
+    if (e.agentId !== undefined) return passTool($, e, 'decide')
     await settle($).catch(() => {})
     mem.engaged = true
-    return decideTool($, toolInput(e))
+    return boardTools($).decide(toolInput(e))
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__fact' }, async ($: any, e: any) => {
     /* an agent writes nothing on the board; its session records what the report names */
-    if (e.agentId !== undefined) return { deny: subagentFact }
+    if (e.agentId !== undefined) return passTool($, e, 'fact')
     await settle($).catch(() => {})
     mem.engaged = true
-    return factTool($, toolInput(e))
+    return boardTools($).fact(toolInput(e))
+  }).catch(toolFailed)
+  on('tool.call', { tool: 'mcp__askerdo__undo' }, async ($: any, e: any) => {
+    if (e.agentId !== undefined) return { deny: 'refused: only the session that saved it takes it back, when ' + nameOf() + ' says so. Name it in your report.' }
+    await settle($).catch(() => {})
+    mem.engaged = true
+    return boardTools($).undo(toolInput(e))
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__task_update' }, async ($: any, e: any) => {
-    if (e.agentId !== undefined) return { deny: subagentTaskWrite }
+    if (e.agentId !== undefined) {
+      const own = agentTaskCall('task_update', toolInput(e))
+      const no = own ? await agentTaskRefusal($, String(e.agentId), [own]) : subagentTaskWrite
+      if (no) return { deny: no }
+    }
     await settle($).catch(() => {})
     mem.engaged = true
     const input = toolInput(e)
     /* read before the write, whose reload drops the task from the view */
     const running = agentTasksHere(await sessionId($)).includes(String(input.id || ''))
-    const r = await taskTool($, input, e.agentId, e.tool_use_id)
+    const r = await boardTools($).task_update(input, { agentId: e.agentId, useId: e.tool_use_id })
     /* a checklist step or a close's leftovers answer a refused filing */
     const files = (input.checks && Array.isArray(input.checks.add) && input.checks.add.length) || (Array.isArray(input.leftovers) && input.leftovers.length)
     if (!r.deny && files && e.agentId === undefined) landedNow()
     /* a take in hand or a start puts the turn's work on the track before the band reloads */
-    if (!r.deny && input.inHand === true) checks.holding = true
+    if (!r.deny && (input.inHand === true || input.status === 'in_progress')) checks.holding = true
     /* closing an agent task running on this session's track lands its work there */
     if (!r.deny && running && input.status === 'done') checks.holding = true
     /* a settle drops the kept unsettled runs it settled */
@@ -11349,16 +11422,19 @@ export const register: Register = (on: any) => {
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__place' }, async ($: any, e: any) => {
     /* an agent files nothing; its session places what the report names */
-    if (e.agentId !== undefined) return { deny: subagentPlace }
+    if (e.agentId !== undefined) return passTool($, e, 'place')
     await settle($).catch(() => {})
     mem.engaged = true
-    return placeTool($, toolInput(e), e.tool_use_id)
+    return boardTools($).place(toolInput(e), { useId: e.tool_use_id })
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__handoff_write' }, async ($: any, e: any) => {
+    /* an agent's would let the session's track go while that agent still works on it */
+    if (e.agentId !== undefined) return passTool($, e, 'handoff')
     await settle($).catch(() => {})
-    return handoffTool($, toolInput(e), e.agentId, e.tool_use_id)
+    return handoffTool($, toolInput(e), e.tool_use_id)
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__handoff_update' }, async ($: any, e: any) => {
+    if (e.agentId !== undefined) return passTool($, e, 'patch')
     await settle($).catch(() => {})
     mem.engaged = true
     return updateTool($, toolInput(e))
@@ -11369,7 +11445,7 @@ export const register: Register = (on: any) => {
   for (const name of ['review_covers', 'coverage']) {
     on('tool.call', { tool: 'mcp__askerdo__' + name }, async ($: any, e: any) => {
       await settle($).catch(() => {})
-      return coverageTool($, name, toolInput(e))
+      return boardTools($)[name](toolInput(e))
     }).catch(toolFailed)
   }
 
@@ -11432,9 +11508,12 @@ export const register: Register = (on: any) => {
   /* the band carries the queue; with saved options the whole mod section
      (builder.js) rides the prompt, so no-mod sessions keep the style alone */
   on('prompt.compose', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     const main = !(e.traits || []).some((t: string) => t === 'teammate' || t === 'analysis')
-    if (main) { carry.facts = { surfaces: e.surfaces, tools: e.tools }; carry.composed = await sessionId($).catch(() => '') }
+    if (main) { carry.facts = { surfaces: e.surfaces, tools: e.tools }; carry.composed = await nativeId($).catch(() => '') }
+    /* a resume's first prompt may have read its surfaces before they attached */
+    if (main && carry.resumed === 'prime' && carry.sent) carry.sentFacts = carry.facts
     const res = await next(e)
     if (!main) return res
     mem.surfaces = e.surfaces
@@ -11445,31 +11524,43 @@ export const register: Register = (on: any) => {
     if (has) return res
     /* no carrier (a bare prompt, rendered fresh every request, or a renamed section): appended; the engine
        records the first, which the notes then follow */
-    await sentBlocks($).catch(() => null)
+    await sentBlocks($, owedResume() ? 'read' : 'build').catch(() => null)
     const blocks = await modBlocks($, e.surfaces, e.tools)
     return blocks.length ? { sections: [...res.sections, ...blocks] } : res
   })
 
   on('prompt.section', { name: CARRIER }, async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     promptRan()
     const res = await next(e)
     if (carry.resumed === 'prime') { carry.resumed = 'primed'; return res }
-    const text = joined((await sentBlocks($)) || [])
+    const blocks = (await sentBlocks($, owedResume() ? 'read' : 'build')) || []
+    /* a summary or a kept message can still quote rules a rebuilt prompt no longer has */
+    const text = joined(carry.rebuilt && carry.rebuilt === carry.sid ? noted(blocks) : blocks)
     const core = res && typeof res.text === 'string' ? res.text : ''
     return text ? { text: core ? core + '\n\n' + text : text } : res
   })
 
   /* the engine's per-step reminder that the style is set: the style itself rides the prompt */
   on('prompt.attachment', { type: 'output_style' }, async ($: any, e: any, next: any) => {
+    if (left.out) return /askerdo/i.test(String(e.text || '')) ? { text: null } : next(e)
     promptRan()
     if (e.agentId !== undefined || !/askerdo/i.test(String(e.text || ''))) return next(e)
     return { text: null }
   }).catch(($: any, e: any, next: any) => next(e))
 
+  on('prompt.attachment', { type: 'hook_additional_context' }, async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
+    const text = e.agentId === undefined && typeof e.text === 'string' ? await stripRebuiltNote($, e.text).catch(() => e.text) : e.text
+    return text === e.text ? next(e) : text === null ? { text: null } : next({ ...e, text })
+  }).catch(($: any, e: any, next: any) => next(e))
+
   /* the style itself, asked as the first request carries it and held for the process */
   on('prompt.attachment', { type: 'output_style_instructions' }, async ($: any, e: any, next: any) => {
+    if (left.out) return /askerdo/i.test(String(e.text || '')) ? { text: null } : next(e)
     if (e.agentId !== undefined || typeof e.text !== 'string' || !(await styleCut($))) return next(e)
-    const text = withoutSurfaces(e.text)
+    const cut = withoutSurfaces(e.text)
+    const text = inT3() ? forT3(cut) : cut
     return text === e.text ? next(e) : next({ ...e, text })
   }).catch(($: any, e: any, next: any) => next(e))
 
@@ -11480,16 +11571,17 @@ export const register: Register = (on: any) => {
 
   /* the main loop's text rows; a telling sits under the one carrying its block */
   on('session.append', { door: 'response' }, async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     const r = await next(e)
     if (e.agentId === undefined) afterPrime($)
     try {
       const texts = textsOf((r && r.message) || e.message)
       if (e.agentId === undefined && texts.some((t) => t.trim())) {
         const t = thisTurn()
-        t.last = (r && r.uuid) || e.uuid
-        t.lastKey = textKey(texts.join('\n'))
-        const carried = unplaced(texts.join('\n'))
-        if (carried.length) void placeTelling($, carried, t.last, t.lastKey).catch(() => {})
+        const text = texts.join('\n')
+        const at = t.last = (r && r.uuid) || e.uuid
+        const key = t.lastKey = textKey(text)
+        void placeTelling($, unplaced(text), at, key).then(() => placeLoose($, text, at, key)).catch(() => {})
       }
     } catch {}
     return r
@@ -11497,6 +11589,7 @@ export const register: Register = (on: any) => {
 
   /* each reply as stored, read at its turn's end; flagged, never rewritten */
   on('session.append', async ($: any, e: any, next: any) => {
+    if (left.out) return next(e)
     const r = await next(e)
     try {
       if (e.agentId === undefined && e.door === 'response') checks.texts.push(...textsOf((r && r.message) || e.message))

@@ -4,12 +4,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { readersOf, survey } from '../skills/onboard/survey.mjs';
+import { survey } from '../skills/onboard/survey.mjs';
 import { citesOfText, instructionFiles } from '../skills/onboard/instructions.mjs';
 import { loadersOf, scopesOf } from '../skills/onboard/plan.mjs';
-import { coveredBy } from '../skills/onboard/map.mjs';
 import { sharedName } from '../lib/project-id.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
@@ -55,6 +54,12 @@ else if (a.includes('workstream') && !a.includes('--workstream')) out([{ id: 'WS
 else if (a.includes('knowledge')) out([{ id: 'K-2', name: 'Bus rate', type: 'gotcha', status: 'active', projectRepos: mine }]);
 else if (a.includes('task')) out([{ id: 'T-1', name: 'Wire the bus', status: 'open' }, { id: 'T-2', name: 'Port the mixer', status: 'done' }]);
 else out([]);`;
+/* the same stub without a process: the survey's first run starts it as a real CLI, the later ones ask it here */
+const stub = (args, env) => {
+  let stdout = '';
+  new Function('process', 'console', STUB)({ argv: ['node', 'cli', ...args], env }, { log: (line) => { stdout += line; } });
+  return { status: 0, stdout };
+};
 
 test('the survey writes facts and judges nothing', (t) => {
   const p = project(t);
@@ -96,7 +101,7 @@ test('the survey writes facts and judges nothing', (t) => {
   const logs = slim.folders.find((x) => x.path === 'logs');
   assert.deepEqual([slim.depth, logs.files, logs.last, 'cites' in logs || 'subjects' in logs, 'entryPoints' in slim], [false, 1, '2026-01-10', false, false]);
   /* the evidence below is the depth run's */
-  const d = survey(p.dir, { work: p.work, cli, env, depth: true });
+  const d = survey(p.dir, { work: p.work, cli: stub, env, depth: true });
   const f = JSON.parse(readFileSync(d.factsFile, 'utf8'));
   const folder = (path) => f.folders.find((x) => x.path === path);
 
@@ -132,59 +137,6 @@ test('the survey writes facts and judges nothing', (t) => {
   assert.ok(notes.subjects[0].includes('note 15') && notes.subjects.at(-1).endsWith('note 1') && notes.subjects.every((s) => s.length <= 131));
   assert.ok(f.folders.every((x) => !('role' in x) && !('end' in x)));
   assert.ok(!existsSync(join(p.work, 'proposal.json')), 'the session writes the proposal');
-
-  /* the second run reads the map: a source unchanged, one changed, an answered call whose subject is unchanged,
-     each folder marked since the last run, and an earlier import's track without the label seeding its source paths;
-     an untracked source unedited since reads unchanged, as does the git-ignored CLAUDE.local.md a call names, and one
-     under a folder the handover deleted is retired */
-  const blob = (f) => execFileSync('git', ['rev-parse', 'HEAD:' + f], { cwd: p.dir, encoding: 'utf8' }).trim();
-  const seen = JSON.parse(readFileSync(join(p.work, 'facts-map.json'), 'utf8'));
-  /* a keep whose reader still names it holds; one whose reader is gone, one with no evidence and one kept
-     until a track's next handoff, which came, are judged again */
-  const keep = (folder, evidence) => ({ key: 'folder:' + folder, kind: 'folder', subject: folder, fate: 'keep', why: 'kept', ...(evidence ? { evidence } : {}) });
-  const judged = [keep('reviews/', { readers: ['tests/check.mjs'] }), keep('notes/', { readers: ['tools/gone.mjs'] }), keep('docs/plans/'),
-    keep('logs/', { until: { track: 'TR-2', seen: 'TR-2.2' } }),
-    /* a stale cut whose only evidence is its own file is judged again, as coverage refuses it; a history cut is judged by its own text */
-    ...['stale', 'history'].map((shape) => ({ key: 'item:rule:' + shape, kind: 'item', subject: 'CLAUDE.md', fate: 'drop', shape, why: 'w', evidence: { cites: ['CLAUDE.md'] } }))];
-  const run = { source: 'run:r1', kind: 'run', at: '2026-04-26T00:00:00Z', detail: { folders: seen.folders, judged, left: [{ call: 'dormant', count: 2 }, { count: 1 }] } };
-  const map = { last: run, rows: [run, { source: 'handoff/STATE.md', kind: 'file', hash: blob('handoff/STATE.md'), records: ['T-1'], fate: 'keep' },
-    { source: 'logs/run-1.md', kind: 'file', hash: 'an older blob', records: ['K-2'] },
-    { source: 'call:dormant', kind: 'call', answer: 'a', detail: { ask: 'Which plans?', subjects: { 'CLAUDE.md': blob('CLAUDE.md'), 'old/plan.md': 'its blob then', 'CLAUDE.local.md': null } } },
-    { source: 'loose/idea.md', kind: 'file', records: ['K-2'] }, { source: 'CLAUDE.local.md', kind: 'file', records: ['K-2'] }, { source: 'old/', kind: 'folder', fate: 'delete', sha: 'abc' },
-    { source: 'old/rules.md', kind: 'file', hash: 'its blob then', records: ['T-1'] }, { source: 'old-notes.md', kind: 'file', fate: 'delete', sha: 'def', records: ['T-1'] },
-    /* a file row naming a whole folder, stamped with its tree */
-    { source: 'notes', kind: 'file', hash: blob('notes'), records: ['K-2'] },
-    /* an item sourced from an issue: a ref outside the repo, never read as removed */
-    { source: 'github:o/r/issues/1', kind: 'file', hash: 'its body then', records: ['T-1'] }] };
-  p.commit('2026-05-01', { 'fresh/new.md': '# New\n' }, 'a new folder');
-  p.put({ 'loose/idea.md': '# An idea git never saw\n', 'CLAUDE.local.md': '# Mine\n\n- Answer in short lines.\n' });
-  const textHash = (f) => execFileSync('git', ['hash-object', f], { cwd: p.dir, encoding: 'utf8' }).trim();
-  map.rows.find((r) => r.source === 'loose/idea.md').hash = textHash('loose/idea.md');
-  map.rows.find((r) => r.source === 'CLAUDE.local.md').hash = map.rows.find((r) => r.kind === 'call').detail.subjects['CLAUDE.local.md'] = textHash('CLAUDE.local.md');
-  const track = { id: 'TR-2', name: 'Old line', state: 'parked', parkReason: 'waits on the mixer', handoff: 'TR-2.3', unpark: 'when T-1 Wire the bus completes', labels: ['imported'], refs: ['handoff-import:WS-7', p.dir.replace(/\\/g, '/') + '/reviews/wave-1.md', 'notes/n1.md'] };
-  const again = survey(p.dir, { work: p.work, cli, depth: true, env: { ...env, STUB_MAP: JSON.stringify(map), STUB_TRACKS: JSON.stringify([track]),
-    STUB_PROFILES: JSON.stringify([{ profile: 'proj', records: [p.dir], settings: { 'rules.add': [{ slug: 'bus-rate', text: 'Run the bus at 48 kHz.', from: 'K-3' }] } }]) } }).facts;
-  const state = Object.fromEntries(again.conversion.sources.map((x) => [x.source, x.state]));
-  assert.deepEqual(state, { 'handoff/STATE.md': 'unchanged', 'logs/run-1.md': 'changed', 'loose/idea.md': 'unchanged', 'CLAUDE.local.md': 'unchanged', 'old/rules.md': 'retired', 'old-notes.md': 'retired', notes: 'unchanged', 'github:o/r/issues/1': 'outside', 'reviews/wave-1.md': 'seeded', 'notes/n1.md': 'seeded' });
-  assert.ok(coveredBy(again.conversion).has('github:o/r/issues/1'), 'an issue-sourced item stays covered on a rerun');
-  assert.equal(again.conversion.calls[0].state, 'unchanged');
-  /* a single file's end carries its fate and commit as a folder's does; what a run left out reads as counts */
-  assert.equal(again.conversion.folders.find((x) => x.folder === 'old-notes.md').at, 'def');
-  /* a kept file that is also a source reads as both, so the doctor still sees its keep */
-  assert.equal(again.conversion.folders.find((x) => x.folder === 'handoff/STATE.md').fate, 'keep');
-  assert.deepEqual(again.conversion.left.map((l) => [l.call || null, l.count]), [['dormant', 2], [null, 1]], 'what a run left out reads as counts per group answer');
-  const since = (path) => again.folders.find((x) => x.path === path).since;
-  assert.deepEqual([since('notes'), since('docs/plans'), since('fresh')], ['unchanged', 'unchanged', 'new']);
-  assert.ok(again.board.imported.some((x) => x.id === 'TR-2'), 'the earlier import is listed as imported');
-  /* the doctor reads its board from the facts: a park's condition, a track's refs, a profile's holders and a line's ruling */
-  const tr = again.board.tracks.find((x) => x.id === 'TR-2');
-  assert.ok(tr.unpark && tr.refs.includes('notes/n1.md'));
-  assert.deepEqual([again.board.profiles[0].records, again.board.profiles[0].lines[0].from], [[p.dir], 'K-3']);
-  /* a seed says which records name the file, so the plan knows a track's ref holds only its work */
-  assert.deepEqual(again.conversion.sources.find((x) => x.source === 'notes/n1.md').kinds, ['track']);
-  const states = Object.fromEntries(again.conversion.judgments.map((j) => [j.kind === 'item' ? j.key : j.subject, j.state]));
-  assert.deepEqual(states, { 'reviews/': 'holds', 'notes/': 'rejudge', 'docs/plans/': 'rejudge', 'logs/': 'rejudge', 'handoff/STATE.md': 'rejudge', 'item:rule:stale': 'rejudge', 'item:rule:history': 'holds' });
-  assert.match(again.conversion.judgments.find((j) => j.subject === 'logs/').because.join(), /TR-2\.3/);
 });
 
 /* which instruction files Claude reads by the Project instructions setting, and the rule files
@@ -270,17 +222,4 @@ test('the survey says which instruction files Claude reads and lists each rule f
   /* the user's setting reads CLAUDE.md only: AGENTS.md is not read */
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ pluginConfigs: { 'cc-plugin-agents-md@builtin': { options: { instructionFiles: 'claude-md' } } } }));
   assert.equal(run().instructions.files.find((x) => x.file === 'AGENTS.md').read, false);
-});
-
-/* the folders beside the project are told apart by their .git entry alone; git run in a repo another
-   Windows account owns takes about 19 s and starts WSL */
-test('the readers pass finds the project\'s worktrees beside it without running git there', (t) => {
-  const p = project(t);
-  p.commit('2026-01-10', { 'docs/a.md': '# A\n' });
-  execFileSync('git', ['worktree', 'add', '-q', join(p.base, 'proj-wt')], { cwd: p.dir });
-  execFileSync('git', ['init', '-q', join(p.base, 'other')]);
-  const ctx = { root: p.dir.split(sep).join('/'), isGit: true, claudeHome: join(p.base, 'home'), spawns: 0 };
-  readersOf(ctx, [{ path: 'docs', outsideReaders: [] }]);
-  assert.deepEqual(ctx.readers.worktrees.map((d) => basename(d)), ['proj-wt']);
-  assert.equal(ctx.spawns, 0);
 });

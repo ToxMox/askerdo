@@ -438,7 +438,7 @@ const taskRec = (db, ref) => recordOf(db, ref, 'task');
 
 /* `task` depends on `on`. A loop is refused at write, with the chain that closes it. */
 export function addEdge(db, input, actor) {
-  const reason = needText(input && input.reason, 'an edge', 'reason');
+  const reason = String((input && input.reason) || '').trim();
   return tx(db, () => {
     const t = taskRec(db, input.task);
     const o = taskRec(db, input.on);
@@ -456,13 +456,13 @@ export function addEdge(db, input, actor) {
     const at = c.at;
     db.stmt('INSERT INTO depends (task, "on", reason, added, actor) VALUES (?, ?, ?, ?, ?)').run(t.key, o.key, reason, at, c.by);
     bumpVersion(db, t.key);
-    logLine(db, { at, verb: 'edit', kind: 'task', rec: headOf(t), changes: { dependsOn: [null, o.key] }, by: c.by, pc: c.pc, note: reason });
+    logLine(db, { at, verb: 'edit', kind: 'task', rec: headOf(t), changes: { dependsOn: [null, o.key] }, by: c.by, pc: c.pc, note: reason || undefined });
     return { task: t.fields.id, on: o.fields.id, added: true };
   });
 }
 
 export function removeEdge(db, input, actor) {
-  const reason = needText(input && input.reason, 'removing an edge', 'reason');
+  const reason = String((input && input.reason) || '').trim() || undefined;
   return tx(db, () => {
     const t = taskRec(db, input.task);
     const o = taskRec(db, input.on);

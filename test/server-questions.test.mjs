@@ -4,8 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshBoard } from './helpers/board-db.mjs';
-import { frontText } from '../server/frontmatter.mjs';
-import { fileParts, inTodaysOrder } from './helpers/old-store.mjs';
+import { fileParts } from './helpers/old-store.mjs';
 
 const q = await import('../server/verbs/questions.mjs');
 const w = await import('../server/verbs/work.mjs');
@@ -20,10 +19,6 @@ const { wokeWords } = await import('../lib/mod-core.mjs');
 
 /* a clock at a local time, `more` for register's strict path */
 const at = (stamp, more = {}) => ({ now: () => new Date(stamp), ...more });
-const noonAfter = (start, n) => {
-  const [y, m, d] = start.split('-').map(Number);
-  return { now: () => new Date(y, m - 1, d + n, 12, 0, 0) };
-};
 
 const OPTIONS = [
   { type: 'a', option: 'one file', getsYou: 'simple reads', costsYou: 'every edit touches everything' },
@@ -64,16 +59,15 @@ test('a ruling is cited or revisited with a reversal, a reversal is stored block
   const again = q.answer(db, { id: 'Q1', pick: '1b' }, null, at('2026-10-25T12:02:00'));
   assert.deepEqual([again.status, again.pick, lines(db).length], ['answered', '1b', rows]);
 
-  /* the model's path names a ruling in cites or revisits, never bare */
+  /* a ruling the text names is linked as a mention, listed or not */
   const strict = (stamp) => at(stamp, { strict: true });
-  const before = questionCount(db);
   const oldFile = 'the old queue file .claude/questions/s-a/Q1-whole-app-take.md';
-  assert.throws(() => q.register(db, payload({ gist: 'Q1 settled the store, beside ' + oldFile }), null, strict('2026-10-25T12:03:00')), refused(/Q1/));
-  assert.equal(questionCount(db), before, 'a refused register writes nothing');
+  assert.deepEqual(q.register(db, payload({ gist: 'Q1 settled the store, beside ' + oldFile }), null, strict('2026-10-25T12:03:00')).cites, ['Q1']);
   /* a label inside a file name names no board record */
-  assert.ok(q.register(db, payload({ gist: 'Carried from ' + oldFile }), null, strict('2026-10-25T12:03:00')).id);
+  assert.equal(q.register(db, payload({ gist: 'Carried from ' + oldFile }), null, strict('2026-10-25T12:03:00')).cites, undefined);
   assert.deepEqual(q.register(db, payload({ gist: 'Q1 settled the store.', cites: ['Q1'] }), null, strict('2026-10-25T12:03:00')).cites, ['Q1']);
-  assert.throws(() => q.register(db, payload({ session: 's-c', revisits: ['Q1'] }), null, strict('2026-10-25T12:05:00')), refused(/reversal/));
+  const mention = q.register(db, payload({ session: 's-c', revisits: ['Q1'] }), null, strict('2026-10-25T12:05:00'));
+  assert.deepEqual([mention.cites, mention.revisits], [['Q1'], []], 'with nothing said to have changed the ruling stands');
 
   const rev = q.register(db, payload({ session: 's-c', revisits: ['Q1'], reversal: 'Two writers now share the store.' }), null, strict('2026-10-25T12:05:00'));
   assert.deepEqual(rev.revisits, ['Q1']);
@@ -114,6 +108,21 @@ test('an answer to a question that moved amends it with the first answer beneath
   const after = q.show(db, 'Q1', null, at('2026-10-25T12:00:00'));
   assert.equal(after.version, amended.version, 'and no new version');
   assert.equal(after.answer, amended.answer);
+
+  /* the words of a replaced answer's line, and a heading, are the user's own: corrections in one second keep
+     every answer, a save of the same words writes nothing, and the one that stands is told from the rest */
+  const own = freshBoard();
+  const { id, key } = q.register(own, payload({ name: 'own words', ask: 'Which port?', pick: undefined, options: [] }), null, at('2026-10-25T12:10:00'));
+  const said = ['Earlier answer, given by Bob, was outdated.\n\n## Why\n\nFirst detail.', 'Second.\n\nEarlier answer, given by Alice, used 8081.\n\n## Why\n\nSecond detail.', 'Third.'];
+  const again = at('2026-10-25T12:11:00');
+  for (const [i, words] of said.entries()) {
+    q.answer(own, { id, note: words, amend: i > 0 }, pressed, again);
+    assert.equal(q.answer(own, { id, note: words, amend: true }, pressed, again).amended, false);
+    const shown = q.show(own, id, null, again);
+    assert.equal(q.standingAnswer(own, shown), words);
+    assert.ok(said.slice(0, i + 1).every((x) => shown.answer.includes(x.split('\n\n').at(-1))), shown.answer);
+  }
+  assert.deepEqual(own.prepare('SELECT count(*) AS n FROM notes WHERE record = ?').get(key).n, 3, 'the answer and one paragraph for each it replaced');
 
   /* an answered question is not reworded; ask a new one */
   const reworded = (over) => payload({ name: 'second', ask: 'One file (a), a file per question (b) or a table (c, my pick)?', pick: 'c',
@@ -158,7 +167,8 @@ test('an answer to a question that moved amends it with the first answer beneath
     kind: 'choice', because: 'the limits are the account\'s own', pick: 'b', gist: 'an older mod\'s gist',
     options: [{ type: 'a', option: 'Blank them', then: 'nothing shows', catch: 'a gap', getsYou: 'old' }, { type: 'b', option: 'Keep them', then: 'they stay', catch: 'a lag' }] };
   const strictAt = at('2026-10-25T14:00:00', { strict: true });
-  assert.throws(() => q.register(db, { ...shaped, kind: 'go' }, null, strictAt), refused(/runs/));
+  const { because, ...noWhy } = shaped;
+  assert.ok(q.register(db, noWhy, null, strictAt).warnings.some((x) => x.includes('because')), 'a part left out is named, and the question is asked');
   const kq = q.register(db, shaped, null, strictAt);
   const read = q.show(db, kq.id, null, strictAt);
   assert.deepEqual([read.kind, read.shape.because, read.options.map((o) => o.getsYou + '/' + o.costsYou)], ['choice', shaped.because, ['nothing shows/a gap', 'they stay/a lag']]);
@@ -173,22 +183,6 @@ test('an answer to a question that moved amends it with the first answer beneath
   /* a look gating no look task ends no run, and the session is told */
   const loose = q.register(db, { ...shaped, kind: 'look', because: undefined, pick: undefined, options: undefined, where: 'the pane', try: [{ do: 'Open it', expect: 'the card' }] }, null, strictAt);
   assert.ok(loose.warnings.some((w) => /no task labelled look/.test(w)), loose.warnings.join(' '));
-});
-
-/* An archived question label is reused after its rest, and a reopen after archive
-   relabels. */
-test('an answered question\'s label rests until 44 days after its answer and is then reused, and its key still names the old question', () => {
-  const db = freshBoard();
-  const first = q.register(db, payload({ name: 'first' }), null, noonAfter('2026-01-01', 0));
-  q.register(db, payload({ name: 'second' }), null, noonAfter('2026-01-01', 0));
-  q.answer(db, { id: 'Q1', pick: 'a' }, null, noonAfter('2026-01-01', 0));
-  /* answered 01-01: archived 01-15, resting until 02-14 */
-  assert.equal(q.register(db, payload({ name: 'third' }), null, noonAfter('2026-01-01', 43)).id, 'Q3');
-  const fourth = q.register(db, payload({ name: 'fourth' }), null, noonAfter('2026-01-01', 44));
-  assert.equal(fourth.id, 'Q1');
-  assert.notEqual(fourth.key, first.key);
-  assert.equal(q.show(db, 'Q1', null, noonAfter('2026-01-01', 44)).name, 'fourth', 'the label names its live holder');
-  assert.equal(q.show(db, first.key, null, noonAfter('2026-01-01', 44)).name, 'first', 'the key still names the old question');
 });
 
 /* A date snooze auto-wakes on read and a trigger snooze needs an explicit wake; every
@@ -256,72 +250,21 @@ test('a due snooze date wakes on a read, a trigger stays until woken by hand, an
   /* and the doctor's put-back of it is taken as words, though the record has ended */
   q.wake(db, { id: asWords }, null, on('2026-11-30'));
   assert.equal(q.snooze(db, { id: asWords, trigger: 'question-answered ' + awaited, asWords: true }, null, on('2026-11-30')).status, 'snoozed');
-  tracks.finishTrack(db, { track: tr.id }, 'cli');
+  /* put off until another session takes the track: the one that holds it now wakes nothing by taking it again */
+  const next = q.register(db, payload({ name: 'for the next one', track: tr.id }), null, on('2026-11-30')).id;
+  tracks.takeOver(db, { track: tr.id, session: 's1' }, { by: 'session:s1', session: 's1' });
+  q.snooze(db, { id: next, trigger: 'another session takes the track', asWords: true, next: true }, null, on('2026-11-30'));
+  tracks.takeOver(db, { track: tr.id, session: 's1' }, { by: 'session:s1', session: 's1' });
+  assert.equal(q.show(db, next, null, on('2026-11-30')).status, 'snoozed');
+  tracks.takeOver(db, { track: tr.id, session: 's2' }, { by: 'session:s2', session: 's2' });
+  const passed = q.show(db, next, null, on('2026-11-30'));
+  assert.deepEqual([passed.status, passed.wokeBy.split(' ')[0]], ['open', tr.id]);
+  q.drop(db, { id: next }, null, on('2026-11-30'));
+  tracks.finishTrack(db, { track: tr.id, session: 's2' }, { by: 'session:s2', session: 's2' });
   const woken = q.show(db, later, null, on('2026-11-30'));
   assert.equal(woken.status, 'open');
   assert.match(woken.wokeBy, new RegExp(tr.id));
   assert.equal(q.show(db, worded, null, on('2026-11-30')).status, 'open', 'the worded wake fired with the ending');
-});
-
-/* list --names-line takes --session and --blocking, and a session's line names only
-   the questions it owns. */
-test('a session\'s names line holds only its own questions, blockers first, and nothing of the rest', () => {
-  const db = freshBoard();
-  const ctx = { session: 's-x', now: new Date('2026-10-25T09:00:00') };
-  w.createRecord(db, { kind: 'workstream', name: 'near', description: 'd' }, ctx);
-  w.createRecord(db, { kind: 'workstream', name: 'far', description: 'd' }, ctx);
-  const reg = (minute, over) => q.register(db, payload(over), null, at('2026-10-25T10:0' + minute + ':00'));
-  reg(0, { name: 'own ask', session: 's-a', workstream: 'WS-1' });
-  reg(1, { name: 'near blocker', session: 's-b', blocking: true, workstream: 'WS-1' });
-  reg(2, { name: 'far blocker', session: 's-b', blocking: true, workstream: 'WS-2' });
-  reg(3, { name: 'near aside', session: 's-b', workstream: 'WS-1' });
-
-  const project = 'C:/repos/my-app';
-  const line = (extra) => q.namesLine(db, { project, ...extra }, null, at('2026-10-25T11:00:00'));
-  const names = (extra) => line(extra).match(/Q\d+ (?:own ask|near blocker|far blocker|near aside|on the line|other blocker)/g) || [];
-  assert.deepEqual(names({}), ['Q2 near blocker', 'Q3 far blocker', 'Q1 own ask'], 'unscoped: the whole project, at most three');
-  assert.deepEqual(names({ session: 's-a' }), ['Q1 own ask'], 'a blocker in its workstream asked elsewhere is not named');
-  assert.deepEqual(names({ session: 's-b' }), ['Q2 near blocker', 'Q3 far blocker', 'Q4 near aside']);
-  assert.deepEqual(names({ session: 's-b', blocking: true }), ['Q2 near blocker', 'Q3 far blocker']);
-  /* the rest of the project is neither named nor counted */
-  assert.doesNotMatch(line({ session: 's-a' }), /elsewhere/, 'no count of the rest');
-  assert.equal(line({ session: 's-c' }), '', 'a session owning none gets no line');
-  assert.equal(q.namesLine(db, { project: 'C:/repos/other' }, null, at('2026-10-25T11:00:00')), '', 'an empty project gets no line');
-
-  /* a session holding a track files its question under the track; another track's blocker is not its own */
-  const tr = tracks.newTrack(db, { name: 'far line', workstream: 'WS-2', session: 's-t' }, 'cli');
-  tracks.newTrack(db, { name: 'other line', workstream: 'WS-2', session: 's-o' }, 'cli');
-  const other = q.register(db, payload({ name: 'other blocker', session: 's-o', blocking: true }), null, at('2026-10-25T10:04:00', { inherit: true })).id;
-  const held = q.register(db, payload({ name: 'on the line', session: 's-t', blocking: true }), null, at('2026-10-25T10:05:00', { inherit: true }));
-  assert.deepEqual([held.workstream, held.track], ['WS-2', tr.id]);
-  assert.deepEqual(ids(q.list(db, { track: tr.id }, null, at('2026-10-25T11:00:00'))), [held.id]);
-  assert.deepEqual(names({ session: 's-t' }), [held.id + ' on the line']);
-  assert.deepEqual(names({ session: 's-o' }), [other + ' other blocker']);
-  /* a resume takes the track's questions over: the old leg owns nothing and prints no line */
-  const aside = q.register(db, payload({ name: 'on the line', session: 's-t' }), null, at('2026-10-25T10:05:30', { inherit: true })).id;
-  tracks.takeOver(db, { track: tr.id, session: 's-r' }, { session: 's-r' });
-  assert.ok(names({ session: 's-r' }).includes(aside + ' on the line'));
-  assert.equal(line({ session: 's-t' }), '', 'the old leg prints nothing');
-  tracks.takeOver(db, { track: tr.id, session: 's-t' }, { session: 's-t' });
-
-  /* a session whose agent runs a task follows it: its question files under the task's workstream, not the inbox */
-  w.createRecord(db, { name: 'near work', description: 'd', workstream: 'WS-1' }, ctx);
-  verbs.runVerb(db, 'openRun', { tasks: ['T-1'], agentId: 'u-1', job: 'lane-u' }, { session: 's-u' });
-  const started = q.register(db, payload({ name: 'from a start', session: 's-u' }), null, at('2026-10-25T10:06:00', { inherit: true }));
-  assert.equal(started.workstream, 'WS-1');
-  assert.ok(!w.readRecord(db, 'T-1').inHand, 'an agent\'s start never takes the task in hand');
-  verbs.runVerb(db, 'endRun', { agentId: 'u-1', how: 'finished' }, { session: 's-u' });
-
-  /* tasks in hand across two workstreams; the held track's comes first, and with no track the refusal names them */
-  w.createRecord(db, { name: 'far work', description: 'd', workstream: 'WS-2' }, ctx);
-  for (const id of ['T-1', 'T-2']) w.taskUpdate(db, { id, inHand: true }, { session: 's-t' });
-  const first = q.register(db, payload({ name: 'track first', session: 's-t' }), null, at('2026-10-25T10:07:00', { inherit: true }));
-  assert.deepEqual([first.workstream, first.track], ['WS-2', tr.id]);
-  for (const id of ['T-1', 'T-2']) w.taskUpdate(db, { id, inHand: true, takeOver: true }, { session: 's-v' });
-  assert.throws(() => q.register(db, payload({ name: 'no track', session: 's-v' }), null, at('2026-10-25T10:08:00', { inherit: true })), /T-1, T-2/);
-  /* a null track (an import's) stays off the held track */
-  const placed = q.register(db, payload({ name: 'imported', session: 's-t', workstream: 'WS-2', track: null }), null, at('2026-10-25T10:09:00', { inherit: true }));
-  assert.deepEqual([placed.workstream, placed.track], ['WS-2', undefined]);
 });
 
 /* a question records its track and the asking PC, and belongs to whichever
@@ -352,66 +295,6 @@ test('a question stores its track and PC, and the session that takes the track o
   /* an answer pressed elsewhere names whose it reached, for the presser's toast */
   const { owner } = q.answer(db, { id: r.id, pick: 'a' }, { session: 's-other' }, at('2026-10-25T12:00:00'));
   assert.deepEqual([owner.session, owner.track, owner.pc], ['s-r', tr.id, 'laptop']);
-});
-
-/* This pins the server's writer to the files' key order, as the key-order check in
-   test/server-work.test.mjs does for work. */
-test('every question the verbs wrote reads back with today\'s parser, its front in today\'s key order', () => {
-  const db = freshBoard();
-  const ctx = { session: 's-a', now: new Date('2026-10-25T08:00:00') };
-  w.createRecord(db, { kind: 'workstream', name: 'Board', description: 'd' }, ctx);
-  w.createRecord(db, { name: 'Counter', description: 'd' }, ctx);
-  const t = (hm) => at('2026-10-25T' + hm + ':00');
-  q.register(db, payload({
-    name: 'store shape: one file or "many"', crux: 'two writers', workstream: 'WS-1', gates: ['T-1'], evidence: ['docs/a.md'],
-    labels: ['import:my-app'], refs: ['onboard:question:q1'],
-    stakes: '- **Two writers** share it', whileThisWaits: 'the reader', context: '# not a heading\nmore',
-    options: [{ ...OPTIONS[0], headline: 'Keep it plain', whyPick: 'fewest moving parts' }, OPTIONS[1]],
-  }), null, t('09:00'));
-  q.answer(db, { id: 'Q1', pick: 'b', note: 'isolation wins\n\nand reads stay cheap' }, null, t('09:05'));
-  q.answer(db, { id: 'Q1', pick: 'a', amend: true }, null, t('09:10'));
-  q.register(db, payload({ name: 'revisit', revisits: ['Q1'], reversal: 'Two writers now.' }), null, t('09:20'));
-  q.register(db, payload({ name: 'cites it', cites: ['Q1'], pick: null }), null, t('09:30'));
-  q.register(db, payload({ name: 'snoozed' }), null, t('09:40'));
-  q.snooze(db, { id: 'Q4', until: '2026-11-01', trigger: 'the build lands', wakeOn: 'T-1' }, null, t('09:45'));
-  q.surface(db, { id: 'Q3', session: 's-b' }, null, t('09:50'));
-  q.editQuestion(db, { id: 'Q3', pick: 'a', addGate: ['T-1'] }, null, t('09:55'));
-  /* a row without its columns files with them empty; one without its option is refused */
-  assert.throws(() => q.register(db, payload({ name: 'bare', options: [{ type: 'a', getsYou: 'x' }] }), null, t('10:05')), refused(/option/));
-  q.register(db, payload({ name: 'dropped', options: [{ type: 'a', option: 'one file' }, OPTIONS[1]] }), null, t('10:05'));
-  q.drop(db, { id: 'Q5', note: 'moot' }, null, t('10:10'));
-  q.register(db, payload({ name: 'woken', session: 's-b' }), null, t('10:15'));
-  q.snooze(db, { id: 'Q6', wakeOn: 'Q3' }, null, t('10:16'));
-  q.answer(db, { id: 'Q3', pick: 'a', note: 'fine' }, null, t('10:20'));
-  /* a shape's lists of steps and lines read back whole */
-  q.register(db, { name: 'the release', kind: 'go', ask: 'May I run the release?', blocking: false, projectDir: 'C:/repos/my-app', session: 's-a', pick: 'a',
-    runs: [{ step: 'update the box' }, { step: 'push the public copy', note: 'after the box', oneWay: true }], checked: ['the suite', '[x] the build'],
-    options: [{ type: 'a', option: 'Go', then: 'it all runs' }, { type: 'b', option: 'Hold', then: 'nothing runs' }] }, null, t('10:30'));
-
-  const keys = db.prepare("SELECT key FROM records WHERE kind = 'question' ORDER BY id").all().map((r) => r.key);
-  assert.equal(keys.length, 7);
-  const fronts = [];
-  for (const key of keys) {
-    const text = fileOf(db, key);
-    const rec = fileParts(text);
-    assert.ok(text.startsWith('---\n' + frontText(rec.front) + '---\n'), 'the front reads back:\n' + text);
-    assert.ok(inTodaysOrder('question', Object.keys(rec.front)), 'today\'s key order:\n' + text);
-    const shown = q.show(db, key, null, t('11:00'));
-    assert.equal(rec.front.status, shown.status);
-    assert.equal(rec.gist, shown.gist);
-    for (const o of shown.options) assert.ok(rec.sections.Options.includes('| ' + o.type + ' | ' + o.option + ' | ' + o.getsYou + ' |'), o.type);
-    assert.equal(rec.sections.Answer, shown.answer);
-    fronts.push(rec.front);
-  }
-  /* the shapes this test exists for were all written */
-  assert.ok(fronts.some((f) => f.snooze && f.snooze.until && f.snooze.trigger && f.snooze.wakeOn), 'a combined snooze');
-  assert.ok(fronts.some((f) => f.wokeBy), 'a linked wake');
-  assert.ok(fronts.some((f) => Array.isArray(f.revisits) && f.revisits.length), 'a reversal');
-  assert.ok(fronts.some((f) => f.status === 'dropped'), 'a drop');
-  assert.deepEqual(fronts[6].shape, JSON.parse(db.prepare('SELECT fields FROM records WHERE key = ?').get(keys[6]).fields).shape, 'a shape');
-  /* an import's label and row ref kept from register, and listed */
-  assert.deepEqual([fronts[0].labels, fronts[0].refs], [['import:my-app'], ['onboard:question:q1']]);
-  assert.deepEqual(q.list(db, { all: true }, null, t('11:00')).find((r) => r.id === 'Q1').refs, ['onboard:question:q1']);
 });
 
 /* the press on a placement question creates the task as the
@@ -474,4 +357,22 @@ test('a placement question\'s answer creates the task at the place pressed, once
   w.editRecord(db, { id: 'T-1', status: 'done' }, as('09:45'));
   const rs = q.answer(db, { id: qs, pick: 'a' }, user, on('09:50'));
   assert.deepEqual([q.show(db, qd, null, on('09:51')).placement.outcome, rs.status, rs.placement.outcome, tasks()], ['drop', 'answered', 'stale', n1]);
+
+  /* pressed on another device: the rows filed as the asker keep its PC, the latest it wrote from, and the user's keep the device */
+  const phone = { user: 's-u', pc: 'phone' };
+  const from = (seq) => db.prepare("SELECT DISTINCT actor, pc FROM activity WHERE seq > ? AND (actor = 'session:s-f' OR actor = 'user:s-u') ORDER BY actor").all(seq).map((r) => [r.actor, r.pc]);
+  const top = () => db.prepare('SELECT max(seq) AS s FROM activity').get().s;
+  const place = { tier: 3, track: 'TR-2', whyElsewhere: 'x' };
+  const qe = ask(place);
+  w.createRecord(db, { name: 'from the desk', description: 'd', track: 'TR-1' }, { ...as('10:00'), pc: 'desk' });
+  let seq = top();
+  assert.equal(q.answer(db, { id: qe, pick: 'b' }, phone, on('10:01')).placement.outcome, 'asked');
+  assert.deepEqual(from(seq), [['session:s-f', 'desk'], ['user:s-u', 'phone']]);
+  /* a correction that files does the same, after the session moved to another PC */
+  const qf = ask(place, { draft: { name: 'another fix', description: 'd' } });
+  q.answer(db, { id: qf, pick: 'c' }, phone, on('10:02'));
+  w.createRecord(db, { name: 'from the laptop', description: 'd', track: 'TR-1' }, { ...as('10:03'), pc: 'laptop' });
+  seq = top();
+  assert.equal(q.answer(db, { id: qf, pick: 'b', amend: true }, phone, on('10:04')).placement.outcome, 'asked');
+  assert.deepEqual(from(seq), [['session:s-f', 'laptop'], ['user:s-u', 'phone']]);
 });

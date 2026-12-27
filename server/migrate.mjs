@@ -38,4 +38,3 @@ export function migrate(db, { dir = DIR, backup } = {}) {
   });
   return { from: at, to: pending[pending.length - 1].n, applied: pending.map((m) => m.n) };
 }
-

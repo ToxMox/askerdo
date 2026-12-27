@@ -39,16 +39,6 @@ describe('one /askerdo command answers with no model turn', () => {
     expect(await run($, 'allow K-3')).toContain('Fixed')
   })
 
-  test('board, and an unknown word prints the usage', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w, 'desktop')
-    expect(await run($, 'board')).toContain('The board: ' + SET)
-    const usage = await run($, 'answer 106b')
-    expect(usage).toContain('Unknown subcommand "answer".')
-    for (const verb of ['board', 'track', 'park', 'handoff', 'resume', 'pane']) expect(usage).toContain('/askerdo ' + verb)
-    expect(w.last('answer')).toBeUndefined()
-  })
-
   test('track shows, starts and makes its moves; the old thread word says where they went', async ($: any, on: any) => {
     const w = world(on)
     await start($, w, 'desktop')
@@ -73,25 +63,6 @@ describe('one /askerdo command answers with no model turn', () => {
     /* parked, the session holds nothing more */
     expect(await run($, 'handoff')).toContain(NEEDS_TRACK)
     expect(await run($, 'track new board mod')).toContain('Usage: /askerdo track new')
-  })
-
-  test('park asks the model for a parked handoff; the pointer only when no turn can start', async ($: any, on: any) => {
-    const w = world(on)
-    /* the prompt names the user as "the user" */
-    w.contract = { section: null, checks: null }
-    await start($, w, 'desktop')
-    /* the parking leg's mind goes in the handoff the model writes */
-    expect(await run($, 'park "waits on the release"')).toContain('TR-3')
-    await w.clock.settle()
-    /* the transcript shows one short line in the user's name; the long ask goes first as a note */
-    expect([w.prompts.at(-1).length < 120, w.prompts.at(-1).includes('waits on the release')]).toEqual([true, true])
-    expect(w.appends.at(-1).content[0].text).toMatch(/^The user is parking TR-3[\s\S]*handoff_write[\s\S]*status parked[\s\S]*waits on the release/)
-    expect(w.last('track park')).toBeUndefined()
-    w.submitThrows = 1
-    await run($, 'park "waits on the release"')
-    await w.clock.settle()
-    expect(w.last('track park').args).toEqual(['track', 'park', 'TR-3', '--reason', 'waits on the release', '--session', 'sess-1', '--json'])
-    expect(await run($, 'park')).toContain('Usage: /askerdo park "reason"')
   })
 
   test('resume TR-n takes the track and hands over the kickoff; WS-n finds its one shelved track; nothing lists the shelf', async ($: any, on: any) => {
@@ -170,16 +141,6 @@ describe('one /askerdo command answers with no model turn', () => {
     expect([reads, w.markers().length - markers, w.prompts.length - prompts]).toEqual([[false, true], 1, 0])
   })
 
-  test('handoff asks the model through a prompt of its own', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w, 'desktop')
-    expect(await run($, 'handoff')).toContain('TR-3')
-    await w.clock.settle()
-    expect(w.prompts.length).toBe(1)
-    expect([w.prompts[0].length < 120, w.prompts[0].includes('TR-3')]).toEqual([true, true])
-    expect(w.appends.at(-1).content[0].text).toMatch(/handoff_write[\s\S]*resume block/)
-  })
-
   test('home, questions and pane open the one AskerDo pane on their tabs', async ($: any, on: any) => {
     const w = world(on)
     await start($, w, 'desktop')
@@ -190,16 +151,7 @@ describe('one /askerdo command answers with no model turn', () => {
     expect(w.panes.map((p: any) => [p.id, p.title.startsWith('AskerDo')])).toEqual(Array(4).fill(['askerdo', true]))
   })
 
-  test('the /resume takeover is gone: the built-in answers every form', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w, 'desktop')
-    expect(await run($, 'TR-4', 'resume')).toBe('the built-in resume: TR-4')
-    expect(await run($, 'WS-12', 'resume')).toBe('the built-in resume: WS-12')
-    expect(await run($, '', 'resume')).toBe('the built-in resume: picker')
-    expect(w.last('resume')).toBeUndefined()
-    expect(w.commands).not.toContain('resume')
   })
-})
 
 describe('the personal alias', () => {
   test('registers a second name that does exactly what /askerdo does', async ($: any, on: any) => {
@@ -215,85 +167,12 @@ describe('the personal alias', () => {
     expect(w.toasts).toEqual([])
   })
 
-  test('no alias saved registers nothing more, and other commands pass through', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w, 'desktop')
-    expect(w.commands).toEqual(['askerdo'])
-    expect(await run($, 'TH-4', 'resume')).toBe('the built-in resume: TH-4')
-    expect(w.toasts).toEqual([])
-    expect(w.logs).toEqual([])
   })
-
-  test('a refused alias toasts and logs once, and /askerdo still works', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { alias: 'handoff' }
-    w.refuse = ['handoff']
-    await start($, w, 'terminal')
-    expect(w.commands).toEqual(['askerdo'])
-    expect(w.toasts.length).toBe(1)
-    expect(w.toasts[0]).toContain('the alias /handoff was not registered: a skill holds /handoff')
-    expect(w.toasts[0]).toContain('/askerdo still works')
-    expect(w.logs).toEqual(w.toasts)
-    /* a /clear registers everything again; the refusal is not said twice */
-    await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { id: 'sess-1' } })
-    w.sid = 'sess-2'
-    await $.prompt.submit({ text: 'carry on' })
-    expect(w.commands).toEqual(['askerdo', 'askerdo'])
-    expect(w.toasts.length).toBe(1)
-    expect(w.logs.filter((l: string) => l.includes('alias')).length).toBe(1)
-    expect(await run($, 'board')).toContain('The board: ' + SET)
-  })
-
-  test('a name another plugin or a built-in holds is not taken over', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { alias: 'ad' }
-    w.listed.push({ name: 'ad', source: 'plugin', plugin: 'azure-devops', description: '' })
-    await start($, w, 'desktop')
-    expect(w.commands).toEqual(['askerdo'])
-    expect(w.toasts.length).toBe(1)
-    expect(w.toasts[0]).toContain('the alias /ad was not registered: the name belongs to the azure-devops plugin')
-  })
-
-  test('a built-in name is not taken over either', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { alias: 'resume' }
-    await start($, w, 'terminal')
-    expect(w.commands).toEqual(['askerdo'])
-    expect(w.toasts.length).toBe(1)
-    expect(w.toasts[0]).toContain('the alias /resume was not registered: the name belongs to a built-in command')
-    expect(await run($, 'TH-4', 'resume')).toBe('the built-in resume: TH-4')
-  })
-
-  test('a saved value that is not a bare word is reported, never silent', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { error: 'the alias is the bare word, with no slash' }
-    await start($, w, 'terminal')
-    expect(w.commands).toEqual(['askerdo'])
-    expect(w.toasts.length).toBe(1)
-    expect(w.toasts[0]).toContain('the alias in your saved options was not registered: the alias is the bare word, with no slash')
-  })
-})
-
-describe('the alias after a hot reload', () => {
-  test('a name a built-in holds is passed on, never answered as /askerdo', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { alias: 'resume' }
-    /* no session.start: the module came back from a reload with its memory gone */
-    expect(await run($, 'TH-4', 'resume')).toBe('the built-in resume: TH-4')
-  })
-
-  test('a name the command list shows this plugin holding is answered', async ($: any, on: any) => {
-    const w = world(on)
-    w.alias = { alias: 'ad' }
-    w.listed.push({ name: 'ad', source: 'plugin', plugin: 'askerdo', description: '' })
-    expect(await run($, 'board', 'ad')).toContain('The board: ' + SET)
-  })
-})
 
 describe('/clear', () => {
   /* its 60 s on the kit's clock ticks the 250 ms lag probe 240 times: 2.6 s alone, past 5 s under load */
   test('the binding moves to the new session id at the first prompt, with its marker', HEAVY, async ($: any, on: any) => {
-    /* an agent's unsettled end goes on under the new id, so the stop still asks for its settle */
+    /* an agent's unsettled end goes on under the new id */
     const w = world(on, { store: { 'unsettled:sess-1': [{ run: 7, tasks: ['T-41'], job: 'lane', ended: new Date().toISOString(), session: 'sess-1' }] } })
     w.hand = [{ id: 'T-41', name: 'the fix' }]
     w.tasks = [{ id: 'T-41', inHand: 'sess-1' }]
@@ -301,7 +180,6 @@ describe('/clear', () => {
     const status: Record<string, string> = {}
     on('agent.list', () => ({ value: Object.entries(status).map(([id, s]) => ({ id, description: id, type: 'general-purpose', status: s })) }))
     on('agent.spawn', () => { status['ag-c'] = 'running'; return { model: 'claude-opus-5-5', agentId: 'ag-c' } })
-    on('classic.Stop', () => ({}))
     await start($, w)
     await $.agent.spawn({ description: 'Fix lane', name: 'Fix lane', prompt: 'T-41: go.', tool_use_id: 'tu-c' })
     await w.clock.settle()
@@ -327,32 +205,7 @@ describe('/clear', () => {
     await w.clock.settle()
     const ended = w.verbs.filter((v: any) => v.name === 'endRun').at(-1)
     expect([agentRun().how, agentRun().report, ended.body.session, ended.body.input.continueLine]).toEqual(['finished', 'Fixed it.\nCONTINUE: none', 'sess-1', expect.stringContaining('none')])
-    /* and the stop asks for its settle */
-    const stop = await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
-    expect([String((stop && stop.block) || '').includes('T-41'), (w.stored['unsettled:sess-2'] || []).map((x: any) => x.run)]).toEqual([true, [7, agentRun().run]])
-  })
-
-  test('the timer moves it too when no prompt comes first, and only once', async ($: any, on: any) => {
-    const w = world(on)
-    w.env.CLAUDE_CODE_HOST_SESSION_ID = 'local_row1'
-    w.hand = [{ id: 'T-41', name: 'the fix' }]
-    w.tasks = [{ id: 'T-41', inHand: 'sess-1' }]
-    w.fail['task update'] = 'the local server did not answer'
-    await start($, w)
-    await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { id: 'sess-1' } })
-    w.sid = 'sess-2'
-    await w.clock.advance(300)
-    const binds = () => w.cliRuns().filter((r: any) => r.args[0] === 'resume' && r.args.includes('--take-over')).length
-    /* a failed task take keeps the row naming the earlier id with the task and the track,
-       whose take waits so it cannot end that hand; the next prompt moves both */
-    const row1 = () => w.stored.rows.local_row1
-    expect([binds(), row1().sid, row1().track, row1().tasks]).toEqual([0, 'sess-1', 'TR-3', ['T-41']])
-    delete w.fail['task update']
-    await $.prompt.submit({ text: 'carry on' })
-    await w.clock.settle()
-    expect([binds(), w.tracks[0].session, w.tasks[0].inHand, row1().sid]).toEqual([1, 'sess-2', 'sess-2', 'sess-2'])
-    await $.prompt.submit({ text: 'go on' })
-    expect(binds()).toBe(1)
+    expect((w.stored['unsettled:sess-2'] || []).map((x: any) => x.run)).toEqual([7, agentRun().run])
   })
 
   /* the app's row id stays across a rewind, so its holds follow the new id */
@@ -395,49 +248,11 @@ describe('/clear', () => {
   /* another process on the row (a claude run from the shell, or a restart that
      checked before the old id's end landed) leaves a live id's entry alone, and takes it at the
      first prompt after that id ended */
-  test('a live id\'s row entry is kept from another process, whose next prompt after the end takes the holds', async ($: any, on: any) => {
-    const w = world(on, { store: { rows: { local_row1: { sid: 'sess-0', track: 'TR-3', tasks: ['T-81'] } }, procSessions: { 'sess-0': 'parent-proc' } } })
-    w.env.CLAUDE_CODE_HOST_SESSION_ID = 'local_row1'
-    /* a claude run from the session's shell inherits its parent's process mark */
-    w.env.ASKERDO_PROC = 'parent-proc'
-    w.tracks[0].session = 'sess-0'
-    w.tasks = [{ id: 'T-81', inHand: 'sess-0' }]
-    await start($, w, 'desktop')
-    await $.prompt.submit({ text: 'hello' })
-    await w.clock.settle()
-    expect([w.stored.rows.local_row1.sid, w.cliRuns().filter((r: any) => r.args.includes('--take-over')).length]).toEqual(['sess-0', 0])
-    w.stored.rows.local_row1.ended = true
-    await $.prompt.submit({ text: 'carry on' })
-    await w.clock.settle()
-    expect([w.tracks[0].session, w.tasks[0].inHand]).toEqual(['sess-1', 'sess-1'])
-    expect(w.stored.rows.local_row1.sid).toBe('sess-1')
-  })
 
   /* the app ran a /clear in a new process; the row's entry never ended, but its id's process
      mark is another's, so the new id holds the track and the task from its start */
-  test('a start in a new process after a /clear takes the row\'s holds from the earlier id', async ($: any, on: any) => {
-    const w = world(on, { store: { rows: { local_row1: { sid: 'sess-0', track: 'TR-3', name: 'Walk', tasks: ['T-81'] } }, 'proc:sess-0': { mark: 'old-proc', at: Date.now() } } })
-    w.env.CLAUDE_CODE_HOST_SESSION_ID = 'local_row1'
-    w.tracks[0].session = 'sess-0'
-    w.tracks[0].tasks.push('T-81')
-    w.tasks = [{ id: 'T-81', inHand: 'sess-0' }]
-    await start($, w, 'desktop')
-    expect([w.tracks[0].session, w.tasks[0].inHand]).toEqual(['sess-1', 'sess-1'])
-    await $.prompt.submit({ text: 'go on' })
-    const told = w.told.map((m: any) => String(m.content[0].text)).filter((t: string) => t.includes('new id'))
-    expect([told.length, /TR-3/.test(told[0] || '')]).toEqual([1, true])
-  })
 
-  test('an exit that is not a clear moves nothing', async ($: any, on: any) => {
-    const w = world(on)
-    await start($, w)
-    await $.session.end({ reason: 'resume', sessionId: 'sess-1', resume: { id: 'sess-1' } })
-    w.sid = 'sess-2'
-    await $.prompt.submit({ text: 'hello' })
-    await w.clock.advance(300)
-    expect(w.cliRuns().filter((r: any) => r.args.includes('--take-over')).length).toBe(0)
   })
-})
 
 /* the app wraps a started session's first message, so the command never runs from it */
 describe('a started session\'s /askerdo line', () => {

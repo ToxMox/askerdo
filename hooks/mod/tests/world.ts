@@ -78,7 +78,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     fetchBy: {} as Record<string, any>,
     reads: [] as any[],
     fail: {} as Record<string, string>,
-    lateWrite: false,
+    lateWrite: false as boolean | 'cli',
     boardUrl: 'http://board/#p=proj',
     panes: [] as any[],
     panesAsked: 0,
@@ -92,6 +92,10 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     debugLogs: [] as string[],
     /* what scripts/mod-contract.mjs prints: no saved options unless a test sets them */
     contract: { section: null, checks: null } as any,
+    /* what scripts/mod-left-out.mjs prints: whether the user left the project out */
+    leftOut: false,
+    /* what scripts/checkout.mjs prints: the checkouts of this repo beside the project's own, by their tops */
+    checkouts: [] as string[],
     /* what scripts/app-font.mjs prints: no font read unless a test sets one */
     font: { font: null, read: false } as any,
     /* what scripts/mod-alias.mjs prints from the saved options */
@@ -145,6 +149,13 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
   on('store.set', ($: any, e: any) => { w.stored[e.key] = JSON.parse(JSON.stringify(e.value)); return { value: undefined } })
   on('store.delete', ($: any, e: any) => { delete w.stored[e.key]; return { value: undefined } })
   on('store.keys', () => ({ value: Object.keys(w.stored) }))
+  /* an inbox line's note as the board writes it (records.mjs excerpt): whitespace run together, cut past 200
+     characters, and a cut row's note read whole again from the answer (local-inbox.mjs noteOf) */
+  w.noteLine = (note: any) => {
+    if (!note) return null
+    const flat = String(note).replace(/\s+/g, ' ').trim()
+    return flat.length <= 200 ? flat : String(note).split(/\n{2,}/).map((x) => x.trim()).filter(Boolean).join('\n\n')
+  }
   w.event = (id: string, pick: string, by = 'other-sess', at = '2026-10-20T10:00:00+00:00') => ({
     key: [at, 'answer', id, pick, '', by].join('|'),
     line: id + ' (store shape) was answered in another session: ' + id.replace(/^Q/, '') + pick + '.',
@@ -199,6 +210,13 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       return json({ lines, wsNames: { 'WS-11': 'the board' }, months: [], nextBefore: null })
     }
     if (verb === 'show') {
+      /* several ids answer as a list, and one unknown fails the call, as the CLI does */
+      const ids = args.slice(1).filter((x) => /^Q\d+$/.test(x))
+      if (ids.length > 1) {
+        const hits = ids.map((x) => w.questions.find((q: any) => q.id === x) || w.answered.find((q: any) => q.id === x))
+        const lost = ids.find((_x, i) => !hits[i])
+        return lost ? { exitCode: 1, stdout: '', stderr: 'AskerDo: unknown question id: ' + lost + '\n' } : json(hits)
+      }
       const id = args[1]
       if (/^WS-/.test(id)) return json({ id, name: 'the board' })
       const task = w.tasks.find((x: any) => x.id === id)
@@ -228,13 +246,29 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       const placing = Array.isArray(asked.labels) && asked.labels.includes('placement')
       if (placing && !flag('user')) return { exitCode: 1, stdout: '', stderr: 'AskerDo: ' + label + ' asks the user where found work goes, so only their press answers it\n' }
       const placement = placing ? (asked.placed || { outcome: 'talk' }) : null
+      /* answeredRefuses: an answered question as the board's verb treats it, the same pick and note standing, another refused */
+      const done = w.answeredRefuses && !w.questions.some(hit) ? w.answered.find((q: any) => hit(q) && q.status === 'answered') : null
+      if (done) {
+        /* the board's rule: the current answer is the paragraphs before an earlier one; the same pick stands, with no note or the same line */
+        const tok = label.replace(/^Q/, '') + (flag('pick') || '')
+        const paras = (t: any) => String(t ?? '').split(/\n{2,}/).map((x) => x.trim()).filter(Boolean)
+        const all = paras(done.answer), cut = all.findIndex((x) => /^Earlier answer, given /.test(x))
+        const current = all.slice(0, cut < 0 ? all.length : cut).join(' ')
+        const hit = (done.options || []).find((o: any) => o.type === flag('pick'))
+        const line = tok + (hit && hit.option ? ', ' + hit.option : '') + (flag('note') ? '. Why: ' + flag('note') : '.')
+        const m = /^\s*([A-Za-z0-9][\w-]*)\s*[.:,]/.exec(current)
+        const same = !!flag('pick') && !!m && m[1].toLowerCase() === tok && (!flag('note') || paras(line).join(' ') === current)
+        if (!same) return { exitCode: 1, stdout: '', stderr: 'AskerDo: ' + label + ' is already answered\n' }
+        return json({ id: label, name: 'store shape', status: 'answered', pick: tok, already: true,
+          owner: done.owner ? { session: done.owner, track: 'TR-1', pc: 'PC-2' } : { session: flag('user') } })
+      }
       /* the pick the store already holds stands and names it, told to nobody again */
       if (w.already) {
         w.questions = w.questions.filter((q: any) => !hit(q))
         return json({ id: label, name: 'store shape', status: 'answered', pick: label.replace(/^Q/, '') + flag('pick'), already: true })
       }
       /* show reads the status and the Answer section as the store writes them */
-      const said = flag('pick') ? label.replace(/^Q/, '') + flag('pick') + '.' : String(flag('note') || '')
+      const said = flag('pick') ? label.replace(/^Q/, '') + flag('pick') + (flag('note') ? '. Why: ' + flag('note') : '.') : String(flag('note') || '')
       w.answered.push(...w.questions.filter(hit).map((q: any) => ({ ...q, status: 'answered', answer: said })))
       /* the user's press is told to the question's owner (`owner`, else the session pressed in), as the store does */
       const user = flag('user')
@@ -242,8 +276,9 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       const owned = q0.owner
       /* a record with no session (an old import) is told to nobody here, the presser filtered out */
       const to = q0.noSession ? null : owned || user
-      const typed = (e: any) => ({ ...e, raw: { ...e.raw, pick: null, note: flag('note') } })
-      const told = flag('pick') ? w.event(label, String(flag('pick')), 'user:' + user) : typed(w.event(label, '', 'user:' + user))
+      const typed = (e: any) => ({ ...e, raw: { ...e.raw, pick: null, note: w.noteLine(flag('note')) } })
+      const picked = (e: any) => ({ ...e, raw: { ...e.raw, note: w.noteLine(flag('note')) } })
+      const told = flag('pick') ? picked(w.event(label, String(flag('pick')), 'user:' + user)) : typed(w.event(label, '', 'user:' + user))
       if (placement) Object.assign(told.raw, placement)
       const land = () => { (w.inbox[to] || (w.inbox[to] = [])).push(told) }
       /* the local board writes the line once the row comes back, after the verb returns */
@@ -329,8 +364,14 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       const mine = t.session === flag('session')
       if (mine) delete t.session
       t.state = p.status === 'parked' ? 'parked' : mine ? 'waiting' : t.state
-      t.handoffs.push({ id, status: p.status || 'waiting', focus: p.focus, fromSession: flag('session'), created: new Date().toISOString() })
-      /* the write lands and the route answers late */
+      t.handoffs.push(w.handoffRow(t.id, id, p, flag('session')))
+      /* the write lands and its reply is lost: 'cli' as the CLI says it, direct or through the local
+         server alike (measured 2026-12-18 on a disposable board), true as the mod's route says it */
+      if (w.lateWrite === 'cli') return { exitCode: 1, stdout: '', stderr: 'AskerDo: The handoff write was sent but no reply came back. It may have run and was not sent again. '
+        + 'This attempt saved no local lists. The board now shows ' + id + ' (' + (p.status || 'waiting') + ') on ' + t.id + ' from this session, new since this write began. '
+        + 'It may be this write or another call from this session. Run askerdo track show ' + id + '. If it is this handoff, do not write it again, as a second write supersedes it. '
+        + 'To keep its lists on this PC, pipe ' + JSON.stringify((p.verifyFirst || []).map((v: any) => ({ op: 'verifyFirst', path: v.path, worktree: v.worktree,
+          expectedDirty: v.expectedDirty || [], ownedByOthers: v.ownedByOthers || [] }))) + ' to askerdo handoff update ' + id + '. If it is not, check with the user before writing again.\n' }
       if (w.lateWrite) return { exitCode: 2, stdout: '', stderr: 'AskerDo: the local server did not answer within 25 s; it may have run, so it was not run again\n' }
       return json({ id, track: t.id, status: p.status || 'waiting', superseded: [args[2] + '.4'], released: mine, trackState: t.state, resume: '/askerdo resume ' + (p.nextTrack || t.id),
         ...(p.nextTrack ? { nextTrack: { id: p.nextTrack, name: 'Next line' } } : {}), ...(w.untaken ? { untaken: w.untaken } : {}),
@@ -349,6 +390,7 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       return json({ id: t.id, key: t.key, state: 'active' })
     }
     if (verb === 'track show') {
+      if (/\.\d+$/.test(args[2])) return w.handoffBodies[args[2]] ? json(w.handoffBodies[args[2]]) : missing(args[2])
       const t = track(args[2])
       return t ? json({ track: t.id, holder: t.session ? { session: t.session, pc: 'PC-2' } : null, kickoff: 'Kickoff for ' + t.id, handoffs: t.handoffs }) : missing(args[2])
     }
@@ -432,9 +474,13 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
       return json({ id: task.id, key: 'k' + task.id, name: task.name || '', status, word, labels: task.labels || [], steps, stepsTotal: all.length, gates: [], decisions: [], notes, text })
     }
     if (verb === 'shelf') return json({ rows: w.shelf, unreadable: [] })
+    /* a board with no card or ruling to point at answers an empty list, never a failure */
+    if (['proc', 'decisions'].includes(verb) && args[1] === 'triggers') return json([])
     /* the user's press typed, on a request another session asked */
     /* a session's request (its payload on stdin), measured and paged as the board does */
     if (verb === 'override' && args[1] === 'request') {
+      /* a record nothing has used yet is rewritten at once: no request comes back */
+      if (String(stdin).includes('K-404')) return json({ request: null, edited: ['K-404'], text: '' })
       const p = JSON.parse(stdin || '{}')
       const records = (p.items || []).map((i: any) => i.record)
       /* a fix of one text field carries its words now and as proposed */
@@ -446,6 +492,20 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     /* the mod's reads of rulings (the toast, a brief) */
     if (verb === 'read') return json({ session: flag('session'), site: flag('site'), marked: args.slice(1).filter((a) => /^[A-Z]+-\d+$/.test(a)), skipped: [] })
     return { exitCode: 1, stdout: '', stderr: 'AskerDo: unknown verb in the fake\n' }
+  }
+  /* a written handoff as trackHandoffs lists it, its full read (readHandoff) kept by id in the board's
+     normalised shape, measured 2026-12-18 on a disposable board: no leftovers, task notes or next track */
+  w.handoffBodies = {} as Record<string, any>
+  w.handoffRow = (track: string, id: string, p: any, session: string) => {
+    const created = new Date().toISOString()
+    const d = p.depthAtHandoff
+    w.handoffBodies[id] = { id, key: 'h' + id, track, pc: 'PC-1', status: p.status || 'waiting', focus: String(p.focus).trim(), waitingOnUser: [],
+      rulings: (p.rulings || []).map((r: any, i: number) => (typeof r === 'string' ? { id: 'R' + (i + 1), text: r } : r)), fromSession: session,
+      ...(d ? { depthAtHandoff: { ...(d.tokens !== undefined ? { tokens: d.tokens } : {}), ...(d.percent !== undefined ? { percent: Math.round(d.percent) } : {}) } } : {}),
+      ...(p.parkReason ? { parkReason: p.parkReason.trim() } : {}), ...(p.nextPc ? { nextPc: p.nextPc } : {}), created, updated: created,
+      ...(p.goal ? { goal: p.goal.trim() } : {}), kind: 'handoff', state: String(p.state).trim(), ...(p.whereWeWere ? { whereWeWere: p.whereWeWere.trim() } : {}),
+      verify: (p.verifyFirst || []).map((v: any) => ({ path: String(v.path).replace(/\\/g, '/'), ok: true })) }
+    return { id, status: p.status || 'waiting', focus: p.focus, fromSession: session, created, ...(p.parkReason ? { parkReason: p.parkReason.trim() } : {}) }
   }
   w.cliRuns = () => w.runs.filter((r: Run) => r.script.endsWith('askerdo.mjs'))
   w.markers = () => w.runs.filter((r: Run) => r.script.endsWith('depth-marker.mjs')).map((r: Run) => r.args[r.args.indexOf('--session') + 1])
@@ -507,6 +567,8 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     /* a function answers from the folder the read checks under */
     if (String(script).endsWith('/drift.mjs')) return { exitCode: 0, stdout: JSON.stringify(typeof w.drift === 'function' ? w.drift(args[args.indexOf('--root') + 1]) : w.drift) + '\n', stderr: '' }
     if (String(script).endsWith('app-font.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.font) + '\n', stderr: '' }
+    if (String(script).endsWith('mod-left-out.mjs')) return { exitCode: 0, stdout: JSON.stringify({ out: w.leftOut }) + '\n', stderr: '' }
+    if (String(script).endsWith('/checkout.mjs')) return { exitCode: 0, stdout: JSON.stringify(args.slice(2).map((p) => w.checkouts.find((c: string) => p.startsWith(c + '/')) || '')) + '\n', stderr: '' }
     if (String(script).endsWith('mod-alias.mjs')) return { exitCode: 0, stdout: JSON.stringify(w.alias) + '\n', stderr: '' }
     if (String(script).endsWith('mod-queue.mjs')) {
       const at = (k: string) => { const i = args.indexOf(k); return i < 0 ? '' : args[i + 1] }
@@ -756,7 +818,9 @@ export function world(on: any, opts: { store?: Record<string, unknown>; server?:
     const r = await w.exec('route', '/plugin/scripts/' + name + '.mjs', args, call.stdin, call.env)
     return answer(200, { code: r.exitCode, stdout: r.stdout, stderr: r.stderr })
   }
-  on('prompt.submit', ($: any, e: any) => {
+  on('prompt.submit', async ($: any, e: any) => {
+    /* a prompt the engine has yet to accept, until the test lets it go */
+    if (w.submitHeld) await w.submitHeld(e.text)
     /* a submit the engine refuses: the next n throw */
     if (w.submitThrows > 0) { w.submitThrows--; throw new Error('the engine refused the prompt') }
     w.prompts.push(e.text); w.origins.push(e.origin); w.contexts.push(e.context || [])

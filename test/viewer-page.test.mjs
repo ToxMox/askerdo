@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Script, createContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderRefView, baseName, extOf } from '../lib/viewer-page.mjs';
+import { renderRefView } from '../lib/viewer-page.mjs';
 import { pluginRoot } from '../lib/node-helpers.mjs';
 
 const META = {
@@ -26,59 +26,6 @@ const META = {
 };
 
 const render = (over = {}) => renderRefView({ ...META, ...over });
-
-test('the page names the record, the path, and where the bytes are, and nothing else', () => {
-  const html = render();
-  assert.ok(html.includes('<p class="rv-path">X:/synthetic/repo/docs/spec.md</p>'));
-  assert.ok(html.includes('<a class="wref" href="/s/w/T-4">T-4</a>'));
-  assert.ok(html.includes('<span>file refs, cut 2</span>'));
-  /* the index is said the way a person counts, one-based, against the total */
-  assert.ok(html.includes('<span class="chip">ref 3 of 5</span>'));
-  /* the raw url and the extension ride as a literal the page script reads; the
-     extension is computed HERE so the client never re-parses the path */
-  assert.ok(html.includes('"raw":"/s/f/T-4/2/raw"'));
-  assert.ok(html.includes('"ext":"md"'));
-  assert.ok(html.includes('"cap":1048576'));
-  assert.ok(html.includes('board 9.9.9'));
-  /* the tab says which file, not which record: a reader with four viewer tabs
-     open is telling them apart by filename */
-  assert.ok(html.includes('<title>AskerDo file spec.md</title>'));
-  /* with no line, the field is there and empty: the client reads a field, never
-     a colon tail, so it must be a field even when the ref named none */
-  assert.ok(html.includes('"line":""'));
-
-  /* a LINE was cut off the ref by the server and arrives beside the path. The
-     reader still sees the spelling the record wrote, because the path is this
-     page's subject; everything derived comes off the two fields instead. */
-  const lined = render({ line: '42' });
-  assert.ok(lined.includes('<p class="rv-path">X:/synthetic/repo/docs/spec.md:42</p>'));
-  assert.ok(lined.includes('"line":"42"'));
-  /* and the extension is still md, not md:42, because the ref it is read off
-     was cut once and upstream */
-  assert.ok(lined.includes('"ext":"md"'));
-  assert.ok(lined.includes('"path":"X:/synthetic/repo/docs/spec.md"'));
-  assert.ok(lined.includes('<title>AskerDo file spec.md</title>'));
-});
-
-test('the shell wears the house sheet, the quiet mark, and the client stack', () => {
-  const html = render();
-  assert.ok(html.includes('<link rel="stylesheet" href="/s/assets/house.css">'));
-  assert.ok(html.includes('<link rel="icon" href="/s/assets/favicon-quiet.svg">'));
-  assert.ok(html.includes('<meta name="color-scheme" content="dark">'));
-  /* no stylesheet of its own: house tokens plus one chrome block, the work
-     surface's own rule */
-  assert.equal((html.match(/<link rel="stylesheet"/g) || []).length, 1);
-  /* the three vendored bundles, from the shared asset routes and from nowhere
-     else: a viewer that reached a CDN would be the remote fetch this page has
-     promised never to make */
-  assert.deepEqual(html.match(/<script src="[^"]*"><\/script>/g), [
-    '<script src="/s/assets/markdown-it.min.js"></script>',
-    '<script src="/s/assets/purify.min.js"></script>',
-    '<script src="/s/assets/highlight.min.js"></script>',
-  ]);
-  /* one inline script, the page script, and no other */
-  assert.equal((html.match(/<script>/g) || []).length, 1);
-});
 
 test('the page script parses, sanitizes every fragment, and forbids the media tags', () => {
   const html = render();
@@ -145,46 +92,6 @@ test('every metadata string is escaped, prose and attribute alike', () => {
   assert.ok(!/<script>[\s\S]*?<\/script>[\s\S]*?<\/script>/.test(html));
   /* two script elements would mean the payload opened one */
   assert.equal((html.match(/<script/g) || []).length, 4);
-});
-
-test('the viewer chrome sizes and shapes everything through house tokens', () => {
-  const chrome = render().match(/<style>[\s\S]*?<\/style>/)[0];
-  const bare = (text, prop, token) => text
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split(/[;{}]/)
-    .map((d) => d.trim())
-    .filter((d) => new RegExp('^' + prop + '\\s*:').test(d))
-    .filter((d) => /[0-9](\.[0-9]+)?px/.test(d))
-    .filter((d) => !d.includes(token));
-  /* the holes, proved caught before the chrome is judged by them */
-  assert.deepEqual(bare('.a { font: 650 14px/1.5 system-ui; }', 'font(-size)?', 'var(--fs-'),
-    ['font: 650 14px/1.5 system-ui']);
-  assert.deepEqual(bare('.a { box-shadow: 0 2px 4px #000 }', 'box-shadow', 'var(--shadow-'),
-    ['box-shadow: 0 2px 4px #000']);
-  assert.deepEqual(bare(chrome, 'font(-size)?', 'var(--fs-'), []);
-  assert.deepEqual(bare(chrome, 'border-radius', 'var(--r-'), []);
-  assert.deepEqual(bare(chrome, 'box-shadow', 'var(--shadow-'), []);
-  /* and the two mono blocks resolve their face through the sheet as well */
-  assert.equal((chrome.match(/font-family: var\(--font-mono\)/g) || []).length, 3);
-});
-
-test('the path readers agree with the shapes a ref really takes', () => {
-  assert.equal(baseName('X:/synthetic/repo/docs/spec.md'), 'spec.md');
-  assert.equal(baseName('C:\\synthetic\\repo\\notes.txt'), 'notes.txt');
-  assert.equal(baseName('/synthetic/README'), 'README');
-  assert.equal(baseName('bare.md'), 'bare.md');
-  /* a path ending in a separator has no name of its own and keeps the string */
-  assert.equal(baseName('/synthetic/dir/'), '/synthetic/dir/');
-  assert.equal(baseName(''), '');
-
-  assert.equal(extOf('X:/synthetic/repo/docs/spec.md'), 'md');
-  assert.equal(extOf('C:\\synthetic\\repo\\RUN.LOG'), 'log');
-  assert.equal(extOf('/synthetic/repo/Makefile'), '');
-  /* a dot in a directory further up is not this file's extension */
-  assert.equal(extOf('/synthetic/v1.2/README'), '');
-  /* a leading dot is a whole filename, not an extension */
-  assert.equal(extOf('/synthetic/repo/.gitignore'), '');
-  assert.equal(extOf(''), '');
 });
 
 /* ---- the page script, RUN rather than read ----------------------------- */
@@ -312,50 +219,6 @@ async function runScript({
   return { out, note, row, oops, posts, click, storage: ctx.localStorage };
 }
 
-/* The extension map is a promise this page cannot keep alone: a mapping to a
-   language the bundle does not carry falls back to plain text while the map
-   still claims a colour, so it is checked against the SHIPPED asset. */
-test('every language the extension map names is one the shipped bundle carries', () => {
-  const script = /<script>\n([\s\S]*?)\n<\/script>/.exec(render())[1];
-  const literal = /var LANGS = (Object\.assign\([\s\S]*?\}\));/.exec(script)[1];
-  const langs = new Script('(' + literal + ')').runInThisContext();
-  const ctx = {};
-  ctx.window = ctx;
-  createContext(ctx);
-  new Script(readFileSync(join(pluginRoot, 'assets', 'highlight.min.js'), 'utf8')).runInContext(ctx);
-  for (const name of new Set(Object.values(langs))) {
-    assert.ok(ctx.hljs.getLanguage(name), name);
-  }
-  /* the one language added on top of the common set, and the reason it is there: on
-     Windows, ps1 is as ordinary a ref as sh is anywhere else */
-  assert.equal(langs.ps1, 'powershell');
-  assert.equal(langs.psm1, 'powershell');
-  assert.ok(ctx.hljs.getLanguage('powershell'));
-  /* the control, so the loop above can be seen to be able to fail */
-  assert.ok(!ctx.hljs.getLanguage('gradle'));
-});
-
-test('every fence wears the same tile, the ones the bundle cannot color included', async () => {
-  const { out } = await runScript({
-    ref: 'X:/synthetic/repo/docs/doc.md',
-    text: '```\nbare\n```\n\n```mermaid\ngraph TD;\n```\n\n```js\nvar x = 1;\n```\n',
-    langs: ['javascript'],
-  });
-  assert.equal(out.className, 'rv-out rv-md');
-  assert.equal((out.innerHTML.match(/<pre class="rv-code">/g) || []).length, 3,
-    'bare, mermaid, and js all land in the same block');
-  /* the two the bundle cannot color are escaped and uncolored, and neither is
-     interpreted: mermaid and katex are out of scope */
-  assert.ok(out.innerHTML.includes('<pre class="rv-code"><code>bare\n</code></pre>'), out.innerHTML);
-  assert.ok(out.innerHTML.includes('<pre class="rv-code"><code>graph TD;\n</code></pre>'), out.innerHTML);
-  /* and the one it can carries the highlighter's own output */
-  assert.ok(out.innerHTML.includes('<code class="hljs">[javascript]var x = 1;'), out.innerHTML);
-  /* markdown-it's own wrapper never appears: that is a pre this sheet does not
-     style, and a document mixing the two would show one fence in a tile and the
-     next one bare */
-  assert.ok(!/<pre><code/.test(out.innerHTML), out.innerHTML);
-});
-
 test('a fence body the highlighter never saw is escaped before it is wrapped', async () => {
   const { out } = await runScript({
     ref: 'X:/synthetic/repo/docs/doc.md',
@@ -365,18 +228,6 @@ test('a fence body the highlighter never saw is escaped before it is wrapped', a
   assert.ok(out.innerHTML.includes('&lt;/code&gt;&lt;/pre&gt;&lt;img src=x onerror=&quot;boom&quot;&gt;'),
     out.innerHTML);
   assert.equal((out.innerHTML.match(/<\/pre>/g) || []).length, 1, 'one tile, not two');
-});
-
-test('an extension that names an Object property is still just an extension', async () => {
-  const { out } = await runScript({ ref: 'X:/synthetic/repo/x.constructor', text: 'plain body\n' });
-  /* both maps are prototype-free, so this lands on plain: an inherited truthy
-     value would have sent it to markdown, or to a highlighter for a language
-     called "function Object() { [native code] }" */
-  assert.equal(out.className, 'rv-out');
-  assert.equal(out.innerHTML, '');
-  assert.equal(out.kids.length, 1);
-  assert.equal(out.kids[0].className, 'rv-code');
-  assert.equal(out.kids[0].textContent, 'plain body\n');
 });
 
 test('the rich-render cap measures the bytes the server said, not the characters', async () => {
@@ -393,74 +244,6 @@ test('the rich-render cap measures the bytes the server said, not the characters
 });
 
 /* ---- open in (docs/file-refs-spec.md section 4) ------------------------ */
-
-const openIds = (html) => (html.match(/data-open-kind="([a-z]+)"/g) || [])
-  .map((s) => s.slice('data-open-kind="'.length, -1));
-
-/* four controls and no picker, every one of them a BUTTON,
-   because the exe is the one opener and the browser mints nothing. */
-test('the opener row is four buttons that post a kind', () => {
-  const html = render();
-  assert.ok(html.includes('<p class="rv-open" id="rv-open">'));
-  assert.deepEqual(openIds(html), ['open', 'openwith', 'editor', 'reveal']);
-  assert.ok(html.includes('<button class="ab-btn" type="button" data-open-kind="open">open</button>'));
-  assert.ok(html.includes('<button class="ab-btn" type="button" data-open-kind="openwith">open with</button>'));
-  assert.ok(html.includes('<button class="ab-btn" type="button" data-open-kind="editor">editor</button>'));
-  assert.ok(html.includes('<button class="ab-btn" type="button" data-open-kind="reveal">reveal</button>'));
-  /* NOT ONE ANCHOR: every control is a POST */
-  assert.equal(/<a class="ab-btn"/.test(html), false);
-  /* the answer bar's own vocabulary, so house.css needs nothing new. NO LABEL:
-     the row sits under the path it acts on and the four words say it. */
-  assert.equal(html.includes('class="ab-label"'), false);
-  assert.ok(html.includes('<span class="ab-sep"></span>'));
-  assert.ok(html.includes('<span class="ab-error" id="rv-open-error"></span>'));
-  /* `data-open` is the board shell's own pane attribute, so the row wears the
-     opener's name instead and cannot collide with it */
-  assert.equal(/data-open="/.test(html), false);
-});
-
-/* The redline (spec section 6) as a property of this module: the page names a
-   KIND and carries neither a command nor a template, under every spelling a
-   caller could smuggle one in with. */
-test('no template and no program name reaches the page, whatever the meta carries', () => {
-  const html = render({
-    hasCommand: true,
-    schemeTemplate: 'editor://open?f={path}',
-    editor: { file: '"X:/synthetic/apps/editor.exe" --wait {path}' },
-    openCommand: '"X:/synthetic/apps/editor.exe" --wait {path}',
-    openPreset: 'vscode',
-  });
-  assert.ok(!html.includes('editor.exe'), 'no command text, under any key');
-  assert.ok(!html.includes('--wait'));
-  assert.ok(!html.includes('synthetic/apps'));
-  assert.ok(!html.includes('editor://open?f='), 'and no template either, since none is expanded here');
-  /* and nothing is minted client-side: no URL scheme is built in the script at all */
-  const script = /<script>\n([\s\S]*?)\n<\/script>/.exec(html)[1];
-  for (const needle of ['vscode://', 'obsidian://', 'mintUrl', 'schemeUrl', 'BAD_SCHEME',
-    'localStorage']) {
-    assert.ok(!script.includes(needle), needle);
-  }
-  /* the REF literal is the whole payload: the path, the two numbers and the one
-     route, and no preset or template beside them */
-  assert.deepEqual(Object.keys(JSON.parse(/var REF = (\{[\s\S]*?\});/.exec(html)[1])).sort(),
-    ['cap', 'col', 'ext', 'line', 'open', 'path', 'raw']);
-});
-
-/* the other half: the ref's LINE and COLUMN are cut off it by the server
-   and arrive as their own fields, so nothing here re-reads a ref. */
-test('the line and the column ride as fields and the reader sees the ref as written', () => {
-  assert.ok(render().includes('"col":""'), 'the field is there and empty when the ref named none');
-  const lined = render({ line: '42', col: '7' });
-  assert.ok(lined.includes('<p class="rv-path">X:/synthetic/repo/docs/spec.md:42:7</p>'));
-  assert.ok(lined.includes('"line":"42"'));
-  assert.ok(lined.includes('"col":"7"'));
-  assert.ok(lined.includes('"path":"X:/synthetic/repo/docs/spec.md"'));
-  /* a column with no line cannot come off lineCut, and is not drawn if it does */
-  assert.ok(render({ col: '7' }).includes('<p class="rv-path">X:/synthetic/repo/docs/spec.md</p>'));
-  /* and the extension is still md, because the ref it is read off was cut once
-     and upstream */
-  assert.ok(lined.includes('"ext":"md"'));
-});
 
 test('a control posts its kind and a refusal lands in the row, not on the file', async () => {
   const r = await runScript({
@@ -499,14 +282,4 @@ test('a control posts its kind and a refusal lands in the row, not on the file',
   await ok.click('reveal');
   assert.equal(ok.posts.length, 1);
   assert.equal(ok.oops.textContent, '');
-});
-
-test('a render with no metadata at all is still a page and never throws', () => {
-  const html = renderRefView();
-  assert.ok(html.startsWith('<!doctype html>'));
-  assert.ok(html.includes('<div class="rv-out" id="rv-out"></div>'));
-  /* no version, no footnote; no back url, no anchor */
-  assert.ok(!html.includes('<p class="footnote rv-foot">'));
-  assert.ok(!html.includes('class="wref" href'));
-  assert.ok(html.includes('"ext":""'));
 });

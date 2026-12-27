@@ -14,13 +14,25 @@ A board on this PC moves onto a server later with [`askerdo board move`](#move-t
 
 ## A board on this PC
 
-The board runs beside Claude Code, from the plugin folder, and listens on `127.0.0.1`, so only this PC reaches it. Configure's **A board on this PC** answer runs:
+The board runs from the AskerDo on this PC and listens on `127.0.0.1`, so only this PC reaches it. [The AskerDo package for T3](../t3/install.md) offers one while it installs. To make it later on a PC that has only the package, run this in PowerShell. It needs nothing else installed:
+
+```powershell
+& "$env:LOCALAPPDATA\AskerDo-T3\askerdo-t3.cmd" run board here
+```
+
+On a Mac, in Terminal:
+
+```bash
+~/.askerdo/AskerDo-T3/askerdo-t3 run board here
+```
+
+There, write that line's part before `board here` wherever this page says `node "$HOME/.claude/askerdo/cli.mjs"`. With Claude Code, configure's **A board on this PC** answer runs:
 
 ```sh
 node <plugin>/bin/askerdo.mjs board here
 ```
 
-`<plugin>` is the installed plugin's folder, under `~/.claude/plugins/cache/askerdo/askerdo/<version>/`. Add `--seed` to put this PC's saved reply options on the new board (configure asks first). The command creates the database, mints this PC's device token, has this PC's local server start the board, waits for it to answer, and saves its address, the token and the hub queue in this PC's `config.json`, keeping every other option. From then on the launcher runs every command: `node ~/.claude/askerdo/cli.mjs`, written `askerdo` below.
+`<plugin>` is the installed plugin's folder, under `~/.claude/plugins/cache/askerdo/askerdo/<version>/`. Add `--seed` to put this PC's saved reply options on the new board (configure asks first). The command creates the database, mints this PC's device token, has this PC's local server start the board, waits for it to answer, and saves its address, the token and the hub queue in this PC's `config.json`, keeping every other option. From then on the launcher runs every command: `node "$HOME/.claude/askerdo/cli.mjs"`, written `askerdo` below.
 
 It refuses, writing nothing, when:
 
@@ -48,21 +60,22 @@ Everything the board keeps is under the AskerDo store folder, outside the plugin
 |Platform|What starts the local server, and so the board|
 |-|-|
 |Windows|The `AskerDo board` scheduled task, at logon and at each session start, outside any Claude session.|
-|macOS, Linux|Each session start, which starts the local server detached when it does not answer and logs `board: started the local server detached (pid <n>)` to `~/.claude/askerdo/log`. Nothing starts it at login, so the board comes up with the first session after a restart. Not measured on either system.|
+|macOS|The launchd agent `~/Library/LaunchAgents/com.toxmox.askerdo.board.plist`, at login and at each session start, outside any Claude session. When launchd refuses it, the session start starts the local server as on Linux. A board on a Mac is not measured yet.|
+|Linux|Each session start, which starts the local server detached when it does not answer and logs `board: started the local server detached (pid <n>)` to `~/.claude/askerdo/log`. Nothing starts it at login, so the board comes up with the first session after a restart. Not measured.|
 
 ### Backups
 
-The first session start of each day copies the board, keeping the newest 30 dated copies (`askerdo-YYYY-MM-DD.db`), and logs `board backup: <file>` to `~/.claude/askerdo/log`. A copy that fails is logged, and the next session start tries again. To take one now:
+The board is copied once a day, at the first Claude Code session start or by this PC's local server, whichever comes first. The newest 30 dated copies stay (`askerdo-YYYY-MM-DD.db`), and each logs `board backup: <file>` to `~/.claude/askerdo/log`. A copy that fails is logged and tried again. To take one now:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs backup
+node "$HOME/.claude/askerdo/cli.mjs" backup
 ```
 
 The copies go beside the database by default. To keep them off this PC, point the per-PC setting `boardBackups` at a folder that a sync service or a NAS share carries (configure asks during setup; the Settings tab edits it too):
 
 ```sh
-node ~/.claude/askerdo/cli.mjs settings set boardBackups "D:/Sync/AskerDo backups"
-node ~/.claude/askerdo/cli.mjs settings unset boardBackups
+node "$HOME/.claude/askerdo/cli.mjs" settings set boardBackups "D:/Sync/AskerDo backups"
+node "$HOME/.claude/askerdo/cli.mjs" settings unset boardBackups
 ```
 
 It takes a full path, creates the folder, and refuses one this PC cannot write. `unset` goes back to beside the database. The copy a schema change takes always stays beside the database, so a board whose folder is offline still starts.
@@ -70,8 +83,8 @@ It takes a full path, creates the folder, and refuses one this PC cannot write. 
 ### Restore
 
 ```sh
-node ~/.claude/askerdo/cli.mjs restore
-node ~/.claude/askerdo/cli.mjs restore 2026-11-01
+node "$HOME/.claude/askerdo/cli.mjs" restore
+node "$HOME/.claude/askerdo/cli.mjs" restore 2026-11-01
 ```
 
 With no copy named it lists the copies in both folders, newest first. Given a date (that day's copy) or a file, it stops the board, folds the write-ahead log into the live database so that file alone holds every write, moves it (with any `-wal` and `-shm` left) into `before-restore/<stamp>/`, copies the backup in, and runs SQLite's integrity and foreign key checks. A copy that fails them is taken out and the old files go back. Then it starts the board again and waits until this PC's local server reaches it. Changes made after the copy are gone.
@@ -83,7 +96,7 @@ When you add PCs, move the board onto a Docker or Node server with its records. 
 1. Start it:
 
    ```sh
-   node ~/.claude/askerdo/cli.mjs board move http://<server>:17480
+   node "$HOME/.claude/askerdo/cli.mjs" board move http://<server>:17480
    ```
 
    This stops the board on this PC and holds it stopped, so nothing is written after the copy it makes now, then prints that copy's path and the steps for the server. While the move is held, sessions on this PC have no board and read from its cache.
@@ -100,7 +113,17 @@ When you add PCs, move the board onto a Docker or Node server with its records. 
 
 3. Run the same `board move` line again. Once the new board answers with this PC's token and holds at least the copy's last change, it points this PC at the new board (keeping its token), stops the board here for good and renames `host.json` to `moved.json`. The old folder stays where it was.
 
-`askerdo board move --cancel` drops a move begun here and starts the board on this PC again. Other PCs then join the new board with a code from `askerdo join-code` ([Add a PC](add-a-pc.md)).
+Other PCs then join the new board with a code from this PC ([Add a PC](add-a-pc.md)):
+
+```powershell
+node "$HOME/.claude/askerdo/cli.mjs" join-code
+```
+
+To drop a move before that last step, cancel it. The command releases the hold and checks that the board and local server are ready. If either is unavailable, the move is still cancelled. Run the board check printed by the command before you continue.
+
+```powershell
+node "$HOME/.claude/askerdo/cli.mjs" board move --cancel
+```
 
 ## Run it with Docker
 
@@ -123,7 +146,7 @@ $env:ASKERDO_PORT = '17480'; $env:ASKERDO_TZ = 'Europe/Berlin'; docker compose -
 
 The container is `askerdo`, the image `askerdo-board`, and it restarts with Docker. The database and backups live on the named volumes `askerdo-data` and `askerdo-backups`, inside Docker's own storage, so they outlive the plugin folder an update replaces. A rebuild after a plugin update is the same line, with the same port and zone: without them it falls back to `17480` and `UTC`.
 
-Configure joins this PC at its network name (`http://<this PC's name>:<port>`), the address `join-code` and the tray's Add a PC print for the next PC, and saves the container's name as the `boardContainer` setting. The first session start of each day then backs the board up inside the container, as `docker exec askerdo node /app/server/cli.mjs backup` does, into the `askerdo-backups` volume with the newest 30 kept, and logs `docker board backup: <file>` to `~/.claude/askerdo/log`. A day Docker or the container is not running goes without a copy, with a line in the log saying so. For a board you started by hand, `node ~/.claude/askerdo/cli.mjs settings set boardContainer askerdo` turns the daily copy on, and `settings unset boardContainer` turns it off.
+Configure joins this PC at its network name (`http://<this PC's name>:<port>`), the address `join-code` and the tray's Add a PC print for the next PC, and saves the container's name as the `boardContainer` setting. The first session start of each day then backs the board up inside the container, as `docker exec askerdo node /app/server/cli.mjs backup` does, into the `askerdo-backups` volume with the newest 30 kept, and logs `docker board backup: <file>` to `~/.claude/askerdo/log`. A day Docker or the container is not running goes without a copy, with a line in the log saying so. For a board you started by hand, `node "$HOME/.claude/askerdo/cli.mjs" settings set boardContainer askerdo` turns the daily copy on, and `settings unset boardContainer` turns it off.
 
 On its first start the server creates `/data/askerdo.db` and brings its schema up to date. Check it answers from another machine:
 
@@ -213,18 +236,20 @@ A board starts with no devices. The first PC joins with the board's setup code; 
    node <plugin>/bin/askerdo.mjs join http://<server>:17480 <the setup code> --seed
    ```
 
+   Without Claude Code on that PC, run `node bin/askerdo.mjs setup --install` and then `node bin/askerdo.mjs join http://<server>:17480 <the setup code> --seed` in an AskerDo checkout there, not on the board's host ([Join without Claude Code](add-a-pc.md#join-without-claude-code)).
+
    A mistyped code saves nothing. The join saves the board address, this PC's token and the hub queue in the PC's `config.json`, keeping every other option, and never prints the token. With `--seed`, a board that holds no reply options yet takes this PC's: they land on your profile on `default`, the one every PC reads its options from (the seed makes it, named `personal`). A board that already holds options keeps them, and this PC takes them instead.
 
    The fallback, when the log cannot be read or the board already holds a device token (such a board prints no setup code): mint a token on the board's machine with `docker exec askerdo node /app/server/cli.mjs token new <device>` and join with it, `join http://<server>:17480 --token <the device token> --seed`. The join checks the token with the board before it saves anything.
 
-3. Configure runs the session-start sync, which writes the launcher and starts the PC's local server (and, on Windows, the tray). Check the PC reaches the board:
+3. Configure runs the session-start sync, which writes the launcher and starts the PC's local server (and, on Windows, the tray). From a checkout, `setup --install` wrote the launcher and `node "$HOME/.claude/askerdo/cli.mjs" board` starts the local server. Check the PC reaches the board:
 
    ```sh
-   node ~/.claude/askerdo/cli.mjs list
-   node ~/.claude/askerdo/cli.mjs settings
+   node "$HOME/.claude/askerdo/cli.mjs" list
+   node "$HOME/.claude/askerdo/cli.mjs" settings
    ```
 
-From here, add each further PC with a join code: `node ~/.claude/askerdo/cli.mjs join-code` on this PC, then [Add a PC](add-a-pc.md) on the new one.
+From here, add each further PC with a join code: `node "$HOME/.claude/askerdo/cli.mjs" join-code` on this PC, then [Add a PC](add-a-pc.md) on the new one.
 
 ## A Docker host without Claude Code
 
@@ -250,7 +275,7 @@ The folder must be new or empty. With no `--tz` the kit takes this PC's zone and
    chown -R 99:100 data backups
    ```
 
-4. Back on the PC, give configure the board's address (`http://<host>:<port>`) and the setup code; it checks the board answers and joins ([The first PC](#the-first-pc), step 2).
+4. Back on the PC, give configure the board's address (`http://<host>:<port>`) and the setup code; it checks the board answers and joins ([The first PC](#the-first-pc), step 2, which also has the line for a PC without Claude Code).
 
 A kit keeps the database in `data/` and the backups in `backups/` beside its `compose.yaml`, as host folders, so you can see and copy them directly. The container is still `askerdo`, so every `docker exec askerdo` line on this page works there too.
 
@@ -264,7 +289,7 @@ One token is live per device. The `docker exec` lines on this page name the cont
 |`docker exec askerdo node /app/server/cli.mjs token new <device>`|A new token for the device. It replaces the device's old one, which signs that device's browsers out and kills its live join code.|
 |`docker exec askerdo node /app/server/cli.mjs token revoke <device>`|Takes the device off the board: its token, browser sign-ins, unused login links and live join code stop working, and its open event stream is closed.|
 
-A lost or reinstalled PC rejoins with a code minted for its own name (`join-code --device <name>`), so `token new` is only for a PC with no other PC on the board to mint a code.
+A lost or reinstalled PC rejoins with a code minted for the name it had ([Put a PC back on the board](add-a-pc.md#put-a-pc-back-on-the-board)), so `token new` is only for a PC with no other PC on the board to mint a code.
 
 ## Backups, export and the integrity check
 

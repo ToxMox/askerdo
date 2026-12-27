@@ -2,12 +2,13 @@
 /* The gate lives here rather than in permissions.deny so uninstalling the
  * plugin leaves no denial behind. */
 import { loadConfig } from '../lib/node-helpers.mjs';
+import { outOfT3 } from '../lib/t3-project.mjs';
 
 let stdin = '';
 process.stdin.on('data', (d) => { stdin += d; });
 process.stdin.on('end', () => {
   const cfg = loadConfig();
-  if (cfg && cfg.dlg === 'ban') {
+  if (cfg && cfg.dlg === 'ban' && !outOfT3(process.env.CLAUDE_PROJECT_DIR || process.cwd())) {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',

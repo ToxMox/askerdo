@@ -50,6 +50,12 @@ restart replaces it, and while no PC has joined,
 docker exec askerdo node /app/server/cli.mjs setup-code prints a fresh one. Every
 later PC joins with a code from a PC already on the board.
 
+A PC without Claude joins from its own AskerDo checkout instead, not on this host:
+
+  node bin/askerdo.mjs join http://<this host>:${port} <code>
+
+The first PC can add --seed, which puts its saved reply options on the empty board.
+
 The database lives in data/ and the backups in backups/, beside this file. Keep the
 folder on a local disk of the host, never a network share or a FUSE path such as
 Unraid's /mnt/user. A restore is a plain copy into data/ while the board is stopped.

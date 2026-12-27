@@ -15,8 +15,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use crate::sys::local_time;
 
 pub struct Journal {
     path: Option<PathBuf>,
@@ -47,10 +46,12 @@ impl Journal {
 /* Local time from the OS, formatted by hand: a date crate for one line of
    output would be a dependency bought with somebody else's licence. */
 fn stamp() -> String {
-    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
-    unsafe { GetLocalTime(&mut t) };
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
-    )
+    let [year, month, day, hour, minute, second, ms] = local_time();
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{ms:03}")
+}
+
+/* the local day, YYYY-MM-DD, as the activity window's headings count from it */
+pub fn today() -> String {
+    let [year, month, day, ..] = local_time();
+    format!("{year:04}-{month:02}-{day:02}")
 }

@@ -59,3 +59,6 @@ export function protocolMessage(mine, theirs) {
   const w = protocolWords(mine, theirs);
   return w.says + '; ' + w.fix;
 }
+
+/* an answer the session did not record itself: from the web board, another session or a terminal */
+export const givenElsewhere = (by, session) => !!by && ![`user:${session}`, `session:${session}`].includes(by) && !/^board:/.test(by);

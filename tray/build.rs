@@ -23,10 +23,27 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../assets/app.ico");
-    res.set("FileDescription", "AskerDo");
+    /* Windows gives a program that does not name it no layered child window, which the
+       activity window's text box is. The id is Windows 10 and 11's. */
+    res.set_manifest(
+        r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application>
+<supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+</application></compatibility></assembly>"#,
+    );
+    let controller = std::env::var_os("CARGO_FEATURE_T3_CONTROLLER").is_some()
+        && std::env::var_os("ASKERDO_T3_PACKAGE").is_some();
+    println!("cargo:rerun-if-env-changed=ASKERDO_T3_PACKAGE");
+    if controller {
+        res.set("FileDescription", "AskerDo for T3 Code");
+        res.set("InternalName", "askerdo-t3");
+        res.set("OriginalFilename", "AskerDoT3.exe");
+    } else {
+        res.set("FileDescription", "AskerDo");
+        res.set("InternalName", "askerdo-tray");
+        res.set("OriginalFilename", "askerdo-tray.exe");
+    }
     res.set("ProductName", "AskerDo");
-    res.set("InternalName", "askerdo-tray");
-    res.set("OriginalFilename", "askerdo-tray.exe");
     res.set("CompanyName", "ToxMox");
     res.set("LegalCopyright", "MIT licensed");
     /* FileVersion and ProductVersion come from CARGO_PKG_VERSION, which is the

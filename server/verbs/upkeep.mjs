@@ -3,19 +3,18 @@
    its cause as board:upkeep. Band calls are computed when read. */
 import { tx } from '../db.mjs';
 import { WEB } from '../paths.mjs';
-import { DAY_RE, KEY_ORDERS, actorOf, addDays, addNote, clockOf, getMeta, isKey, labelOf, setMeta, stampNow, logVerb } from '../records.mjs';
+import { DAY_RE, KEY_ORDERS, actorOf, addDays, addNote, clockOf, getMeta, isKey, labelOf, setMeta, logVerb } from '../records.mjs';
 import { ENDED_TASK, TrackRefusal, headOf, loadRecord, logLine, readTx, recordOf, writeFront } from './graph.mjs';
 import { UsageError, lineName, namedLabel, resolveRecord } from './labels.mjs';
-import { INBOX_LABEL, drop as dropQuestion, register as askQuestion } from './questions.mjs';
-import { NEWEST_FIRST, holderPlain, inboxMoved, quietHours, quietSince, stallDays, stateOf } from './tracks.mjs';
-import { CLI, WAKE_DAYS, WAKE_FORMS, waitingOf } from '../handoff-text.mjs';
+import { drop as dropQuestion, register as askQuestion } from './questions.mjs';
+import { NEWEST_FIRST } from './tracks.mjs';
+import { sentence, workOf } from '../placement-work.mjs';
+import { shownSectionsOf } from './work.mjs';
+import { CLI, WAKE_DAYS, waitingOf } from '../handoff-text.mjs';
 import { overrideCalls } from './override.mjs';
 import { trackReview } from './coverage.mjs';
-import { endTask, openSteps, runsHolding, stepsRefusal } from './ending.mjs';
+import { endTask, openSteps, runsHolding, openStepsWords } from './ending.mjs';
 import { heldWords, openRunSql } from './runs.mjs';
-
-/* a line as a plain sentence: a capital first, a stop last */
-const sentence = (v) => { const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return !s ? '' : s[0].toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? '' : '.'); };
 
 export const BY = 'board:upkeep';
 const SETTING = 'upkeep';
@@ -36,14 +35,20 @@ export function closeText(db, v) {
 export const whenText = (db, v) => (v && typeof v === 'object' ? v.kind + ' ' + (UNPARK[v.kind] === 'track' ? lineName(db, v.on) : labelOf(db, v.on)) : v ?? null);
 
 /* what opens a parked track again in plain words, every surface's one wording */
-export function unparkWords(db, v) {
+export function unparkWords(db, v, summaryWorkstream) {
   if (!v || typeof v !== 'object' || !v.on) return null;
-  if (UNPARK[v.kind] === 'track') return 'when ' + lineName(db, v.on) + ' ends';
-  return 'when ' + namedLabel(db, v.on) + (v.kind === 'question-answered' ? ' is answered' : ' completes');
+  const kind = UNPARK[v.kind];
+  if (!kind) return null;
+  // An overview may name an event within its workstream by label only.
+  const target = summaryWorkstream
+    ? db.stmt('SELECT label FROM records WHERE key = ? AND workstream = ? AND kind = ?')
+      .get(v.on, summaryWorkstream, kind)?.label || 'a ' + kind
+    : kind === 'track' ? lineName(db, v.on) : namedLabel(db, v.on);
+  return 'when ' + target + (kind === 'track' ? ' ends' : kind === 'question' ? ' is answered' : ' completes');
 }
 
 /* "with T-n"; an API caller may pass the object ({ kind: "with", on | task }). A look or a
-   when fact is refused with its way out; old records keep theirs for the doctor. */
+   when fact is no condition: editClose puts it where it is read. */
 export function closeOf(db, raw, self, day) {
   let kind;
   let ref;
@@ -51,16 +56,8 @@ export function closeOf(db, raw, self, day) {
     kind = raw.kind;
     ref = raw.on ?? raw.task;
   } else {
-    const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
-    const m = /^(with|when) (.+)$/i.exec(s);
-    if (/^look$/i.test(s)) kind = 'look';
-    else if (m) { kind = m[1].toLowerCase(); ref = m[2]; }
-  }
-  if (kind === 'look') {
-    throw new UsageError('a task does not close at the look: a look is a task labelled look (--add-label look) that its session runs and ends by asking the user one question gating it, and the session closes it once the answer is right');
-  }
-  if (kind === 'when') {
-    throw new UsageError('a task does not close when a fact holds: write the checkable fact into its description as its done clause (--description), and its session closes it once the fact holds');
+    const m = /^with (.+)$/i.exec(String(raw ?? '').replace(/\s+/g, ' ').trim());
+    if (m) [kind, ref] = ['with', m[1]];
   }
   if (kind !== 'with') throw new UsageError('--close takes "with T-n"');
   /* a plan step ("P-10 s5") names the one task the import made from it */
@@ -80,6 +77,18 @@ export function editClose(db, e, front, c, changed, ctx) {
   if (c.close === undefined && !c.clearClose) return;
   if (e.kind !== 'task') throw new UsageError('only a task carries a close condition');
   if (c.close !== undefined && c.clearClose) throw new UsageError('pick one of --close and --clear-close');
+  const said = typeof c.close === 'string' ? c.close.replace(/\s+/g, ' ').trim() : '';
+  const isLook = /^look$/i.test(said);
+  /* a look is a labelled task, and a fact to check is a note its worker reads before closing it */
+  if (isLook) {
+    if (!(front.labels || []).includes('look')) { front.labels = [...(front.labels || []), 'look']; changed.push('labels'); }
+    return;
+  }
+  if (/^when ./i.test(said)) {
+    addNote(db, e.key, { at: ctx.at, actor: ctx.by, body: 'Done w' + said.slice(1) + '.' });
+    changed.push('note');
+    return;
+  }
   const was = JSON.stringify(front.close ?? null);
   if (c.clearClose) delete front.close;
   else if (c.close !== undefined) front.close = closeOf(db, c.close, e.key, ctx.day);
@@ -113,46 +122,41 @@ export function unparkWhenOf(db, raw, flag = '--unpark-when', also = '') {
   return { kind, on: e.key };
 }
 
-/* an unplaced task's wake, the park vocabulary or a day; none given, none
-   (the filing verbs refuse a filing with none). A fired wake is refused with the way out: a refused
-   filing (`via` create, capture) or close (finish, drop, with `track`) moved nothing, so the way out runs it again;
-   a closing task's leftover (`via` leftover) names its step's fields instead of a flag; `via` ladder gives the cause alone.
-   `ws`, the inbox's workstream: one with no open track takes today, due at its next track's kickoff. */
-export function wakeOf(db, raw, day, task, via, track, ws) {
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  if (isNextSession(raw)) {
-    throw new TrackRefusal((via === 'leftover' || via === 'ladder' ? 'wake ' : '--wake ') + 'next-session waits on a track for another session to take it, and the inbox has no track: '
-      + (via === 'leftover' ? 'leave out unplaced and the step goes on its track with that wake' : 'file it on a track with that wake (tier 2 on the track you hold, tier 3 on another), or give the inbox a wake still to come (' + WAKE_FORMS + ')'));
-  }
-  const later = 'a wake still to come (' + WAKE_FORMS + ')';
-  const closing = !task && (via === 'finish' || via === 'drop');
-  const who = closing ? 'its open tasks' : 'the task';
-  const flag = via === 'leftover' || via === 'ladder' ? 'wake ' : '--wake ';
-  /* a ladder filing's way out rides its refusal's offers (tracks.mjs ladderRung) */
-  const out = via === 'ladder' ? '' : !task && via === 'create' ? ' File it again on a track (`' + CLI + ' task create --track TR-n`, with the same payload), or with ' + later + '.'
-    : !task && via === 'capture' ? ' Capture it again on a track (`' + CLI + ' track capture --track TR-n --name "<the work>"`), or with ' + later + '.'
-      : via === 'leftover' ? ' Name ' + later + ' in its place, or leave out unplaced and wake so the step goes on a track.'
-      : closing ? ' ' + (via === 'drop' ? 'Drop ' : 'Finish ') + (track || 'the track') + ' again with ' + later + ', or drop its open tasks with it (`'
-        + CLI + ' track ' + via + ' ' + (track || 'TR-n') + ' --leftovers drop`).'
-        : ' Place ' + (task || 'it') + ' now (`' + CLI + ' task edit ' + (task || '<T-n>') + ' --track TR-n`), or name ' + later + '.';
-  const d = typeof raw === 'object' ? raw.date : todayWake(raw, day);
-  if (typeof d === 'string' && DAY_RE.test(d)) {
-    if (addDays(d, 0) !== d) throw new TrackRefusal(flag + d + ' is no calendar day');
-    if (d < day || (d === day && !tracklessWs(db, ws))) throw new TrackRefusal(flag + d + ' has fired: that day ' + (d === day ? 'is today' : 'has passed') + ' (' + day + '), so ' + who + ' would be due at once.' + out);
-    return { date: d };
-  }
-  const m = typeof raw === 'object' ? null : /^\s*(track-ends|task-completes|question-answered)\s+(\S+)\s*$/i.exec(String(raw));
-  const want = m && UNPARK[m[1].toLowerCase()];
-  const e = want ? resolveRecord(db, m[2], { kinds: [want] }) : null;
-  if (e && ENDS[want].includes(e.front.status)) {
-    throw new TrackRefusal(flag + m[1].toLowerCase() + ' ' + e.label + ' has fired: ' + e.label + ' is already ' + e.front.status + ', so ' + who + ' would be due at once.' + out);
-  }
-  /* the close itself ends the track its leftovers would wait on */
-  if (e && closing && want === 'track' && e.label === track) {
-    throw new TrackRefusal('--wake track-ends ' + e.label + ' fires with this close, so ' + who + ' would be due at once.' + out);
-  }
-  return unparkWhenOf(db, raw, flag.trim(), ' or a date YYYY-MM-DD');
+/* An event or day as [kind, ref]: the park vocabulary, or a date as ['date', day]. */
+function eventOf(raw, day) {
+  if (raw && typeof raw === 'object') return raw.date ? ['date', raw.date] : [raw.kind, raw.on];
+  const t = todayWake(raw, day);
+  if (typeof t === 'string' && DAY_RE.test(t)) return ['date', t];
+  const m = /^\s*(track-ends|task-completes|question-answered)\s+(\S+)\s*$/i.exec(String(raw ?? ''));
+  return m ? [m[1].toLowerCase(), m[2]] : [];
 }
+const eventRecord = (db, kind, ref) => (UNPARK[kind] && ref ? resolveRecord(db, String(ref).trim(), { kinds: [UNPARK[kind]] }) : null);
+
+/* What it waits for has already happened: a day come, or a record already ended. */
+export function wakeFired(db, raw, day) {
+  const [kind, ref] = eventOf(raw, day);
+  if (kind === 'date') return ref <= day;
+  const e = eventRecord(db, kind, ref);
+  return Boolean(e) && ENDS[UNPARK[kind]].includes(e.front.status);
+}
+export function namesTrackEnd(db, raw, trackKey) {
+  const [kind, ref] = eventOf(raw);
+  const e = kind === 'track-ends' ? eventRecord(db, kind, ref) : null;
+  return Boolean(e) && e.key === trackKey;
+}
+
+/* an inbox task's wake, the park vocabulary or a day; none given, none. One that already
+   fired, and the next session's, are due now. `closing`: the key of a track the call itself ends. */
+export function wakeOf(db, raw, day, closing) {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const [kind, d] = eventOf(raw, day);
+  if (kind === 'date' && addDays(d, 0) !== d) throw new TrackRefusal('wake ' + d + ' is no calendar day');
+  if (isNextSession(raw) || wakeFired(db, raw, day) || (closing && namesTrackEnd(db, raw, closing))) return { date: day };
+  return kind === 'date' ? { date: d } : unparkWhenOf(db, raw, 'wake', ' or a date YYYY-MM-DD');
+}
+/* The wake of inbox work filed with none: today where the workstream has no open track, which its next track
+   places, else 14 days out. */
+export const wakeOrDefault = (db, ws, wake, day) => (wake === undefined || wake === null || wake === '' ? { date: tracklessWs(db, ws) ? day : addDays(day, WAKE_DAYS) } : wake);
 
 /* the word today, as the help names it, is today's date */
 export const todayWake = (raw, day) => (typeof raw === 'string' && /^\s*today\s*$/i.test(raw) ? day : typeof raw === 'string' ? raw.trim() : raw);
@@ -248,16 +252,17 @@ export function thirdWake(db, task, c, why, bypass = false) {
   const ws = task.fields.workstream ? loadRecord(db, task.fields.workstream) : null;
   const repo = ws ? ([].concat(ws.fields.projectRepos || [])[0] || [].concat(ws.fields.projects || [])[0] || ws.fields.name) : 'askerdo';
   const name = String(task.fields.name || '').replace(/\s+/g, ' ').trim();
+  const work = workOf(shownSectionsOf(task.body || ''), name);
   /* a general question; its why is the task and why it waits, and the answers name the ways out */
   const { warnings: _notes, ...q } = askQuestion(db, {
     kind: 'general', name: 'A home for ' + id, blocking: false, pick: null, session: c.session || c.by, projectRepo: repo, workstream: ws ? ws.fields.id : undefined, gates: [id], labels: [WAKE_ASK],
     ask: 'Where should ' + id + ' go, now it has been woken twice in the inbox?',
-    why: [id + ' (' + name.slice(0, 160) + ') was woken twice in one inbox stay, and a session set a third wake, which the board did not store',
-      'Why it waits: ' + (why || task.fields.unplaced || 'no reason was given')].map(sentence).join(' '),
+    why: [work.problem || work.said, work.change && 'What will be done: ' + work.change, id + ' (' + name.slice(0, 160) + ') was woken twice in one inbox stay, and a session set a third wake, which the board did not store',
+      'Why it waits: ' + (why || task.fields.unplaced || 'no reason was given')].filter(Boolean).map(sentence).join(' '),
     options: [
       { type: 'a', option: 'Put it on a track', then: 'a session places it, on a new parked track when the work starts later' },
       { type: 'b', option: 'Keep it in the inbox', then: 'a session files it again with a reason and a new wake, and the count starts over' },
-      { type: 'c', option: 'Drop it', then: 'it leaves the inbox for good' },
+      { type: 'c', option: 'Drop it', then: 'it leaves the inbox for good', ...(work.ifDropped ? { catch: work.ifDropped } : {}) },
     ],
   }, { by: c.by, pc: c.pc, ...(c.session ? { session: c.session } : {}) });
   return { asked: q };
@@ -279,7 +284,7 @@ function closeOne(db, t, ctx, cause) {
   const open = openSteps(db, t.key);
   const held = runsHolding(db, t.key, ctx.session);
   if (open.length || held.length) {
-    const why = 'not closed with ' + cause + ': ' + (open.length ? stepsRefusal(t.fields.id, open).message
+    const why = 'not closed with ' + cause + ': ' + (open.length ? openStepsWords(t.fields.id, open)
       : heldWords(t.fields.id, held, ctx) + ', which only that session or a take-over with the user\'s word ends it');
     addNote(db, t.key, { at: ctx.at, actor: BY, body: why });
     logLine(db, { at: ctx.at, verb: 'note', kind: 'task', rec: headOf(t), changes: {}, by: BY, pc: ctx.pc, note: why });
@@ -417,53 +422,6 @@ export function scopeOf(db, session, project) {
 }
 
 export const inScope = (scope, ws, track) => !scope || (ws && scope.ws.has(ws)) || (track && scope.tracks.has(track));
-/* `does`: what the press does, said on Home's tooltip */
-const keep = (key, since) => ({ label: 'Keep', verb: 'bandKeep', input: { record: key, since }, does: 'hides this call until its fact changes; nothing on the board moves' });
-
-const stampOf = (ms) => stampNow(new Date(ms));
-
-function wsRow(db, w, nowMs) {
-  const f = w.fields;
-  const moved = inboxMoved(db, w.key);
-  if (moved !== null) {
-    if (nowMs - moved <= stallDays(db) * 86400000) return null;
-    const since = stampOf(moved);
-    return {
-      kind: 'judgment', record: w.key, id: f.id, name: f.name, since, text: 'The inbox of ' + f.name + ' has open tasks and no movement since ' + since.slice(0, 10),
-      why: 'Nothing in its inbox moved for more than ' + stallDays(db) + ' days; upkeep never decides what to do with an inbox',
-      presses: [{ label: 'Open the inbox', verb: null, input: null, url: WEB.workstream(f.id), does: 'opens the page of ' + f.id + ' on the board' }, keep(w.key, since)],
-    };
-  }
-  /* an inbox is empty by design, and closing it only mints the next one */
-  if ((f.labels || []).includes(INBOX_LABEL)) return null;
-  const live = db.stmt(`SELECT count(*) AS n FROM records WHERE workstream = ? AND ((kind = 'task' AND coalesce(status, '') NOT IN ('done', 'dropped'))
-    OR (kind = 'track' AND status IN ('open', 'parked')))`).get(w.key);
-  if (live.n) return null;
-  const last = db.stmt("SELECT max(closed) AS at FROM records WHERE workstream = ? AND kind IN ('task', 'track')").get(w.key).at;
-  /* a new workstream with nothing in it yet is not a call until it has waited a stall's days */
-  if (!last && nowMs - (Date.parse(f.created) || 0) <= stallDays(db) * 86400000) return null;
-  const since = last || f.created || f.updated;
-  return {
-    kind: 'judgment', record: w.key, id: f.id, name: f.name, since, text: f.name + ' has no open task and no live track',
-    why: 'Nothing in it is open since ' + String(since || '').slice(0, 10) + ', and upkeep never closes a workstream on its own',
-    presses: [{ label: 'Close it', verb: 'closeRecord', input: { id: w.key, kind: 'workstream' }, does: 'closes ' + f.id + ' on the board' }, keep(w.key, since)],
-  };
-}
-
-/* only a held track gone quiet is a call; a waiting track with no movement
-   draws none, its stall shown on the shelf and in kickoffs */
-function trackRow(db, t, nowMs) {
-  if (stateOf(db, t) !== 'active') return null;
-  const since = quietSince(db, t.key, nowMs);
-  if (!since) return null;
-  const lease = db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(t.key);
-  return {
-    kind: 'judgment', record: t.key, id: t.fields.id, name: t.fields.name, since, holder: lease.session,
-    text: 'Track ' + t.fields.id + ' ' + t.fields.name + ' is held by ' + holderPlain(db, t.key, lease, { now: nowMs }),
-    why: 'The session holding it has been quiet for more than ' + quietHours(db) + ' hours',
-    presses: [{ label: 'Park it', verb: 'parkTrack', input: { track: t.key, reason: 'quiet since ' + since.slice(0, 10) }, does: 'parks the track, its lease let go, until a session resumes it' }, keep(t.key, since)],
-  };
-}
 
 /* a track whose unreviewed finished code reached review.tasks, at light
    and full; its press opens the Tracks tab at the track (`pane`, the mod's), else its page. */
@@ -481,30 +439,24 @@ function reviewRow(db, t) {
   };
 }
 
-function callsOf(db, scope, nowMs) {
-  const rows = [];
+/* a held track gone quiet, a stalled inbox and a workstream with nothing open are no calls; the shelf,
+   the map and the kickoffs mark the first two. */
+function callsOf(db, scope) {
   const wsKeys = scope ? [...scope.ws] : db.stmt("SELECT key FROM records WHERE kind = 'workstream' AND status = 'open'").all().map((r) => r.key);
   const trackKeys = new Set(scope ? scope.tracks : []);
   for (const k of wsKeys) {
     const w = loadRecord(db, k);
     if (!w || w.fields.status !== 'open') continue;
     for (const r of db.stmt("SELECT key FROM records WHERE kind = 'track' AND workstream = ? AND status = 'open'").all(k)) trackKeys.add(r.key);
-    const row = wsRow(db, w, nowMs);
-    if (row && w.fields.kept !== row.since) rows.push(row);
   }
-  for (const k of trackKeys) {
+  return [...trackKeys].flatMap((k) => {
     const t = loadRecord(db, k);
-    if (!t || t.fields.status !== 'open') continue;
-    const row = trackRow(db, t, nowMs);
-    if (row && t.fields.kept !== row.since) rows.push(row);
-    const due = reviewRow(db, t);
-    if (due) rows.push(due);
-  }
-  return rows;
+    return (t && t.fields.status === 'open' && reviewRow(db, t)) || [];
+  });
 }
 
-/* The judgment rows, then the override requests and the sealed scrubs. */
-const allCalls = (db, scope, nowMs, session) => callsOf(db, scope, nowMs).concat(overrideCalls(db, session, scope, nowMs));
+/* The reviews due, then the override requests and the sealed scrubs. */
+const allCalls = (db, scope, nowMs, session) => callsOf(db, scope).concat(overrideCalls(db, session, scope, nowMs));
 
 /* What the live handoffs in scope say waits on the user, one row a line: the band's
    reading and the web's, so /askerdo and the views list the same asks. */
@@ -533,7 +485,7 @@ export function bandCalls(db, input = {}, actor, opts) {
   });
 }
 
-/* Keep: the row hides until its fact changes (its since moves). */
+/* Keep, from a mod or panel that still draws a quiet or stalled call: the board takes the press and marks the record. */
 export function bandKeep(db, input = {}, actor) {
   return tx(db, () => {
     const c = actorOf(actor);

@@ -7,14 +7,13 @@ import { clockOf, dayOf } from '../records.mjs';
 import { UsageError, resolveRecord } from './labels.mjs';
 import { loadRecord, wordsOf } from './graph.mjs';
 import { parseOptions, questionSections } from './questions.mjs';
-import { NEWEST_FIRST, listTracks, projectInbox, trackMoved, trackView } from './tracks.mjs';
+import { NEWEST_FIRST, listTracks, movesOf, projectInbox, trackMoved, trackView } from './tracks.mjs';
 import { runByWords } from './kickoff.mjs';
 import { critOf } from '../web/picture-model.mjs';
 /* the one reading of what waits on the user, which the Overview page counts too */
 import { waitingItems } from './waiting.mjs';
 
 const DAY = 86400000;
-const MOVE_DAYS = 30;
 const DONE_LIST = 20;
 const ENDED = "('done', 'dropped')";
 const CLOSED_TRACK = "('done', 'dropped', 'folded')";
@@ -26,32 +25,6 @@ function wsOf(db, ref) {
   const e = resolveRecord(db, String(ref ?? '').trim(), { kinds: ['workstream'] });
   if (!e) throw new UsageError('unknown workstream: ' + ref);
   return { key: e.key, id: e.label, name: e.front.name || '' };
-}
-
-/* [[T-n, 'new' | 'started' | 'done', at]] of each workstream's tasks (on its tracks or in its
-   inbox) in the last 30 days, by workstream key; one of each kind per task, its latest. One read
-   for all the workstreams asked. Keep the tasks on the outside of the join even with stale
-   statistics: otherwise SQLite can rebuild the task list for every activity row. */
-function movesOf(db, wsKeys, nowMs) {
-  const from = dayOf(new Date(nowMs - MOVE_DAYS * DAY));
-  const rows = db.stmt(`WITH t AS (
-      SELECT ti.task AS key, tr.label AS track, tr.workstream AS ws FROM records tr JOIN track_items ti ON ti.track = tr.key
-        WHERE tr.workstream IN (${IN})
-      UNION ALL
-      SELECT r.key, tr.label, r.workstream FROM records r LEFT JOIN track_items ti ON ti.task = r.key LEFT JOIN records tr ON tr.key = ti.track
-        WHERE r.kind = 'task' AND r.workstream IN (${IN}) AND tr.workstream IS NULL)
-    SELECT t.ws, a.label, a.at, a.verb, json_extract(a.line, '$.changes.status[1]') AS st, t.track
-    FROM t CROSS JOIN activity a INDEXED BY activity_record ON a.record = t.key
-    WHERE a.at >= ? AND a.kind = 'task' AND (a.verb = 'create' OR (a.verb = 'run' AND json_type(a.line, '$.changes.run[0]') = 'null')
-      OR json_extract(a.line, '$.changes.status[1]') IN ('in_progress', 'done', 'completed'))
-    ORDER BY a.seq`).all(J(wsKeys), J(wsKeys), from);
-  const last = new Map(wsKeys.map((k) => [k, new Map()]));
-  for (const r of rows) {
-    /* a start is a run's open line; a board from before runs holds it as a flip to in_progress */
-    const kind = r.verb === 'create' ? 'new' : r.verb === 'run' || r.st === 'in_progress' ? 'started' : 'done';
-    last.get(r.ws).set(r.label + ' ' + kind, { move: [r.label, kind, r.at], track: r.track || null });
-  }
-  return new Map([...last].map(([k, m]) => [k, [...m.values()].sort((a, b) => String(a.move[2]).localeCompare(String(b.move[2])))]));
 }
 
 /* The answers behind tasks and tracks: a decision that governs one and names its question,

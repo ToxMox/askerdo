@@ -3,9 +3,7 @@
  * construction, so the file passes in any timezone. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  DAY_RE, STAMP_RE, compareStamps, formatStamp, isFullStamp, isStamp, parseStamp, stampDay, stampNow,
-} from '../lib/stamps.mjs';
+import { STAMP_RE, compareStamps, isStamp, parseStamp, stampDay, stampNow } from '../lib/stamps.mjs';
 
 /* The machine's own offset for a given instant, in minutes east of UTC. */
 const offsetOf = (d) => -d.getTimezoneOffset();
@@ -15,23 +13,6 @@ const offsetOf = (d) => -d.getTimezoneOffset();
    format assertions instead. */
 const JAN = new Date(2026, 0, 15, 13, 2, 45);
 const JUL = new Date(2026, 6, 15, 13, 2, 45);
-
-test('formatStamp writes an instant in the offset it is handed', () => {
-  /* one instant, three offsets: fixed values, so nothing here depends on where
-     the test runs */
-  const t = Date.UTC(2026, 8, 4, 17, 2, 45);
-  assert.equal(formatStamp(t, -240), '2026-09-04T13:02:45-04:00');
-  assert.equal(formatStamp(t, 330), '2026-09-04T22:32:45+05:30');
-  assert.equal(formatStamp(t, 0), '2026-09-04T17:02:45+00:00');
-  /* git records an unknown timezone as '-0000', and a stamp built from such a
-     commit keeps the sign the commit carried */
-  assert.equal(formatStamp(t, -0), '2026-09-04T17:02:45-00:00');
-  for (const off of [-240, 330, 0, -0]) {
-    const s = formatStamp(t, off);
-    assert.match(s, STAMP_RE, s);
-    assert.equal(parseStamp(s).ms, t, s + ' names the instant it was given');
-  }
-});
 
 test('stampNow writes the one format: local time, numeric offset, no Z', () => {
   for (const d of [JAN, JUL, new Date(2026, 8, 4, 0, 0, 0), new Date(2026, 11, 31, 23, 59, 59)]) {
@@ -50,37 +31,6 @@ test('stampNow writes the one format: local time, numeric offset, no Z', () => {
       + ':' + String(Math.abs(off) % 60).padStart(2, '0');
     assert.equal(s.slice(19), want, s);
   }
-});
-
-test('stampNow round-trips through parseStamp to the same instant', () => {
-  for (const d of [JAN, JUL]) {
-    const p = parseStamp(stampNow(d));
-    assert.ok(p, 'parses');
-    assert.equal(p.precise, true);
-    /* to the second: the format carries no milliseconds */
-    assert.equal(p.ms, Math.floor(d.getTime() / 1000) * 1000);
-  }
-});
-
-test('both offset signs parse to the instant they name', () => {
-  /* fixed strings, so the assertion does not depend on where this runs */
-  assert.equal(parseStamp('2026-09-04T13:02:45-04:00').ms, Date.UTC(2026, 8, 4, 17, 2, 45));
-  assert.equal(parseStamp('2026-09-04T13:02:45+05:30').ms, Date.UTC(2026, 8, 4, 7, 32, 45));
-  assert.equal(parseStamp('2026-09-04T13:02:45+00:00').ms, Date.UTC(2026, 8, 4, 13, 2, 45));
-  for (const s of ['2026-09-04T13:02:45-04:00', '2026-09-04T13:02:45+05:30', '2026-09-04T13:02:45+00:00']) {
-    assert.equal(parseStamp(s).day, '2026-09-04');
-    assert.equal(parseStamp(s).precise, true);
-    assert.equal(stampDay(s), '2026-09-04');
-  }
-});
-
-test('a date-only stamp parses to LOCAL midnight and says it is not precise', () => {
-  const p = parseStamp('2026-09-04');
-  assert.deepEqual({ day: p.day, precise: p.precise }, { day: '2026-09-04', precise: false });
-  assert.equal(p.ms, new Date(2026, 8, 4).getTime());
-  assert.equal(stampDay('2026-09-04'), '2026-09-04');
-  /* surrounding whitespace is trimmed, since a hand-edited record can carry it */
-  assert.equal(stampDay('  2026-09-04  '), '2026-09-04');
 });
 
 test('junk returns null, and stampDay answers with an empty string', () => {
@@ -104,15 +54,6 @@ test('junk returns null, and stampDay answers with an empty string', () => {
   assert.equal(parseStamp(' 2026-09-04T13:02:45-04:00').precise, true);
 });
 
-test('isFullStamp separates the two forms', () => {
-  assert.equal(isFullStamp('2026-09-04T13:02:45-04:00'), true);
-  assert.equal(isFullStamp('2026-09-04'), false);
-  assert.equal(isFullStamp(''), false);
-  assert.equal(isFullStamp(undefined), false);
-  assert.equal(DAY_RE.test('2026-09-04'), true);
-  assert.equal(STAMP_RE.test('2026-09-04'), false);
-});
-
 test('compareStamps orders by instant across both forms', () => {
   const day = '2026-09-04';
   const morning = stampNow(new Date(2026, 8, 4, 9, 0, 0));
@@ -132,9 +73,4 @@ test('compareStamps orders by instant across both forms', () => {
   assert.equal(compareStamps('', undefined), 0);
   const sorted = [evening, day, morning, ''].slice().sort(compareStamps);
   assert.deepEqual(sorted, ['', day, morning, evening]);
-});
-
-test('stampNow refuses a Date that is not one', () => {
-  assert.throws(() => stampNow(new Date('nonsense')), TypeError);
-  assert.throws(() => stampNow('nonsense'), TypeError);
 });

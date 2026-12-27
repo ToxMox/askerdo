@@ -67,6 +67,8 @@ export function commitLink(db, input = {}, actor) {
   const files = filesOf(input.files);
   const added = count(input.added, 'added');
   const removed = count(input.removed, 'removed');
+  /* a link with no stats (the leased write's) names the owner only: it never zeroes a captured commit */
+  const bare = input.files == null && input.added == null && input.removed == null;
   const c = actorOf(actor);
   return tx(db, () => {
     const t = owned ? taskOf(db, owned) : null;
@@ -75,12 +77,15 @@ export function commitLink(db, input = {}, actor) {
     if (!t && db.stmt("SELECT 1 FROM commits WHERE repo = ? AND sha = ? AND task <> ''").get(repo, sha)) {
       return { repo, sha, task: '', created: false };
     }
-    const had = db.stmt('SELECT 1 FROM commits WHERE repo = ? AND sha = ? AND task = ?').get(repo, sha, task);
+    const had = db.stmt('SELECT at, files, added, removed FROM commits WHERE repo = ? AND sha = ? AND task = ?').get(repo, sha, task);
+    const kept = bare && (had ?? (t && db.stmt(`SELECT at, files, added, removed FROM commits
+      WHERE repo = ? AND sha = ? ORDER BY (task = '') DESC, added + removed DESC, task LIMIT 1`).get(repo, sha)));
     db.stmt(`INSERT INTO commits (repo, sha, task, at, via, session, agent_job, files, added, removed, linked)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (repo, sha, task) DO UPDATE SET at = excluded.at, via = excluded.via, session = excluded.session,
       agent_job = excluded.agent_job, files = excluded.files, added = excluded.added, removed = excluded.removed`)
-      .run(repo, sha, task, String(input.at).trim(), via, text(input.session), text(input.agent_job), JSON.stringify(files), added, removed, c.at);
+      .run(repo, sha, task, kept ? kept.at : String(input.at).trim(), via, text(input.session), text(input.agent_job),
+        kept ? kept.files : JSON.stringify(files), kept ? kept.added : added, kept ? kept.removed : removed, c.at);
     if (t) db.stmt("DELETE FROM commits WHERE repo = ? AND sha = ? AND task = ''").run(repo, sha);
     if (!had) {
       logLine(db, { at: c.at, verb: 'commit', kind: t ? 'task' : 'commit', rec: t ? headOf(t) : { id: '', name: '' },

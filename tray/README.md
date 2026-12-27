@@ -26,6 +26,11 @@ else, and it writes nothing anywhere. The path that is not a client is
 the board server is started at all: it is HANDED a store root and does not read
 the store, or anything else, on its way to creating the server.
 
+On a Mac the same program is `askerdo-tray`, AskerDo's menu bar app: the same wire,
+menu, cards and activity window through the system's own parts ("On a Mac" below). The
+board's server opens files there itself, so the app opens links alone. The rest of this
+page describes Windows where it does not say otherwise.
+
 ## Where the contract is
 
 The wire between this exe and the board server is pinned by the crate's own
@@ -344,29 +349,48 @@ depth rather than a hole.
 A mod's native notification answers
 `no-surface` in the desktop app, so the tray is the mod's one native channel.
 The exe draws its OWN popup near the tray (`src/popup.rs` the model, layout and
-drawing; `src/alert.rs` the frame, the routing and the window). Each card,
-top to bottom: a glyph per kind in the icon package's colours (Done and
-Closed in a clean green) beside a
-label line, the kind in words (Question, Blocking question, Handoff written,
-Track waiting, Waiting on you and so on) and its age since it reached the tray, kept current
-while it shows; what happened in bold, wrapped to two lines with an ellipsis
-only past two; the context line in names (the sender's names, else its
-`where`); for a question, "My pick: ..."; then one link for the obvious action
-(the card, or the board when the alert names none), "open this card's files"
-through the opener's own route, and a close mark. Cards grow to fit
-their lines; a stack taller than the work area sends its oldest non-blocking
-cards to the "+N more" line. At most three cards show, newest nearest the
-tray, blockers first to claim a slot; the rest wait behind a "+N more" line
-that opens the board. A blocker never leaves on its own; anything else leaves
+drawing list; `src/alert.rs` the frame and the inbox; `src/windows/popup_window.rs`
+the window and its clicks). Each alert is a speech bubble in the shape of the
+AskerDo mark: a thick outline in its kind's color, a tail at the bottom left, and
+the desktop between one bubble and the next, where a click goes to what lies below.
+THE TOP RIGHT CORNER SAYS THE STATE. It is filled with the outline's own color and
+carries a sign: a question mark asks for the person (a question, a track waiting, a
+session waiting), an exclamation mark in a larger corner stops work until it is
+answered, a check is finished or answered. A bubble with a plain corner is news. While
+the pointer is on a bubble its corner is filled and has a cross, the close button.
+
+From the top a bubble says what kind of news it is and its age since it reached the
+tray, kept current while it shows; what happened, on up to two lines, or three larger
+ones for a blocker; the names on one line (the chat, the sender's names or else its
+`where`, the question's number); and "Suggested: ..." for a question that has a pick.
+Then the presses as pills: the obvious one filled (the card, or the board when the
+alert names none), and the card's files through the opener's own route, one
+file by its name and more by their count. A bubble that does not block and has a
+single press shows no pill: a click anywhere on it does it. At most three show,
+newest nearest the tray, blockers first to claim a slot; the rest, and the oldest
+that do not block when the stack is taller than the work area, wait behind a "+N more"
+pill that opens the board. A blocker never leaves on its own; anything else leaves
 8 s after it was first drawn, held while the pointer is over the popup. Every
 card about a question, a blocker included, leaves outright once that question
 is answered, dropped or snoozed anywhere. A right click on a card
 dismisses it. A repeat of the same kind for the same
-card replaces the older card. A session waiting on the person (`needs-you`)
-wears a raised hand in the waiting marker's sky blue, labelled Waiting on you,
-and its link reads Open track. The stack sits at the primary work area's
+card replaces the older card. The first
+bubble comes in with a short fade and a few pixels of movement, or none with
+Windows' animation effects off. The stack sits at the primary work area's
 corner; while the Claude desktop app's window is in front and covers that
 corner, it stands above the app's own toast zone.
+
+An open question with a connected local T3 owner has its number in the names
+line, after the chat title when the local helper supplies one. Its body and
+**Answer in T3** go to the owning conversation.
+**Board** opens the question page directly. The file action stays separate.
+The local relay adds the optional `t3` provider label and `t3Title` chat
+title after checking the owner. The title stays on this PC and is used
+only for display. A click asks the same relay for the current destination
+with `POST api/question-target/<question>`. The tray constructs the desktop
+link from the environment and thread identifiers. An absent owner, a failed
+lookup or a Windows launch error sends the click to the board card. An
+older tray ignores the extra field and opens the board.
 
 THE REQUEST, the one the mod's lanes call. `POST <board>api/alert`, where
 `<board>` is `http://127.0.0.1:<port>/<secret>/` off the store's `board/port`
@@ -394,7 +418,7 @@ and `board/secret`, with a JSON body:
     "holds": "the tray cards"        stays the fallback; woken is what woke a
   },                                 snoozed question, its name and ending
   "pick": "the output style"  optional: a question's recommended option by
-                              name, drawn as "My pick: ...", cut at 80
+                              name, drawn as "Suggested: ...", cut at 80
 }
 ```
 
@@ -425,7 +449,7 @@ the alert with its reason. Every sender rides the same frame: the mod through
 `api/relay`, which takes `{"alert": ...}` (the request shape above, gates
 already applied by the work notifier); and the notifications page's Test button and play
 arrow. A request that fails validation or names a card off this board is drawn
-as a plain card off its own title and `where`, with the `info` glyph and no
+as a plain card off its own title and `where`, as `info` and with no
 buttons, rather than dropped; only one with no title is refused.
 
 THE EXE RE-CHECKS AND DRAWS. A card that does not start with its own
@@ -439,19 +463,55 @@ will not open is one journal line. The sound is the row's cue played as the
 `Notification.<name>` system sound alias, one per batch.
 
 THE PREVIEW: `cargo run --example popup_preview -- <out.png> [dark|light]
-[dpi] [hover] [all]` draws canned alerts into an offscreen bitmap and writes a
-PNG. With `all` it draws every kind, three to a stack as the popup's cap allows,
-into `<out>-1.png` through `<out>-4.png`. It includes `src/popup.rs` by path and
-nothing else: no window, no identity, no network and no store.
+[dpi] [all|long|few] [over|close|board]` draws canned alerts into an offscreen bitmap
+and writes a PNG over a plain desktop color. With `all` it draws every kind, three to a
+stack as the popup's cap allows, into `<out>-1.png` through `<out>-4.png`; `long` has
+long titles in three languages and many files, `few` a stack with nothing waiting. The
+last word puts the pointer on a bubble, its close button or its Board pill. It includes `src/popup.rs`, the drawing
+list and the painter by path: no window, no identity, no network and no store.
+
+## How the popup and the activity window are drawn
+
+`src/popup.rs` and `src/console_view.rs` lay their content out and fill a DRAWING
+LIST (`src/scene.rs`): rounded boxes with a fill or a border, shapes, single lines of text in a style (a logical size and a weight of the system's own font)
+that end in an ellipsis, and clips. Text over more lines is cut by `scene::wrap`. A
+layout asks one thing of the system, how wide a line of text is (`Measure`). None of
+the three files names a system call, so a Mac's painter draws the same two windows.
+
+A SHAPE is a path of lines and curves (`Shape`), filled, or stroked with round ends, in
+one color or a gradient: the bubbles, their outlines and corners, and the signs.
+`Shape::read` takes SVG path data, so a path from the icon package can be pasted in. No
+symbol font is involved.
+
+THE WINDOWS PAINTER is `src/windows/paint.rs`: Direct2D for the shapes, DirectWrite for
+the text, color emoji included. It always takes Direct2D's software way. A PC with no
+graphics card has no other, and with the graphics card a first card took 56 MB of
+private memory and 230 ms against 9 to 15 MB and 20 to 65 ms (2026-12-25, offscreen).
+The two libraries are loaded when the first window needs them, so a start pays nothing.
+The painter is let go when the popup hides, when the activity window closes, and at the
+popup's next timer tick once nothing was drawn for two seconds; the next paint makes
+another in about 10 ms. The tray holds 2.2 MB of private memory until its first card,
+about 15 MB while it draws and 4 to 6 MB after that. The filter box stays the system's own control.
+
+THE POPUP IS A LAYERED WINDOW on Windows: the painter fills a bitmap with the
+transparency of each pixel and `UpdateLayeredWindow` shows it, so the edges are smooth
+over any desktop and the air between the bubbles takes no click.
+
+THE MAC'S PAINTER is `src/mac/paint.rs`: Core Graphics for the shapes, Core Text and San
+Francisco for the text. It makes each font at its logical size and draws it larger on a
+Retina screen, since the system spaces and cuts its letters by the size asked for.
 
 ## The activity console
 
-The menu's `Activity` line opens one window, `AskerDo activity`, parked by the
-tray's corner; a second click brings it forward. It is a live tail of the
+The menu's `Activity` line opens one window, `AskerDo activity`, parked near the
+tray's corner, left of the alerts' column so that none covers it; a second click
+brings it forward. It is a live tail of the
 board's activity log, grouped by day and newest first, two lines an entry (the
 record and its name, then what happened, the project and the workstream by
-name), a time at the right and a strip in the record kind's colour. One row per
-change, as the web feed folds them: a record's lines for one verb
+name) and a time at the right. One thick line runs down through all of them with a
+sign where each entry crosses it: a blue ring for a new question, an amber disc for
+something that waits or is blocked, a check for answered or finished, a pink ring for
+a handoff, a small dot for the rest. One row per change, as the web feed folds them: a record's lines for one verb
 in one minute merge, a plain echo gives way to the line that says what it moved
 to, repeats count ("task noted, 3 times"), and two different moves stay two.
 
@@ -463,20 +523,30 @@ merged on the network thread by log position and posted to the message loop.
 A stream that reattaches asks for the page again when the window is open. No
 poll, and nothing on the menu's path.
 
-THE FILTER BOX is a standard EDIT control. Every word in it must appear in a
+THE WINDOW WEARS THE MARK'S OUTLINE, blue to violet to pink, and the filled
+corner at its top right, with a cross, closes it. On Windows it is a real window with its title bar taken over
+(`WM_NCCALCSIZE`, `WM_NCHITTEST`): the header moves it, the edges resize it, it snaps,
+and a right click on the header opens the system menu. Maximized it has no outline.
+Escape clears the filter, and closes the window when the filter is empty.
+
+THE FILTER BOX is a standard EDIT control inside a drawn round field. The window is see
+through at its corners, so the control is a layered child window, which Windows allows
+only to a program whose manifest names Windows 8 or later; `build.rs` writes that
+manifest. Every word in it must appear in a
 line's project, workstream (id or name), kind, verb, status, id or name, case
 aside. A click on a line opens `<board>r/<key>` (the label when the line has no
 key) in the browser, and the URL must sit under the exe's own `--board` root,
 as every URL this exe opens.
 
 Light or dark follows the taskbar theme as the popup does, with the popup's
-palette; the box's frame and the question strip are the vivid sky blue family.
+palette.
 DPI aware per monitor. The pure halves (rows, filter, day labels, layout, hit
-test, drawing) are `src/console_view.rs`; the window, the feed and the clicks
-are `src/console.rs`.
+test, the drawing list) are `src/console_view.rs`; the feed is `src/console.rs`; the
+window and its clicks are `src/windows/console_window.rs`.
 
 THE PREVIEW: `cargo run --example console_preview -- <out.png> [dark|light]
-[dpi] [filter]` draws a fixed sample of activity lines offscreen.
+[dpi] [filter] [scroll] [close|full]` draws a fixed sample of activity lines offscreen;
+`close` puts the pointer on the corner and `full` draws the window maximized.
 
 ## The identity: the AUMID and the Start Menu shortcut
 
@@ -681,19 +751,70 @@ BYTES, in UTF-8 and UTF-16LE, for the home path the run time reports, and fails
 the build on a single hit; a plain `cargo build` in `tray/` does neither, so the
 exe that ships is always the script's.
 
-`cargo test` inside `tray/` runs the crate's own unit tests (the argv parser,
+`cargo test --bin askerdo-tray` inside `tray/` runs the crate's own unit tests (the argv parser,
 the URL splitter, the SSE frame reader, the icon parser, the taskbar theme
 pick, the frame the tray wears, and the away report's idle seconds and header
 values). They touch no network and no registry.
+
+## On a Mac
+
+Tried in real windows on an Intel Mac with macOS 15. What each part is made of:
+
+- **The item** (`src/mac/tray_window.rs`, `mark.rs`): the bubble and its check are a
+  template image, which the system colours for the bar. The state's marker (the dot, the
+  ring or the crescent) is a small view over the button, since a template has no colours
+  of its own. A click on either button opens the menu, built at that moment from
+  `tray::open_menu`. `--no-icon` leaves the item out, as on Windows.
+- **No Dock icon:** the program sets the accessory policy itself, so it needs no bundle.
+- **The popup** (`popup_window.rs`): a borderless panel that never becomes the active
+  window, at the menu bar's level, on every space and over full screen apps, 12 points in
+  from the top right of the screen with the menu bar. The newest card is on top. A right
+  click, or a click with Control held, dismisses a card. The panel is see-through and
+  fades in over 0.15 s, since no animation of the system's own does. Any sound name but `silent`
+  plays the alert sound the person chose in System Settings.
+- **The activity window** (`console_window.rs`): a titled window whose content fills it,
+  with the title bar and its buttons hidden: the drawn outline and corner stand in for
+  them, and the header moves it. It opens beside the alerts' column, so a bubble that
+  stays never covers its close button or its filter. The filter is the system's search field. Escape clears
+  it, then closes the window, as Command W does, which gives the focus back to
+  the app that had it.
+- **Light and dark** follow each window's own appearance, and a move to another screen or
+  scale lays the content out again.
+- **The away report** (`away.rs`): idle seconds from Core Graphics. Apple documents no way
+  to read the lock, so `x-askerdo-locked` is always 0.
+- **Start and end** are Windows' own: the server spawns it, a closed pipe or `stop` ends
+  it, and exit 5 says nobody is logged in at the screen. It holds App Nap off, or an
+  alert would come late. `--register`, `--unregister` and `--serve` do not exist here.
+
+The type check, from any computer (`rustup target add x86_64-apple-darwin
+aarch64-apple-darwin` once), for Intel and for Apple silicon:
+
+```bash
+cargo check --target x86_64-apple-darwin --bin askerdo-tray --example mark_preview
+cargo check --target aarch64-apple-darwin --bin askerdo-tray --example mark_preview
+```
+
+The first build and look on a Mac, in `tray/`, with Apple's command line tools and
+Rust there. The third command draws every picture offscreen and opens their folder:
+
+```bash
+rustup toolchain install 1.98.1
+cargo test --bin askerdo-tray
+sh examples/mac-look.sh
+cd .. && node scripts/build-tray.mjs
+```
+
+With the program in `assets/`, the next start of this checkout's board server runs it.
+Then look at the item on a light and a dark bar, a test card from the notifications
+page over a full screen app, the hover and the clicks, and the activity window. Examples
+are named one by one on a Mac: `foreground_probe` is Windows' own.
 
 ## What is in the box
 
 - `src/main.rs` argv, the exit codes, and the three threads: the message loop,
   the network, and the blocking stdin read that is the control channel.
-- `src/tray.rs` the window, the notify icon, the ten faces compiled in, the
-  taskbar theme read at start and again on the shell's colour broadcast, the
-  double click, and THE MENU: a pure model (`menu_model`) holding every word,
-  every command id and every URL, and a thin walker that only appends it. The
+- `src/tray.rs` the tooltip, the face it picks, what each click does, and THE MENU: a
+  pure model (`menu_model`) holding every word, every command id and every URL. The
   model carries the greyed counts line, the blocking questions and the waiting
   ones as two named blocks of up to five each, the Recent files block of up to
   five above them, `Open board`, `Activity` (the console), the two links each
@@ -701,9 +822,11 @@ values). They touch no network and no registry.
   and `Exit` (the section above says what each of them does). The line cut, the
   ampersand doubling, the pause tokens and the frozen URLs, the cards' vector
   and the recent files' own beside it, live here too.
-  Never a balloon tip: a shown balloon would create a second app identity of
-  its own.
-- `src/icon.rs` the six committed `.ico` faces parsed, the taskbar theme that
+- `src/windows/tray_window.rs` the window, the notify icon, the taskbar theme read at
+  start and again on the shell's colour broadcast, the double click, and the thin walker
+  that appends the menu. Never a balloon tip: a shown balloon would create a second app
+  identity of its own.
+- `src/windows/icon.rs` the ten committed `.ico` faces parsed, the taskbar theme that
   picks the set, and the frame found for the system small-icon metric: exact at
   16, 20, 24, 32 and 48, and area-averaged down from the 48 frame at 28, 36 and
   40 or scaled up above 48. Nothing is painted over it.
@@ -713,29 +836,34 @@ values). They touch no network and no registry.
   the pause verb the menu POSTs to the board server's notify route, and the
   Recent files line's own POST to the open route. The away report's
   POST to the ping route while the stream is attached writes nothing.
-- `src/away.rs` the away report: idle seconds from the last input, the session
-  lock from the window's session-change notifications, and the two headers.
-- `src/opener.rs` the open frame's three shapes, the refusals, and the creation
-  flags, which is the whole of what the exe does with an open (the section
-  above says what it runs and what it will never parse).
-- `src/popup.rs` the popup's stack, layout, hit test and GDI drawing, with no
-  crate dependency so the preview example can include it; `src/alert.rs` the
-  `alert` frame, the inbox every alert goes to, and the popup window.
-- `src/console_view.rs` the activity console's rows, filter, layout and drawing,
-  includable by the preview like popup.rs; `src/console.rs` its window, feed and
-  clicks.
-- `src/registry.rs` the old notification key's removal and the taskbar theme
-  read, `src/http.rs` a hand-rolled HTTP/1.1
+- `src/away.rs` the away report's two headers; `src/windows/away.rs` the idle seconds
+  from the last input and the session lock from the window's session-change notifications.
+- `src/opener.rs` the open frame's three shapes and the refusals; `src/windows/opener.rs`
+  how each is run (the section above says what it runs and what it will never parse).
+- `src/scene.rs` the drawing list, its shapes and text styles, and the line breaking.
+- `src/popup.rs` the popup's stack, layout, hit test and drawing list, which the
+  preview example includes; `src/alert.rs` the `alert` frame and the inbox every
+  alert goes to.
+- `src/console_view.rs` the activity console's rows, filter, layout and drawing list,
+  includable by the preview like popup.rs; `src/console.rs` its feed.
+- `src/windows/` what only Windows has, which main.rs names `sys`: `paint.rs` the
+  painter, `popup_window.rs` and `console_window.rs` the two windows, `registry.rs` the
+  old notification key's removal and the taskbar theme read, `shortcut.rs`, `serve.rs`.
+- `src/mac/` a Mac's answers to the same names (the section above): `canvas.rs` is the
+  view both its windows draw in and hear the pointer through.
+- `src/http.rs` a hand-rolled HTTP/1.1
   client over `std::net::TcpStream` (loopback, no TLS, chunked bodies),
   `src/sse.rs` the frame reader, `src/url.rs` the URL splitter,
   `src/journal.rs` the optional `--log`.
-- `src/open.rs` the `--open` mode, the Start Menu shortcut's click; `src/shortcut.rs`
-  the shortcut itself, written and read back on a thread of its own; `src/serve.rs`
+- `src/open.rs` the `--open` mode, the Start Menu shortcut's click; `src/windows/shortcut.rs`
+  the shortcut itself, written and read back on a thread of its own; `src/windows/serve.rs`
   the `--serve` mode, the scheduled task's action (the launcher), which
   creates the node server windowless and exits.
 
-Dependencies, all of them: `windows-sys` (Win32 declarations), `windows`
-(the shell link's COM types, for the Start Menu shortcut), `serde_json` (the
-stream payloads), and
-`winresource` at build time (the version resource and the exe icon). No async
+Dependencies of the Windows build, all of them: `windows-sys` (Win32 declarations),
+`windows` with `windows-numerics` (COM: the Start Menu shortcut's shell link, Direct2D
+and DirectWrite), `serde_json` (the stream payloads), and
+`winresource` at build time (the version resource, the exe icon and the manifest). A Mac's build has
+`serde_json`, `libc` and the `objc2` crates, which are declarations of Apple's own
+frameworks. No async
 runtime, no HTTP crate, no GUI framework.

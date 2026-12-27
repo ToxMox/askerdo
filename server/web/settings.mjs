@@ -6,6 +6,7 @@ import { UsageError, lookupFor, resolveRecord } from '../verbs/labels.mjs';
 import { loadProfiles, settings } from '../verbs/profiles.mjs';
 import { REPO_KEY, TAKES_EFFECT, normProjectDir, parseRecordWith, sameDir, tabsOf } from '../verbs/profile-rules.mjs';
 import { runVerb } from '../verbs/index.mjs';
+import { mapGraph } from './map-graph.mjs';
 
 export const SETTING_TABS = ['replies', 'sessions', 'agents', 'tests', 'rules', 'pc'];
 const SCOPES = ['everywhere', 'project', 'workstream', 'track'];
@@ -80,7 +81,11 @@ export function settingsModel(db, q, { device, origin, tokens = [] } = {}) {
     const place = scopeOf.kind === 'everywhere' ? 'everywhere' : scopeOf.kind === 'project' ? 'in ' + scopeOf.word : 'on ' + scopeOf.word;
     read.tabs = tabsOf(read.rows, { board: true, place });
     const tab = SETTING_TABS.includes(q.tab) ? q.tab : 'replies';
+    const mapFocus = scope === 'project' ? mapGraph(db, data).find(n => n.kind === 'project' &&
+      (scopeOf.repo ? n.repo === scopeOf.repo : n.record && sameDir(n.record, scopeOf.record)))?.id
+      : scope === 'everywhere' ? undefined : scopeOf.record;
     return {
+      mapFocus,
       scope: scopeOf, ws: ws ? { id: ws.label, name: ws.title } : null, project, workstreams, tracks, read, names, tab, home, drops,
       edit: q.edit ? { key: String(q.edit), place: String(q.place || '') } : null,
       device, origin, devices: devicesOf(tokens, device),

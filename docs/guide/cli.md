@@ -7,12 +7,16 @@ The AskerDo CLI reads and writes the board from a terminal or a script: question
 On a PC joined to a board, the session-start sync keeps a launcher at `~/.claude/askerdo/cli.mjs` that always points at the installed plugin:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs help
-node ~/.claude/askerdo/cli.mjs list
-node ~/.claude/askerdo/cli.mjs settings
+node "$HOME/.claude/askerdo/cli.mjs" help
+node "$HOME/.claude/askerdo/cli.mjs" list
+node "$HOME/.claude/askerdo/cli.mjs" settings
 ```
 
-With no board there is no launcher: change your reply options and the queue in the Settings tab of the AskerDo pane (`/askerdo pane`, then Settings), which saves through the same `settings set` the verbs marked "Works with no board" below describe. Every other verb needs a board.
+These run in PowerShell, bash and zsh. Command Prompt does not expand `$HOME`: write `%USERPROFILE%` in its place.
+
+A PC without Claude gets the same launcher from its AskerDo checkout with `node bin/askerdo.mjs setup --install`, and joins a board with `node bin/askerdo.mjs join <board url> <code>`.
+
+With no board, a PC that uses the plugin has no launcher: change your reply options and the queue in the Settings tab of the AskerDo pane (`/askerdo pane`, then Settings), which saves through the same `settings set` the verbs marked "Works with no board" below describe. Every other verb needs a board.
 
 ## Reading an entry
 
@@ -46,7 +50,7 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 - Procedures: [proc scan](#proc-scan), [proc ran](#proc-ran), [proc read](#proc-read), [proc drafts](#proc-drafts), [proc find](#proc-find), [proc triggers](#proc-triggers)
 - Overrides: [override request](#override-request), [override decide](#override-decide), [override unscrub](#override-unscrub)
 - This PC and the board: [board](#board), [board here](#board-here), [timings](#timings), [projects](#projects), [projects scan](#projects-scan), [projects forget](#projects-forget), [projects rename](#projects-rename), [login](#login), [join-code](#join-code), [join](#join), [upkeep](#upkeep), [upkeep on](#upkeep-on), [upkeep off](#upkeep-off), [status](#status), [notify list](#notify-list), [notify add](#notify-add), [notify set](#notify-set), [notify remove](#notify-remove), [notify test](#notify-test), [board move](#board-move), [backup](#backup), [restore](#restore), [legacy](#legacy), [help](#help)
-- Other verbs: [check strike](#check-strike), [task block](#task-block), [profile rule-rename](#profile-rule-rename), [profile rule-undo](#profile-rule-undo)
+- Other verbs: [setup](#setup), [hooks](#hooks), [t3 connect](#t3-connect), [t3 tracks](#t3-tracks), [t3 disconnect](#t3-disconnect), [t3 connections](#t3-connections), [t3 setup](#t3-setup), [t3 undo](#t3-undo), [t3 leave-out](#t3-leave-out), [t3 include](#t3-include), [t3 project](#t3-project), [undo](#undo), [check strike](#check-strike), [task block](#task-block), [task brief](#task-brief), [profile rule-rename](#profile-rule-rename), [profile rule-undo](#profile-rule-undo), [codex refresh](#codex-refresh)
 
 ## Questions
 
@@ -310,25 +314,29 @@ askerdo ws close <WS-n id>
 
 ```text
 askerdo task create
-  create a task; a session's names its tier and that tier's answer (--tier 2 on the track it holds, 3 another track or a parked one, 4 another workstream); tier 2 on the track the session holds files at once, with no --before first among its ready work, and last or off that track creates nothing and asks the user where it goes
+  create a task; with no place named it files at once on the track the session holds, first among its ready work, and a session holding none files it in its workstream's inbox; last on the held track, or off it, creates nothing and asks the user where it goes
   stdin: JSON payload
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  --tier <value>: 2, 3 or 4, worked out from the place, so it can be left out: with no place the work files at once on the track the session holds (ahead of --before, the tasks that must not finish without it, or with none ready now and first among the track's ready work); --last with why nothing there needs it sooner, another track (--track), work that starts after an event (--unpark-when), another workstream (--workstream) and the inbox (--wake) are asked of the user first, with --here-before when a task on the held track waits on it
   --track <value>: TR-n: the track it goes on
-  --workstream <value>: WS-n: the workstream it goes in (tier 4 names it, with --track there or --wake)
+  --workstream <value>: WS-n: the workstream it goes in; another than the held track's is asked of the user
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
   --after <value> (repeatable): a T-n on that track it waits on (repeatable)
-  --unplaced <value>: why no plan reaches it, so it waits in the inbox (the found list shows it); work that starts later goes on a parked track instead
-  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD after today (today in a workstream with no open track, with --unplaced optional); every filing to the inbox names one, and alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track (with --tier 2 on the track you hold, --tier 3 with --track on another, --tier 4 with --track in another workstream, or alone on a task on a track)
-  --new-track <value>: with --tier 3 and --unpark-when: the name of the parked track the event opens (left out, the task's name)
-  --unpark-when <value>: with --tier 3: the event that opens the new parked track, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"
-  --why-elsewhere <value>: with --tier 3 or 4 from a session that holds a track: one line on why that track does not cover the work, the reason the placement question shows the user; one parked on, or woken by, that track's own end, task or question adds after a semicolon why it cannot start sooner
-  --last <value>: with --tier 2 and no --before: one line on why nothing on the track you hold needs the task sooner, the reason the placement question shows the user; a tier 2 filing with neither --before nor --last is refused
+  --unplaced <value>: why no plan reaches it, so it waits in the inbox (the found list shows it)
+  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD (one already come is due now; left out, the board picks one); alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track
+  --new-track <value>: with --unpark-when: the name of the parked track the event opens (left out, the task's name)
+  --unpark-when <value>: the event that opens a new parked track for it, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"
+  --why-elsewhere <value>: from a session that holds a track, for work off it: one line on why that track does not cover the work, the reason the placement question shows the user
+  --last <value>: one line on why nothing on the track you hold needs the task sooner, which asks the user to put it last there, the reason the placement question shows them
   --review-scope <value>: a review task reads track (its own track, the default) or project (every code task in the project since the last project-wide review)
   --session <value>: your own session id
   --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here (--here-after alone: ready now, first among the track's ready work); with neither, the question has no do-it-here press (repeatable)
   --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
   --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
+  --problem <value>: with a filing the user is asked about: what is wrong or missing, who notices it and what they see, in plain words, one line; the question leads with it
+  --change <value>: with --problem: what will be done about it, one line
+  --if-dropped <value>: with --problem: what stays broken if nobody does it, one line, which the question says beside its drop answer
+  --size <value>: with --problem: how big a change it is, where known
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --json: print JSON
 ```
@@ -338,9 +346,9 @@ askerdo task create
 ```text
 askerdo task edit <T-n id>
   flip a task's fields
-  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step on the track the session holds files at once (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description
+  stdin: with --leftovers: a JSON list of steps [{ "name", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check", "problem", "change", "ifDropped", "size" }]; a name is enough: the step files at once on the track the session holds (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (track, workstream, unparkWhen or wake, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it, with what the user judges it by: problem, change and ifDropped; check files an open checklist step by its number, in place of a name
   --name <value>
-  --status <value>: open, dropped or done; a start is --in-hand with --session
+  --status <value>: open, dropped or done; in_progress with --session takes it in hand
   --priority <value>: high, medium or low
   --ordinal <value>
   --workstream <value>
@@ -350,22 +358,26 @@ askerdo task edit <T-n id>
   --review-scope <value>: a review task reads track (its own track, the default) or project (every code task in the project since the last project-wide review)
   --close <value>: "with T-n": it closes when T-n is done, while automatic upkeep is on, and never with a step open (a look is a task labelled look ending in one question, and a fact to check is the done clause of its description)
   --session <value>: your own session id
-  --intent <value>: rewrite its Intent in place, before its work starts (no session held it, no agent ran it); after that note T-n --intent with --body saying why amends it
+  --intent <value>: rewrite its Intent in place, the old text kept in its history (note T-n --intent with --body also says why)
   --description <value>: rewrite its Description in place, on the same terms as --intent
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  --tier <value>: 2, 3 or 4, worked out from the place, so it can be left out: with no place the work files at once on the track the session holds (ahead of --before, the tasks that must not finish without it, or with none ready now and first among the track's ready work); --last with why nothing there needs it sooner, another track (--track), work that starts after an event (--unpark-when), another workstream (--workstream) and the inbox (--wake) are asked of the user first, with --here-before when a task on the held track waits on it
   --track <value>: TR-n: the track it goes on
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
   --after <value> (repeatable): a T-n on that track it waits on (repeatable)
-  --unplaced <value>: why no plan reaches it, so it waits in the inbox (the found list shows it); work that starts later goes on a parked track instead
-  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD after today (today in a workstream with no open track, with --unplaced optional); every filing to the inbox names one, and alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track (with --tier 2 on the track you hold, --tier 3 with --track on another, --tier 4 with --track in another workstream, or alone on a task on a track)
-  --new-track <value>: with --tier 3 and --unpark-when: the name of the parked track the event opens (left out, the task's name)
-  --unpark-when <value>: with --tier 3: the event that opens the new parked track, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"
-  --why-elsewhere <value>: with --tier 3 or 4 from a session that holds a track: one line on why that track does not cover the work, the reason the placement question shows the user; one parked on, or woken by, that track's own end, task or question adds after a semicolon why it cannot start sooner
-  --last <value>: with --tier 2 and no --before: one line on why nothing on the track you hold needs the task sooner, the reason the placement question shows the user; a tier 2 filing with neither --before nor --last is refused
+  --unplaced <value>: why no plan reaches it, so it waits in the inbox (the found list shows it)
+  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD (one already come is due now; left out, the board picks one); alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track
+  --new-track <value>: with --unpark-when: the name of the parked track the event opens (left out, the task's name)
+  --unpark-when <value>: the event that opens a new parked track for it, "track-ends TR-n", "task-completes T-n" or "question-answered Q-n"
+  --why-elsewhere <value>: from a session that holds a track, for work off it: one line on why that track does not cover the work, the reason the placement question shows the user
+  --last <value>: one line on why nothing on the track you hold needs the task sooner, which asks the user to put it last there, the reason the placement question shows them
   --here-before <value> (repeatable): with a filing the user is asked about (last, or off the track you hold): a T-n on that track that would wait on the work, the real place it takes if the user says do it here (--here-after alone: ready now, first among the track's ready work); with neither, the question has no do-it-here press (repeatable)
   --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
   --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
+  --problem <value>: with a filing the user is asked about: what is wrong or missing, who notices it and what they see, in plain words, one line; the question leads with it
+  --change <value>: with --problem: what will be done about it, one line
+  --if-dropped <value>: with --problem: what stays broken if nobody does it, one line, which the question says beside its drop answer
+  --size <value>: with --problem: how big a change it is, where known
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --add-label <value> (repeatable)
   --remove-label <value> (repeatable)
@@ -380,7 +392,7 @@ askerdo task edit <T-n id>
   --in-hand: with --session: this session takes it in hand (it may hold several)
   --let-go: nobody has it in hand
   --take-over: with --in-hand, or --status done or dropped: take it from the session whose run holds it, which is told; only on the word of the user
-  --leftovers: with --status done or dropped: read the steps this close leaves from stdin, each a task filed with the close: on its track, on a new track parked until its unparkWhen (newTrack), or in the inbox with its wake (unplaced); a refused step closes nothing
+  --leftovers: with --status done or dropped: read the steps this close leaves from stdin, each a task filed with the close: on its track, on a new track parked until its unparkWhen (newTrack), or in the inbox with its wake (unplaced)
 ```
 
 ### task update
@@ -388,29 +400,29 @@ askerdo task edit <T-n id>
 ```text
 askerdo task update <T-n id>
   a task on the board; --in-hand with --session starts it for the session that takes it (an agent's run opens at its dispatch); closing it carries its leftovers, so nothing found while doing it is left in the closing note
-  stdin: with --leftovers: a JSON list of steps [{ "name", "tier", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check" }]; each names its tier (2, 3 with track or unparkWhen, 4 with workstream and a track there or a wake); a step on the track the session holds files at once (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (tier 3 or 4, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it; every step carries its description (the job the new task holds and what done looks like) unless it names an existing task, and check names an open checklist step by its number in place of a name and description; with --move-steps: a JSON list of moves, each naming an open step by its number (check) and one destination: { "check", "onto": "T-n" } adds it to that open task's steps, { "check", "question": "Q-n" } names a question already asked, and { "check", "runBy", "tier", ...the leftover fields } files it as a new task as a leftover is (its description left out, the step's number, task and text)
-  --reason <value>: why it starts or is taken in hand before it is ready
-  --status <value>: open, dropped or done; a start is --in-hand with --session
+  stdin: with --leftovers: a JSON list of steps [{ "name", "track", "workstream", "runBy", "task", "after", "before", "description", "priority", "newTrack", "unparkWhen", "unplaced", "wake", "whyElsewhere", "last", "here", "check", "problem", "change", "ifDropped", "size" }]; a name is enough: the step files at once on the track the session holds (with before, ahead of those tasks; with none, ready now and first among the track's ready work), while a step last on that track (last, with why nothing there needs it sooner) or off it (track, workstream, unparkWhen or wake, with whyElsewhere) is asked of the user first and carries here ({ "before": ["T-n"], "after": ["T-n"] }), the real place on the held track it would otherwise take, left out when nothing there waits on it, with what the user judges it by: problem, change and ifDropped; check files an open checklist step by its number, in place of a name; with --move-steps: a JSON list of moves, each naming an open step by its number (check) and one destination: { "check", "onto": "T-n" } adds it to that open task's steps, { "check", "question": "Q-n" } names a question already asked, and { "check", "runBy", "tier", ...the leftover fields } files it as a new task as a leftover is (its description left out, the step's number, task and text)
+  --reason <value>: why it is taken in hand before it is ready, if you want it on the run
+  --status <value>: open, dropped or done; in_progress with --session takes it in hand
   --priority <value>
   --name <value>: its new title, the old kept in its history (with --note, the note is why)
   --session <value>: your own session id
   --add-label <value> (repeatable)
   --remove-label <value> (repeatable)
   --note <value>: a paragraph for the task's journal
-  --description <value>: with --note: the new description, the note being why (an amend; the old text stays in its history)
-  --intent <value>: with --note: the new intent, likewise
+  --description <value>: the new description, the old text kept in its history (with --note, the note is why)
+  --intent <value>: the new intent, likewise
   --check-add <value> (repeatable): a step for its checklist (repeatable)
   --check-done <value> (repeatable): "<number>" or "<number>: word", a step done, with a word on it if you like (repeatable)
-  --check-strike <value> (repeatable): "<number>: why", a step that will not be done (repeatable); a close is refused while a step stays open, and a leftover naming check <number> files that step as a task
+  --check-strike <value> (repeatable): "<number>: why", a step that will not be done (repeatable); a task closed done files the steps still open as one task, ready now, and a dropped one ends them with it
   --continues <value>: with --in-hand and --take-over: the earlier id of this same session (after a /clear), which the mod sends; its agents' runs stay open under it
   --user <value>
-  --wake <value>: an inbox task's new wake, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD after today (today in a workstream with no open track), journalled on the task; a third wake in one inbox stay asks the user instead; next-session sets the wait on the track the task is on
+  --wake <value>: an inbox task's new wake, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD, journalled on the task; a third wake in one inbox stay asks the user instead; next-session sets the wait on the track the task is on
   --json: print JSON
   --in-hand: with --session: this session takes it in hand and starts it (it may hold several)
   --let-go: nobody has it in hand
   --take-over: with --in-hand or --status done or dropped: take it from the session whose run holds it, which is told; only on the user's word
-  --leftovers: with --status done or dropped: read the steps this close leaves from stdin, each a task filed with the close: on its track, on a new track parked until its unparkWhen (newTrack), or in the inbox with its wake (unplaced); a refused step closes nothing
-  --move-steps: read the moves of open steps this task's worker will not do from stdin: each step is struck with where it went; a refused move writes nothing, and a close with --leftovers goes in its own call
+  --leftovers: with --status done or dropped: read the steps this close leaves from stdin, each a task filed with the close: on its track, on a new track parked until its unparkWhen (newTrack), or in the inbox with its wake (unplaced)
+  --move-steps: read the moves of open steps this task will not cover from stdin: each step is struck with where it went; a refused move writes nothing, and --leftovers, which reads stdin too, goes in its own call
 ```
 
 ### check add
@@ -450,7 +462,7 @@ askerdo check move <T-n id> <item>
 ```text
 askerdo edge add <T-n that waits> <T-n it waits on>
   "depends on": the first task waits on the second; a loop is refused
-  --reason <value>: why it waits, for the activity log (needed)
+  --reason <value>: why it waits, for the activity log
   --session <value>: your own session id
   --json: print JSON
 ```
@@ -460,7 +472,7 @@ askerdo edge add <T-n that waits> <T-n it waits on>
 ```text
 askerdo edge remove <T-n that waits> <T-n it waits on>
   take a "depends on" edge away
-  --reason <value>: why it no longer waits, for the activity log (needed)
+  --reason <value>: why it no longer waits, for the activity log
   --session <value>: your own session id
   --json: print JSON
 ```
@@ -551,7 +563,7 @@ askerdo track park <TR-n id>
 
 ```text
 askerdo track finish <TR-n id>
-  finish a track; its junction comes back; refused while a placement question of the track is open
+  finish a track; its junction comes back
   --outcome <value>
   --leftovers <value>: inbox (the user's own command, which the plugin sends with --user and a session never does) or drop, for tasks still open
   --wake <value>: with --leftovers inbox: the wake each open task takes into the inbox ("track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD)
@@ -565,7 +577,7 @@ askerdo track finish <TR-n id>
 
 ```text
 askerdo track drop <TR-n id>
-  drop a track with a reason; its junction comes back; refused while a placement question of the track is open
+  drop a track with a reason; its junction comes back
   --reason <value>
   --leftovers <value>: inbox (the user's own command, which the plugin sends with --user and a session never does) or drop, for tasks still open
   --wake <value>: with --leftovers inbox: the wake each open task takes into the inbox ("track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD)
@@ -594,8 +606,8 @@ askerdo track splinter <TR-n id (the parent)>
 
 ```text
 askerdo track capture
-  a new idea, or an existing task, onto a track or the workstream's inbox; the session carries on; a session that holds a track names the tier, and last or off that track asks the user
-  --tier <value>: where the work goes, which a session's filing names: 2 the track the session holds (it files at once: ahead of --before, the tasks that must not finish without it, or with no --before ready now and first among the track's ready work; --last with why nothing there needs it sooner is asked of the user first, with --here-before when a task there waits on it), 3 another track in its workstream (--track) or work that starts after an event (--unpark-when), 4 another workstream (--workstream, with --track there or --wake); the board refuses a tier that does not fit and names the call that does
+  a new idea, or an existing task, onto a track or the workstream's inbox; the session carries on; with no place named it goes on the track the session holds, and last or off that track asks the user
+  --tier <value>: 2, 3 or 4, worked out from the place, so it can be left out: with no place the work files at once on the track the session holds (ahead of --before, the tasks that must not finish without it, or with none ready now and first among the track's ready work); --last with why nothing there needs it sooner, another track (--track), work that starts after an event (--unpark-when), another workstream (--workstream) and the inbox (--wake) are asked of the user first, with --here-before when a task on the held track waits on it
   --track <value>: TR-n
   --workstream <value>: WS-n: its inbox
   --name <value>
@@ -603,9 +615,9 @@ askerdo track capture
   --description <value>
   --priority <value>
   --unplaced <value>: into the inbox: why no plan reaches it (a session's capture says)
-  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD after today (today in a workstream with no open track, with --unplaced optional); every filing to the inbox names one, and alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track (with --tier 2 on the track you hold, --tier 3 with --track on another, --tier 4 with --track in another workstream, or alone on a task on a track)
-  --why-elsewhere <value>: with --tier 3 or 4 from a session that holds a track: one line on why that track does not cover the work, the reason the placement question shows the user; one parked on, or woken by, that track's own end, task or question adds after a semicolon why it cannot start sooner
-  --last <value>: with --tier 2 and no --before: one line on why nothing on the track you hold needs the task sooner, the reason the placement question shows the user; a tier 2 filing with neither --before nor --last is refused
+  --wake <value>: what brings an inbox task back, "track-ends TR-n", "task-completes T-n", "question-answered Q-n" or a date YYYY-MM-DD (one already come is due now; left out, the board picks one); alone it wakes an inbox task again (a third wake in one inbox stay asks the user instead); next-session keeps a task on its track waiting until a session other than the one that files it takes the track
+  --why-elsewhere <value>: from a session that holds a track, for work off it: one line on why that track does not cover the work, the reason the placement question shows the user
+  --last <value>: one line on why nothing on the track you hold needs the task sooner, which asks the user to put it last there, the reason the placement question shows them
   --before <value> (repeatable): a T-n on that track that waits on it (repeatable)
   --after <value> (repeatable): a T-n on that track it waits on (repeatable)
   --session <value>: your own session id
@@ -613,6 +625,10 @@ askerdo track capture
   --here-after <value> (repeatable): a T-n the work would wait on at the do-it-here place; alone, that place is ready now (repeatable)
   --question <value>: a placement question answered with let's talk (Q-n): this filing is the place the talk settled, let through once, with --words; or one whose answer's note names this work, which files once at the place that answer settled
   --words <value>: with --question: the user's words that settled the place, quoted whole
+  --problem <value>: with a filing the user is asked about: what is wrong or missing, who notices it and what they see, in plain words, one line; the question leads with it
+  --change <value>: with --problem: what will be done about it, one line
+  --if-dropped <value>: with --problem: what stays broken if nobody does it, one line, which the question says beside its drop answer
+  --size <value>: with --problem: how big a change it is, where known
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --json: print JSON
 ```
@@ -622,7 +638,7 @@ askerdo track capture
 ```text
 askerdo track layout <TR-n id>
   lay a line of work out on its track: each step a task; after (T-n ids and earlier step numbers) and before (T-n ids alone, the tasks that wait on the step) are "depends on" edges, so the next task comes from the ready set; on the track you hold with nothing else open it is laid whole, with work open there a step files at once (with no before, first among the ready work, in the order laid out) and one last (last with its line, and here { after, before }) asks the user; onto a track you do not hold each step asks the user (whyElsewhere and here)
-  stdin: JSON payload { "steps": [{ "name", "task", "after", "before", "last", "description", "priority", "runBy", "reviewScope", "here", "whyElsewhere" }] }
+  stdin: JSON payload { "steps": [{ "name", "task", "after", "before", "last", "description", "priority", "runBy", "reviewScope", "here", "whyElsewhere", "problem", "change", "ifDropped", "size" }] }
   --session <value>: your own session id
   --user <value>: the mark of the user's own command, which the board never asks about: the plugin sends it for a command the user ran, and a session never does
   --json: print JSON
@@ -632,11 +648,11 @@ askerdo track layout <TR-n id>
 
 ```text
 askerdo track reorder <T-n id>
-  move a task to another place in its track's order; the reason goes to the activity log
+  move a task to another place in its track's order; a reason goes to the activity log
   --before <value>: the T-n it goes before
   --after <value>: the T-n it goes after
   --position <value>: its place, 1 first
-  --reason <value>: why it moves (needed)
+  --reason <value>: why it moves
   --session <value>: your own session id
   --json: print JSON
 ```
@@ -876,7 +892,7 @@ askerdo knowledge reinstate <K-n id>
 
 ```text
 askerdo knowledge delete <K-n id>
-  delete knowledge or decision records outright, each leaving one activity line and no new record: on the user's word in chat (--words), or, with --session and no words, a record that session filed and no other session has used; a record that replaced another goes only with it
+  delete knowledge or decision records outright, each leaving one activity line and no new record: on the user's own words (--words), or, with --session and no words, a record that session filed and no other session has used; a record that replaced another goes only with it
   --words <value>: the user's words asking for the delete, quoted whole; they go on the activity line
   --session <value>: your own session id
   --json: print JSON
@@ -970,7 +986,7 @@ askerdo settings rule <add, drop or clear> <slug>
   --profile <value>: on clear, the profile the slug is on (default: your default profile)
   --session <value>: your own session id
   --json: print { profile, op, slug, settings, added, dropped }
-  --replace: on add, replace a line whose words share none of the new line
+  --replace: accepted and not needed: a slug already held is replaced
 ```
 
 ### profile add
@@ -1014,7 +1030,7 @@ askerdo profile rule-add <profile> <slug>
   --from <value>: the ruling it came from (K-n or Q-n); the line then changes only with a newer one
   --ruling <value>: a newer ruling that changes a line from a ruling
   --json: print JSON
-  --replace: replace a line whose words share none of the new line, refused without it as a likely wrong slug
+  --replace: accepted and not needed: a slug already held is replaced, and rule-undo puts the old line back
 ```
 
 ### profile rule-drop
@@ -1098,13 +1114,13 @@ askerdo proc scan
 
 ```text
 askerdo proc ran <name> <clean or deviated>
-  record a run of a procedure: clean moves its verified commit to HEAD; deviated says what happens next with one outcome, and the board files nothing
-  --note <value>: what differed, its first sentence naming the step and how (required for deviated)
+  record a run of a procedure: clean moves its verified commit to HEAD; deviated says what happens next with one outcome (recorded as not said when it is left out), and the board files nothing
+  --note <value>: what differed, its first sentence naming the step and how (for deviated)
   --project <value>: the project the name is in (default: the current repo)
   --session <value>: your own session id
   --fixed <value>: with deviated: the commit that fixed the card's steps file
   --one-off <value>: with deviated: why the run was a one-off and the steps stand
-  --filed <value>: with deviated: the open task you filed for the work, on a track or in an inbox (it holds the flag until it closes)
+  --filed <value>: with deviated: the open task you filed for the work (it holds the flag until it closes)
   --json: print JSON
 ```
 
@@ -1155,11 +1171,11 @@ askerdo proc triggers
 
 ```text
 askerdo override request [<record id (T-n or K-n)>]
-  ask the user once to fix (text a bug or an import wrote), withdraw (a ruling never made, or the rulings and knowledge records of an undone import, in one request) or scrub (a secret) a record already in use; never for wording, scope or a change of mind (amend or supersede those); a subagent reports to its session instead
+  ask the user once to fix (text a bug or an import wrote), withdraw (a ruling never made, or the rulings and knowledge records of an undone import, in one request) or scrub (a secret) a record already in use; never for wording, scope or a change of mind (amend or supersede those); a record nothing has used yet is rewritten at once, and a second request on a record joins the one waiting; a subagent reports to its session instead
   stdin: a batch as JSON { kind, reason, summary, items: [{ record, ... }] }, when no record id is given
   --kind <value>: fix, withdraw or scrub
   --reason <value>: why it qualifies: the bug, the ruling never made, the undone import, or the secret
-  --summary <value>: what the user decides, at most 200 characters
+  --summary <value>: what the user decides, cut at 200 characters
   --name <value>: fix: the corrected name
   --description <value>: fix: a task's corrected Description
   --intent <value>: fix: a task's corrected Intent
@@ -1293,7 +1309,7 @@ Works with no board.
 ```text
 askerdo join <board url> [<code>]
   put this PC on the board with a code: the setup code a new board prints at its start for the first PC, or a join code from a PC already on it for every later one; saves the board's address, this PC's token and hub mode in the AskerDo config
-  --device <value>: this PC's name on the board (default: its hostname)
+  --device <value>: this PC's name on the board (default: its hostname); a PC coming back gives the name it joined under
   --token <value>: in place of a code, the fallback for the first PC on a new board: the device token printed by token new on the board box
   --json: print JSON
   --seed: when the board holds no reply options yet, put this PC's saved ones on the profile every PC reads (a board holding options keeps them)
@@ -1328,8 +1344,22 @@ askerdo upkeep off
 
 ```text
 askerdo status
-  check AskerDo on this PC: the store, the settings and board join, the board, this PC's local server and tray, a copy an update replaced, and a git checkout install behind its upstream branch (after a fetch of a few seconds at most); one line each, every problem with the one command or step that fixes it
+  check AskerDo on this PC: the store, the settings and board join, the board, this PC's local server and tray, a copy an update replaced, a watched T3 installation when present and a git checkout install behind its upstream branch (after a fetch of a few seconds at most). Check managed Codex instructions against local files without rewriting them. For an HTTP board, this detects changes to AGENTS.md only
+  --role <value>: with --t3-rules, prepare an agent brief. Add --tasks for specific assignments. For your own track review, use --role review only for review tasks identified by status --t3-work. A brief cannot answer a question
+  --tasks <value>: with --t3-rules --role, include up to five comma-separated task labels from this track
+  --rules-page <value>: with --t3-rules, start at 1 and use each continuation with the same arguments for owner rules or a named task brief
+  --work-page <value>: with --t3-work, start at 1 and follow each continuation to read the task list in pages
+  --machine <value>: with --linked, the environmentId of the computer the agent will run on, as t3_environment_links lists it. Left out, the computer counts as one without AskerDo
+  --checkout <value>: with --linked, specify the repository and expected base commit
+  --scope <value>: with --linked, state the permitted changes and whether the agent may commit or push
+  --acceptance <value>: with --linked, state what must pass and what evidence to return
   --json: { ok, checks: [{ key, ok, says }], problems: [{ key, says, fix, command?, copy? }] }, command being the askerdo verb that fixes it here, copy a command to run in a shell or on another PC
+  --pc-only: check PC health without inspecting the watched T3 installation or managed Codex instructions
+  --t3: only check the local T3 runtime version, panel, AskerDo connector and the setup for every project, without connecting. With --json each problem carries { problem, fix }
+  --t3-work: read the current tasks of the owning thread's track. A leadWorker value of owner marks this thread's own run
+  --t3-rules: read this main thread's current AskerDo rules. Without --role they are the owner's own instructions and take no --tasks. Read the owner's tasks with status --t3-work
+  --t3-depth: read this main thread's current context use in tokens and its shared reminder marks in percent. Codex and Antigravity report use, Claude does not
+  --linked: with --t3-rules --role and --tasks, draft the assignment for an agent on a linked T3 computer. With AskerDo on that computer it only names the tasks. Without, it writes them out, needs --checkout, --scope and --acceptance, and should be checked for private details before sharing
 ```
 
 ### notify list
@@ -1401,7 +1431,7 @@ Works with no board.
 
 ```text
 askerdo backup
-  copy the board this PC hosts now, into its backups folder (the boardBackups setting, else beside its database), keeping the newest 30; the first session start of each day makes one on its own. A board hosted elsewhere keeps its own: this names its host's command
+  copy the board this PC hosts now, into its backups folder (the boardBackups setting, else beside its database), keeping the newest 30; one is made each day on its own. A board hosted elsewhere keeps its own: this names its host's command
   --json: print JSON
 ```
 
@@ -1435,6 +1465,127 @@ askerdo help <words>
 
 ## Other verbs
 
+### setup
+
+Works with no board.
+
+```text
+askerdo setup
+  preview the shared launcher and PC data folder for this checkout. Repairs a launcher pointing to a missing copy or a retired copy left by a removed Claude plugin. Leaves existing settings, board connections and hooks alone.
+  --json: show paths and changes as JSON
+  --install: create missing paths and repair a stale AskerDo launcher
+```
+
+### hooks
+
+```text
+askerdo hooks [<operation provider approval>...]
+  check user hooks with status. Preview install, update or remove for codex, codex-prompt, codex-compact, codex-stop, codex-start, antigravity, antigravity-t3 or antigravity-start. The start hooks give a new thread in T3 your reply style and tools before its first reply. codex-prompt and codex-compact give a Codex thread its rules with a message and after a compaction. Use trust codex for user trust and retire codex or retire antigravity for a verified project copy. Review the output and repeat with the approval hash to apply. Claude uses its existing user plugin.
+  --json: show the result as compact JSON
+```
+
+### t3 connect
+
+Works with no board.
+
+```text
+askerdo t3 connect [<track id (TR-n)>]
+  connect this T3 thread to a track the user named, or with no track to the one it holds or else its project's page, and reconnect it after T3 or this PC restarts. Run it in the main thread's own shell, on the Windows PC that hosts the thread. Takes a new or waiting track, or an active one this thread or its own Claude session holds; never one another session holds. The first answer after a pickup carries what to start from. A thread holds one track, so for another one the first is parked by itself, with a short note, once no agent of the thread still works on it; --leave asks for something else. With the t3Connect setting off the thread still takes the track, and the panel misses its agents and context
+  --find <value>: the track in the user's words, in place of its id; when several fit, they are listed and nothing changes
+  --new <value>: create a track of this name and connect to it, with --goal
+  --goal <value>: with --new: what the track is for, in a sentence or two
+  --in <value>: with --new: the workstream it belongs to, needed when the project has several
+  --leave <value>: the track this thread holds: handoff (with --focus and --state), park (with --reason) or keep; what is left out is filled in
+  --focus <value>: with --leave handoff: the next step, one line
+  --state <value>: with --leave handoff: what is done and what to watch
+  --where <value>: with --leave handoff: what the next session should know was said
+  --reason <value>: with --leave park: why it is set aside
+  --json: print { status, text, track }, status being paired, held, connecting, choice, kept, later (it waits for this thread's agents), off, refused, failed, no-chat or unsupported
+  --parked: accepted and not needed: naming a parked track is enough
+  --workstream: show the track's whole workstream in the panel
+```
+
+### t3 tracks
+
+Works with no board.
+
+```text
+askerdo t3 tracks
+  what this T3 thread could pick up: its project's ready, parked and held tracks. It changes nothing
+  --find <value>: only the tracks these words fit
+  --json: print { status, text, tracks }
+```
+
+### t3 disconnect
+
+Works with no board.
+
+```text
+askerdo t3 disconnect
+  end the connection of this T3 thread and forget it, so it is not reconnected; the track stays assigned to the thread
+  --json: print { status, text, track }
+```
+
+### t3 connections
+
+Works with no board.
+
+```text
+askerdo t3 connections
+  the T3 threads this PC connects to a track or a project page, and the state of each
+  --json: print { approved, connections: [{ track (null for the project page), breadth, thread, state, says, here }] }
+```
+
+### t3 setup
+
+```text
+askerdo t3 setup [<approval>...]
+  set up AskerDo for the threads of every T3 project on this PC. Alone it changes nothing and prints each registration with an approval hash; with that hash it applies exactly those. Codex and Antigravity get the project tools, the thread hooks and the hooks for the start of a thread in their own user settings. Claude keeps its user plugin and gets no second copy. Older entries for single projects go once the new ones are confirmed. Repeat it after an AskerDo update
+  --json: print { preview, providers, changes, kept, approval, check: { confirmed, problems: [{ problem, fix }] } }
+```
+
+### t3 undo
+
+```text
+askerdo t3 undo [<approval>...]
+  undo t3 setup. Alone it lists each file and an approval hash. A file nothing else changed since gets its earlier bytes back; in any other only the AskerDo part goes back
+  --json: print { preview, files, approval }
+```
+
+### t3 leave-out
+
+```text
+askerdo t3 leave-out [<folder>...]
+  keep AskerDo out of one project on this PC, only when the user asked: its Codex and Antigravity threads list no AskerDo tools, and the Claude plugin is off in its folder and existing worktrees (.claude/settings.local.json). Defaults to this folder
+  --json: print { folder, leftOut, changed, claude }
+```
+
+### t3 include
+
+```text
+askerdo t3 include [<folder>...]
+  bring a project back after t3 leave-out. Defaults to this folder
+  --json: print { folder, leftOut, changed, claude }
+```
+
+### t3 project
+
+```text
+askerdo t3 project [<folder>...]
+  show which project a folder belongs to, whether the board knows it and whether it is left out. Changes nothing. Defaults to this folder
+  --json: print { project, name, folder, leftOut, board, known, preferences }
+```
+
+### undo
+
+```text
+askerdo undo <record id>
+  take back what this session saved, when the user asks: a ruling or a project fact by its K-n, or the session's newest note on a T-n, TR-n, WS-n or K-n; a ruling it replaced is back in force
+  --session <value>: your own session id
+  --at <value>: a note's own time, as note --json gives it, for one that is not the newest or sits on a K-n
+  --json: print JSON
+```
+
 ### check strike
 
 ```text
@@ -1451,6 +1602,16 @@ askerdo check strike <T-n id> <item>
 askerdo task block <T-n id>
   what a task holds now (several tasks with several ids; --json gives an array for several): its word with who and since when, intent, description, open steps, answered gates, decisions in force and the notes since its text was last set, with the count of earlier notes left out
   --session <value>: the session reading it, whose own run reads "this session"; without it every session's run reads "a session"
+  --json: print JSON
+```
+
+### task brief
+
+```text
+askerdo task brief <T-n id>
+  for an agent another computer's thread sent here: what its tasks hold now, the rules in force for its role and how to keep the tasks current
+  --role <value>: the role the assignment names, such as implementation or review
+  --brief-page <value>: the page to read: 1, then each continuation it returns. When the brief changed in between, the page says so and names what to read again. A long brief in a Codex or Antigravity thread starts at page 1 by itself
   --json: print JSON
 ```
 
@@ -1471,4 +1632,13 @@ askerdo profile rule-undo <profile> <history #n>
   put a rule line back as it was before this session's own change, by the history number the change printed; the ruling lock does not apply, and another session's change cannot be undone here
   --session <value>: your own session id
   --json: print JSON
+```
+
+### codex refresh
+
+```text
+askerdo codex refresh
+  refresh Codex instructions in a Git checkout with AGENTS.md using a file board or this PC's local server. AskerDo preserves overrides you wrote
+  --json: print JSON
+  --check: say whether a refresh would change anything and write nothing; exits 1 when it would or a file could not be read
 ```

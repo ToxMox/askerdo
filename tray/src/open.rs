@@ -21,7 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::journal::Journal;
-use crate::{http, tray, url};
+use crate::sys::open_link;
+use crate::{http, url};
 
 /* A click must not hang on a socket. The board's ping is synchronous and
    answered out of memory, and a port with nothing behind it refuses at once on
@@ -51,9 +52,11 @@ pub fn log_path(argv: &[String]) -> Option<PathBuf> {
 }
 
 /* The store root bin/askerdo.mjs resolves: ~/.claude/askerdo. The home is
-   USERPROFILE, which is what Node's homedir() reads on Windows. */
+   the variable Node's homedir() reads: USERPROFILE on Windows, HOME elsewhere. */
+const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 pub fn store_root() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")?;
+    let home = std::env::var_os(HOME)?;
     Some(store_root_in(Path::new(&home)))
 }
 
@@ -121,7 +124,7 @@ fn answers(url_text: &str) -> Result<(), String> {
    act on. */
 pub fn run(journal: &Journal) {
     let Some(root) = store_root() else {
-        journal.line("open: USERPROFILE names no directory");
+        journal.line(&format!("open: {HOME} names no directory"));
         return;
     };
     let Some((port, secret)) = read_identity(&root) else {
@@ -133,7 +136,7 @@ pub fn run(journal: &Journal) {
         journal.line(&format!("open: port {port} answers nothing ({e})"));
         return;
     }
-    tray::shell_open(&url_text);
+    open_link(&url_text);
     journal.line(&format!("open {url_text}"));
 }
 

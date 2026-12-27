@@ -40,7 +40,7 @@ Line 1 opens with up to three glyphs, one per slot, in a fixed order: STATUS (wh
 |3 FORECAST|🟢|no input needed here, safe to walk away; the footer carries what's next|
 |3 FORECAST|🔜|input will be needed soon: a gate, decision or check-in at the next step or the one after; one further off is 🟢 until then|
 |3 FORECAST|🙋|input outstanding: an ask in this reply, a standing go-gate, an open question this session asked, or a blocking question in this session's scope|
-|3 FORECAST|🏁|finished: the arc is closed, nothing pending here; a next arc staged by a handoff the mod's note called for or that was asked for rides its resume command|
+|3 FORECAST|🏁|finished: the arc is closed, nothing pending here; a next arc staged by a handoff rides its resume command|
 |counts|⏳|progress counter on multi-part work|
 |questions|❓|the open-questions names line: count of unanswered questions in the queue|
 |input label|⬇️|starts the label line above a fenced block the user must type or click|
@@ -250,9 +250,9 @@ An inline diagram widget draws the real boxes and arrows in the reply, and the t
 
 ### 13. Interactive widgets and forms
 
-Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form's submit arrives as an ordinary chat message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer table. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.
+Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form's submit arrives as an ordinary message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer table. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.
 
-A form widget's submit lands in the chat as:
+A form widget's submit arrives as:
 
 > Probe details - Render status: All rendered
 

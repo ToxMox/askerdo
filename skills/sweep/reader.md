@@ -18,7 +18,7 @@ Things raised in a session sometimes never land: a request made in passing, a pr
 1. **The user raised it:** a request, a reported fault, an idea, a preference or an aside ("also...", "at some point we should...", "that looks wrong") that nothing later acts on or files.
 2. **The session promised it:** "I'll...", "follow-up", "later", "separately", "next session", "out of scope", "noticed in passing", with no act after it.
 3. **Found mid-arc:** an agent's or reviewer's findings not acted on, minors told to ride the next lane, a bug spotted in passing, a defect a lane reported and did not fix.
-4. **Homed, then stale:** filed with nothing to bring it back: a task on no track with no wake, a parked track with no live trigger, a question left open or snoozed whose wake never fires, a handoff leftover or waitingOnUser line that went nowhere, a ruling the user made in chat that was never recorded and was later asked again or broken.
+4. **Homed, then stale:** filed with nothing to bring it back: a task on no track with no wake, a parked track with no live trigger, a question left open or snoozed whose wake never fires, a handoff leftover or waitingOnUser line that went nowhere, a ruling the user made in a message that was never recorded and was later asked again or broken.
 5. **Lost at a session's end:** a question asked near the end that vanished, an agent or process whose result came back to nobody, files left uncommitted or untracked, a worktree or branch left behind, a session that ended mid-arc with no handoff.
 
 Skip what was plainly done or filed in the same session, pure conversation, and what the user dropped ("never mind", "skip it").

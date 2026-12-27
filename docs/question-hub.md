@@ -154,7 +154,9 @@ server created, `2` for an exe that refused its arguments. `schtasks
 the port. At a release the `board` verb stops the old instance first,
 then registers and runs the new action, a gap of a few seconds at most.
 Undoing it is one step, `schtasks /delete /tn "AskerDo board" /f`, which
-leaves the board and every link untouched.
+leaves the board and every link untouched. On a Mac the launchd agent
+`com.toxmox.askerdo.board` (`lib/board-agent.mjs`) does the same job; one
+launchd refuses is logged, and the server starts detached instead.
 
 Questions and answers never expire: a question stays on the board until
 it is answered or dropped, however long a project sleeps, and an
@@ -288,8 +290,8 @@ risks ("one-way" when it cannot be taken back; left out when there is
 none), and `go` only on the yes answer of a planned set of moves (A go
 question, below). `pick` is the recommended letter, or `null` when there
 is none on purpose; a look takes none, since the board gives every look
-the same two answers: a, Looks right (the look closes), and b, Something
-is off (your words reopen the work).
+the same two answers: a, Looks right (nothing more to do), and b, Something
+is off (the words say what, and the work goes on with it).
 
 The top line's two facts are `waits` (what waits on the answer) and
 `undo` (how hard the answer is to undo). Left out, the board derives
@@ -567,7 +569,8 @@ on the board's pages.
 ## Alerts, the tray and the notifications page
 
 Every alert is a card in the native tray exe's own popup by the tray
-corner (`askerdo-tray.exe`, which the server spawns), in every
+corner (`askerdo-tray.exe`, which the server spawns; on a Mac the
+menu bar app `askerdo-tray`, its popup at the top right), in every
 state: at the desk, presenting, full screen, away or in quiet time. The
 local server raises one from the board's rows as they arrive: a question
 opened, closed or woken, and a task done or dropped or a workstream
@@ -587,9 +590,10 @@ many more changes came and links the board.
 (`blocking`, `open`, `closed`, `woken`, `task-completed`,
 `task-dropped`, `plan-closed` (which a workstream's close reads),
 `collapse`), each with `show` and a `sound` (one of the twenty-five
-Windows names, or `silent`), all shown with the default sound by
-default. A file written by an older build may carry a `duration` on a
-row; it loads and is ignored. Beside the rows:
+Windows names, or `silent`; a Mac plays the person's own alert sound for
+any name), all shown with the default sound by default. A file written
+by an older build may carry a `duration` on a row; it loads and is
+ignored. Beside the rows:
 QUIET HOURS (`quietFrom`, `quietTo`, `HH:MM`; empty is off, a window may
 cross midnight, equal ends are off), the PAUSE (`pausedUntil`: `''`, a
 stamp, or `until-resume`, set only through the `pause` verb on the
@@ -599,7 +603,8 @@ name), `enabled` (the whole channel off, no tray process), `tray`
 (`false` hides the icon and leaves alerts flowing), and `editor`, the one
 editor a file ref opens in (two templates, `file` and `folder`, a scheme
 URL or a command line each, with `{path}`, `{line}` and `{col}`; the
-server never runs it, it hands the tray exe a program and arguments).
+server never runs it, it hands the tray exe a program and arguments; on
+a Mac the server runs it itself).
 Neither switch refuses an open a person asked for. The files an opener
 opened are kept in `board/recent.json` (twenty, files only), and
 `board/tray.json` records the running tray.
@@ -691,10 +696,13 @@ ahead of its `before` or, with none, first among the track's ready work
 (`work-system.md`, Creating). Last on the track, or anywhere off it, is asked: the filing call itself registers a
 question labelled `placement`, written by the board from the filing, on
 the filing session and its held track, not blocking, and creates
-nothing. It is a general question asking "Where should T-12 go?", since
-its answers name the places, and its why says in two sentences what was
-found and why the session asks to move it; each answer's what happens
-says where the task would sit.
+nothing. It is a general question asking "Should this be done, and
+when?" (or "Should T-12 be done, and when?"). Its why says what is wrong
+or missing, what will be done, how big it is, where it was found and
+what waits for it, then the session's reason as the recommendation. Each
+answer says when the work gets done and by whom; its catch says what
+that delays and, on drop, what stays broken. The board's page for the
+question also shows the task's whole description.
 The options, in order, are do it on this track; put it where asked (the
 pick, since that is what the session asks for); on a last on the held
 track, ready now and first among the ready work; let's talk where it fits; drop it.
@@ -739,7 +747,7 @@ of moves) has the tray's bypass and the Task placement setting beside it.
 One write path: every answer, wherever it happens, lands on the board
 through the `answer` verb.
 
-- Typed in chat: record each token at once (`101b 102a` is two
+- Typed in a message: record each token at once (`101b 102a` is two
   answers), through the mod's `answer` tool where it runs (the only way
   to answer a local label), else with
   `answer Q101 --pick 101b --note "why" --session <own-id>` (either flag
@@ -824,7 +832,7 @@ snooze waited on so it can be put back; a field edit alone leaves it
 asleep.
 Ignoring, snoozing, and answering stay three different things: ignoring
 changes nothing, snoozing defers visibility, only answering resolves. A
-deferral ruled aloud in chat ("next session handles Q101") is recorded
+deferral said in a message ("next session handles Q101") is recorded
 at once as a trigger snooze carrying that wake condition, so the board
 matches the ruling rather than the raised hand dropping on memory alone.
 

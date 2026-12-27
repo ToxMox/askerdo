@@ -12,3 +12,17 @@ export function longAsk(id, ask) {
   return q + "'s ask is " + n + ' characters (over ' + ASK_MAX + '), stored as sent. Shorten it with the ask tool and edits: "' + q + '"'
     + (/^L/i.test(q) ? '' : ' (or question edit ' + q + ', the question on stdin)') + ', the whole question reworded, never a new one';
 }
+
+// Shared by the Claude mod and the T3 transcript. The caller prepares any
+// quoting needed for its surface. Preserve the original words on amendments.
+export function answerLine(label, token, option, note, amended = false) {
+  const said = (amended ? 'I changed my answer to ' : 'I answered ') + label;
+  if (!token) return note ? said + ': ' + note : null;
+  return said + ': ' + token + (option ? ', ' + option : '') + '.' + (note ? ' My note: ' + note : '');
+}
+
+export function questionChangeLine(label, action, detail) {
+  if (action === 'drop') return 'I dropped ' + label + '.' + (detail ? ' My reason: ' + detail : '');
+  if (action === 'snooze') return 'I snoozed ' + label + (detail ? ': ' + detail : '') + '.';
+  return null;
+}

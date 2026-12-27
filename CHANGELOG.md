@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-26
+
+- **AskerDo works in T3 Code, on Windows and on a Mac.** A panel beside the thread shows what it works on, its questions, the project's tracks and what changed. Questions come as cards for Claude, Codex and Antigravity threads. It needs T3 Code Nightly ([Use one project in Claude Code and T3](docs/guide/t3.md)).
+- **One file sets up AskerDo in T3,** updates it, goes back a version and removes it. It lists every file before it changes one, and brings its own Node ([Install AskerDo in T3](docs/t3/install.md)).
+- **The files are downloads** on the [releases page](https://github.com/ToxMox/askerdo/releases): one for Windows, one for a Mac with an Intel chip and one for Apple silicon.
+- **Setup offers a board.** A PC on none is asked whether to make one on that PC, join another PC's, or go without for now, and every message about a missing board says how to get one ([Install AskerDo in T3](docs/t3/install.md)).
+- **AskerDo in T3 runs on a Mac too,** with the same panel, cards, setup, go back and removal as on Windows. There is one file for Intel and one for Apple silicon, and a file for the other chip stops before it changes anything ([Install AskerDo in T3](docs/t3/install.md)). It was tried on one Intel Mac and never on Apple silicon.
+- **A Mac has AskerDo in its menu bar:** the icon with its state, the alerts and the activity window. Links open in your browser, and files where you have them.
+- **Alerts on a Mac follow its alert volume.** With that at zero they make no sound, and the notification settings page says so.
+- **Alerts and the activity window have a new look.** Each alert is a speech bubble like the AskerDo mark, in its own color, with a sign in its corner: ! when work is stopped, ? when something asks, a check when it is finished. Your desktop shows between the bubbles and takes your clicks. Activity runs along one line through the day, and opens beside the alerts.
+- **`askerdo status` prints a short list** on a PC that has AskerDo only from its T3 package. `--t3` and `--json` keep every detail.
+- **A PC without Claude Code can join a board** from a checkout of AskerDo ([Join without Claude Code](docs/guide/add-a-pc.md#join-without-claude-code)).
+- **That file and AskerDo's connector are signed,** so Windows shows who made them. The Mac files are signed with a Developer ID and checked by Apple. Setup and `check` name the signer ([Install AskerDo in T3](docs/t3/install.md)).
+- **The panel follows T3's updates by itself** when you allow it with `t3Build`. After a T3 update AskerDo makes its window for that version on this PC, checks it, shows how far it is, and T3 reloads once ([What it downloads and checks](docs/t3/auto-build.md)).
+- **One server can make that window for all your PCs.** `t3Builder` names it. A PC takes a window only with your builder's signature, and makes its own when there is none ([One builder for all your PCs](docs/t3/builder.md)).
+- **A track moves between Claude Code and T3.** Ask a thread to pick up, switch or hand off a track in your own words. A thread keeps its track through a restart, a compaction and a change of provider.
+- **Codex and Antigravity threads in T3 get the reply style, the board's rules and the board tools** that Claude sessions have.
+- **The panel names the step a thread is on,** with its own clock, so a slow command can be told from a stuck thread.
+- **Provider limits show in T3's message box.** Each account on any linked machine has a ring with the percent of its week inside, merged the way T3's Usage page does it, and the thread's own account comes first with its 5 hours too. Hovering shows every limit and its reset, and a click opens T3's Usage page.
+- **Your rulings and a project's facts reach a thread wherever it works.** An edit in another worktree or a second clone of the repo brings up the records for that file, and so does a shell command that writes it. Codex and Antigravity threads in T3 get them too, and so do the sub-agents Codex starts itself. Each comes once in a thread, and again after a compaction.
+- **`t3Connect` lets AskerDo read T3 on this PC,** so the panel shows a thread's agents and context. It is off until you turn it on.
+- **A session ends its turn when its work is done.** AskerDo holds none open. A task left unsettled is named once, at the session's next message.
+- **A handoff is written when you ask for one,** in any words or with `/askerdo handoff`, or as the context runs deep, and waits until the session's agents have finished.
+- **A call with a wrong detail is saved without that detail** and says what was left out. Few calls are refused.
+- **`undo` takes back a ruling, a fact or a note** a session just saved.
+- **Work a session finds is filed at once,** at the place AskerDo picks on its track. Work that belongs elsewhere is still asked about.
+- **A question about where work goes explains the work:** what is wrong, what will be done about it, and what stays broken if you drop it.
+- **Steps still open when a task closes are filed as one task,** ready to start.
+- **Agents keep the task they were sent on current,** with notes and its steps.
+- **An answer reaches the session that asked once,** also when it was given on another PC or came while the app was closed.
+- **A comment on an answer becomes work.** The session is asked to write what the comment changes as steps in its own words, or into the task's description, so whoever does the task meets it there. An agent on a computer without AskerDo gets the task's newest notes too.
+- **Two settings choose what happens as context fills up:** `main.strategy` (hand off, or save a checkpoint and go on) and `agent.strategy` (hand off, or compact and go on). The lock at the agents' hard limit is gone.
+- **The settings map on the web board** shows where each setting comes from and who a shared change affects.
+- **When two profiles on one record set the same setting,** the one added last wins.
+- **A board on your PC is copied each day by the local server too,** not only as a session starts.
+- **In hand on Home has one row per task,** with everyone working on it under that row.
+- **Home keeps what fits on a busy session.** Past the app's drawing limit, Home shows the part of the track picture around the session's place, with **Earlier** and **Later**, and keeps its agents and background tasks. When that is still too much, a line says what is left out and where it is whole, and the next draw takes back what fits.
+- **A question keeps its card when your message cuts in.** A question asked in a turn your message interrupted left its card under a status line, and the later reply showed its block as raw text. The card moves to the first later reply that carries the block, also after a restart and once the question is answered.
+- **An agent whose title names a route,** such as "Fix GET /users/me", keeps its title in the panel.
+- **An alert says each thing once.** For a session with no track, a Waiting on you alert named the project twice.
+- **The tray's alerts and activity window redraw at once** after the screen or its driver resets, and an alert's age counts the time the computer slept. The tray closes cleanly with an alert open, and an alert's file menu gives the keyboard back to the window you were in.
+- **`profile show-effective` works when the plugin and the board are on different versions.**
+- **The board's database moves to schema 17.** The board copies it first. The protocol is unchanged, so PCs on 0.9.4 keep working with an updated board. Update a Docker board before the PCs.
+
 ## 0.9.4 - 2026-12-17
 
 - In the Claude side panel, the track map's hover highlights follow the drawn map even when the System font has different spacing or the font setting cannot be read. The stop button stays square.

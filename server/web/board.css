@@ -437,3 +437,319 @@ button.chip.active:hover, .settings a.chip.active:hover { color: var(--sky-2); b
   .scopebar a { white-space: normal; border-radius: var(--r-ctl); }
   .sum { font-size: var(--fs-body); }
 }
+
+/* ---- the settings map (#ad-focus): the approved settings-map demo on the house tokens ---- */
+/* Private --f-* tokens so the light variant swaps one block; --wire stays for script-drawn strokes.
+   Colour still carries state only: the focused item and "set here" wear sky, item kinds are shapes. */
+#ad-focus {
+  --f-field: color-mix(in srgb, var(--canvas) 70%, transparent);
+  --f-surface: color-mix(in srgb, var(--ink) 5%, var(--paper));
+  --f-surface-2: color-mix(in srgb, var(--ink) 10%, var(--paper));
+  --f-ink: var(--ink); --f-ink-2: var(--ink-2); --f-ink-3: var(--ink-3);
+  --f-line: var(--line); --f-line-2: var(--line-2);
+  --f-accent: var(--sky); --f-accent-ink: var(--sky-2); --f-accent-bg: var(--sky-bg); --f-accent-line: var(--sky-line); --f-on-accent: #04131d;
+  --f-dot: rgba(255, 255, 255, 0.07);
+  --f-wire: rgba(234, 237, 245, 0.3);
+  --f-lift: 0 6px 18px rgba(0, 0, 0, 0.32);
+  --f-float: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --f-scrim: rgba(6, 8, 18, 0.62);
+  --f-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%239BA3B5' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.6'/%3E%3Cpath d='m10.4 10.4 3.4 3.4'/%3E%3C/svg%3E");
+  --f-i-globe: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.4'%3E%3Ccircle cx='8' cy='8' r='6.3'/%3E%3Cellipse cx='8' cy='8' rx='2.7' ry='6.3'/%3E%3Cpath d='M1.7 8h12.6'/%3E%3C/svg%3E");
+  --f-i-sliders: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 4.5h12M2 11.5h12' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3Ccircle cx='5.5' cy='4.5' r='2.1'/%3E%3Ccircle cx='10.5' cy='11.5' r='2.1'/%3E%3C/svg%3E");
+  --f-i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 3.5 4.5 4.5L6 12.5'/%3E%3C/svg%3E");
+  --f-i-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 1a7 7 0 1 1 0 14A7 7 0 0 1 8 1Zm-.9 6h1.8v5H7.1V7Zm.9-3.2a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2Z'/%3E%3C/svg%3E");
+  --f-hit: 40px;
+  --wire: var(--f-wire);
+  container: ad-focus / inline-size;
+  color-scheme: dark;
+  color: var(--f-ink);
+  font-size: 14.5px;
+  line-height: 1.4;
+}
+/* the board page is dark; a light OS gets a self-contained light panel */
+@media (prefers-color-scheme: light) {
+  #ad-focus {
+    --f-field: #FAFBFE;
+    --f-surface: #FFFFFF;
+    --f-surface-2: #EDF0F6;
+    --f-ink: #161A2B; --f-ink-2: #475069; --f-ink-3: #5D6680;
+    --f-line: rgba(22, 26, 43, 0.12); --f-line-2: rgba(22, 26, 43, 0.26);
+    --f-accent: #0273B3; --f-accent-ink: #035F93; --f-accent-bg: rgba(2, 115, 179, 0.08); --f-accent-line: rgba(2, 115, 179, 0.45); --f-on-accent: #FFFFFF;
+    --f-dot: rgba(22, 26, 43, 0.11);
+    --f-wire: rgba(22, 26, 43, 0.28);
+    --f-lift: 0 4px 14px rgba(22, 26, 43, 0.08);
+    --f-float: 0 24px 60px rgba(22, 26, 43, 0.22);
+    --f-scrim: rgba(22, 26, 43, 0.36);
+    --f-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23475069' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='4.6'/%3E%3Cpath d='m10.4 10.4 3.4 3.4'/%3E%3C/svg%3E");
+    color-scheme: light;
+    background: #F4F6FB;
+    border: 1px solid var(--f-line);
+    border-radius: var(--r-card);
+    padding: 14px;
+  }
+}
+@media (pointer: coarse) { #ad-focus { --f-hit: 44px; } }
+#ad-focus [hidden] { display: none !important; }
+#ad-focus small { font-size: 13px; }
+#ad-focus strong { font-weight: 600; }
+#ad-focus button { font: inherit; color: inherit; cursor: pointer; }
+#ad-focus :is(a, button, input, select, summary, [tabindex]):focus-visible { outline: 2px solid var(--f-accent); outline-offset: 2px; }
+#ad-focus :is(input, select):focus-visible { outline-offset: 0; border-color: var(--f-accent-line); }
+#ad-focus button:disabled, #ad-focus a[aria-disabled="true"] { opacity: 0.42; cursor: default; pointer-events: none; }
+
+/* buttons that read as buttons: back, the side's more, the pager, the dialog's actions */
+#ad-focus :is(.tools > button, .tools > a, .side > .more, .here > :is(.pager, nav) :is(a, button), .review button, .foot button:not(.link)) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: var(--f-hit); padding: 0 14px; border: 1px solid var(--f-line-2); border-radius: var(--r-ctl);
+  background: var(--f-surface); color: var(--f-ink); font-size: 14px; font-weight: 600; line-height: 1.2;
+  white-space: nowrap; text-decoration: none; cursor: pointer; transition: border-color 0.12s, background-color 0.12s;
+}
+#ad-focus :is(.tools > button, .tools > a, .side > .more, .here > :is(.pager, nav) :is(a, button), .review button):hover { border-color: var(--f-accent-line); }
+#ad-focus .link {
+  display: inline; margin: 0; padding: 2px 0; border: 0; border-radius: 3px; background: none;
+  color: var(--f-accent-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--f-accent-line); text-underline-offset: 3px;
+}
+#ad-focus .link:hover { text-decoration-color: currentColor; }
+#ad-focus select, #ad-focus .row input:not([type="checkbox"], [type="radio"]) {
+  min-width: 0; max-width: 100%; min-height: 36px; padding: 5px 10px;
+  font: inherit; font-size: 14px; color: var(--f-ink); background-color: var(--f-surface-2);
+  border: 1px solid var(--f-line-2); border-radius: var(--r-ctl);
+}
+#ad-focus select { cursor: pointer; }
+#ad-focus select:hover { border-color: var(--f-accent-line); }
+
+/* ---- the tool bar: back, search, Everywhere, All settings ---- */
+#ad-focus .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#ad-focus .tools > button { flex: none; width: var(--f-hit); padding: 0; font-size: 18px; }
+#ad-focus .tools input[type="search"] {
+  flex: 1 1 220px; min-width: 0; max-width: 440px; height: var(--f-hit); padding: 0 12px 0 34px;
+  font: inherit; font-size: 14.5px; color: var(--f-ink);
+  background: var(--f-surface) var(--f-search) no-repeat 11px center / 16px 16px;
+  border: 1px solid var(--f-line-2); border-radius: var(--r-ctl);
+}
+#ad-focus .tools input[type="search"]::placeholder { color: var(--f-ink-2); opacity: 1; }
+#ad-focus .tools input[type="search"]:hover { border-color: var(--f-accent-line); }
+#ad-focus .tools > a:first-of-type { margin-left: auto; }
+#ad-focus .tools > a::before {
+  content: ""; flex: none; width: 16px; height: 16px; background: currentColor;
+  -webkit-mask: var(--f-i-globe) center / contain no-repeat; mask: var(--f-i-globe) center / contain no-repeat;
+}
+#ad-focus .tools > a:nth-of-type(2)::before { -webkit-mask-image: var(--f-i-sliders); mask-image: var(--f-i-sliders); }
+#ad-focus .tools > a[aria-current] { color: var(--f-accent-ink); background: var(--f-accent-bg); border-color: var(--f-accent-line); }
+
+/* search results: in the flow under the bar, so they push the map down instead of covering it */
+#ad-focus .results {
+  display: flex; flex-direction: column; gap: 2px; list-style: none; margin: 8px 0 0; padding: 6px;
+  max-height: min(360px, 60vh); overflow: auto; overscroll-behavior: contain;
+  background: var(--f-surface); border: 1px solid var(--f-line-2); border-radius: var(--r-tile); box-shadow: var(--f-lift);
+}
+#ad-focus .results:empty { display: none; }
+#ad-focus .tools .results { flex: 1 1 100%; order: 1; }
+#ad-focus .results li { margin: 0; }
+#ad-focus .results a {
+  display: flex; align-items: center; gap: 10px; min-height: var(--f-hit); padding: 6px 10px;
+  border-radius: var(--r-ctl); color: var(--f-ink); text-decoration: none; overflow-wrap: anywhere;
+}
+#ad-focus .results a > span:not(.symbol) { min-width: 0; flex: 1 1 auto; }
+#ad-focus .results a:hover, #ad-focus .results a[aria-selected="true"] { background: var(--f-accent-bg); }
+#ad-focus .results a:focus-visible { outline-offset: -2px; background: var(--f-accent-bg); }
+#ad-focus .results .symbol { width: 28px; height: 28px; }
+
+#ad-focus .notice {
+  position: relative; margin: 10px 0; padding: 10px 14px 10px 38px; font-size: 14px; color: var(--f-ink);
+  background: var(--f-surface); border: 1px solid var(--f-line-2); border-left: 3px solid var(--f-accent);
+  border-radius: var(--r-tile); overflow-wrap: anywhere;
+}
+#ad-focus .notice::before {
+  content: ""; position: absolute; left: 13px; top: 12px; width: 16px; height: 16px; background: var(--f-accent-ink);
+  -webkit-mask: var(--f-i-info) center / contain no-repeat; mask: var(--f-i-info) center / contain no-repeat;
+}
+#ad-focus .notice a { color: var(--f-accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+/* the live region stays rendered so it keeps announcing; empty it takes no room */
+#ad-focus .status { margin: 0; font-size: 13.5px; color: var(--f-ink-2); overflow-wrap: anywhere; }
+#ad-focus .status:not(:empty) { margin: 8px 0 0; }
+
+/* ---- the map: parents left, the focused item centred, children right ---- */
+#ad-focus .field {
+  position: relative; isolation: isolate; display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, min(40%, 440px)) minmax(0, 1fr);
+  grid-template-areas: "left here right";
+  align-items: center; gap: 0 clamp(24px, 6cqi, 72px);
+  margin: 12px 0; padding: 28px clamp(12px, 3cqi, 28px);
+  background-color: var(--f-field);
+  background-image: radial-gradient(circle, var(--f-dot) 1px, transparent 1.5px);
+  background-size: 18px 18px; background-position: center;
+  border: 1px solid var(--f-line); border-radius: var(--r-card);
+}
+/* stroke and fill here win over the script's attributes, so the wires follow the theme */
+#ad-focus .lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; }
+#ad-focus .lines path { stroke: var(--f-wire); stroke-width: 1.6; fill: none; }
+#ad-focus .lines circle { fill: var(--f-wire); }
+#ad-focus .side { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 300px; min-width: 0; }
+#ad-focus .side.left { grid-area: left; justify-self: end; }
+#ad-focus .side.right { grid-area: right; justify-self: start; }
+#ad-focus .side:empty { display: none; }
+#ad-focus .side > .more { width: 100%; border-style: dashed; color: var(--f-ink-2); background: color-mix(in srgb, var(--f-surface) 70%, transparent); }
+#ad-focus .side > .more:hover { color: var(--f-ink); }
+
+#ad-focus .node, #ad-focus .heading { display: flex; align-items: center; gap: 10px; text-align: left; }
+#ad-focus .node {
+  position: relative; width: 100%; min-height: 56px; margin: 0; padding: 10px 12px;
+  color: var(--f-ink); text-decoration: none; background: var(--f-surface);
+  border: 1px solid var(--f-line); border-radius: 12px; box-shadow: var(--f-lift);
+  cursor: pointer; transition: border-color 0.12s, transform 0.12s;
+}
+#ad-focus .node:hover { border-color: var(--f-accent-line); transform: translateY(-1px); }
+#ad-focus .node > span:not(.symbol), #ad-focus .heading > span:not(.symbol) { min-width: 0; flex: 1 1 auto; }
+#ad-focus .node strong { display: block; font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+#ad-focus .kind { display: block; margin-bottom: 2px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-ink-2); }
+#ad-focus .exception {
+  display: inline-flex; align-items: center; margin-top: 5px; padding: 1px 8px; max-width: 100%;
+  font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--f-ink-2);
+  border: 1px dashed var(--f-line-2); border-radius: var(--r-chip); overflow-wrap: anywhere;
+}
+
+/* kind symbols, drawn in CSS as in the demo; a kind matches in any letter case */
+#ad-focus .symbol {
+  display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px;
+  color: var(--tag, var(--f-ink-2)); background: var(--f-surface-2); border: 1px solid var(--f-line);
+}
+#ad-focus .symbol i { display: block; position: relative; width: 17px; height: 12px; border: 1.7px solid currentColor; border-radius: 3px; }
+#ad-focus .symbol i::before, #ad-focus .symbol i::after { content: ""; position: absolute; }
+#ad-focus [data-type="project" i] .symbol i::before { border: 1.7px solid currentColor; border-bottom: 0; top: -5px; left: -1.7px; width: 8px; height: 4px; border-radius: 3px 3px 0 0; }
+#ad-focus [data-type="workstream" i] .symbol i { width: 6px; height: 6px; border-radius: 50%; top: -5px; box-shadow: -6px 11px 0 -1px currentColor, 6px 11px 0 -1px currentColor; }
+#ad-focus [data-type="workstream" i] .symbol i::after { border: 1.6px solid currentColor; border-bottom: 0; top: 6px; left: -6px; width: 11px; height: 3px; border-radius: 2px; }
+#ad-focus [data-type="workstream" i] .symbol i::before { height: 4px; top: 3px; left: 1px; border-left: 1.5px solid currentColor; }
+#ad-focus [data-type="track" i] .symbol i { height: 2px; border: 0; background: currentColor; box-shadow: 0 -5px currentColor, 0 5px currentColor; transform: skew(-20deg); }
+#ad-focus [data-type="task" i] .symbol i { width: 15px; height: 15px; border-radius: 50%; }
+#ad-focus [data-type="task" i] .symbol i::after { width: 6px; height: 3px; border-left: 1.7px solid currentColor; border-bottom: 1.7px solid currentColor; transform: rotate(-45deg); left: 2px; top: 3px; }
+#ad-focus :is([data-type="default" i], [data-type="everywhere" i]) .symbol i { width: 17px; height: 17px; border-radius: 50%; }
+#ad-focus :is([data-type="default" i], [data-type="everywhere" i]) .symbol i::after { inset: 0 3px; border: 1px solid; border-radius: 50%; }
+#ad-focus :is([data-type="default" i], [data-type="everywhere" i]) .symbol i::before { left: 0; right: 0; top: 6px; border-top: 1px solid; }
+
+/* ---- the focused item's card ---- */
+#ad-focus .here {
+  grid-area: here; position: relative; z-index: 2; display: flex; flex-direction: column; min-width: 0;
+  background: var(--f-surface); border: 1.5px solid var(--f-accent-line); border-radius: 16px;
+  box-shadow: 0 0 0 4px var(--f-accent-bg), var(--f-lift);
+}
+#ad-focus .heading { gap: 12px; padding: 16px; border-radius: 14.5px 14.5px 0 0; background: color-mix(in srgb, var(--f-accent) 7%, var(--f-surface)); }
+#ad-focus .heading strong { display: block; font-size: 18px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; text-wrap: pretty; }
+#ad-focus .heading .symbol { width: 40px; height: 40px; color: var(--f-accent-ink); background: var(--f-accent-bg); border-color: var(--f-accent-line); }
+#ad-focus .context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 16px; border-top: 1px solid var(--f-line); }
+#ad-focus .context small { color: var(--f-ink-2); }
+#ad-focus .context select { flex: 1 1 160px; }
+#ad-focus select.categories { align-self: stretch; margin: 12px 16px 4px; font-weight: 600; }
+#ad-focus :not(select).categories { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 12px 16px 4px; }
+#ad-focus :not(select).categories select { flex: 1 1 180px; font-weight: 600; }
+#ad-focus .switches { display: block; min-width: 0; margin: 0; padding: 0; border: 0; }
+#ad-focus .row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px;
+  min-width: 0; margin: 0 16px; padding: 10px 0; border-top: 1px solid var(--f-line);
+}
+#ad-focus .row > :first-child { flex: 1 1 160px; min-width: 0; }
+#ad-focus .row > :not(:first-child) { flex: 0 1 auto; }
+#ad-focus .row b { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+#ad-focus .row small { color: var(--f-ink-2); }
+#ad-focus .row .own { font-size: 13px; font-weight: 600; color: var(--f-accent-ink); }
+#ad-focus .row input[type="number"] { width: 6.5em; font-variant-numeric: tabular-nums; }
+#ad-focus .row input:not([type="number"], [type="checkbox"], [type="radio"]) { width: 14em; }
+#ad-focus .flip {
+  flex: none; display: inline-flex; align-items: center; justify-content: flex-end; gap: 9px;
+  min-width: 5.2em; min-height: var(--f-hit); margin: 0 -2px 0 0; padding: 0 2px 0 6px;
+  border: 0; border-radius: var(--r-ctl); background: none; color: var(--f-ink-2); font-size: 13.5px; font-weight: 600;
+}
+#ad-focus .flip[aria-checked="true"] { color: var(--f-ink); }
+#ad-focus .flip span { position: relative; flex: none; width: 38px; height: 22px; border-radius: 11px; border: 1px solid var(--f-line-2); background: var(--f-surface-2); transition: background-color 0.14s, border-color 0.14s; }
+#ad-focus .flip span::before { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--f-ink-2); transition: transform 0.14s; }
+#ad-focus .flip:hover span { border-color: var(--f-accent-line); }
+#ad-focus .flip[aria-checked="true"] span { background: var(--f-accent); border-color: var(--f-accent); }
+#ad-focus .flip[aria-checked="true"] span::before { transform: translateX(16px); background: var(--f-on-accent); }
+#ad-focus .here > .more {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; margin: 0; padding: 10px 16px;
+  border: 0; border-top: 1px solid var(--f-line); border-radius: 0 0 14.5px 14.5px; background: none;
+  color: var(--f-accent-ink); font-size: 14px; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+#ad-focus .here > .more:hover { background: var(--f-accent-bg); }
+#ad-focus .here > .more::after {
+  content: ""; flex: none; width: 14px; height: 14px; background: currentColor;
+  -webkit-mask: var(--f-i-chevron) center / contain no-repeat; mask: var(--f-i-chevron) center / contain no-repeat;
+}
+#ad-focus .here > :is(.pager, nav) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px 12px; border-top: 1px solid var(--f-line); color: var(--f-ink-2); font-size: 13.5px; }
+#ad-focus .here > :is(.notice, .status) { margin-left: 16px; margin-right: 16px; }
+
+#ad-focus .foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px;
+  margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--f-line); color: var(--f-ink-2); font-size: 13px;
+}
+
+/* ---- the confirmation before a change is written ---- */
+#ad-focus .review {
+  width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 48px); overflow: auto;
+  padding: 20px 22px; color: var(--f-ink); background: var(--f-surface);
+  border: 1px solid var(--f-line-2); border-radius: var(--r-card); box-shadow: var(--f-float);
+}
+#ad-focus :not(dialog).review { position: relative; z-index: 3; margin: 16px auto; }
+#ad-focus dialog.review::backdrop { background: var(--f-scrim); }
+#ad-focus .review h2 { margin: 0 0 8px; font-size: 18px; font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; color: var(--f-ink); overflow-wrap: anywhere; }
+#ad-focus .review p { margin: 0 0 10px; color: var(--f-ink-2); overflow-wrap: anywhere; }
+#ad-focus .review ul { margin: 0 0 16px; padding: 10px 12px 10px 30px; max-height: 40vh; overflow: auto; background: var(--f-surface-2); border: 1px solid var(--f-line); border-radius: var(--r-tile); }
+#ad-focus .review li { margin: 0 0 4px; overflow-wrap: anywhere; }
+#ad-focus .review li:last-child { margin-bottom: 0; }
+#ad-focus .review :is(form, .actions) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 0; }
+#ad-focus .review button.primary { color: var(--f-on-accent); background: var(--f-accent); border-color: var(--f-accent); }
+#ad-focus .review label { width: 100%; }
+#ad-focus .review :is(select, input, textarea) { display: block; width: 100%; padding: 9px; margin-top: 6px; font: inherit; color: var(--f-ink); background: var(--f-surface-2); border: 1px solid var(--f-line-2); border-radius: var(--r-ctl); }
+#ad-focus .review summary { cursor: pointer; margin: 10px 0; color: var(--f-accent-ink); }
+#ad-focus .review .notice:empty { display: none; }
+#ad-focus .row button.link { overflow-wrap: anywhere; max-width: 100%; }
+#ad-focus .review button.primary:hover { background: color-mix(in srgb, var(--f-accent) 86%, var(--f-ink)); border-color: var(--f-accent); }
+
+/* ---- responsive: the script's stacked-wire switch must flip at this same 760 px ---- */
+@container ad-focus (max-width: 959px) {
+  #ad-focus .node { gap: 8px; padding: 10px; }
+  #ad-focus .node .symbol { width: 30px; height: 30px; }
+}
+@container ad-focus (max-width: 759px) {
+  #ad-focus .field { grid-template-columns: minmax(0, 1fr); grid-template-areas: "left" "here" "right"; gap: 28px; padding: 20px 12px; }
+  #ad-focus .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 560px; justify-self: center; }
+  #ad-focus .side.left, #ad-focus .side.right { justify-self: center; }
+  #ad-focus .side > .more, #ad-focus .side > .node:nth-child(odd):is(:last-child, :has(+ .more)) { grid-column: 1 / -1; }
+  #ad-focus .here { width: 100%; max-width: 560px; justify-self: center; }
+}
+@container ad-focus (max-width: 559px) {
+  #ad-focus .tools input[type="search"] { flex: 1 1 calc(100% - var(--f-hit) - 8px); max-width: none; }
+  #ad-focus .tools > a, #ad-focus .tools > a:first-of-type { flex: 1 1 calc(50% - 4px); margin-left: 0; }
+  #ad-focus .heading { padding: 14px; }
+  #ad-focus .heading strong { font-size: 17px; }
+  #ad-focus .heading .symbol { width: 36px; height: 36px; }
+  #ad-focus .row, #ad-focus .here > :is(.notice, .status) { margin-left: 14px; margin-right: 14px; }
+  #ad-focus .context, #ad-focus :not(select).categories, #ad-focus .here > :is(.pager, nav) { padding-left: 14px; padding-right: 14px; }
+  #ad-focus select.categories { margin-left: 14px; margin-right: 14px; }
+  #ad-focus .review { padding: 18px 16px; }
+  #ad-focus .review :is(form, .actions) button { flex: 1 1 auto; }
+}
+@container ad-focus (max-width: 379px) {
+  #ad-focus .side { gap: 7px; }
+  #ad-focus .side .node { padding: 8px; display: block; }
+  #ad-focus .side .node .symbol { display: none; }
+  #ad-focus .side .node .kind { letter-spacing: .02em; }
+  #ad-focus .field { padding: 16px 8px; }
+}
+@media (pointer: coarse) {
+  #ad-focus .link { display: inline-block; padding: 10px 4px; margin: -10px -4px; }
+  #ad-focus select, #ad-focus .row input:not([type="checkbox"], [type="radio"]) { min-height: 44px; }
+  #ad-focus .node { min-height: 60px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ad-focus *, #ad-focus *::before, #ad-focus *::after { transition: none !important; }
+  #ad-focus .node:hover { transform: none; }
+}
+@media (forced-colors: active) {
+  #ad-focus .flip span { border-color: ButtonText; }
+  #ad-focus .flip span::before { background: ButtonText; }
+  #ad-focus .flip[aria-checked="true"] span { background: Highlight; }
+  #ad-focus .lines path { stroke: GrayText; }
+  #ad-focus .lines circle { fill: GrayText; }
+}

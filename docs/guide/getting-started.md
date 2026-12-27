@@ -7,6 +7,8 @@ There are two routes, and both start the same way:
 - **One PC.** Install the plugin and run `/askerdo:configure`; it sets up a board on this PC.
 - **Several PCs, or a board that is always on.** The same install and configure, and at the board question pick the Docker board: configure walks the setup, on this PC or on another machine.
 
+For T3 Code, on Windows or a Mac, there is one file to download: [Install AskerDo in T3](../t3/install.md). A PC can have the plugin, AskerDo for T3 or both. For Claude threads in T3 it needs the plugin on this page.
+
 ## What you need
 
 - Claude Code 2.0.37 or newer for the output style. The band above the prompt, the AskerDo pane and the `/askerdo` command come from the plugin's mod, measured on Claude Code 2.1.299 and later; an older release was not measured, so expect only the output style, the skills and the hooks there.
@@ -65,9 +67,9 @@ When this PC already holds options (you just answered the interview, or pasted t
 Once the PC is on a board, configure runs the session-start sync, which writes the launcher `~/.claude/askerdo/cli.mjs` and starts this PC's local server (and, on Windows, the tray). Check it from a terminal:
 
 ```sh
-node ~/.claude/askerdo/cli.mjs board
-node ~/.claude/askerdo/cli.mjs list
-node ~/.claude/askerdo/cli.mjs settings
+node "$HOME/.claude/askerdo/cli.mjs" board
+node "$HOME/.claude/askerdo/cli.mjs" list
+node "$HOME/.claude/askerdo/cli.mjs" settings
 ```
 
 `board` prints this PC's local server and, for a board on this PC, the board's address and the folder holding its database and backups; `list` reaches the board; `settings` lists your options as the board holds them.
@@ -118,7 +120,7 @@ What text mode lacks:
 |The agent depth guard, `/askerdo guard on`|None|
 |Knowledge and decision records, procedure cards|None|
 |Web pages (overview, workstream graphs, search, settings), signed in with `askerdo login`|None|
-|The tray icon with alerts, on Windows|None|
+|The icon with alerts, in the Windows tray or, with the T3 package, a Mac's menu bar|None|
 |Every `/askerdo` subcommand|`/askerdo pane`, which opens the pane and its Settings tab|
 
 To leave text mode, run `/askerdo:configure` again and pick a board.
@@ -131,7 +133,7 @@ claude plugin update askerdo@askerdo
 
 Then start a new session. The update fetches the marketplace first, so this one command is the whole update (from a session's Bash tool, where `claude` may not be on the `PATH`: `"$CLAUDE_CODE_EXECPATH" plugin update askerdo@askerdo`). The new session rewrites the style and starts the local server from the new plugin folder. If the update says AskerDo is already at the latest version while a newer release is out, run `claude plugin marketplace update askerdo`, then the update again; a marketplace update alone leaves the installed plugin as it was.
 
-Never remove the marketplace to update: a remove uninstalls the plugin. Your options and board join live in `~/.claude/askerdo/pc/` and a board on this PC in `~/.claude/askerdo/board-host/`, where no plugin command reaches them. A Docker board is rebuilt on its own: see [Upgrade](board-setup.md#upgrade). A release that moves the board protocol needs both in one sitting: the board refuses a PC on another protocol, and that PC's status row names the side to update.
+Never remove the marketplace to update: a remove uninstalls the plugin. Your options and board join live in `~/.claude/askerdo/pc/` and a board on this PC in `~/.claude/askerdo/board-host/`, where no plugin command reaches them. A Docker board is rebuilt on its own: see [Upgrade](board-setup.md#upgrade). On a PC with T3 Code, the T3 package updates after the plugin, with a newer file from the releases page: [Update, go back and remove](t3.md#update-go-back-and-remove). A release that moves the board protocol needs both in one sitting: the board refuses a PC on another protocol, and that PC's status row names the side to update.
 
 For updates with no command, turn on the Claude app's auto-update for AskerDo: `/askerdo:configure` offers it once on each PC, and `askerdo settings set pluginUpdates on` (or the Settings tab's Plugin auto-update row) turns it on later. It sets the switch that `/plugin` shows under Marketplaces, which the desktop app has no panel for: `"autoUpdate": true` on the `askerdo` entry in `~/.claude/plugins/known_marketplaces.json`, and on the `askerdo` entry under `extraKnownMarketplaces` in `~/.claude/settings.json` when that entry is there. Claude Code then fetches a new release in the background as a session starts, and the next session runs it. `askerdo status` says whether it is on.
 
@@ -141,6 +143,7 @@ For updates with no command, turn on the Claude app's auto-update for AskerDo: `
 - [Concepts](concepts.md): questions, workstreams, tracks, handoffs, profiles and the rest, and why you would use each.
 - [Set up a board](board-setup.md): a board on this PC with its backups, or a board in Docker, and moving between them.
 - [Add a PC](add-a-pc.md): join a PC to your board with a code.
+- [Use one project in Claude Code and T3](t3.md): set up both apps, give a T3 thread a track and move it between them.
 - [Onboard a project](onboarding.md): convert a project's old workflow onto the board (rules, work in flight, rulings, facts, routines); its old folders leave the tree on your go.
 - [Reply rules](reply-rules.md): every rule of the reply contract, with an example of each.
 - [Settings and rules](settings-and-rules.md): every setting and where its value comes from.

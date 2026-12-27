@@ -189,8 +189,10 @@ export function sessionWords(db, session, c = {}) {
   const s = typeof session === 'string' ? session.trim() : '';
   const pc = !s ? null : (c.session === s && c.pc) || (db.stmt('SELECT pc FROM leases WHERE session = ?').get(s) || {}).pc
     || (db.stmt('SELECT pc FROM activity WHERE actor = ? AND pc IS NOT NULL ORDER BY seq DESC LIMIT 1').get('session:' + s) || {}).pc;
-  return 'a session' + (pc ? ' on ' + pc : '');
+  return 'a ' + talkWord(s) + (pc ? ' on ' + pc : '');
 }
+/* A conversation is a thread in T3 and a session in Claude Code. The owner id says which (lib/t3-owner.mjs). */
+export const talkWord = (session) => (/^t3-(?!worker-)/.test(String(session || '')) ? 'thread' : 'session');
 
 /* ---- keys and the labels a line shows ---- */
 

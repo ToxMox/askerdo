@@ -27,25 +27,34 @@
  * rustflags in tray/.cargo/config.toml, so target-feature=+crt-static travels
  * with them or the C runtime stops being static.
  *
- * Usage: node scripts/build-tray.mjs [--licenses-only]
+ * ON A MAC it builds the menu bar app for that Mac's chip, or the one --chip names, into assets/askerdo-tray, for the package
+ * (integration/t3/install/pack.mjs) or a checkout's own server. That file is not
+ * committed, and the notices stay as Windows wrote them: they cover the whole
+ * lockfile, the Mac's crates included.
+ *
+ * Usage: node scripts/build-tray.mjs [--licenses-only] [--chip intel|apple-silicon]
  * --licenses-only regenerates assets/licenses/askerdo-tray.txt from the
  * lockfile already on disk: no compile, and the vendored exe is not rewritten.
  */
-import { copyFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pluginRoot } from '../lib/node-helpers.mjs';
+import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
+import { TRAY_EXE, TRAY_MAC } from '../lib/tray.mjs';
 
 const CRATE = join(pluginRoot, 'tray');
 const ASSETS = join(pluginRoot, 'assets');
 const LICENSE_DIR = join(ASSETS, 'licenses');
-const EXE_NAME = 'askerdo-tray.exe';
+const MAC = process.platform === 'darwin';
+const EXE_NAME = MAC ? TRAY_MAC : TRAY_EXE;
 const NOTICE_NAME = 'askerdo-tray.txt';
 const TARGET = 'x86_64-pc-windows-msvc';
 
 const LICENSES_ONLY = process.argv.slice(2).includes('--licenses-only');
+const CHIP = process.argv.includes('--chip') ? process.argv[process.argv.indexOf('--chip') + 1] : null;
 
 /* The same text shapes build-viewer.mjs keeps out of what it writes, checked
    here for the same reason: a generated notice is caught as it is written
@@ -57,8 +66,13 @@ const DASH = /[\u2013\u2014]/;
 
 const written = [];
 
+/* A Mac's Rust by its path: rustup would first fetch the Windows target the pin file names. */
+let cargo = 'cargo';
+let system = {};
+
 function main() {
   const pin = pinnedChannel();
+  if (MAC) return onMac(pin);
   if (!LICENSES_ONLY) {
     checkToolchain(pin);
     console.log('building the tray exe with ' + pin + ' (dev-side, no network beyond crates.io)...');
@@ -76,6 +90,31 @@ function main() {
     console.log('the exe is UNSIGNED: the maintainer signs assets/' + EXE_NAME + ' before it is committed;'
       + ' a release refuses it unsigned (docs/procedures/release.md step 4)');
   }
+}
+
+function onMac(pin) {
+  if (LICENSES_ONLY) throw new Error('the notices are written on Windows and cover the Mac\'s crates too');
+  const chip = CHIP ?? chipHere();
+  if (!Object.hasOwn(CHIPS, chip ?? '')) throw new Error('--chip takes ' + Object.keys(CHIPS).join(' or '));
+  const target = chip === chipHere() ? null : CHIPS[chip].rust;
+  const bin = join(homedir(), '.rustup', 'toolchains', pin + '-' + CHIPS[chipHere()].rust, 'bin');
+  cargo = join(bin, 'cargo');
+  if (!existsSync(cargo)) throw new Error('Rust ' + pin + ' is missing: run `rustup toolchain install ' + pin + ' --profile minimal` and build again');
+  if (target && !existsSync(join(bin, '../lib/rustlib', target))) throw new Error('Rust cannot compile for ' + CHIPS[chip].is + ' yet: run `rustup target add --toolchain ' + pin + ' ' + target + '` and build again');
+  /* the oldest macOS T3 runs on (docs/t3/mac.md); Rust's own strip finds its library only
+     where rustup's proxy would point it, and unstripped the app keeps the builder's path */
+  system = { RUSTC: join(bin, 'rustc'), DYLD_FALLBACK_LIBRARY_PATH: join(bin, '../lib'), MACOSX_DEPLOYMENT_TARGET: '13.0', CARGO_TARGET_DIR: join(CRATE, 'target') };
+  console.log('building the menu bar app with ' + pin + '...');
+  run(cargo, ['build', '--release', '--locked', ...target ? ['--target', target] : []], { CARGO_ENCODED_RUSTFLAGS: rustflags() });
+  const file = join(ASSETS, EXE_NAME);
+  /* always a new file: macOS remembers the signature of one that is written over */
+  rmSync(file, { force: true });
+  copyFileSync(join(CRATE, 'target', target ?? '', 'release', EXE_NAME), file);
+  run('/usr/bin/codesign', ['--force', '--sign', '-', '--options', 'runtime', '--identifier', 'com.toxmox.askerdo', file]);
+  written.push(EXE_NAME);
+  selfScan();
+  report();
+  console.log('the app carries no publisher\'s signature; pack.mjs --identity signs the one it packs');
 }
 
 /* ---- the toolchain ----------------------------------------------------- */
@@ -105,7 +144,7 @@ function run(exe, args, env) {
     cwd: CRATE,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: env ? { ...process.env, ...env } : process.env,
+    env: { ...process.env, ...system, ...env },
   });
 }
 
@@ -125,7 +164,7 @@ function registrySrc() {
   if (existsSync(usual)) return usual;
   /* a layout this rule does not guess: ask cargo where the sources it
      resolved actually sit, and cut at the registry root */
-  const meta = JSON.parse(run('cargo', ['metadata', '--format-version', '1', '--locked']));
+  const meta = JSON.parse(run(cargo, ['metadata', '--format-version', '1', '--locked']));
   for (const pkg of meta.packages) {
     const at = pkg.manifest_path.search(/registry[\\/]src[\\/]/);
     if (at >= 0) return pkg.manifest_path.slice(0, at + 'registry/src'.length);
@@ -139,12 +178,11 @@ function registrySrc() {
    and this keeps it for the build that ships. */
 function rustflags() {
   const flags = [
-    '-C',
-    'target-feature=+crt-static',
+    ...(MAC ? [] : ['-C', 'target-feature=+crt-static']),
     '--remap-path-prefix=' + registrySrc() + '=cargo-registry',
     '--remap-path-prefix=' + CRATE + '=askerdo-tray',
   ];
-  console.log('remapping ' + (flags.length - 2) + ' path prefixes out of the binary'
+  console.log('remapping ' + flags.filter((flag) => flag.startsWith('--remap')).length + ' path prefixes out of the binary'
     + ' (the cargo registry sources and the crate directory)');
   /* the unit separator is the character cargo splits this variable on */
   return flags.join(String.fromCharCode(0x1f));
@@ -190,7 +228,7 @@ function labelFor(file, expression) {
 }
 
 function notices(pin) {
-  const meta = JSON.parse(run('cargo', ['metadata', '--format-version', '1', '--locked']));
+  const meta = JSON.parse(run(cargo, ['metadata', '--format-version', '1', '--locked']));
   const crates = meta.packages
     .filter((p) => p.name !== 'askerdo-tray')
     .sort((a, b) => (a.name + a.version).localeCompare(b.name + b.version));

@@ -5,7 +5,6 @@
 import { tx } from '../db.mjs';
 import { actorOf, addNote, changesOf, guardHeadings, kebab, labelOf, logRow, mintKey, orderFields, putRecord } from '../records.mjs';
 import { UsageError, endingStamps, loadEntry as recordByKey, lookupFor, pickLabel, resolveRecord } from './labels.mjs';
-import { placeOf } from './found.mjs';
 import {
   PROC_DIR, SCRIPT_AFTER, cardForFile, cardView, cardsOfProject, fileTriggerText, findCardIn, foreign, isAbsolute,
   normPath, ofRepo, sameDir,
@@ -225,12 +224,12 @@ const isOpen = (db, key) => { const r = key ? db.stmt('SELECT status FROM record
 /* the open tasks holding the flag: those a run named as filed, and the draft tasks the board filed before */
 const openTasks = (db, front) => [...new Set([...Object.values(front.filedTasks || {}), ...Object.values(front.drafts || {})])].filter((k) => isOpen(db, k));
 
-export const OUTCOMES = '--fixed <commit> (the steps are fixed now, in the commit that changed the card), --one-off "why" (a one-off, and the steps stand) or --filed T-n (real work you filed through the ladder: an open task on a track or in an inbox)';
+const OUTCOMES = '--fixed <commit> (the steps are fixed now, in the commit that changed the card), --one-off "why" (a one-off, and the steps stand) or --filed T-n (real work you filed through the ladder: an open task on a track or in an inbox)';
 const MARK = '. Outcome: ';
-const SAID = { fixed: (r) => 'the steps are fixed in ' + r.slice(0, 7), 'one-off': (r) => 'a one-off, the steps stand: ' + r, filed: (r) => 'filed as ' + r };
+const SAID = { fixed: (r) => 'the steps are fixed in ' + r.slice(0, 7), 'one-off': (r) => 'a one-off, the steps stand: ' + r, filed: (r) => 'filed as ' + r, none: () => 'not said' };
 const HEARD = [['fixed', /^the steps are fixed in (\S+)$/], ['one-off', /^a one-off, the steps stand: ([\s\S]*)$/], ['filed', /^filed as (\S+)$/]];
 
-/* The outcome a run names, checked before anything is written: one for a deviation, none for a clean run. */
+/* The outcome a run names, checked before anything is written: one for a deviation, or kind none when it says none. */
 function outcomeOf(db, result, { fixed, oneOff, filed }) {
   const given = [['fixed', fixed], ['one-off', oneOff], ['filed', filed]]
     .map(([k, v]) => [k, typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v ? String(v) : '']).filter(([, v]) => v);
@@ -238,7 +237,7 @@ function outcomeOf(db, result, { fixed, oneOff, filed }) {
     if (given.length) throw new UsageError('an outcome goes with a deviated run; a clean run takes none');
     return null;
   }
-  if (!given.length) throw new UsageError('a deviated run says what happens next, in the same call, with one of: ' + OUTCOMES);
+  if (!given.length) return { kind: 'none', ref: '' };
   if (given.length > 1) throw new UsageError('a deviated run takes one outcome, not ' + given.map(([k]) => '--' + k).join(' and '));
   const [kind, v] = given[0];
   if (kind === 'fixed') {
@@ -250,9 +249,6 @@ function outcomeOf(db, result, { fixed, oneOff, filed }) {
   if (!rec) throw new UsageError('--filed names the task you filed: no task ' + v);
   const id = rec.fields.id;
   if (ENDED.includes(rec.fields.status)) throw new UsageError(id + ' is ' + rec.fields.status + ': --filed names open work');
-  if (placeOf(db, rec).kind === 'none') {
-    throw new UsageError(id + ' is on no track and in no inbox: place it through the ladder first (the place tool, or `askerdo task edit ' + id + ' --track TR-n`), then record the run');
-  }
   return { kind, ref: id, key: rec.key };
 }
 
@@ -281,21 +277,20 @@ function deviations(db, key) {
    moved commits and names `base`, the checkout whose steps file it read. */
 export function recordRun(db, { name, result, note, fixed, oneOff, filed, project = '', repo = '', base, heads = {}, stale } = {}, actor) {
   if (!['clean', 'deviated'].includes(result)) throw new UsageError('a run is clean or deviated');
-  const text = String(note || '').replace(/\s+/g, ' ').trim();
-  if (result === 'deviated' && !text) throw new UsageError('a deviated run needs --note "what differed", with one of: ' + OUTCOMES);
-  const lead = leadOf(note);
+  const text = String(note || '').replace(/\s+/g, ' ').trim() || (result === 'deviated' ? 'what differed was not said' : '');
+  const lead = leadOf(note || text);
   const home = project ? normPath(project) : '';
   repo = repo || home.toLowerCase();
   return tx(db, () => {
     const { hit, row } = cardNamed(db, name, home, repo, actor);
     const outcome = outcomeOf(db, result, { fixed, oneOff, filed });
     const step = outcome ? stepOf(lead, text) : '';
-    /* a one-off that recurs at a step is the card to fix, not a run to excuse again */
+    /* a one-off that recurs at a step is the card to fix, which the result suggests */
+    let suggestFix = outcome && outcome.kind === 'none' ? 'what happens next was not said: a later run can say it with ' + OUTCOMES : '';
     if (outcome && outcome.kind === 'one-off' && step) {
       const last = deviations(db, row.key).filter((d) => d.step === step).at(-1);
       if (last && last.outcome.kind === 'one-off') {
-        throw new UsageError(step + ' of ' + hit.id + ' deviated as a one-off before (' + last.at + ': ' + last.lead
-          + '): a deviation that recurs means the card should be fixed (--fixed <commit>) or the work filed (--filed T-n)');
+        suggestFix = step + ' of ' + hit.id + ' deviated as a one-off before (' + last.at + ': ' + last.lead + '), so the step itself is probably wrong: change the card to what was done';
       }
     }
     const mine = !!home && (sameDir(home, hit.project) || ofRepo(hit, repo));
@@ -326,7 +321,7 @@ export function recordRun(db, { name, result, note, fixed, oneOff, filed, projec
     return {
       id: f.id, slug: f.slug, name: f.name, result, runs: f.runs, cleanRuns: f.cleanRuns, verified: f.verified || {},
       stale: f.stale || [], flag: f.flag || '', path: at0 ? at0 + '/' + f.doc : f.doc,
-      ...(outcome ? { outcome: { kind: outcome.kind, ref: outcome.ref, ...(step ? { step } : {}) } } : {}), ...(waits.length ? { openTasks: waits } : {}),
+      ...(outcome ? { outcome: { kind: outcome.kind, ref: outcome.ref, ...(step ? { step } : {}) } } : {}), ...(waits.length ? { openTasks: waits } : {}), ...(suggestFix ? { suggestFix } : {}),
       ...(f.cleanRuns >= SCRIPT_AFTER ? { suggestScript: f.id + ' ran clean ' + f.cleanRuns + ' times in a row: its steps could become a script, with the file pointing at it.' } : {}),
     };
   });

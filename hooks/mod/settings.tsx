@@ -3,7 +3,7 @@
  * scope chip, a fold that explains it (its ring ending the row's first line) and an edit-at picker
  * under the chip. Drawn from the read alone; index.ts owns the read and the writes. */
 import { cellWidth, clampWords, dotPicture, statusPicture, switchPicture } from '../../lib/mod-core.mjs'
-import { PRESS_RIM, SKY, pressFace, pressOver } from './status.tsx'
+import { PRESS_RIM, SKY, pressFace, pressOver, wordLink } from './status.tsx'
 import { FOLD_CELLS, OPEN, SHUT, fitWords, foldEnd, foldHead, foldRing, paneCells } from './fold.tsx'
 import { cellNarrow, cellPx } from '../../lib/mod-core.mjs'
 import { fillName, unknownTokens } from '../../lib/mod-core.mjs'
@@ -24,7 +24,8 @@ export type SettingsView = {
 }
 /* json: settings --json; error: the last read failed (the rows are the read before) */
 /* naming: this session's facts for the session name's line, none while it holds no track */
-export type SettingsModel = { json?: any; error?: string; track?: { id: string; name: string } | null; project?: string; bypass?: { quiet?: boolean } | null; naming?: any }
+/* map: the board's settings map, signed in and focused (settingsMapHref), '' for none */
+export type SettingsModel = { json?: any; error?: string; track?: { id: string; name: string } | null; project?: string; bypass?: { quiet?: boolean } | null; naming?: any; map?: string }
 export type SettingsActions = {
   redraw: () => void
   set: (key: string, value: string, at?: SettingsPlace) => void
@@ -123,9 +124,15 @@ function scopeHead(d: Draw): any {
     lead = 'Settings for this PC.'
     line = 'No board joined: your reply options and the question queue live in this PC\'s config.json; the rest need a board, which /askerdo:configure joins.'
   }
+  /* the whole map of where each value comes from, on the board's own page, beside the lead */
+  const map = d.board && d.m.map ? wordLink(d.els, 'set-map', d.m.map, 'Settings map', d.desk) : null
   return (
     <Box key="set-scope" flexDirection="column">
-      <Text weight="semibold" wrap="wrap">{lead}</Text>
+      {map ? (
+        <Box key="set-scope-lead" flexDirection="row" flexWrap="wrap" columnGap={2} alignItems="flex-start">
+          <Box key="set-lead" flexGrow={1} flexShrink={1} minWidth={0}><Text weight="semibold" wrap="wrap">{lead}</Text></Box>
+          {map}
+        </Box>) : <Text weight="semibold" wrap="wrap">{lead}</Text>}
       <Text dimColor wrap="wrap">{line}</Text>
     </Box>
   )

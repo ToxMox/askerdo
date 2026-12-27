@@ -1,0 +1,291 @@
+// What happens on a PC after T3 updated itself: which package is taken, and when nobody is asked.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { launcher, macLauncher, programHead } from '../integration/t3/install/files.mjs';
+import { canCompile, installerProgram } from '../integration/t3/install/release.mjs';
+import { seal } from '../integration/t3/install/package.mjs';
+import { endTree } from '../integration/t3/install/system.mjs';
+import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs';
+import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
+import { readyWindow } from '../integration/t3/install/ready.mjs';
+import { nextWindow } from '../integration/t3/builder/builder.mjs';
+import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
+import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
+import { buildDue, buildOf, startUpdateWatch, updateWatch, windowFollows } from '../lib/t3-update.mjs';
+import { pcDir } from '../lib/node-helpers.mjs';
+import { tempDir } from './helpers/sandbox.mjs';
+import { image } from './helpers/t3-native-image.mjs';
+
+const t3 = build => '0.1.18-nightly.20261223.' + build;
+function put(folder, id, build, exe = false) {
+  const facts = { version: '1', id, t3: t3(build), made: '2026-12-23', size: 4, sha256: 'a'.repeat(64) };
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, id + (exe ? '.exe' : '.cmd')), Buffer.concat([exe ? programHead(image('program'), facts) : launcher(facts), Buffer.from('data')]));
+}
+
+test('after a T3 update the closest package that T3 can run is taken, and only one from AskerDo\'s own folder without asking', async t => {
+  const home = tempDir('askerdo-t3-', t), at = { packages: join(home, 'packages') }, from = join(home, 'Downloads');
+  const data = { current: { id: 'one', made: '2026-12-22', panel: { release: 'v' + t3(6656) } }, from };
+  const pick = async (build, options) => (await bestPackage(at, data, t3(build), options))?.id ?? null;
+  assert.equal(await pick(6700), null);
+  put(from, 'downloaded', 6690);
+  writeFileSync(join(from, 'other.cmd'), 'echo not a package');
+  writeFileSync(join(from, 'other.exe'), image('another program'));
+  assert.equal(await pick(6700), 'downloaded');
+  assert.equal(await pick(6700, { auto: true }), null, 'a file a browser can save there never runs by itself');
+  put(at.packages, 'kept', 6680);
+  put(at.packages, 'early', 6720, true);
+  assert.equal(await pick(6700, { auto: true }), 'kept', 'a package for a later T3 waits');
+  assert.equal(await pick(6720, { auto: true }), 'early');
+  assert.equal(await pick(6656, { auto: true }), null);
+  // An update that failed by itself is not tried again.
+  data.skip = ['early'];
+  assert.equal(await pick(6720, { auto: true }), 'kept');
+  // The way back is the user's choice, so nothing installs itself until the user asks.
+  data.hold = true;
+  assert.equal(await pick(6720, { auto: true }), null);
+  assert.equal(await pick(6720), 'early');
+});
+
+test('a window this PC made from the AskerDo before never takes the place of the one the user installed', async t => {
+  const local = tempDir('askerdo-t3-', t), base = join(local, 'AskerDo-T3'), at = { local, packages: join(base, 'packages') }, running = t3(6733);
+  const data = { current: { id: 'signed', made: '2026-12-22', panel: { release: 'v' + t3(6720) } } };
+  put(at.packages, 'made', 6733);
+  const was = { state: 'made', t3: running, id: 'before', at: Date.now(), package: join(at.packages, 'made.cmd') };
+  mkdirSync(base, { recursive: true });
+  const best = options => { writeFileSync(join(base, 'build.json'), JSON.stringify(was)); return bestPackage(at, data, running, options); };
+  assert.deepEqual([await best({ auto: true }), await best()], [null, null]);
+  assert.equal(nextStep({ on: true, data, running, was, have: ownPackages(at, data).map(one => one.t3) }), 'build');
+  was.id = 'signed';
+  assert.equal((await best({ auto: true }))?.id, 'made');
+});
+
+test('on a Mac a package is found as a script and inside the app that brings it', async t => {
+  const packages = join(tempDir('askerdo-t3-', t), 'packages'), inside = join(packages, 'Install AskerDo for T3.app/Contents/Resources');
+  const data = { current: { id: 'one', made: '2026-12-22', panel: { release: 'v' + t3(6656) } } };
+  const pick = async build => (await bestPackage({ packages, platform: 'darwin' }, data, t3(build), { auto: true }))?.file;
+  const chip = chipHere(), other = Object.keys(CHIPS).find(name => name !== chip);
+  const save = (folder, id, build, made = chip) => {
+    const file = join(folder, id + '.command');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, Buffer.concat([macLauncher({ version: '1', id, t3: t3(build), made: '2026-12-23', size: 4, sha256: 'a'.repeat(64), chip: made }), Buffer.from('data')]));
+    return file;
+  };
+  const script = save(packages, 'script', 6680), app = save(inside, 'app', 6720);
+  put(packages, 'windows', 6700);
+  save(packages, 'other', 6700, other);
+  assert.equal(await pick(6700), script);
+  assert.equal(await pick(6720), app);
+
+  // One that was made whole, and never without a program: nobody would see that the menu bar app is missing.
+  const home = tempDir('askerdo-t3-', t), stage = join(home, 's'), native = { board: { digest: 'a'.repeat(64) }, finish: { digest: 'b'.repeat(64) } };
+  const make = () => seal(stage, { work: home, out: packages, version: '1', commit: 'c'.repeat(40), panel: { release: 'v' + t3(6740) }, native, say() {}, mac: true });
+  for (const file of ['node/node', ...Object.values(native).map(({ digest }) => 'native/' + digest + '/AskerDoT3'), 'app/assets/askerdo-tray']) {
+    await assert.rejects(make(), /come without/, file);
+    mkdirSync(join(stage, file, '..'), { recursive: true });
+    writeFileSync(join(stage, file), image('program', other));
+    await assert.rejects(make(), /come without/, 'for the other chip: ' + file);
+    writeFileSync(join(stage, file), image('program', chip));
+  }
+  const { output } = await make(), bytes = readFileSync(output), [, size] = /"\$PACKAGE"\) - (\d+)\)\)/.exec(bytes.toString('latin1', 0, 6000));
+  assert.equal(await pick(6740), output);
+  assert.ok(bytes.toString('latin1', 0, 6000).includes(createHash('sha256').update(bytes.subarray(-size)).digest('hex')));
+});
+
+test('a build that ends on a Mac takes all it started with it, also what starts meanwhile', () => {
+  const parents = new Map([[2, 1], [3, 2], [9, 1]]), sent = [];
+  const run = () => ({ stdout: [...parents].map(pair => pair.join(' ')).join('\n') });
+  // The test browser starts just before its parent is held.
+  const kill = (pid, signal) => { sent.push(pid + signal); if (pid === 3 && signal === 'SIGSTOP') parents.set(4, 3); };
+  endTree(2, { run, kill, onMac: true });
+  assert.deepEqual(sent.filter(one => one.endsWith('SIGKILL')).sort(), ['2SIGKILL', '3SIGKILL', '4SIGKILL']);
+});
+
+test('the local server looks once for each T3 change, after files stopped changing, and never from a scratch store', { skip: process.platform !== 'win32' }, t => {
+  const local = tempDir('askerdo-t3-', t), exe = join(local, 'Programs/t3code/T3 Code (Nightly).exe');
+  let runs = 0;
+  const look = updateWatch(local, () => { runs++; });
+  const looks = times => { for (let i = 0; i < times; i++) look(); return runs; };
+  mkdirSync(join(exe, '..'), { recursive: true });
+  writeFileSync(exe, 'one');
+  mkdirSync(join(local, 'AskerDo-T3'), { recursive: true });
+  writeFileSync(join(local, 'AskerDo-T3/askerdo-t3.cmd'), '');
+  assert.equal(looks(3), 0, 'no package, nothing to do');
+  put(join(local, 'AskerDo-T3/packages'), 'next', 6700);
+  assert.equal(looks(1), 0);
+  assert.equal(looks(4), 1);
+  appendFileSync(exe, 'two');
+  assert.equal(looks(1), 1, 'T3 may still be writing');
+  assert.equal(looks(4), 2);
+  assert.equal(startUpdateWatch(join(local, 'store'), { LOCALAPPDATA: local, ASKERDO_SANDBOX_HOME: join(local, 'elsewhere') }), null);
+  assert.equal(startUpdateWatch(join(local, 'store'), { LOCALAPPDATA: local }), null);
+});
+
+test('a package file runs its setup, and a damaged or cut copy runs nothing and leaves nothing', { skip: process.platform !== 'win32' }, t => {
+  const home = tempDir('askerdo-t3-', t), local = join(home, 'Local'), stage = join(home, 'stage'), zip = join(home, 'payload.zip');
+  const setup = join(stage, 'app/integration/t3/install/setup.mjs');
+  for (const dir of [local, join(stage, 'node'), join(setup, '..')]) mkdirSync(dir, { recursive: true });
+  copyFileSync(process.execPath, join(stage, 'node/node.exe'));
+  writeFileSync(setup, 'console.log("setup ran " + process.argv.includes("--yes"))');
+  const env = { SystemRoot: process.env.SystemRoot, PATH: join(process.env.SystemRoot, 'System32'), LOCALAPPDATA: local, USERPROFILE: home, TEMP: home, TMP: home };
+  spawnSync(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:FROM,$env:TO,[IO.Compression.CompressionLevel]::NoCompression,$false)'],
+  { env: { ...env, FROM: stage, TO: zip }, windowsHide: true });
+  const payload = readFileSync(zip), facts = { version: '1', id: 'one', t3: 't', made: 'm', size: payload.length, sha256: createHash('sha256').update(payload).digest('hex') };
+  const forms = { cmd: launcher(facts) };
+  // The released form is compiled, which only a PC that makes packages can do.
+  if (canCompile()) forms.exe = programHead(readFileSync(installerProgram('1.0.0', home)), facts);
+  for (const [form, head] of Object.entries(forms)) {
+    const whole = Buffer.concat([head, payload]), damaged = Buffer.from(whole);
+    let file;
+    damaged[damaged.length - 5000] ^= 1;
+    for (const [bytes, runs] of [[whole, true], [damaged, false], [whole.subarray(0, whole.length >> 1), false]]) {
+      // Windows can hold a program for a moment after it ended, so each has its own name.
+      writeFileSync(file = join(home, 'a package ' + bytes.length + runs + '.' + form), bytes);
+      const result = spawnSync(join(process.env.SystemRoot, 'System32/cmd.exe'), ['/d', '/s', '/c', '""' + file + '" --yes"'],
+        { cwd: home, env, encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true, timeout: 60000 });
+      assert.equal(result.stdout.includes('setup ran true'), runs, form + result.stdout + result.stderr);
+      assert.equal(result.status, runs ? 0 : 1);
+      assert.ok(!existsSync(join(local, 'AskerDo-T3')));
+    }
+    if (form === 'exe') {
+      writeFileSync(file = join(home, 'released.exe'), whole);
+      const release = spawnSync(process.execPath, [join(import.meta.dirname, '../scripts/check-t3-signed.mjs'), file], { env, encoding: 'utf8', windowsHide: true });
+      assert.ok(release.status === 1 && release.stderr.includes('not signed'), release.stderr);
+    }
+  }
+});
+
+test('a PC makes the window for its new T3 only when the user turned that on, and not again once T3 changed too much', { skip: process.platform !== 'win32' }, t => {
+  const now = 1e12, data = { current: { id: 'one', panel: { release: 'v' + t3(6720) } } }, was = more => ({ t3: t3(6733), id: 'one', at: now - 1000, ...more });
+  const step = more => nextStep({ on: true, data, running: t3(6733), was: null, have: [], ...more }, now);
+  assert.equal(step(), 'build');
+  assert.equal(step({ on: false }), 'clear');
+  assert.equal(step({ running: t3(6720) }), 'rest');
+  assert.equal(step({ have: [t3(6733)] }), 'rest', 'a package for it is here already');
+  assert.equal(step({ data: { ...data, hold: true } }), 'rest', 'the user went back');
+  assert.equal(step({ was: was({ state: 'making' }) }), 'rest', 'one at a time');
+  assert.equal(step({ was: was({ state: 'making', at: now - 3600000 }) }), 'build', 'the PC went off');
+  assert.equal(step({ was: was({ state: 'failed', again: now + 1 }) }), 'rest');
+  assert.equal(step({ was: was({ state: 'failed', again: now }) }), 'build');
+  assert.equal(step({ was: was({ state: 'changed' }) }), 'rest');
+  assert.equal(step({ was: was({ state: 'changed', id: 'older' }) }), 'build', 'a newer AskerDo can follow');
+  assert.equal(step({ was: was({ state: 'changed' }), running: t3(6740) }), 'build');
+
+  const local = tempDir('askerdo-t3-', t), base = join(local, 'AskerDo-T3'), exe = join(local, 'Programs/t3code/T3 Code (Nightly).exe');
+  mkdirSync(join(exe, '..'), { recursive: true });
+  mkdirSync(base);
+  writeFileSync(exe, 'one');
+  writeFileSync(join(base, 'askerdo-t3.cmd'), '');
+  let on = false, runs = 0;
+  const look = updateWatch(local, () => { runs++; }, () => on), looks = () => { for (let i = 0; i < 3; i++) look(); return runs; };
+  assert.equal(looks(), 0);
+  on = true;
+  assert.equal(looks(), 1);
+  appendFileSync(exe, 'two');
+  assert.equal(looks(), 2, 'with no package here');
+  on = false;
+  assert.equal(looks(), 2);
+  on = true;
+  assert.equal(looks(), 3, 'turned off and on again');
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id: 'two' } }));
+  assert.equal(looks(), 4, 'another AskerDo is installed');
+  writeFileSync(join(base, 'build.json'), JSON.stringify({ t3: t3(6733), state: 'failed', tries: 1, at: 1, again: 1 }));
+  assert.equal(looks(), 5, 'time for another try');
+  assert.equal(windowFollows(local).says, undefined, 'nothing to tell the user yet');
+  writeFileSync(join(base, 'build.json'), JSON.stringify({ t3: t3(6733), state: 'changed', at: 1 }));
+  assert.equal(windowFollows(local).t3, t3(6733));
+});
+
+test('a build ends when another AskerDo is installed meanwhile, and the next look starts from that one', { skip: process.platform !== 'win32' }, async t => {
+  const home = tempDir('askerdo-t3-', t), local = join(home, 'Local'), base = join(local, 'AskerDo-T3'), before = process.env.ASKERDO_SANDBOX_HOME;
+  const at = { local, base, versions: join(base, 'versions'), packages: join(base, 'packages'), native: join(home, 'native'), node: process.execPath, state: join(base, 'state.json'), app: join(home, 'none.exe') };
+  const script = join(at.versions, 'one/integration/t3/install/follow.mjs'), data = { current: { id: 'one', panel: { release: 'v' + t3(6720) } } };
+  mkdirSync(join(script, '..'), { recursive: true });
+  writeFileSync(script, 'process.send({ step: "packages", output: ' + JSON.stringify(join(at.packages, 'made.cmd')) + ' }); setInterval(() => {}, 1000)');
+  put(at.packages, 'made', 6733);
+  const made = join(at.packages, 'made.cmd'), aside = join(home, 'made.cmd');
+  renameSync(made, aside);
+  writeFileSync(at.state, JSON.stringify(data));
+  process.env.ASKERDO_SANDBOX_HOME = home;
+  t.after(() => { if (before === undefined) delete process.env.ASKERDO_SANDBOX_HOME; else process.env.ASKERDO_SANDBOX_HOME = before; });
+  mkdirSync(pcDir(), { recursive: true });
+  writeFileSync(join(pcDir(), 'config.json'), '{"t3Build":"on"}');
+  const over = follow(at, data, t3(6733));
+  assert.equal(buildOf(local).state, 'making');
+  // T3's windows show the part the build says it is at.
+  for (let i = 0; i < 100 && windowFollows(local).making?.step !== 'packages'; i++) await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(windowFollows(local), { making: { t3: t3(6733), step: 'packages' } });
+  writeFileSync(at.state, JSON.stringify({ current: { ...data.current, id: 'two' } }));
+  await over;
+  const was = buildOf(local);
+  assert.ok(buildDue(was) && !existsSync(join(base, 'build/askerdo')));
+  assert.equal(nextStep({ on: true, data: JSON.parse(readFileSync(at.state, 'utf8')), running: t3(6733), was, have: [] }), 'build');
+
+  // The other one was that build's own package, which installs itself while the build still tidies up.
+  renameSync(aside, made);
+  await follow(at, { current: { id: 'two', panel: { release: 'v' + t3(6733) } } }, t3(6733));
+  assert.ok(!existsSync(made) && !buildOf(local), 'a package in use leaves no file behind');
+});
+
+test('a PC takes only a finished window the builder signed for its own AskerDo and T3, and its copy stays as it was otherwise', async t => {
+  const home = tempDir('askerdo-t3-', t), web = join(home, 'web'), root = join(home, 'build'), to = join(root, 's/panel'), list = join(root, 'nightlies.json');
+  const commit = 'a'.repeat(40), version = t3(6733), release = 'v' + version, name = windowName(commit, version), pem = newKey();
+  mkdirSync(join(home, 'made/assets'), { recursive: true });
+  for (const folder of [web, root]) mkdirSync(folder, { recursive: true });
+  for (const [file, text] of Object.entries({ 'index.html': '<script type="module" src="/assets/index-1.js"></script>', 'assets/index-1.js': 'one', 'assets/ChatView-1.js': 'AskerDo' }))
+    writeFileSync(join(home, 'made', file), text);
+  const was = JSON.stringify([{ release: 'v' + t3(6720) }]);
+  writeFileSync(list, was);
+  const { distribution } = await import('../integration/t3/release/store.mjs');
+  assert.equal(spawnSync(process.platform === 'win32' ? join(process.env.SystemRoot, 'System32/tar.exe') : 'tar', ['-czf', join(web, name + '.tgz'), '-C', join(home, 'made'), '.']).status, 0);
+  const bytes = readFileSync(join(web, name + '.tgz'));
+  const facts = { commit, t3: version, selected: distribution(join(home, 'made'), undefined, undefined, null, release), entry: { release }, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  const server = createServer((asked, answer) => { const file = join(web, asked.url); if (existsSync(file)) answer.end(readFileSync(file)); else answer.writeHead(404).end(); });
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = 'http://127.0.0.1:' + server.address().port;
+  assert.equal((await builderLines(address + '#' + publicOf(pem)))[0].state, 'note', 'check says when nothing answers there');
+  writeFileSync(join(web, 'builder.json'), JSON.stringify({ key: publicOf(pem) }));
+  assert.deepEqual(await builderLines(address + '#' + publicOf(pem)), []);
+  assert.equal((await builderLines(address + '#' + publicOf(newKey()))).length, 1);
+  const take = (key = publicOf(pem)) => readyWindow('http://127.0.0.1:' + server.address().port + '#' + key, { commit, t3: version }, { root, to, list, every: 20 });
+  const refused = async (why, ...key) => { await assert.rejects(take(...key), why); assert.ok(!existsSync(to) && readFileSync(list, 'utf8') === was, why); };
+  const offer = said => writeFileSync(join(web, name + '.json'), said);
+
+  await refused('nothing there yet');
+  offer(signed(facts, pem));
+  await refused('another key', publicOf(newKey()));
+  offer(signed(facts, pem).replace('selected', 'Selected'));
+  await refused('changed after it was signed');
+  offer(signed({ ...facts, commit: 'b'.repeat(40) }, pem));
+  await refused('for another AskerDo');
+  offer(signed({ ...facts, sha256: 'c'.repeat(64) }, pem));
+  await refused('other bytes');
+  // The builder is still at it, so the PC waits for it.
+  rmSync(join(web, name + '.json'));
+  writeFileSync(join(web, 'builder.json'), JSON.stringify({ making: { commit, t3: version } }));
+  setTimeout(() => offer(signed(facts, pem)), 100);
+  assert.equal((await take()).selected, facts.selected);
+  assert.equal(readFileSync(join(to, 'assets/ChatView-1.js'), 'utf8'), 'AskerDo');
+  assert.equal(JSON.parse(readFileSync(list, 'utf8')).at(-1).release, release);
+});
+
+test('the builder makes the newest T3 once for each AskerDo it holds, and tries again only what can still work', () => {
+  const now = 1e9, commit = 'a'.repeat(40), want = { commit, t3: t3(6733) }, older = 'b'.repeat(40);
+  const next = ({ failed, ...more } = {}) => nextWindow({ commits: [commit], t3: want.t3, made: [], failed: failed ? [failed] : [], ...more }, now);
+  assert.deepEqual(next(), want);
+  assert.equal(next({ made: [windowName(commit, want.t3)] }), null);
+  assert.equal(next({ failed: { ...want, again: now + 1 } }), null);
+  assert.deepEqual(next({ failed: { ...want, again: now - 1 } }), want);
+  assert.equal(next({ failed: { ...want, again: now - 1, changed: true } }), null, 'only a newer AskerDo can');
+  const both = { commits: [commit, older] }, second = { commit: older, t3: want.t3 };
+  assert.deepEqual(next(both), want, 'the newest AskerDo first');
+  assert.deepEqual(next({ ...both, made: [windowName(commit, want.t3)] }), second, 'a PC may still run the one before');
+  assert.deepEqual(next({ ...both, failed: { ...want, changed: true } }), second, 'one that fails holds no other');
+});

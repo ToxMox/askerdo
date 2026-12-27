@@ -11,9 +11,11 @@ const MID = ' · ';
 
 /* a look asks for the user's own judgment, so the board supplies its two verdicts and no pick */
 export const LOOK_ANSWERS = Object.freeze([
-  Object.freeze({ type: 'a', option: 'Looks right', then: 'the look closes' }),
-  Object.freeze({ type: 'b', option: 'Something is off', then: 'your words reopen the work' }),
+  Object.freeze({ type: 'a', option: 'Looks right', then: 'Nothing more to do.' }),
+  Object.freeze({ type: 'b', option: 'Something is off', then: 'Write what is off, and the work goes on with it.' }),
 ]);
+/* a look stored before a change of the words beside its answers is the same look */
+export const lookAnswers = (options) => Array.isArray(options) && options.length === LOOK_ANSWERS.length && LOOK_ANSWERS.every((a, i) => options[i]?.type === a.type && options[i].option === a.option);
 
 export const KIND_REQUIRED = 'kind is required: look, choice, go or general';
 
@@ -53,7 +55,8 @@ const letterOf = (pick) => (typeof pick === 'string' ? (pick.match(/^(?:\d+)?([a
 /* a list of lines: a list of strings, or one text with a line each */
 const linesOf = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(/\r?\n/) : []).map((x) => (typeof x === 'string' ? flat(x) : '')).filter(Boolean);
 
-/* A kind payload's structure refusals and length notes. ignoreLegacy: the board, which
+/* A kind payload's structure refusals and its notes: lines that run long, and parts left out,
+   since a question with its ask and answers is asked as it stands. ignoreLegacy: the board, which
    recomputes the legacy fields an older mod reads and so ignores any sent (a look's options among them). */
 export function checkShape(p, { ignoreLegacy = false } = {}) {
   const errors = [], notes = [];
@@ -61,8 +64,9 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
   const kind = p.kind;
   if (!KINDS.includes(kind)) return { errors: [kind === undefined ? KIND_REQUIRED : 'kind is one of look, choice, go or general'], notes };
   const long = (at, v) => { if (typeof v === 'string' && flat(v).length > LINE_CHARS) notes.push(at + ' runs ' + flat(v).length + ' characters (a line reads in ' + LINE_CHARS + ' or fewer); stored as sent'); };
+  const lacks = (k, what) => notes.push(k + ' is missing, which the user judges the question by: ' + what);
   const line = (k, need, what) => {
-    if (p[k] === undefined) { if (need) errors.push(k + ' is required: ' + what); return; }
+    if (p[k] === undefined) { if (need) lacks(k, what); return; }
     if (!isText(p[k])) errors.push(k + ' is ' + what);
     else long(k, p[k]);
   };
@@ -74,14 +78,16 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
     ls.forEach((l, i) => long(k + '[' + i + ']', l));
   };
   const items = (k, [min, max], parts, what) => {
-    if (!Array.isArray(p[k])) { errors.push(k + ' is required: ' + what); return; }
-    if (p[k].length < min || p[k].length > max) errors.push(k + ' takes ' + min + ' to ' + max + ' items: ' + what);
+    if (p[k] === undefined || (Array.isArray(p[k]) && p[k].length < min)) { lacks(k, what); return; }
+    if (!Array.isArray(p[k])) { errors.push(k + ' is a list: ' + what); return; }
+    if (p[k].length > max) errors.push(k + ' takes at most ' + max + ' items: ' + what);
     p[k].forEach((x, i) => {
       const at = k + '[' + i + ']';
       if (!isObj(x)) { errors.push(at + ' is ' + what); return; }
       for (const [f, need] of parts) {
         if (x[f] === undefined && !need) continue;
-        if (!isText(x[f])) errors.push(at + '.' + f + (need ? ' is required' : ' must be text'));
+        if (x[f] === undefined && f !== parts[0][0]) lacks(at + '.' + f, what);
+        else if (!isText(x[f])) errors.push(at + '.' + f + (need ? ' is required' : ' must be text'));
         else long(at + '.' + f, x[f]);
       }
     });
@@ -112,7 +118,7 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
     lines('checked', COUNTS.checked, 'what is checked');
     lines('unchecked', COUNTS.unchecked, 'what is not checked or not reviewed');
   } else if (kind === 'general') {
-    if (!isText(p.why)) errors.push('why is required: at most three plain sentences on why the question came up and what decides it');
+    if (!isText(p.why)) lacks('why', 'at most three plain sentences on why the question came up and what decides it');
     else if (sentences(p.why) > WHY_SENTENCES) notes.push('why runs ' + sentences(p.why) + ' sentences (at most ' + WHY_SENTENCES + ' plain ones); stored as sent');
     lines('steps', COUNTS.steps, 'things to do or check before answering');
   }
@@ -137,8 +143,8 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
         else letters.push(o.type);
         if (!isText(o.option)) errors.push(at + '.option is required: the answer in the user\'s voice');
         else long(at + '.option', o.option);
-        if (o.then === undefined) { if (thenNeeded) errors.push(at + '.then is required: what happens after a press, one line'); }
-        else if (typeof o.then !== 'string' || (thenNeeded && !isText(o.then))) errors.push(at + '.then must be text: what happens after a press');
+        if (o.then === undefined) { if (thenNeeded) lacks(at + '.then', 'what happens after a press, one line'); }
+        else if (typeof o.then !== 'string') errors.push(at + '.then must be text: what happens after a press');
         else long(at + '.then', o.then);
         if (o.catch !== undefined) { if (typeof o.catch !== 'string') errors.push(at + '.catch must be text'); else long(at + '.catch', o.catch); }
         if (o.go !== undefined && o.go !== true) errors.push(at + '.go is true on the answer that frees the moves, or left out');
@@ -147,11 +153,11 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
       if (opts.filter((o) => isObj(o) && o.go === true).length > 1) errors.push('go marks one answer at most');
     }
     if (letters.length) {
-      if (p.pick === undefined) errors.push('pick is required with lettered options: the letter you recommend, or null for none on purpose');
+      if (p.pick === undefined) lacks('pick', 'the letter you recommend, or null for none on purpose');
       else if (p.pick !== null && !letters.includes(letterOf(p.pick))) errors.push('pick must name one of the options by its letter (' + letters.join(', ') + '), or be null');
     } else if (p.pick !== undefined && p.pick !== null) errors.push('pick names an option, and there are no options');
     if (kind === 'choice') {
-      if (letterOf(p.pick) && !isText(p.because)) errors.push('because is required with a lettered pick: why the pick, in one line');
+      if (letterOf(p.pick) && !isText(p.because)) lacks('because', 'why the pick, in one line');
       else line('because', false, 'one line: why the pick');
     }
   }
@@ -353,3 +359,7 @@ export function shapeBlock(q, letters) {
   }
   return parts.filter(Boolean).join('\n\n');
 }
+// Generated by the board. A client replacing this line with an interactive
+// warning must check the exact letter and the full task list first.
+export const goWords = (letter, tasks) => '**Go:** answering ' + letter + ' lets the session working ' + tasks.join(' or ')
+  + ' file and move work across tracks with no further question until ' + (tasks.length > 1 ? 'that task' : tasks[0]) + ' closes.';

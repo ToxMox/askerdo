@@ -1,0 +1,64 @@
+# One builder for all your PCs
+
+A server of yours can make [AskerDo's window for a new T3](auto-build.md) once, as T3 comes out, and your PCs take it from there. A PC then spends seconds on an update instead of minutes. It is optional: a PC with no builder, or whose builder is off, makes its own window as before.
+
+## What it does
+
+1. Every 5 minutes it looks whether T3 published a new Nightly.
+2. It makes the window for that version, for the newest three AskerDo versions it was given, the newest first, with the [same checks](auto-build.md#what-it-proves) a PC makes.
+3. It signs the window with its own key and offers it on your home network, port 17490.
+
+After T3 updated, a PC asks the builder first. It takes a window only when all of this fits:
+
+|Checked on the PC|Refused|
+|-|-|
+|The signature, with the key set on that PC|A window from anyone else, or changed after it was signed|
+|The AskerDo commit and the T3 version|A window for another AskerDo or another T3|
+|The size, the checksum and every file in it|A damaged download|
+|The AskerDo connector it opens|A window that does not fit this PC's AskerDo|
+
+While the builder is making just that window, the PC waits for it, up to 15 minutes. When anything is missing or refused, the PC makes its own.
+
+The signature is no Windows code signing. It is how your PCs know that a window came from your builder.
+
+## Set it up on Unraid
+
+Measured on 2026-12-25 with 8 of the server's 16 processor threads: 84 seconds for a first window with every download, and about 9 GB of memory at its height, the files Linux keeps in memory included. It may use 12 GB and 8 threads, and keeps the 12 newest windows.
+
+As root on the server, from a copy of AskerDo:
+
+```bash
+bash integration/t3/builder/unraid.sh
+```
+
+It becomes an app on the Docker tab, `AskerDo-window-builder`. Its log prints the one line each PC needs. On each PC, with your server's name in it, in PowerShell on Windows:
+
+```powershell
+& "$env:LOCALAPPDATA\AskerDo-T3\askerdo-t3.cmd" run settings set t3Builder "http://<server>:17490#<key>"
+```
+
+In Terminal on a Mac:
+
+```bash
+~/.askerdo/AskerDo-T3/askerdo-t3 run settings set t3Builder "http://<server>:17490#<key>"
+```
+
+`askerdo-t3.cmd check`, or `askerdo-t3 check` on a Mac, names the builder in its line about new T3 versions, and says when it does not answer or has another key.
+
+## When you install another AskerDo
+
+The builder makes a window of each new T3 for the newest three AskerDo versions it was given, so a PC that is one behind finds its window too. [Making a package](packaging.md) also makes `source-<commit>.tgz` with the files of that package. Copy it into the builder's `askerdo` folder, and the builder starts on it within half a minute. Until then, PCs on the newer AskerDo make their own windows.
+
+## What is where
+
+|In the data folder|What|Who can read it|
+|-|-|-|
+|`key/private.pem`|The key it signs with, made on the first start|The builder alone|
+|`askerdo/`|The AskerDo sources it was given, the newest 3|Everything in the container|
+|`work/`|T3's source and packages, and the build|The builds' own account|
+|`out/`|The finished windows and `builder.json`, which says what it is at|Every PC on your network|
+|`build.log`|The last build|The server|
+
+T3's packages run programs of their own during a build. They run as another account, which cannot read the key or change what was signed. The key never leaves the server. Whoever has it can make windows your PCs accept, so keep the folder out of shares. For a new key, stop the app, delete `key/`, start it, and set the new line on each PC.
+
+A window that could not be made is tried again after 20 minutes, then 40, and up to 6 hours apart. When T3 changed code an AskerDo version relies on, that one waits for another T3, and the others go on.

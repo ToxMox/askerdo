@@ -67,7 +67,7 @@ test('an export rides out a rename Windows refuses once, one refused for good ke
   assert.deepEqual(readdirSync(dirname(out)), ['export']);
 });
 
-/* the old writers made the store (test/fixtures/old-store/make.mjs) */
+/* the old writers made the store (test/fixtures/old-store) */
 test('every kind today\'s writers made imports and exports back byte for byte', () => {
   const base = tempDir('askerdo-store-');
   const root = oldStore('kinds', base);
@@ -85,8 +85,11 @@ test('every kind today\'s writers made imports and exports back byte for byte', 
   /* a handoff's waitingOnUser comes back as waitingOnUser */
   const kept = (p, t) => (p.startsWith('handoffs/') ? handoffTextAsKept(t) : t);
   for (const p of theirs) assert.equal(readFileSync(join(out, p), 'utf8'), kept(p, readFileSync(join(root, p), 'utf8')), p);
-  /* a store from before the read log counts every record used, so its rulings are amend-only */
-  assert.throws(() => editKnowledge(db, { id: 'K-1', name: 'renamed' }, 'cli'), /in use \(it was made before/);
+  /* a store from before the read log counts every record used, so a fact rewritten in place is stamped as amended */
+  editKnowledge(db, { id: 'K-1', name: 'renamed' }, 'cli');
+  exportStore(db, out);
+  const fact = walk(out).find((p) => p.startsWith('knowledge/') && p.endsWith('.md'));
+  assert.match(readFileSync(join(out, fact), 'utf8'), /^amended: /m);
 
   /* the board's own writes come back too: a handoff's track and PC, a cleared flag */
   const tr = newTrack(db, { name: 'the board', workstream: 'WS-1' }, 'cli');

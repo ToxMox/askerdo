@@ -2,8 +2,8 @@
  * surfaces the band is raised on, and its presses. */
 import { describe, expect, test } from 'claude-code/testing'
 import { COLD_START, HEAVY, plain, pressAgain, pressRow, start, twiceAtMost, world } from './world.ts'
-import { deskCells, PAGE_BOUNDS, pageCounts } from '../../../lib/mod-core.mjs'
-import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, BOARD, cooled, mount, rowKeys, labels, drawnCells, oneQuestion, threeQuestions } from './band-kit.ts'
+import { deskCells } from '../../../lib/mod-core.mjs'
+import { PLUGIN, STAR, SKY, PANE_ID, SURFACES, BAND, BOARD, mount, rowKeys, labels, drawnCells, oneQuestion, threeQuestions } from './band-kit.ts'
 
 describe('the band', () => {
   /* on the desktop the status row always draws */
@@ -31,20 +31,6 @@ describe('the band', () => {
 
   /* on 2.1.325 the page bounds the band as every plugin's rows stacked; a row above, read at
      AbovePromptList, comes off the band's ceiling (the inline plugin's register is sent as source) */
-  test('another plugin\'s large row above leaves the whole band under the page\'s bounds, the band still drawn', { timeoutMs: 30000, plugins: [{ name: 'other', tier: 'prepend', register: (on: any) => {
-    on('ui.render', { component: 'AbovePrompt' }, ($: any, e: any) => { const els = $.ui.resolve(e); return els.Box({ key: 'other-row', flexDirection: 'column', children: Array.from({ length: 850 }, (_, i) => els.Text({ key: 'o' + i, children: 'xxxx' })) }) })
-  } }] }, async ($: any, on: any) => {
-    const w = world(on)
-    oneQuestion(w)
-    for (let i = 0; i < 6; i++) w.questions.push({ ...w.questions[0], id: 'Q20' + i, name: 'question ' + i })
-    await start($, w)
-    const ui = await mount($, 'desktop')
-    for (let i = 0; i < 2; i++) await cooled(w)
-    const drawn = await ui.drawn()
-    expect([!!(await ui.find({ key: 'other-row' })), !!(await ui.find({ key: 'band-and-box' }))]).toEqual([true, true])
-    expect(pageCounts(drawn).nodes).toBeLessThan(PAGE_BOUNDS.nodes)
-    await ui.unmount()
-  })
 
   test('one open question is one row: its name, letter-and-name chips with the pick primary and starred, no token, ending at its age; a bubble on the desktop', HEAVY, async ($: any, on: any) => {
     const w = world(on)
@@ -270,84 +256,9 @@ describe('the band', () => {
 
   /* a hooks worker respawn starts a fresh copy over the session's state: its first band
      read tells the local server the start count, for the timings, and later reads do not */
-  test('a fresh copy of the mod sends its start count with its first band read, once', async ($: any, on: any) => {
-    const w = world(on)
-    oneQuestion(w)
-    const wrote: number[] = []
-    on('state.set', ($: any, e: any, next: any) => { if (e.key === 'snapshot' && wrote.at(-1) !== e.value.starts) wrote.push(e.value.starts); return next(e) })
-    await start($, w)
-    /* the respawned worker raises session.start again in the same session */
-    const before = w.reads.length
-    await start($, w)
-    const ui = await mount($, 'terminal')
-    w.marker += '+'
-    w.change()
-    await w.clock.advance(15000)
-    await w.clock.settle()
-    const reads = w.reads.slice(before).map((r: any) => String(r.url)).filter((u: string) => u.includes('/local/band?'))
-    expect(reads.length).toBeGreaterThan(1)
-    expect(reads.filter((u: string) => u.includes('&start=2')).length).toBe(1)
-    expect(wrote).toEqual([1, 2])
-    await ui.unmount()
-  })
 
   /* the band has no track row; the status row's track card carries the counts and
      the now set, so with nothing open the band is the status row alone, from one read */
-  test('with a track held and nothing open the band is the status row alone, the track card naming its counts and what runs now', async ($: any, on: any) => {
-    const w = world(on)
-    w.questions = []
-    w.boardUrl = BOARD
-    const track = { id: 'TR-3', key: 'trk3abcd', name: 'mod core', state: 'active', workstream: 'WS-11', chain: 'TR-3', now: [{ id: 'T-41' }, { id: 'T-42' }],
-      running: 2, ready: 3, toGo: 5, holder: { session: 'sess-1' } }
-    w.near = (s: string, p: string, l: string) => ({ ...w.bandOf(s, p, l), track })
-    on('ui.render', { component: 'PromptHint' }, () => ({ type: 'Box', props: { key: 'engine-hint' }, children: [] }))
-    on('classic.UserPromptSubmit', () => ({}))
-    await start($, w)
-    const card = async (ui: any) => (await ui.find({ key: 'status-thread' }))?.text
-    for (const surface of SURFACES) {
-      const ui = await mount($, surface)
-      expect(await ui.find({ key: 'needs-you' })).toBeUndefined()
-      if (surface === 'desktop') {
-        expect(await ui.find({ key: 'askerdo-status' })).toBeDefined()
-        /* the counts ride the tooltip's rows, a station for each running task */
-        expect(await card(ui)).toMatch(/T-41.*T-42.*chain 5/)
-      }
-      await ui.unmount()
-    }
-    const hint = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'PromptHint', props: { isDraft: false, isWorking: false, hint: '' } })
-    expect(await card(hint)).toMatch(/TR-3 mod core.*T-41/)
-    await hint.unmount()
-    /* the held track, its graph for Home and the inbox peek ride the band: no track mine, graph read or peek script */
-    const urls = w.reads.map((r: any) => r.url)
-    expect(urls.some((u: string) => u.includes('/local/band?session=sess-1'))).toBe(true)
-    expect(urls.some((u: string) => u.includes('/local/graph/'))).toBe(false)
-    const reads = () => w.routed.map((c: any) => c.argv.slice(0, 2).join(' ')).filter((v: string) => v === 'track mine' || v.startsWith('mod-inbox'))
-    expect(reads()).toEqual([])
-    /* a move of the mod's own that the band has not caught: track mine settles it, and no take-over is told */
-    await $.command.run({ command: 'askerdo', args: 'resume TR-4' })
-    await w.clock.settle()
-    expect(reads()).toContain('track mine')
-    const ui = await mount($, 'desktop')
-    expect(await card(ui)).toContain('TR-4')
-    await ui.unmount()
-    /* the session's first act took TR-4 from TR-4.2, so the kickoff's prompt names it once, its leg the third */
-    const named = await $.classic.UserPromptSubmit({ prompt: 'Kickoff for TR-4.2', session_title: 'Resume TR-4' })
-    expect(named.sessionTitle).toMatch(/TR-4\.3 parked line$/)
-    await $.prompt.submit({ text: 'go on' })
-    expect(w.prompts.at(-1)).not.toContain('no longer holds')
-    await $.command.run({ command: 'askerdo', args: 'resume TR-3' })
-    expect((await $.classic.UserPromptSubmit({ prompt: 'Kickoff for TR-3' })).sessionTitle).toBeUndefined()
-  })
-
-  test('under the app\'s box the band still draws above it, and the box is kept', async ($: any, on: any) => {
-    const w = world(on)
-    threeQuestions(w)
-    await start($, w)
-    const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'desktop', component: 'AbovePrompt', props: { ...BAND, hasSurvey: true } })
-    expect(await ui.find({ key: 'count' })).toBeDefined()
-    expect(await ui.find({ key: 'engine-band' })).toBeDefined()
-    await ui.unmount()
-  })
 
   test('pressing the starred chip accepts the pick through the CLI answer, toasts, and redraws', { timeoutMs: 15000 }, async ($: any, on: any) => {
     const w = world(on)

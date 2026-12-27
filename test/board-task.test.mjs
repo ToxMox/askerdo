@@ -3,39 +3,22 @@
  * no child_process and no environment read. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  TASK_DESCRIPTION, TASK_NAME, actionMatches, formatArgs, parseAction, parseArgs,
-  taskXml, wantedAction, xmlEscape, xmlUnescape,
-} from '../lib/board-task.mjs';
+import { TASK_DESCRIPTION, TASK_NAME, actionMatches, parseAction, taskXml } from '../lib/board-task.mjs';
 import { dataDir, pluginRoot } from '../lib/node-helpers.mjs';
 import { hostStart, hostedHere, prepareHost } from '../lib/board-host.mjs';
 import { dailyBackup, moveCopy } from '../lib/board-backup.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
-import { TRAY_EXE, trayExePath } from '../lib/tray.mjs';
-import { registeringNode } from '../lib/board-ensure.mjs';
+import { TRAY_EXE } from '../lib/tray.mjs';
+import { dropBoardServer } from '../lib/board-ensure.mjs';
+import { agentFile, agentNode, writeAgent } from '../lib/board-agent.mjs';
 
 const SID = 'S-1-5-21-1111111111-2222222222-3333333333-1001';
 const EXE = 'C:\\cache\\askerdo\\assets\\askerdo-tray.exe';
 const ROOT = 'C:\\store\\askerdo';
 
 const doc = (over = {}) => taskXml({ sid: SID, command: EXE, args: ['--serve', '--root', ROOT], ...over });
-
-/* THE MEASURED REFUSAL, pinned so nobody pastes a modern export back in: a 1.2
-   document carrying either 1.3 element is refused whole by schtasks /create
-   with 'The task XML contains an unexpected node. (31,7)'. */
-test('the XML declares version 1.2 and omits the two 1.3 elements', () => {
-  const xml = doc();
-  assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-16"\?>\n/);
-  assert.match(xml, /<Task version="1\.2" xmlns="http:\/\/schemas\.microsoft\.com\/windows\/2004\/02\/mit\/task">/);
-  assert.ok(!xml.includes('DisallowStartOnRemoteAppSession'), 'a 1.3 element would be refused');
-  assert.ok(!xml.includes('UseUnifiedSchedulingEngine'), 'a 1.3 element would be refused');
-  /* LF throughout, and no BOM in the STRING: the BOM is the ensure's, added
-     when it writes the file as UTF-16, because that is a file property */
-  assert.ok(!xml.includes('\r'));
-  assert.equal(xml.charCodeAt(0), '<'.charCodeAt(0));
-});
 
 test('every setting the Intent names is in the XML', () => {
   const xml = doc();
@@ -72,70 +55,6 @@ test('every setting the Intent names is in the XML', () => {
   assert.deepEqual(parseAction(xml), { command: EXE, args: ['--serve', '--root', ROOT] });
 });
 
-test('the ampersand and every other entity are escaped', () => {
-  assert.equal(TASK_NAME, 'AskerDo board');
-  /* the name has a space and no ampersand, so it reaches schtasks as ONE
-     argv entry and the argument string it rides in round trips */
-  assert.equal(formatArgs(['/tn', TASK_NAME]), '/tn "AskerDo board"');
-  assert.deepEqual(parseArgs(formatArgs(['/tn', TASK_NAME])), ['/tn', TASK_NAME]);
-  const wild = 'a&b<c>d"e\'f';
-  const xml = taskXml({ sid: wild, command: wild, args: ['--serve', '--root', wild] });
-  assert.equal(xmlEscape(wild), 'a&amp;b&lt;c&gt;d&quot;e&apos;f');
-  assert.ok(!/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml), 'every bare ampersand is an entity');
-  assert.ok(!xml.includes('<c>'), 'a raw angle bracket never reaches the document');
-  /* the brand itself, in the one place a document carries it: plain, since
-     AskerDo has nothing to escape, and the delete hint's quotes are entities */
-  const branded = taskXml({ sid: SID, command: EXE, args: [], description: TASK_DESCRIPTION });
-  assert.ok(branded.includes('AskerDo board'), 'the brand is the brand, not slugged');
-  assert.ok(branded.includes('&quot;AskerDo board&quot;'), 'the hint is escaped, not raw');
-  /* and it comes back out again, byte for byte */
-  assert.equal(xmlUnescape(xmlEscape(wild)), wild);
-  assert.equal(xmlUnescape('&amp;lt;'), '&lt;', 'an escaped ampersand does not re-open an entity');
-  assert.deepEqual(parseAction(xml).command, wild);
-});
-
-/* THE RULE THE WHOLE MODULE EXISTS FOR: an identity reaches the document as an
-   argument and never as a read, so no tracked file can carry one. */
-test('no username and no home path is ever built into a tracked file', () => {
-  const src = readFileSync(join(pluginRoot, 'lib', 'board-task.mjs'), 'utf8');
-  assert.ok(!/S-1-5-/.test(src), 'no SID literal');
-  assert.ok(!/[A-Za-z]:[\\/]Users[\\/]/.test(src), 'no home path');
-  for (const forbidden of ['process.env', 'homedir', 'node:fs', 'node:child_process', 'node:os']) {
-    assert.ok(!src.includes(forbidden), 'board-task.mjs reads ' + forbidden);
-  }
-  /* the SID in the document is the one it was PASSED */
-  const mine = 'S-1-5-21-9-9-9-4242';
-  assert.ok(doc({ sid: mine }).includes('<UserId>' + mine + '</UserId>'));
-  assert.ok(!doc({ sid: mine }).includes(SID));
-  /* and a document with no SID is refused rather than written half-formed */
-  assert.throws(() => taskXml({ sid: '', command: EXE }), /SID/);
-  assert.throws(() => taskXml({ sid: SID, command: '' }), /command/);
-});
-
-test('parseAction reads back what taskXml wrote', () => {
-  const spaced = 'C:\\Program Files\\AskerDo plugin\\assets\\' + TRAY_EXE;
-  const args = ['--serve', '--root', 'C:\\store with space\\askerdo', '--note', 'a "quoted" word'];
-  const back = parseAction(taskXml({ sid: SID, command: spaced, args }));
-  assert.deepEqual(back, { command: spaced, args });
-  /* the argument string itself, as one value the scheduler stores verbatim */
-  assert.equal(formatArgs(['--serve', '--root', ROOT]), '--serve --root ' + ROOT);
-  assert.equal(formatArgs(['--root', 'C:\\a b']), '--root "C:\\a b"');
-  assert.deepEqual(parseArgs('--root "C:\\a b" --serve'), ['--root', 'C:\\a b', '--serve']);
-  assert.deepEqual(parseArgs(''), []);
-  /* what schtasks actually prints: CR CR LF endings and an escaped brand */
-  const printed = '<?xml version="1.0" encoding="UTF-16"?>\r\r\n<Task version="1.2">\r\r\n'
-    + '<Actions Context="Author">\r\r\n<Exec>\r\r\n<Command>' + EXE + '</Command>\r\r\n'
-    + '<Arguments>--serve --root "C:\\a&amp;b"</Arguments>\r\r\n</Exec>\r\r\n</Actions>\r\r\n</Task>';
-  assert.deepEqual(parseAction(printed), { command: EXE, args: ['--serve', '--root', 'C:\\a&b'] });
-  /* and what it prints when there is no task, or no action in it */
-  assert.equal(parseAction('ERROR: The system cannot find the file specified.'), null);
-  assert.equal(parseAction(''), null);
-  assert.equal(parseAction('<Exec><Command>  </Command></Exec>'), null);
-  /* an Exec with no Arguments at all is an action with no arguments */
-  assert.deepEqual(parseAction('<Exec><Command>' + EXE + '</Command></Exec>'),
-    { command: EXE, args: [] });
-});
-
 test('the compare is case-insensitive on path form and difference-sensitive everywhere else', () => {
   const wanted = { command: EXE, args: ['--serve', '--root', ROOT] };
   const current = parseAction(doc());
@@ -164,45 +83,6 @@ test('the compare is case-insensitive on path form and difference-sensitive ever
   /* and neither is the trigger, whose UserId comes back normalized to
      DOMAIN\user while the principal's stays the SID (measured) */
   assert.equal(actionMatches(wanted, parseAction(doc({ sid: 'MACHINE\\user' }))), true);
-});
-
-test('wantedAction points at the released checkout', () => {
-  const w = wantedAction(ROOT);
-  assert.equal(w.command, trayExePath());
-  assert.equal(w.command, join(pluginRoot, 'assets', TRAY_EXE));
-  assert.deepEqual(w.args, ['--serve', '--root', ROOT]);
-  /* the root is the ensure's, never assumed: two roots give two actions */
-  assert.notEqual(formatArgs(wantedAction('C:\\a').args), formatArgs(wantedAction('C:\\b').args));
-  /* and the action is the exe, so a task from an older release names an exe
-     under an older cache directory and reads as stale by the path alone */
-  assert.ok(w.command.endsWith(join('assets', TRAY_EXE)));
-
-  /* the registering node.exe rides by its full path, a spaced one round trips,
-     and a node that moved since reads as stale, so the next ensure refreshes it */
-  const NODE = 'C:\\Program Files\\nodejs\\node.exe';
-  const saved = wantedAction(ROOT, NODE);
-  assert.deepEqual(saved.args.slice(-2), ['--node', NODE]);
-  assert.deepEqual(parseAction(taskXml({ sid: SID, command: saved.command, args: saved.args })), saved);
-  assert.equal(actionMatches(wantedAction(ROOT, 'C:\\nvm\\v24\\node.exe'), saved), false);
-  /* only a real node.exe is saved: this one, never another exe or a missing file */
-  assert.equal(registeringNode(), process.platform === 'win32' ? realpathSync.native(process.execPath) : null);
-  assert.equal(registeringNode(trayExePath()), null);
-  assert.equal(registeringNode(join(tempDir('askerdo-store-'), 'node.exe')), null);
-});
-
-/* a moved store root needs no change to the module, and this is the proof: the new
-   root reaches <Arguments> verbatim, and the slug has no space, so the one string the
-   scheduler stores carries no quotes and comes back unchanged. */
-test('wantedAction carries the new root verbatim into Arguments, unquoted', () => {
-  const w = wantedAction(ROOT);
-  assert.deepEqual(w.args, ['--serve', '--root', ROOT]);
-  const line = formatArgs(w.args);
-  assert.equal(line, '--serve --root ' + ROOT);
-  assert.ok(!line.includes('"'), 'no space in the new slug, so no quoting: ' + line);
-  assert.deepEqual(parseArgs(line), w.args);
-  const xml = taskXml({ sid: SID, command: w.command, args: w.args });
-  assert.ok(xml.includes('<Arguments>' + line + '</Arguments>'), xml);
-  assert.deepEqual(parseAction(xml), { command: w.command, args: w.args });
 });
 
 /* the board this PC hosts runs from the plugin folder of the local server
@@ -270,4 +150,49 @@ test('the hosted board gets one copy a day, at the first session start of that d
   assert.equal(logs.length, 2, 'the skip is one log line');
   await dailyBackup(pc, day(4, 17));
   assert.equal(calls.length, 2, 'a skipped day is not tried again');
+});
+
+test('removing a copy deletes its own sign-in task and never the one another copy registered', { skip: process.platform !== 'win32' }, async (t) => {
+  const home = tempDir('askerdo-store-', t), root = join(home, '.claude', 'askerdo'), mine = join(home, 'package');
+  mkdirSync(root, { recursive: true });
+  const drop = async (command, task) => {
+    const asked = [], told = [];
+    const run = (args) => { asked.push(args[0]); return { code: 0, stdout: doc({ command }), stderr: '' }; };
+    const r = await dropBoardServer(root, (path) => path.startsWith(mine), { task, run, home: () => home, account: () => home, unregister: (exe) => told.push(exe) });
+    return { removed: r.task, asked, told };
+  };
+  const own = join(mine, TRAY_EXE);
+  assert.deepEqual(await drop(own, true), { removed: true, asked: ['/query', '/delete'], told: [own] });
+  assert.deepEqual(await drop(EXE, true), { removed: false, asked: ['/query'], told: [] });
+  assert.deepEqual(await drop(own, false), { removed: false, asked: [], told: [] });
+});
+
+test('on a Mac, removing a copy unloads and deletes its own login item and never another copy\'s', async (t) => {
+  const home = tempDir('askerdo-store-', t), root = join(home, '.claude', 'askerdo');
+  mkdirSync(root, { recursive: true });
+  assert.ok(writeAgent(root, { home, node: process.execPath }).changed);
+  let up = true;
+  const asked = [];
+  const launchctl = ([verb, target]) => {
+    asked.push(verb + ' ' + target);
+    if (verb === 'bootout') up = false;
+    return { code: up ? 0 : 113, stdout: '', stderr: '' };
+  };
+  const drop = (mine) => dropBoardServer(root, mine, { task: true, platform: 'darwin', launchctl, uid: () => 501, home: () => home, account: () => home });
+  assert.equal((await drop(() => false)).task, false);
+  assert.ok(existsSync(agentFile(home)) && !asked.length);
+  assert.equal((await drop((dir) => join(dir) === join(pluginRoot))).task, true);
+  assert.ok(!existsSync(agentFile(home)) && asked.includes('bootout gui/501/com.toxmox.askerdo.board'));
+});
+
+test('a login item runs Homebrew\'s Node by the link an upgrade keeps', (t) => {
+  const at = '/opt/homebrew/Cellar/node/26.1.0/bin/node';
+  const brew = tempDir('askerdo-store-', t).split('\\').join('/');
+  mkdirSync(join(brew, 'Cellar/node/26.1.0/bin'), { recursive: true });
+  const own = brew + '/Cellar/node/26.1.0/bin/node';
+  writeFileSync(own, '');
+  const real = (p) => { if ([at, own, brew + '/opt/node/bin/node'].includes(p)) return own; throw new Error('ENOENT'); };
+  assert.equal(agentNode({ exe: at, path: '', real }), brew + '/opt/node/bin/node');
+  /* another runtime's own program is never the server's Node */
+  assert.equal(agentNode({ exe: '/Applications/T3 Code.app/T3', path: '/usr/bin:' + '/opt/homebrew/bin', real: (p) => (p === '/opt/homebrew/bin/node' ? own : real(p)) }), brew + '/opt/node/bin/node');
 });

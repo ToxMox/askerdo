@@ -71,8 +71,9 @@ export type QuestionsView = {
 /* hotkeys: the pane's pinned card only; two cards on one key would clash.
    surface: a desktop draws each letter as a ring, its hotkey's cap cut under it.
    ended: the dim line of a card dropped or snoozed from its footer.
-   changed: a telling reworded since, drawn as its one line (changedStub's). */
-export type CardOpts = { columns?: number; answered?: string; ended?: string; hotkeys?: boolean; surface?: string; changed?: string; here?: any }
+   changed: a telling reworded since, drawn as its one line (changedStub's).
+   note: the whole note saved with `answered`, never the field's draft (view.notes). */
+export type CardOpts = { columns?: number; answered?: string; note?: string; ended?: string; hotkeys?: boolean; surface?: string; changed?: string; here?: any }
 
 /* The pane head: when the band last read a change, now, and the board's address; asleep: the Asleep fold open */
 export type PaneHead = { at?: number; now?: number; board?: string; asleep?: boolean }
@@ -340,10 +341,14 @@ export function cardTree(els: any, c: any, view: QuestionsView, act: QuestionsAc
   const opts = press ? { ...given, answered: token(c.id, press.letter) } : given
   const saving = !!press && press.state === 'pending'
   const { answered } = opts
+  /* the note as saved: absent while a press saves, and an ended card's line has its own words */
+  const noted = given.answered && !given.ended ? String(given.note || '').trim() : ''
+  /* with no letter the note is the answer, and `answered` its first 80 characters: the head names the question instead */
+  const lettered = c.options.some((o: any) => o.token === answered)
   const desk = opts.surface === 'desktop' && !!els.Svg
   /* answered, the head says so in green, so a scroll past tells it from an open card */
   const done = answered && !opts.ended
-    ? <Box key={'qdone-' + c.id}><Text color={saving ? undefined : green(desk)} dimColor={saving} weight="semibold">{(saving ? GLYPHS.pending + ' Saving ' : 'Answered ') + answered}</Text></Box>
+    ? <Box key={'qdone-' + c.id}><Text color={saving ? undefined : green(desk)} dimColor={saving} weight="semibold">{(saving ? GLYPHS.pending + ' Saving ' : 'Answered ') + (noted && !lettered ? c.id : answered)}</Text></Box>
     : null
   /* a queued answer says so in the head; the strip opens only on a live card in confirm */
   const live = !answered && !opts.ended
@@ -356,6 +361,7 @@ export function cardTree(els: any, c: any, view: QuestionsView, act: QuestionsAc
   const groups: any[] = [
     <Box key={'qhead-' + c.id} flexDirection="column" rowGap={desk ? 0.5 : 0}>
       {done}
+      {noted ? labelLine(els, 'qsaid-' + c.id, '', lettered ? 'Your note:' : 'Your answer:', noted) : null}
       {queuedLine}
       {c.reverses ? <Box key={'qrev-' + c.id}><Text color="warning" bold>{c.reverses}</Text></Box> : null}
       {ruling.length ? <Box key={'qruling-' + c.id} flexDirection="column">{ruling}</Box> : null}

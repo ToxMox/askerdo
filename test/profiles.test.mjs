@@ -27,7 +27,8 @@ test('the CLI on a board: profile define, add, the refused pair, show-effective,
     assert.equal((await json(['profile', 'add', ws, 'deep-code'])).added, true);
     await run(['profile', 'add', ws], 1);
     await run(['profile', 'define', 'docs', '--set', 'agent.soft=300k']);
-    assert.match((await run(['profile', 'add', ws, 'docs'], 1)).err, /agent\.soft/, 'two profiles on one record may not set the same key');
+    assert.match((await run(['profile', 'add', ws, 'docs'])).out, /agent\.soft/, 'the setting two profiles share is named');
+    await run(['profile', 'remove', ws, 'docs']);
     const soft = (await json(['profile', 'show-effective', ws])).settings['agent.soft'];
     assert.deepEqual([soft.value, soft.profile, soft.record], [400000, 'deep-code', ws]);
     /* a record that does not exist is refused, not resolved */

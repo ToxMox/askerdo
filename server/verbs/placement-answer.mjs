@@ -3,7 +3,7 @@
    inside the answer's own transaction, with no model turn. */
 import { KEY_ORDERS, actorOf, addNote, byOf, guardHeadings, logVerb } from '../records.mjs';
 import { UsageError, resolveRecord } from './labels.mjs';
-import { TrackRefusal, addItem, loadRecord, writeFront } from './graph.mjs';
+import { TrackRefusal, addEdge, addItem, loadRecord, pathBetween, writeFront } from './graph.mjs';
 import { editRecord, fileRecord } from './work.mjs';
 import { putFirst, readyBefore } from './tracks.mjs';
 import { APPROVED, PLACEMENT_LABEL, pressTable } from './placement-seam.mjs';
@@ -94,6 +94,15 @@ function readyFirst(db, p, outcome, id) {
   return id;
 }
 
+/* The open steps filed while this work was still asked about now wait on it; one it already reaches stays free. */
+export function joinWaiters(db, waiters, madeId, by) {
+  const made = resolveRecord(db, madeId, { kinds: ['task'] });
+  for (const id of waiters || []) {
+    const t = resolveRecord(db, id, { kinds: ['task'] });
+    if (t && !ENDED_TASK.includes(t.front.status) && t.key !== made.key && !pathBetween(db, made.key, t.key)) addEdge(db, { task: id, on: madeId, reason: 'filed to wait on this work, once placed' }, { by });
+  }
+}
+
 /* The filing a placement answer's note names (talkOf's settled talk): at the place that answer settled,
    whatever place the call names, once per note. `file(input)` files or moves it as the caller's verb does. */
 const OFF_KEYS = [...ASKED_KEYS, 'unplaced', 'here', 'question', 'words', 'ladder', 'whyMark'];
@@ -125,7 +134,14 @@ export function fileAtSettled(db, talk, input, file, actor) {
 export function userAnswersIt(id) {
   const n = String(id).replace(/^Q/, '');
   return id + ' asks the user where found work goes, so only the user answers it: by pressing its card or the band, or typing its token ('
-    + n + 'a, ' + n + 'b and on) in chat';
+    + n + 'a, ' + n + 'b and on) in a message';
+}
+
+/* The task is filed as the asking session, so from its own PC: a local server reads a session's
+   rows for where it runs, and the presser's device would stop that session's inbox. */
+function askerPc(db, session, front) {
+  const last = db.stmt('SELECT pc FROM activity WHERE actor = ? AND pc IS NOT NULL ORDER BY seq DESC LIMIT 1').get('session:' + session);
+  return (last && last.pc) || front.pc || null;
 }
 
 /* placementAnswered(db, q, answer, c): q the loaded question (its front), answer { pick, note, line,
@@ -138,7 +154,7 @@ export function placementAnswered(db, q, answer, c) {
   /* only the user's own act answers it, the user mark or a call naming no session */
   if (/^session:/.test(byOf(c.actor))) throw new UsageError(userAnswersIt(front.id) + '; nothing was written');
   if (given(p.created)) {
-    throw new UsageError(front.id + ' already created ' + p.created + ' at the place pressed, so its answer stands: move or drop '
+    throw new UsageError(front.id + ' already created ' + p.created + ', so that task exists and a changed answer cannot take it back: move or drop '
       + p.created + ' itself (task edit, or task update --status dropped)'
       + (given(p.note) && !given(p.noteFiled) ? '; the work its note names is filed by the session with question ' + front.id + ', once, at that place' : ''));
   }
@@ -160,13 +176,14 @@ export function placementAnswered(db, q, answer, c) {
         : Object.fromEntries(ASKED_KEYS.filter((k) => given((p.asked || {})[k])).map((k) => [k, p.asked[k]]));
     sentOf = sent;
     const live = livePlace(db, sent);
-    const filer = { session: p.session, pc: c.pc, now: c.now };
+    const filer = { session: p.session, pc: askerPc(db, p.session, front), now: c.now };
     const tried = live.why ? live : attempt(db, () => readyFirst(db, p, outcome, create(db, q, p, live.place, filer)));
     if (tried.why) {
       why = tried.why;
       outcome = 'stale';
     } else {
       const e = resolveRecord(db, tried.out, { kinds: ['task'] });
+      joinWaiters(db, p.waiters, e.label, byOf(c.actor));
       made = { id: e.label, ...placeOf(db, e.key) };
       const text = front.id + ' (' + front.name + ') was answered: ' + (answer.line || pick) + ' ' + e.label
         + ' was ' + (given(p.task) ? 'placed' : 'created') + ' by that press, as the session that found it filed it'

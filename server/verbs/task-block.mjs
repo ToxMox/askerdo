@@ -37,7 +37,7 @@ const BOARD_LEADS = [
   /^Lane size: \d+k tokens of context \(agent /, // laneNote, lib/mod-core.mjs
   /^Q\d+ \(.*\) was answered\b/, // noteGated, questions.mjs; the block prints the gate's answer
   /^Left T-\d+\b[^\n]* as it closed\.$/, // leftAtClose, handoff-text.mjs
-  /^Board picture, /, // applyPicture, picture.mjs
+  /^Board picture, /, // the one import that laid the first tracks out
 ];
 export function isBoardLine(body, actor) {
   const b = String(body ?? '').trim();

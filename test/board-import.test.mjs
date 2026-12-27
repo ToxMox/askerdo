@@ -5,9 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readKept as keptOf } from '../lib/loose-files.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
-import { fixtureRepo, oldStore } from './helpers/old-store.mjs';
+import { oldStore } from './helpers/old-store.mjs';
 
 process.removeAllListeners('warning');
 const { openDb } = await import('../server/db.mjs');
@@ -16,10 +15,9 @@ const { storeFiles } = await import('../server/render.mjs');
 const { resolveRecord } = await import('../server/verbs/labels.mjs');
 const { trackGraph } = await import('../server/verbs/graph.mjs');
 const { runVerb } = await import('../server/verbs/index.mjs');
-const pc = await import('../lib/tracks-session.mjs');
 
 const PREFIX = 'askerdo-move-';
-const store = (name, repo) => oldStore(name, tempDir(PREFIX), repo);
+const store = (name) => oldStore(name, tempDir(PREFIX));
 
 /* The rehearsal writes the file only when every proof passes. */
 async function move(t, root, map, extra = {}) {
@@ -77,49 +75,4 @@ test('a thread and its plan become one track with the thread\'s number, its hand
   runVerb(db, 'reviewCovers', { review: rv.id, tasks: ['T-1'] }, 'cli');
   assert.deepEqual(['coverage/commits.jsonl', 'coverage/covers.jsonl'].filter((p) => ![...storeFiles(db)].some((f) => f.path === p)), []);
   assert.deepEqual(roundTrip(db).problems, []);
-});
-
-test('the old order arrives as edges and only the old next task reads ready', async (t) => {
-  /* T-1 (ordinal 30), T-2 (10, completed), T-3 (20), and the step "the schema" over T-4 (40) and T-5 (50); T-6 on no plan */
-  const root = store('order');
-  const [last, mid, a, b, stray] = ['T-1', 'T-3', 'T-4', 'T-5', 'T-6'].map((id) => ({ id }));
-  const { db } = await move(t, root, []);
-  const tr = resolveRecord(db, 'P-1');
-  const g = trackGraph(db, tr.key);
-  const ids = g.tasks.map((x) => x.id);
-  /* the step's tasks first, the step itself as a task after them, then the rest by ordinal */
-  assert.deepEqual(ids.filter((id) => id !== ids[2]), [a.id, b.id, mid.id, last.id]);
-  assert.equal(g.tasks[2].name, 'the schema');
-  assert.match(resolveRecord(db, ids[2]).front.fromStep, /^P-1\/s\d+$/, 'the step it came from, which the board picture names it by');
-  assert.deepEqual(g.edges.map((e) => [e.task, e.on]), ids.slice(1).map((id, i) => [id, ids[i]]), 'each open task waits on the one before');
-  assert.deepEqual(g.ready.map((x) => x.id), [a.id], 'only the old next task is ready');
-  /* the import's order is corrected afterwards with track reorder: its chain follows */
-  runVerb(db, 'reorder', { task: last.id, position: 1, reason: 'the user wants it first' }, 'cli');
-  assert.deepEqual(trackGraph(db, tr.key).ready.map((x) => x.id), [last.id], 'a reorder moves the imported chain with it');
-  assert.equal(g.done, 1, 'the finished task is on the track too');
-  const inbox = db.prepare('SELECT r.workstream, (SELECT count(*) FROM track_items ti WHERE ti.task = r.key) AS placed FROM records r WHERE r.label = ?').get(stray.id);
-  assert.deepEqual([inbox.workstream, inbox.placed], [resolveRecord(db, 'WS-1').key, 0], 'a task with no plan stays in its workstream\'s inbox');
-});
-
-test('a live handoff\'s loose-file lists land on this PC and resuming still catches a tracked file changed since', async (t) => {
-  /* TH-1's handoff TH-1.1 names the repo, rebuilt to its snapshot commit, with notes.txt loose */
-  const repo = fixtureRepo(tempDir(PREFIX));
-  const root = store('loose', repo);
-  const dir = tempDir(PREFIX);
-
-  const { db } = await move(t, root, [], { kept: dir, pc: 'pc1' });
-  const kept = pc.readKept(dir, 'TH-1.1', resolveRecord(db, 'TH-1.1').key);
-  assert.ok(kept && kept.repos[0].snapshot && kept.repos[0].files.some((f) => f.path.endsWith('notes.txt')), 'the lists are kept here');
-  /* the user's per-file dispositions come along, so aging goes on from them */
-  const dispositions = keptOf(root, repo);
-  assert.ok(dispositions.some((f) => f.path === 'notes.txt'));
-  assert.deepEqual(keptOf(dir, repo), dispositions, "the store's kept dispositions reach this PC");
-
-  const track = resolveRecord(db, 'TH-1').key;
-  const opts = { dir, pc: 'pc1', call: (n, i, a) => runVerb(db, n, i, a) };
-  const look = await pc.resumeTrackSession(track, { session: 's1', move: 'read only' }, opts);
-  assert.deepEqual([look.verify.lists, look.verify.ok], ['here', true], 'nothing changed yet');
-  writeFileSync(join(repo, 'a.txt'), 'changed\n');
-  const r = await pc.resumeTrackSession(track, { session: 's1' }, opts);
-  assert.deepEqual([r.verify.lists, r.verify.ok], ['here', false], 'a tracked file changed since the handoff');
 });

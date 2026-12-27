@@ -72,6 +72,8 @@ export function lineWords(tr, D) {
   return bits;
 }
 // how a ready task's last run ended, after who ran it: "s1 handed on", "s1, closed by the app" (the app tells no cause)
+/* an ended run's finish: an agent's work waits for the main thread to check and close it */
+export function doneWords(who, w) { return who + ' finished' + ((w || {}).worker === 'agent' ? ', waiting for the main thread' : ''); }
 export function leftWords(who, how) { return how === 'closed_idle' ? who + ', closed by the app' : who + ' ' + String(how || 'handed_on').replace(/_/g, ' '); }
 // a task's own open checklist steps, what holds a built task open
 // (a view's row carries progress, the drawn graph's checklist)
@@ -116,7 +118,7 @@ export function wordWords(t, at, self, is) {
   if (k === 'unconfirmed') { var h = w.since && has ? whenWords(at, w.since) : ''; return 'unconfirmed: ' + runnerOf(t, self) + (w.pc ? ' on ' + w.pc : '') + (h ? ', not heard since ' + h : ''); }
   if (k !== 'ready') return k || '';
   var steps = readyWords(t).replace(/^ready(, )?/, '');
-  if (w.next === 'settle') return 'ready to settle' + fr + ': ' + runnerOf(t, self) + ' finished' + (steps ? ', ' + steps : '');
+  if (w.next === 'settle') return 'ready to settle' + fr + ': ' + doneWords(runnerOf(t, self), w) + (steps ? ', ' + steps : '');
   if (w.next === 'continue') return 'ready to continue' + fr + ': ' + leftWords(runnerOf(t, self), w.how) + (steps ? ', ' + steps : '');
   return (w.next ? 'ready to start' : 'ready') + fr + (steps ? ', ' + steps : '');
 }

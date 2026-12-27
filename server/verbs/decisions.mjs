@@ -5,7 +5,7 @@
 import { readTx, tx } from '../db.mjs';
 import { actorOf, labelOf, logRow } from '../records.mjs';
 import { UsageError, loadEntry, resolveRecord, shownFront } from './labels.mjs';
-import { WORK_KINDS, knowledgePayload, markSuperseded, mintKnowledge, orderFront, projectName, shownSectionsOf } from './work.mjs';
+import { WORK_KINDS, knowledgePayload, markSuperseded, mintKnowledge, orderFront, projectName, savedAlready, shownSectionsOf } from './work.mjs';
 import { answer, goAnswersIt, parseOptions, questionSections } from './questions.mjs';
 import { isPlacement, userAnswersIt } from './placement-answer.mjs';
 
@@ -89,8 +89,9 @@ function settleQuestion(db, f, actor) {
 
 /* decide(db, { title, words, body, workstreams, tracks, tasks, files, commands, question,
    supersedes, projects | projectRepos | global, ... }, actor): mints the decision and
-   supersedes the old ones in one transaction. */
-export function decide(db, input = {}, actor) {
+   supersedes the old ones in one transaction. opts.reviewed, set only inside the server,
+   keeps the words' own line breaks and spacing, as the user reviewed them. */
+export function decide(db, input = {}, actor, opts) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new UsageError('decide takes a JSON object');
   const { supersedes, confirmed, ...raw } = input;
   if (confirmed !== undefined && typeof confirmed !== 'boolean') throw new UsageError('confirmed is true when the user confirmed the title as worded');
@@ -103,11 +104,14 @@ export function decide(db, input = {}, actor) {
     const p = knowledgePayload({
       ...raw, type: 'decision', ...(named ? {} : heldLinks(db, ctx.session)), ...(raw.session === undefined && ctx.session ? { session: ctx.session } : {}),
     });
+    if (opts?.reviewed === true) p.words = raw.words;
     /* the label WS-n rides with its workstream, so a read by label finds it too */
     for (const w of p.workstreams) {
       const e = resolveRecord(db, w, { kinds: ['workstream'], day: ctx.day });
       if (e && e.label && !p.labels.includes(e.label)) p.labels.push(e.label);
     }
+    const again = savedAlready(db, p, ctx);
+    if (again && (confirmed !== true || again.confirmed)) return { ...shownRuling(db, again), superseded: replacedBy(db, again.key), already: true };
     const old = [];
     for (const s of olds) {
       const e = resolveRecord(db, s.trim(), { kinds: ['knowledge'], day: ctx.day });
@@ -126,10 +130,12 @@ export function decide(db, input = {}, actor) {
     if (confirmed === true || pressedTitle(db, m.fields)) confirm(db, m);
     logRow(db, ctx, m.line);
     for (const e of old) logRow(db, ctx, markSuperseded(db, e, m.fields.key, ctx).line);
-    const minted = db.stmt('SELECT body FROM records WHERE key = ?').get(m.fields.key);
-    return { ...viewOf(db, m.fields, undefined, minted ? minted.body : undefined), kind: 'knowledge', type: 'decision', superseded: old.map((e) => e.label), ...settled };
+    return { ...shownRuling(db, m.fields), superseded: old.map((e) => e.label), ...settled };
   });
 }
+
+const shownRuling = (db, f) => ({ ...viewOf(db, f, undefined, db.stmt('SELECT body FROM records WHERE key = ?').get(f.key)?.body), kind: 'knowledge', type: 'decision' });
+const replacedBy = (db, key) => db.stmt("SELECT label FROM records WHERE kind = 'knowledge' AND json_extract(fields, '$.supersededBy') = ?").all(key).map((r) => r.label);
 
 /* True when the named question is answered with an option whose text is the title (space folded, case ignored). */
 function pressedTitle(db, f) {

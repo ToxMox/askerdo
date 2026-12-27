@@ -96,6 +96,10 @@ export function whereProblems(where, max) {
   return e;
 }
 
+/* A step list without its step i: an after that counts the steps before it moves up with them. */
+export const withoutStep = (steps, i) => steps.filter((_, n) => n !== i).map((s) => (s && Array.isArray(s.after)
+  ? { ...s, after: s.after.filter((a) => a !== i + 1).map((a) => (Number.isInteger(a) && a > i + 1 ? a - 1 : a)) } : s));
+
 /* who runs a step, so a resumed session hands on what the writer
    meant to hand on; null when it names none of these. */
 export const RUN_BY_HINT = 'orchestrator, fork, or agent:<model>';
@@ -229,43 +233,10 @@ export function reviewStep(uncovered, before) {
 
 /* the user's own captures wake 14 days out; a task stored with no wake reads so too */
 export const WAKE_DAYS = 14;
-export const WAKE_FORMS = 'track-ends TR-n | task-completes T-n | question-answered Q-n | YYYY-MM-DD';
-/* the one wake that keeps a task on its track: it waits for a session other than its filer to take the track */
-export const NEXT_WAKE = 'next-session';
 const pad2 = (n) => String(n).padStart(2, '0');
 export function wakeIn(days = WAKE_DAYS, now = new Date()) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
-}
-
-/* the one refusal an inbox filing meets, whatever it lacks: the cause, the inbox's rule, and both
-   ways out as commands. `via`: create, capture, edit (a task id), or finish and drop (a track id). */
-export function inboxRefusal({ cause, via = 'create', task, track, workstream, hint, tier } = {}, cli = CLI) {
-  const ws = workstream || 'WS-n';
-  const forms = '<' + WAKE_FORMS + '>';
-  /* a filing that named its tier gets only the cause here: the ladder's calls ride as offers (tracks.mjs inboxWays) */
-  if (tier !== undefined) return cause + '. The inbox holds only work no plan reaches yet, and each inbox task names the event that brings it back';
-  /* a closing task's leftover: the ways out are the step's own fields */
-  if (via === 'leftover') {
-    return cause + '. The inbox holds only work no plan reaches yet, and each inbox task names the event that brings it back.'
-      + (track ? ' Leave out unplaced and wake and the step goes on ' + track + ' (with wake ' + NEXT_WAKE + ' alone it waits there for the next session); work' : ' Work') + ' that starts later names newTrack and unparkWhen in their place,'
-      + ' and goes on a new track parked until that event. Or keep unplaced and give it its wake (' + WAKE_FORMS + ').';
-  }
-  const closing = via === 'finish' || via === 'drop';
-  const close = 'track ' + via + ' ' + (track || 'TR-n');
-  const place = task ? '`' + cli + ' task edit ' + task + ' --track TR-n`' : via === 'capture' ? '`' + cli + ' track capture --track TR-n --name "<the work>"`'
-    : closing ? '`' + cli + ' task edit <T-n> --track TR-n` for each before the close, or drop them with it: `' + cli + ' ' + close + ' --leftovers drop`'
-      : '`' + cli + ' task create --track TR-n`';
-  const wake = task ? 'task edit ' + task + ' --unplaced "<why no plan reaches it>" --wake ' + forms
-    : via === 'capture' ? 'track capture --workstream ' + ws + ' --name "<the work>" --unplaced "<why no plan reaches it>" --wake ' + forms
-      : closing ? close + ' --leftovers inbox --wake ' + forms
-        : 'task create --unplaced "<why no plan reaches it>" --wake ' + forms;
-  /* task create takes its workstream in the payload, not as a flag */
-  const same = !task && via !== 'capture' && !closing ? ', with the same payload' : '';
-  return cause + '. The inbox holds only work no plan reaches yet, and each inbox task names the event that brings it back.'
-    + ' Put ' + (closing ? 'them' : 'it') + ' on a track (' + place + '); work that starts later goes on a new parked track first (`' + cli + ' track new --workstream ' + ws
-    + ' --name "<the work>" --goal "<what done is>"`, then `' + cli + ' track park TR-n --reason "<why it waits>" --unpark-when "<track-ends TR-n | task-completes T-n | question-answered Q-n>"`).'
-    + (closing ? ' Or send them to the inbox with their wake (`' : ' Or file it again with its wake (`') + cli + ' ' + wake + '`' + same + ').' + (hint ? ' ' + hint : '');
 }
 
 /* an inbox row with the user's question about its home open says so, beside its wake */
@@ -470,4 +441,20 @@ export function unpushedLine(runs) {
   if (off.length) parts.push('Not on the remote, as this PC last saw it: ' + off.map(words).join('; ') + '. Push each branch, or say in the handoff why it waits, since the next leg may run on another PC.');
   if (unknown.length) parts.push('Not checked here for the remote: ' + unknown.map(words).join('; ') + '.');
   return parts.join(' ');
+}
+
+/* A task block's closing line names the whole journal, which can run to hundreds of notes. This offers the
+   newest older ones and search first. Done where the block is read, so any board server serves it. */
+const LEFT_OUT = /^(\d+) (earlier notes?\b.*?) left out: `([^`\n]+) show (T-\d+) --journal` reads them\.$/m;
+const MORE = 10;
+
+export function newestFirst(text) {
+  const t = String(text ?? '');
+  return t.replace(LEFT_OUT, (line, n, what, cli, id) => {
+    if (Number(n) <= MORE) return line;
+    /* the tail counts from the end, so it covers the notes already shown */
+    const shown = Number(/^Notes(?: since the description was last set)? \((\d+)\):$/m.exec(t)?.[1] ?? 0);
+    return n + ' ' + what + ' left out. Read the newest of them first: `' + cli + ' show ' + id + ' --journal-tail ' + (shown + MORE) + '`, with a larger number to go further back. '
+      + 'Find one by its words: `' + cli + ' search "' + id + ' <words>" --kind task`. `' + cli + ' show ' + id + ' --journal` prints them all, so use it last.';
+  });
 }

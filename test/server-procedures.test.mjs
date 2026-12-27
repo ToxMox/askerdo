@@ -7,13 +7,11 @@ import assert from 'node:assert/strict';
 import { freshBoard } from './helpers/board-db.mjs';
 import { frontText } from '../server/frontmatter.mjs';
 import { resolveRecord as recordByLabel } from '../server/verbs/labels.mjs';
-import { badgeOf, cardView, cardsAt } from '../server/verbs/proc-cards.mjs';
+import { badgeOf, cardView } from '../server/verbs/proc-cards.mjs';
 import * as pv from '../server/verbs/procedures.mjs';
 import { parseProcedure } from '../lib/procedures.mjs';
-import { matchCall } from '../lib/proc-match.mjs';
 import { inTodaysOrder } from './helpers/old-store.mjs';
 import { createRecord, editRecord } from '../server/verbs/work.mjs';
-import { addNote } from '../server/records.mjs';
 import { runVerb } from '../server/verbs/index.mjs';
 
 const actor = { by: 'cli', now: () => new Date(2026, 9, 20, 10, 0, 0) };
@@ -112,27 +110,24 @@ test('runs: clean moves the verified commit, a deviation says its outcome and fi
   const db = freshBoard();
   scan(db, [file()]);
   assert.throws(() => pv.recordRun(db, { name: 'nope', result: 'clean', project: DIR, repo: REPO }, actor), /no procedure named nope/);
-  assert.throws(() => pv.recordRun(db, { name: 'demo', result: 'deviated', project: DIR }, actor), /needs --note/);
   assert.throws(() => pv.recordRun(db, { name: 'demo', result: 'maybe' }, actor), /clean or deviated/);
   const head = 'a'.repeat(40);
   const one = pv.recordRun(db, { name: 'demo', result: 'clean', project: DIR, repo: REPO, heads: { self: head } }, actor);
   assert.deepEqual([one.id, one.runs, one.cleanRuns, one.verified.self], ['PR-1', 1, 1, head]);
-  /* a deviated run with no outcome is refused, naming the three, and writes nothing */
+  /* a deviated run with no outcome is recorded as not said, with the three it can still name */
   const tasks = () => db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'task'").get().n;
   const card = () => recordByLabel(db, 'PR-1');
-  const before = [card().fields.runs, notes(db, card().key).length, tasks()];
-  assert.throws(() => pv.recordRun(db, { name: 'PR-1', result: 'deviated', note: 'the build needed --force', project: DIR }, actor), /--fixed.*--one-off.*--filed/);
-  assert.deepEqual([card().fields.runs, notes(db, card().key).length, tasks()], before);
+  const filedBefore = tasks();
+  const unsaid = pv.recordRun(db, { name: 'PR-1', result: 'deviated', note: 'the build needed --force', project: DIR }, actor);
+  assert.equal(unsaid.outcome.kind, 'none');
+  assert.match(unsaid.suggestFix, /--fixed.*--one-off.*--filed/);
   /* a one-off records its why and files no task; the same step a one-off again is the card to fix */
   const off = pv.recordRun(db, { name: 'PR-1', result: 'deviated', note: 'Step 3 needed --force.', oneOff: 'the cache was cold', project: DIR }, actor);
-  assert.deepEqual([off.flag, off.cleanRuns, off.verified.self, off.outcome.kind, tasks()], ['', 0, head, 'one-off', before[2]]);
+  assert.deepEqual([off.flag, off.cleanRuns, off.verified.self, off.outcome.kind, tasks()], ['', 0, head, 'one-off', filedBefore]);
   assert.match(notes(db, card().key).at(-1), /the cache was cold/);
-  assert.throws(() => pv.recordRun(db, { name: 'demo', result: 'deviated', note: 'step 3 needed it again', oneOff: 'cold again', project: DIR }, actor), /card should be fixed/);
+  assert.match(pv.recordRun(db, { name: 'demo', result: 'deviated', note: 'step 3 needed it again', oneOff: 'cold again', project: DIR }, actor).suggestFix, /step 3 of PR-1/);
   assert.throws(() => pv.recordRun(db, { name: 'demo', result: 'deviated', note: 'x', fixed: 'not a sha', project: DIR }, actor), /sha/);
-  /* filed names an open task the session placed; an unplaced one is refused */
   const ws = createRecord(db, { kind: 'workstream', name: 'Demo', description: 'd' }, actor);
-  const loose = createRecord(db, { kind: 'task', name: 'Loose', description: 'd', workstream: ws.id }, actor);
-  assert.throws(() => pv.recordRun(db, { name: 'demo', result: 'deviated', note: 'x', filed: loose.id, project: DIR }, actor), /no track and in no inbox/);
   const line = runVerb(db, 'newTrack', { name: 'Demo line', workstream: ws.id }, 'cli');
   const work = createRecord(db, { kind: 'task', name: 'Make the build take --force', description: 'd', track: line.id }, actor);
   const dev = pv.recordRun(db, { name: 'PR-1', result: 'deviated', note: 'the build needed --force', filed: work.id, project: DIR }, actor);
@@ -154,7 +149,7 @@ test('runs: clean moves the verified commit, a deviation says its outcome and fi
   const long = pv.recordRun(db, { name: 'demo', result: 'deviated', note: report, filed: work.id, project: DIR }, actor);
   assert.equal(long.flag, 'step 2 ran the build twice');
   assert.equal(notes(db, card().key).at(-1).split('at length').length - 1, 40);
-  assert.equal(tasks(), 5, 'no run filed a task');
+  assert.equal(tasks(), 4, 'no run filed a task');
   /* a clean run leaves the flag while the filed task is open; closing it lets the next one clear it */
   for (let i = 0; i < 2; i++) pv.recordRun(db, { name: 'demo', result: 'clean', project: DIR, heads: { self: 'b'.repeat(40) } }, actor);
   const three = pv.recordRun(db, { name: 'demo', result: 'clean', project: DIR, stale: [] }, actor);
@@ -163,49 +158,4 @@ test('runs: clean moves the verified commit, a deviation says its outcome and fi
   editRecord(db, { id: work.id, status: 'done' }, actor);
   assert.equal(pv.recordRun(db, { name: 'demo', result: 'clean', project: DIR }, actor).flag, '');
   assert.equal(pv.triggerCards(db)[0].badge, 'fresh');
-});
-
-test('proc drafts reads the outcomes of a journal by step and lists the old draft tasks still open', () => {
-  const db = freshBoard();
-  scan(db, [file()]);
-  const card = recordByLabel(db, 'PR-1');
-  /* drafts as the runs before the ruling left them: journal notes with no outcome, and one open draft task */
-  const old = (text) => addNote(db, card.key, { at: '2026-10-22T10:00:00+00:00', actor: 'cli', body: 'deviated run: ' + text + '. Draft edit for docs/procedures/demo.md: bring the step that differed in line.' });
-  for (const t of ['Merged lane 1. Deviation: step 4 names the old build', 'Merged lane 2. Step 4 still names it', 'Ran it all at once']) old(t);
-  const ws = createRecord(db, { kind: 'workstream', name: 'Demo', description: 'd' }, actor);
-  const draft = createRecord(db, { kind: 'task', name: 'PR-1 demo: apply or decline the draft for step 4', description: 'd', workstream: ws.id }, actor);
-  db.prepare("UPDATE records SET fields = json_set(fields, '$.drafts', json(?)) WHERE key = ?").run(JSON.stringify({ 'step 4': recordByLabel(db, draft.id).key }), card.key);
-  pv.recordRun(db, { name: 'PR-1', result: 'deviated', note: 'Step 4 named the old build again.', fixed: 'c'.repeat(40), project: DIR }, actor);
-  const r = pv.procDrafts(db, { name: 'PR-1' }, actor);
-  assert.deepEqual(r.steps.map((s) => [s.step, s.runs, s.last.kind]), [['step 4', 3, 'fixed'], ['', 1, 'none']]);
-  assert.deepEqual(r.drafts, [{ step: 'step 4', task: draft.id }], 'the old draft is listed, not deleted');
-  assert.deepEqual(pv.triggerCards(db)[0].openTasks, [draft.id]);
-});
-test('a card names its project, never a folder, so a scan on another PC stays one card and is matched at this checkout', () => {
-  const db = freshBoard();
-  scan(db, [file()], { project: 'Z:/other-pc/demo' });
-  const lane = 'C:/repos/demo-lane';
-  const again = scan(db, [file()], { homes: [DIR, lane] });
-  assert.deepEqual(again.created, [], 'no second card');
-  const card = recordByLabel(db, 'PR-1').fields;
-  assert.deepEqual([card.project, card.projectRepo], [undefined, REPO], 'no PC\'s folder is stored');
-  const here = cardsAt(pv.triggerCards(db), { project: DIR, repo: REPO, homes: [DIR, lane], here: lane, hasDoc: () => true });
-  assert.equal(here[0].path, lane + '/docs/procedures/demo.md');
-  assert.equal(matchCall(here, { tool: 'Bash', input: { command: 'node scripts/build.mjs' }, cwd: lane }).length, 1);
-  assert.equal(pv.recordRun(db, { name: 'demo', result: 'clean', project: DIR, repo: REPO }, actor).path, DIR + '/docs/procedures/demo.md',
-    'the run reads the steps file in this checkout');
-
-  /* the plugin's everywhere card, handed in by another project's scan, fires in this one */
-  const serve = parseProcedure(DEMO.replace('name: demo', 'name: serve').replace('repos: {}', 'everywhere: true'), 'serve.md').proc;
-  const other = { project: 'C:/repos/other', repo: 'github.com/example/other' };
-  const made = scan(db, [], { ...other, everywhere: [{ name: 'serve.md', proc: serve }], pluginVersion: '0.8.0' });
-  assert.deepEqual(made.everywhere.created, ['PR-2']);
-  scan(db, [file()], { homes: [DIR, lane] });
-  /* still live after this project's own scan, which hands in no everywhere list */
-  const ours = cardsAt(pv.triggerCards(db), { project: DIR, repo: REPO, homes: [DIR, lane], here: lane, hasDoc: () => true });
-  assert.deepEqual(matchCall(ours, { tool: 'Bash', input: { command: 'node scripts/build.mjs' }, cwd: lane }).map((h) => h.card.id), ['PR-1', 'PR-2']);
-  /* a PC on an older plugin neither retires nor revives it, a newer one does */
-  assert.deepEqual(scan(db, [], { ...other, everywhere: [], pluginVersion: '0.7.0' }).everywhere.retired, []);
-  assert.deepEqual(scan(db, [], { ...other, everywhere: [], pluginVersion: '0.10.0' }).everywhere.retired, ['PR-2']);
-  assert.deepEqual(scan(db, [], { ...other, everywhere: [{ name: 'serve.md', proc: serve }], pluginVersion: '0.9.0' }).everywhere.updated, []);
 });

@@ -70,7 +70,12 @@ function saveProfile(db, name, profile) {
 /* A record word inside the transaction: unknown work records are refused by
    name. The board cannot read a checkout, so a project's remote comes from the
    caller: `repo` for the dir it names, `repos` its project map for the rest. */
+// A board-resolved project may have a shared remote but no checkout on this PC.
+// Only the in-process map can pass this selector. Form and verb inputs stay strings.
+const remoteKey = Symbol('project remote');
+export const sharedProjectRecord = (repo) => ({ [remoteKey]: repo });
 function recordWord(db, word, repo, repos) {
+  if (repo && word?.[remoteKey] === repo) return { level: 'project', key: repo, repo };
   const rec = parseRecordWith(lookupFor(db), word);
   if (rec.level === 'project') rec.repo = repo || remoteOf(repos, rec.key);
   return rec;
@@ -85,7 +90,7 @@ function holdingFor(db, data, rec) {
     return {
       sub: heldOf(row.fields), shown: rec.key, key: row.key, travels: 'record',
       save(next, at) {
-        saveRecord(db, row, { ...row.fields, profiles: [...next.add].sort(), profileDrops: [...next.drop].sort(), updated: at });
+        saveRecord(db, row, { ...row.fields, profiles: next.add, profileDrops: [...next.drop].sort(), updated: at });
       },
     };
   }
@@ -96,7 +101,8 @@ function holdingFor(db, data, rec) {
       save(next) {
         if (repo) {
           let keep = (data.subscriptions[key] && data.subscriptions[key].dirs) || [];
-          for (const d of [...dirs, rec.key]) if (!keep.some((x) => sameDir(x, d))) keep = [...keep, d];
+          // A workstream can identify its project by remote alone, without a checkout.
+          for (const d of [...dirs, rec.key]) if (d !== repo && !keep.some((x) => sameDir(x, d))) keep = [...keep, d];
           for (const d of dirs) delete data.subscriptions[d];
           data.subscriptions[key] = { ...next, dirs: keep };
         } else data.subscriptions[key] = next;
@@ -118,7 +124,9 @@ export function effective(db, { record, project, repo, repos } = {}) {
   const rec = recordWord(db, record, repo, repos);
   const data = loadProfiles(db);
   const r = resolveChain(data, chainOver(lookupFor(db), rec, { project, repo, repos }));
-  return { record: rec.key, ...r, held: heldIn(data, r.chain) };
+  /* an AskerDo from before this setting was retired prints it for every record, and fails without it */
+  const settings = { ...r.settings, 'agent.hardDeny': { value: false, profile: null, record: null } };
+  return { record: rec.key, ...r, settings, held: heldIn(data, r.chain) };
 }
 
 /* the board's settings rows for a record (default when none named);
@@ -156,9 +164,19 @@ function sessionRec(db, word) {
 }
 
 /* A session's settings: its track when it holds one, else its project. */
-export function resolveSession(db, { cwd, repo, repos, track } = {}) {
+export function resolveSession(db, { cwd, repo, repos, track, replyPreferences } = {}) {
   const rec = track ? sessionRec(db, track) : { level: 'project', key: normProjectDir(cwd), repo: repo || '' };
-  return resolveChain(loadProfiles(db), chainOver(lookupFor(db), rec, { project: cwd, repo, repos }));
+  const data = loadProfiles(db);
+  const resolved = resolveChain(data, chainOver(lookupFor(db), rec, { project: cwd, repo, repos }));
+  return replyPreferences === true ? { ...resolved, replyPreferences: presentationOf(contractHome(data).values) } : resolved;
+}
+
+function presentationOf(values) {
+  // Use the same default holding as SessionStart. A portable style preview
+  // may carry switches and the dialog choice, never free text or aliases.
+  const choices = Object.entries(values).filter(([key, value]) =>
+    typeof value === 'boolean' || (key === 'dlg' && SETTINGS['contract.dlg'].values.includes(value)));
+  return Object.fromEntries(choices);
 }
 
 /* The newest task the session has in hand, else one its agent runs (an open run
@@ -175,10 +193,14 @@ function heldTask(db, session) {
 }
 
 /* A session's rules: its track, else its task in hand, else its project. */
-export function rulesFor(db, { cwd, repo, repos, track, session } = {}) {
+export function rulesFor(db, { cwd, repo, repos, track, session, replyRules, replyPreferences } = {}) {
   const rec = track ? sessionRec(db, track)
     : (session && heldTask(db, session)) || { level: 'project', key: normProjectDir(cwd), repo: repo || '' };
-  return { record: rec.key, ...resolveChain(loadProfiles(db), chainOver(lookupFor(db), rec, { project: cwd, repo, repos })) };
+  const data = loadProfiles(db);
+  const reply = replyRules === true || replyPreferences === true ? contractHome(data).values : undefined;
+  return { record: rec.key, ...resolveChain(data, chainOver(lookupFor(db), rec, { project: cwd, repo, repos })),
+    ...(replyRules === true && { replyRules: reply.custom ?? [] }),
+    ...(replyPreferences === true && { replyPreferences: presentationOf(reply) }) };
 }
 
 /* Every work record's holding, shown by label. */
@@ -239,19 +261,17 @@ export function profileAdd(db, { record, name, repo, repos } = {}, actor) {
     const sub = { add: [...h.sub.add], drop: [...h.sub.drop] };
     const wasDropped = sub.drop.includes(n);
     sub.drop = sub.drop.filter((x) => x !== n);
-    if (sub.add.includes(n) && !wasDropped) return { record: h.shown, profile: n, added: false, travels: h.travels };
+    /* the profile added last wins a setting two of them set, so adding a held one again puts it last */
+    const next = sub.add.filter((x) => x !== n).concat(n);
+    const over = clashes(data, next).filter((x) => x.endsWith(' and ' + n + ')'));
+    if (sub.add.includes(n) && !wasDropped && (!over.length || sub.add.at(-1) === n)) return { record: h.shown, profile: n, added: false, travels: h.travels };
     pressOnly(Object.keys(settingsOf(profileOf(data, n))), actor);
-    const bad = clashes(data, sub.add.filter((x) => x !== n).concat(n));
-    if (bad.length) {
-      throw new UsageError('refused: on ' + h.shown + ', two profiles would set ' + bad.join(', ')
-        + '; remove one first, or put the value in one profile');
-    }
-    if (!sub.add.includes(n)) sub.add.push(n);
+    sub.add = next;
     const c = actorOf(actor);
     const { at } = c;
     h.save(sub, at);
     logRow(db, c, { verb: 'profile-add', kind: 'profile', front: { id: h.shown, key: h.key, name: n }, changes: { profile: n } });
-    return { record: h.shown, profile: n, added: true, travels: h.travels };
+    return { record: h.shown, profile: n, added: true, travels: h.travels, ...(over.length ? { over } : {}) };
   });
 }
 
@@ -285,7 +305,7 @@ export function profileRemove(db, { record, name, project, repo, repos } = {}, a
   });
 }
 
-/* Make or edit a profile. Every record holding it is checked again for a clash. */
+/* Make or edit a profile. A setting it now sets wins over another profile's on each record holding both. */
 export function profileDefine(db, { name, set = [], unset = [], description, made } = {}, actor) {
   const n = checkName(name);
   if (BUILTIN[n]) throw new UsageError(n + ' is built in and cannot be edited');
@@ -316,14 +336,18 @@ export function profileDefine(db, { name, set = [], unset = [], description, mad
     p.created = (before && before.created) || at;
     p.updated = at;
     data.profiles[n] = p;
-    for (const { shown, sub } of holdings(db, data)) {
-      if (!sub.add.includes(n)) continue;
-      const bad = clashes(data, sub.add);
-      if (bad.length) throw new UsageError('refused: ' + shown + ' holds ' + n + ' and another profile, and both would set ' + bad.join(', '));
-    }
     saveProfile(db, n, p);
+    const over = [];
+    for (const h of holdings(db, data)) {
+      if (!h.sub.add.includes(n)) continue;
+      const add = h.sub.add.filter((x) => x !== n).concat(n);
+      const bad = clashes(data, add).filter((x) => x.endsWith(' and ' + n + ')') && changes[x.split(' ')[0]] !== undefined);
+      if (!bad.length) continue;
+      over.push(...bad.map((x) => x + ' on ' + h.shown));
+      holdingFor(db, data, recordWord(db, h.shown, h.repo)).save({ add, drop: h.sub.drop }, at);
+    }
     logRow(db, c, { verb: before ? 'profile-edit' : 'profile-define', kind: 'profile', front: { id: n, name: n, key: profileKey(n) }, changes: settings });
-    return { profile: n, created: !before, settings, description: p.description };
+    return { profile: n, created: !before, settings, description: p.description, ...(over.length ? { over } : {}) };
   });
 }
 
@@ -345,12 +369,6 @@ function lineAt(settings, s) {
   if (l) return l.text;
   return (Array.isArray(settings['rules.drop']) ? settings['rules.drop'] : []).includes(s) ? '(dropped here)' : null;
 }
-
-/* the words a replace must share with the line it replaces; short and common words never count */
-const COMMON = new Set(['that', 'this', 'with', 'from', 'when', 'each', 'only', 'never', 'every', 'into', 'than', 'then', 'they', 'them', 'their',
-  'your', 'what', 'which', 'while', 'before', 'after', 'about', 'have', 'does', 'must', 'will', 'would', 'there', 'here', 'once', 'over', 'also']);
-const contentWords = (t) => new Set((String(t).toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length > 3 && !COMMON.has(w)));
-const sharesWords = (a, b) => { const x = contentWords(a); return [...contentWords(b)].some((w) => x.has(w)); };
 
 /* A history row's why carries the replaced line's ruling and audience, so an undo puts it back whole. */
 function whyOf(db, base, line) {
@@ -453,8 +471,8 @@ function ruleUndo(db, n, ref, actor) {
    clear a slug from both lists, rename a line, or undo this session's own change. Add or drop makes a missing profile.
    A line is for the session, its agents, or both (`for` left out, as before), or one role's agents.
    a line names the ruling it came from, and then changes only with a newer one.
-   a replace shows the words it replaced, and one sharing none of them needs `replace`. */
-export function profileRule(db, { name, op, slug, text, for: aud, from, ruling, replace, to, history } = {}, actor) {
+   a replace shows the words it replaced, and rule-undo puts them back. */
+export function profileRule(db, { name, op, slug, text, for: aud, from, ruling, to, history } = {}, actor) {
   const n = checkName(name);
   if (BUILTIN[n]) throw new UsageError(n + ' is built in and cannot be edited');
   if (!['add', 'drop', 'clear', 'rename', 'undo'].includes(op)) throw new UsageError('profile rule takes add, drop, clear, rename or undo');
@@ -476,10 +494,6 @@ export function profileRule(db, { name, op, slug, text, for: aud, from, ruling, 
     const c = actorOf(actor);
     const prior = addsOf(settingsOf(before)).find((l) => l && l.slug === s) || null;
     const replaced = op === 'add' && prior && prior.text !== sentence ? prior.text : null;
-    if (replaced && replace !== true && !sharesWords(replaced, sentence)) {
-      throw new UsageError('rule ' + s + ' on ' + n + ' holds another rule ("' + replaced + '"); the new words share none of it, so the slug looks wrong'
-        + ': give the new line its own slug, or clear that one first (profile list --rules shows each line); --replace replaces it anyway');
-    }
     const newer = ruling !== undefined && ruling !== null && ruling !== '' ? rulingOf(db, ruling, c.day, '--ruling') : null;
     const source = newer || (from !== undefined && from !== null && from !== '' ? rulingOf(db, from, c.day, '--from') : null);
     /* the lines this change replaces, clears or drops that came from a ruling */
@@ -517,12 +531,33 @@ function settingsName(rec, repo) {
 /* a setting the board reads at the default layer alone: a save anywhere narrower would do nothing */
 const defaultOnlyWords = (k) => SETTINGS[k].label + ' is one list for every session, so it is set at the default layer only (' + k + ')';
 
+const guardPreset = (name) => name === 'guard-on' || name === 'guard-off';
+
+/* The guard shortcut holds a single-setting preset. Change just that holding
+   in the settings transaction. Reset removes it and exposes the wider layer. */
+function changeGuard(db, data, rec, name, value, actor) {
+  const h = holdingFor(db, data, rec);
+  if (!h.sub.add.includes(name)) throw new UsageError('No guard preset held on ' + h.shown);
+  const profile = value === undefined ? null : value ? 'guard-on' : 'guard-off';
+  if (profile !== name) {
+    const add = h.sub.add.filter(n => n !== name && n !== profile);
+    if (profile) add.push(profile);
+    const c = actorOf(actor);
+    h.save({ add, drop: h.sub.drop.filter(n => n !== profile) }, c.at);
+    const front = { id: h.shown, key: h.key, name };
+    logRow(db, c, { verb: 'profile-remove', kind: 'profile', front, changes: { profile: name, how: 'removed' } });
+    if (profile) logRow(db, c, { verb: 'profile-add', kind: 'profile', front: { ...front, name: profile }, changes: { profile } });
+  }
+  return { key: 'agent.on', value, profile, created: false, added: profile !== name,
+    reaches: [{ record: h.shown, level: rec.level, note: travelText(h) }] };
+}
+
 /* one setting into a profile, in one transaction. With `at`, into the
    profile held there that sets it, else the one held there, else a new one named
    for the record; with neither `at` nor `profile`, into the profile that sets it
    now for `record`, or the user's own default profile when it is built in. The
    contract family is set at default only, where it is read. */
-export function settingsSet(db, { key, value, at, record, profile, project, repo, repos } = {}, actor) {
+export function settingsSet(db, { key, value, at, record, profile, project, repo, repos } = {}, actor, { localOverride = false } = {}) {
   const k = String(key ?? '').trim();
   if (Object.hasOwn(PC_SETTINGS, k)) throw new UsageError(k + " lives in each PC's config.json, never on the board");
   if (Object.hasOwn(SETTINGS, k) && SETTINGS[k].list) throw new UsageError(k + ' is set with profile rule-add, rule-drop and rule-clear');
@@ -544,18 +579,41 @@ export function settingsSet(db, { key, value, at, record, profile, project, repo
       const rec = recordWord(db, word, repo, repos);
       if (rec.level !== at) throw new UsageError(word + ' is ' + (rec.level === 'default' ? 'default' : 'a ' + rec.level) + ', not a ' + at);
       const h = holdingFor(db, data, rec);
+      const preset = k === 'agent.on' && !name && h.sub.add.find(guardPreset);
+      if (preset) return changeGuard(db, data, rec, preset, v, actor);
       const own = h.sub.add.filter((n) => data.profiles[n]);
-      if (!name) name = own.find((n) => settingsOf(data.profiles[n])[k] !== undefined) || (own.length === 1 ? own[0] : null);
+      if (!name) name = own.findLast((n) => settingsOf(data.profiles[n])[k] !== undefined);
+      if (!name && localOverride) {
+        // A switch adds a new key only to a local holding. Two checkouts
+        // with the same basename must not silently share a new profile.
+        const here = h.key || (at === 'project' ? projectKeys(data, rec.key, rec.repo).key : 'default');
+        const shared = new Set(holdings(db, data).filter(other => other.level !== at || other.key !== here)
+          .flatMap(other => other.sub.add));
+        name = own.find(n => data.profiles[n].made === 'settings' && !shared.has(n));
+        if (!name && own.length === 1 && !shared.has(own[0])) name = own[0];
+        if (!name) {
+          const base = at === 'default' ? HOME : settingsName(rec, h.repo || rec.repo);
+          name = base;
+          for (let i = 2; profileOf(data, name) || h.sub.drop.includes(name); i++) {
+            const end = '-' + i;
+            name = base.slice(0, 40 - end.length) + end;
+          }
+          forRecord = at !== 'default';
+        }
+      }
+      if (!name && own.length === 1) name = own[0];
       if (!name && own.length > 1) throw new UsageError('refused: ' + h.shown + ' holds ' + own.join(', ') + ' and none of them sets ' + k + '; --profile picks one');
       if (!name && at !== 'default') forRecord = true;
       if (!name) name = at === 'default' ? contractHome(data).profile || HOME : settingsName(rec, h.repo || rec.repo);
-      target = { word: rec.level === 'default' ? 'default' : rec.key, repo: rec.repo, holds: h.sub.add.includes(name) && !h.sub.drop.includes(name) };
+      target = { word: rec.ref || word, repo: rec.repo, holds: h.sub.add.includes(name) && !h.sub.drop.includes(name) };
     } else if (name) {
       if (!data.profiles[name]) throw new UsageError('no profile named ' + name + '; --at names where a new one goes');
       if (only && !(data.subscriptions.default || noSub()).add.includes(name)) throw new UsageError(defaultOnlyWords(k));
     } else {
-      const now = contract ? (contractHeld(data)[k] || {}).profile
-        : resolveChain(data, chainOver(lookupFor(db), recordWord(db, only ? 'default' : record || 'default', repo, repos), only ? {} : { project, repo, repos })).settings[k].profile;
+      const chain = contract ? null : chainOver(lookupFor(db), recordWord(db, only ? 'default' : record || 'default', repo, repos), only ? {} : { project, repo, repos });
+      const current = contract ? contractHeld(data)[k] : resolveChain(data, chain).settings[k];
+      const now = current?.profile;
+      if (k === 'agent.on' && guardPreset(now)) return changeGuard(db, data, chain.find(c => c.level === current.level), now, v, actor);
       if (now) name = now;
       else {
         name = contractHome(data).profile || HOME;
@@ -567,11 +625,13 @@ export function settingsSet(db, { key, value, at, record, profile, project, repo
     /* the pair check names the key set, so the refusal reads from its side */
     checkPairs({ ...settingsOf(data.profiles[name]), [k]: v }, k);
     const created = !data.profiles[name];
-    profileDefine(db, { name, set: [k + '=' + wordsOf(k, v)], ...(created && forRecord ? { made: 'settings' } : {}) }, actor);
-    const added = target && !target.holds ? profileAdd(db, { record: target.word, name, repo: target.repo, repos }, actor).added : false;
+    const { over = [] } = profileDefine(db, { name, set: [k + '=' + wordsOf(k, v)], ...(created && forRecord ? { made: 'settings' } : {}) }, actor);
+    const held = target && !target.holds ? profileAdd(db, { record: target.word, name, repo: target.repo, repos }, actor) : { added: false };
+    const { added } = held;
+    over.push(...(held.over || []));
     const reaches = holdings(db, loadProfiles(db)).filter((h) => h.sub.add.includes(name))
       .map((h) => ({ record: h.shown, level: h.level, note: travelText(h) }));
-    return { key: k, value: v, profile: name, created, added, reaches };
+    return { key: k, value: v, profile: name, created, added, reaches, ...(over.length ? { over } : {}) };
   });
 }
 
@@ -600,20 +660,28 @@ export function settingsUnset(db, { key, at, record, project, repo, repos } = {}
   return tx(db, () => {
     const data = loadProfiles(db);
     const rec = recordWord(db, word, repo, repos);
-    const chainOf = () => chainOver(lookupFor(db), rec, { project: at || spec.defaultOnly ? undefined : project, repo, repos });
+    const chainOf = () => chainOver(lookupFor(db), recordWord(db, word, repo, repos), { project: at || spec.defaultOnly ? undefined : project, repo, repos });
     let name;
     let where;
+    let source = rec;
     if (at) {
       if (rec.level !== at) throw new UsageError(word + ' is ' + (rec.level === 'default' ? 'default' : 'a ' + rec.level) + ', not a ' + at);
       const h = holdingFor(db, data, rec);
-      name = h.sub.add.filter((n) => !h.sub.drop.includes(n)).find((n) => settingsOf(profileOf(data, n))[k] !== undefined);
+      name = h.sub.add.filter((n) => !h.sub.drop.includes(n)).findLast((n) => settingsOf(profileOf(data, n))[k] !== undefined);
       if (!name) throw new UsageError('Nothing to remove: no profile held on ' + h.shown + ' sets ' + spec.label.toLowerCase() + ' (' + k + ')');
       where = h.shown;
     } else {
-      const s = old ? storedAlong(data, chainOf(), k) : resolveChain(data, chainOf()).settings[k];
+      const chain = chainOf();
+      const s = old ? storedAlong(data, chain, k) : resolveChain(data, chain).settings[k];
       if (!s.profile) throw new UsageError(old ? 'Nothing to remove: no profile in force here holds ' + k : spec.label + ' is built in here, so there is nothing to remove (' + k + ')');
       name = s.profile;
       where = s.record;
+      source = chain.find(c => c.level === s.level);
+    }
+    if (k === 'agent.on' && guardPreset(name)) {
+      changeGuard(db, data, source, name, undefined, actor);
+      const s = resolveChain(loadProfiles(db), chainOf()).settings[k];
+      return { key: k, profile: name, removed: true, from: where, now: { value: s.value, layer: s.level, record: s.record, profile: s.profile } };
     }
     if (BUILTIN[name]) throw new UsageError(spec.label + ' comes from ' + name + ', which is built in; profile remove takes it off ' + where + ' (' + k + ')');
     const before = data.profiles[name];
@@ -638,7 +706,7 @@ export function settingsUnset(db, { key, at, record, project, repo, repos } = {}
 function storedAlong(data, chain, key) {
   const active = activeAt(data, chain);
   for (let i = chain.length - 1; i >= 0; i--) {
-    const name = active[i].find((n) => settingsOf(profileOf(data, n))[key] !== undefined);
+    const name = active[i].findLast((n) => settingsOf(profileOf(data, n))[key] !== undefined);
     if (name) return { profile: name, record: chain[i].key };
   }
   return { profile: null, record: null };
@@ -647,12 +715,12 @@ function storedAlong(data, chain, key) {
 /* a rule line from the settings surfaces. Add and drop go on the home profile and
    hold it on default in the same write, so the line reaches every session; clear takes
    the line off the profile named, the home one when none. */
-export function settingsRule(db, { op, slug, text, for: aud, profile, replace } = {}, actor) {
+export function settingsRule(db, { op, slug, text, for: aud, profile } = {}, actor) {
   if (!['add', 'drop', 'clear'].includes(op)) throw new UsageError('settings rule takes add, drop or clear');
   return tx(db, () => {
     const home = contractHome(loadProfiles(db)).profile || HOME;
     const name = op === 'clear' && profile ? profile : home;
-    const r = profileRule(db, { name, op, slug, text, for: aud, replace }, actor);
+    const r = profileRule(db, { name, op, slug, text, for: aud }, actor);
     const added = op === 'clear' ? false : profileAdd(db, { record: 'default', name }, actor).added;
     return { ...r, added };
   });

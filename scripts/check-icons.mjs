@@ -75,7 +75,7 @@ export const VIEWBOX = '0 0 64 64';
 export const FIT = 'matrix(1.2403100775193798 0 0 1.2403100775193798'
   + ' -11.720930232558144 -6.387596899224807)';
 
-/* One .ico, read as the exe's own parser reads it (tray/src/icon.rs): an
+/* One .ico, read as the exe's own parser reads it (tray/src/windows/icon.rs): an
    ICONDIR of 6 bytes, then one 16 byte entry per frame, each naming an offset
    at which a frame's bytes begin. A frame is classic when it opens with a 40
    byte BITMAPINFOHEADER and png when it opens with the PNG signature. */

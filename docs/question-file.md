@@ -54,7 +54,7 @@ Filename: `Q<n>-<kebab-slug>.md`, where the slug is the question's short
 name. IDs are assigned at first telling in reply text, count upward within
 the session, and are never reused or renumbered; a file inherits the ID its
 question already had. After a compaction, take the highest ID across the
-files and conversation memory and skip forward when unsure: gaps are
+files and what the session remembers and skip forward when unsure: gaps are
 harmless, collisions are not.
 
 Every question is asked in the shape of its kind (the contract's
@@ -125,8 +125,8 @@ their own body between the ask and the table. A look (`kind: look`, no
 
 |type|answer|what happens|
 |-|-|-|
-|5a|Looks right|the look closes|
-|5b|Something is off|your words reopen the work|
+|5a|Looks right|Nothing more to do.|
+|5b|Something is off|Write what is off, and the work goes on with it.|
 ```
 
 A go (`kind: go`):
@@ -187,8 +187,8 @@ Rulings: an answered question is a ruling.
 
 - `revisits: [Q512]`: the answered questions this one reopens. Each must be
   answered, else the registration is refused.
-- `reversal`: required with `revisits`, refused without it: what changed
-  since the ruling, in short lines. The hub writes `## Reverses` itself,
+- `reversal`: goes with `revisits`: what changed since the ruling, in short
+  lines. Without it the ruling stands, and the question is linked in `cites`. The hub writes `## Reverses` itself,
   frozen at registration: the ruling's label and name, its Answer's first
   paragraph verbatim, and each option it did not choose with its catch.
   The reversal's text goes in `## Reversal`.
@@ -201,7 +201,7 @@ Rulings: an answered question is a ruling.
   questions: its reversal line and the card's quoted ruling mark it.
 - `cites: [Q498]`: answered questions mentioned as context only. On the
   model's path a Q-n label of an answered question in the ask, the kind's
-  fields or an answer's text that is in neither list is refused.
+  fields or an answer's text that is in neither list is added here.
 
 ## The index
 

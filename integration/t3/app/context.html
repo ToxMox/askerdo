@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AskerDo queue</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --canvas: #fff;
+  --panel: #f7f8fa;
+  --ink: #191a23;
+  --muted: #505462;
+  --edge: #d7dae2;
+  --line: #888c99;
+  --violet: #6913d2;
+  --primary: #7521e4;
+  --hover: #6417c9;
+  --sky: #00618e;
+  --thumb: #747b8a;
+  --shade: rgb(25 26 35 / 13%);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #19191e;
+    --panel: #101115;
+    --ink: #f3f4f7;
+    --muted: #babecb;
+    --edge: #393b46;
+    --line: #737887;
+    --violet: #bc82ff;
+    --primary: #8630f5;
+    --hover: #933ffc;
+    --sky: #39c9ff;
+    --thumb: #81899c;
+    --shade: rgb(0 0 0 / 55%);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .625rem;
+  margin: 0;
+  padding: clamp(.75rem, 3.5vw, 1.125rem);
+  background: var(--canvas);
+  color: var(--ink);
+  font: .875rem/1.55 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+h1 {
+  margin: 0;
+  padding-inline-start: .625rem;
+  border-inline-start: .25rem solid var(--violet);
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 650;
+  text-wrap: balance;
+}
+#preview {
+  margin: 0;
+  max-height: clamp(9rem, 46vw, 14rem);
+  padding: .625rem .75rem;
+  border: 1px solid var(--edge);
+  border-radius: .625rem;
+  /* The local layers hide each shadow when that edge is in view. */
+  background:
+    linear-gradient(var(--panel) 40%, transparent) top / 100% 1.75rem local no-repeat,
+    linear-gradient(transparent, var(--panel) 60%) bottom / 100% 1.75rem local no-repeat,
+    linear-gradient(var(--shade), transparent) top / 100% .625rem no-repeat,
+    linear-gradient(transparent, var(--shade)) bottom / 100% .625rem no-repeat,
+    var(--panel);
+  overflow-y: auto;
+  scrollbar-color: var(--thumb) transparent;
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+}
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+button {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 2.375rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--canvas);
+  color: var(--ink);
+  font: 600 .8125rem/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+#share { flex-grow: 2; }
+#share:enabled { color: white; border-color: var(--primary); background: var(--primary); }
+#share:enabled:hover { border-color: var(--hover); background: var(--hover); }
+#clear:enabled:hover { border-color: var(--violet); color: var(--violet); }
+button:disabled { cursor: default; background: var(--panel); border-color: var(--edge); color: var(--muted); }
+:focus-visible { outline: 3px solid var(--sky); outline-offset: 2px; }
+small { font-size: .8125rem; line-height: 1.45; color: var(--muted); }
+#status:not(:empty) { color: var(--sky); font-weight: 600; }
+#status:empty { position: absolute; }
+@media (max-width: 18rem) {
+  body { gap: .5rem; padding: .625rem; }
+  .actions { flex-direction: column; }
+  #preview { padding: .5rem; }
+}
+@media (forced-colors: active) {
+  button:disabled { color: GrayText; }
+  :focus-visible { outline-color: Highlight; }
+}
+</style>
+</head>
+<body>
+<h1 id="heading">AskerDo queue</h1>
+<p id="preview" role="region" aria-labelledby="heading" tabindex="0">Waiting for the queue snapshot.</p>
+<div class="actions">
+<button id="share" type="button" aria-describedby="help" disabled>Share with later turns</button>
+<button id="clear" type="button" aria-describedby="help" disabled>Clear this note</button>
+</div>
+<small id="help">Sharing saves the snapshot as context in this conversation. Clearing leaves earlier turns and other cards intact.</small>
+<small role="status" id="status" aria-atomic="true"></small>
+<script>
+(() => {
+  const host = window.parent;
+  if (host === window) return;
+  const get = id => document.getElementById(id);
+  const presentation = /* presentation */ null;
+  const guide = typeof presentation === 'string' ? {
+    text: presentation, title: 'AskerDo reply style', share: 'Use this style', saving: 'Saving preferences...',
+    help: 'Save the displayed preferences for later turns here. Clearing removes only the note on this card. Previous messages stay in the conversation.',
+  } : presentation;
+  const pending = new Map();
+  const version = '2026-01-26';
+  let sequence = 0, ready = false, busy = false, preview = '', closed = false;
+  const send = message => host.postMessage({ jsonrpc: '2.0', ...message }, '*');
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => { pending.delete(id); reject(); }, 15000);
+      pending.set(id, message => {
+        clearTimeout(timer);
+        if (message.error || !message.result) reject();
+        else resolve(message.result);
+      });
+      send({ id, method, params });
+    });
+  }
+  function render(status) {
+    get('share').disabled = !ready || busy || !preview || closed;
+    get('clear').disabled = !ready || busy || closed;
+    get('status').textContent = status;
+    if (ready && !closed)
+      send({ method: 'ui/notifications/size-changed', params: { height: document.body.offsetHeight } });
+  }
+  function read(result) {
+    const block = result?.content?.[0];
+    const text = block?.text;
+    if (result?.isError || block?.type !== 'text' || typeof text !== 'string' || text.length > 2400 ||
+        !/^AskerDo snapshot\. \d{1,9} open questions?\.(?: Blocking Q[1-9]\d{0,14}(?:, Q[1-9]\d{0,14})*\.)?(?: Nonblocking Q[1-9]\d{0,14}(?:, Q[1-9]\d{0,14})*\.)?$/.test(text))
+      throw new Error();
+    return text;
+  }
+  window.addEventListener('message', ({ source, data }) => {
+    if (source !== host || closed || data?.jsonrpc !== '2.0') return;
+    if (data.method === undefined && pending.has(data.id)) {
+      pending.get(data.id)(data);
+      pending.delete(data.id);
+    } else if (data.method === 'ui/resource-teardown') {
+      closed = true;
+      for (const finish of pending.values()) finish({});
+      pending.clear();
+      send({ id: data.id, result: {} });
+    } else if (ready && !busy && !preview && data.method === 'ui/notifications/tool-result') {
+      try {
+        get('preview').textContent = preview = read(data.params);
+        render('');
+      } catch {
+        get('preview').textContent = 'Queue snapshot unavailable.';
+        render('Request a new snapshot in the active session.');
+      }
+    }
+  });
+  async function update(event, share) {
+    if (!event.isTrusted || closed || busy || !ready || (share && !preview)) return;
+    busy = true;
+    let status = 'Update unconfirmed. The previous note may still be active.';
+    render(share ? (guide ? guide.saving : 'Checking the latest queue...') : 'Clearing this note...');
+    try {
+      if (share && !guide) {
+        const latest = read(await request('tools/call', { name: 'askerdo_context', arguments: {} }));
+        if (closed) return;
+        if (latest !== preview) {
+          get('preview').textContent = preview = latest;
+          status = 'The queue changed. Review it and share again to update the note.';
+          return;
+        }
+      }
+      await request('ui/update-model-context', { content: share ? [{ type: 'text', text: preview }] : [] });
+      status = share ? 'T3 saved this note for later turns.' : 'T3 cleared this note.';
+    } catch { /* Do not display provider errors or assume a failed request was applied. */ }
+    finally { busy = false; render(status); }
+  }
+  get('share').onclick = event => update(event, true);
+  get('clear').onclick = event => update(event, false);
+  request('ui/initialize', {
+    protocolVersion: version, appInfo: { name: 'AskerDo', version: '0.1.0' },
+    appCapabilities: { availableDisplayModes: ['inline'] },
+  }).then(result => {
+    if (closed || result.protocolVersion !== version || result.hostInfo?.name !== 't3-code' ||
+        !result.hostCapabilities?.updateModelContext?.text || (!guide && !result.hostCapabilities.serverTools)) throw new Error();
+    if (guide) {
+      get('heading').textContent = guide.title;
+      get('share').textContent = guide.share;
+      get('help').textContent = guide.help;
+      get('preview').className = 'guide';
+      get('preview').tabIndex = 0;
+      get('preview').textContent = preview = guide.text;
+    }
+    ready = true;
+    send({ method: 'ui/notifications/initialized', params: {} });
+    if (guide) render('');
+  }).catch(() => render('Context sharing is unavailable in this host.'));
+})();
+</script>
+</body>
+</html>

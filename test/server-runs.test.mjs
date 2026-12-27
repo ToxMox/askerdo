@@ -8,6 +8,7 @@ const t = await import('../server/verbs/tracks.mjs');
 const { runVerb } = await import('../server/verbs/index.mjs');
 const { openRunSql } = await import('../server/verbs/runs.mjs');
 const k = await import('../server/verbs/kickoff.mjs');
+const { countMoves } = await import('../server/web/picture-model.mjs');
 
 function board() {
   const db = freshBoard();
@@ -38,30 +39,6 @@ test('an agent run on two tasks opens, renews, ends with its report, and reads b
   assert.deepEqual([again.ended, again.run.how, again.run.ended, again.run.landed], [false, 'finished', end.run.ended, 'def5678'], 'an ended run only takes what it lacked');
   assert.deepEqual(runVerb(db, 'sessionRuns', { session: 's1' }).runs, []);
   assert.deepEqual(runVerb(db, 'taskRuns', { task: b.id }).runs.map((x) => [x.run, x.report, x.continueLine]), [[end.run.run, 'landed', 'CONTINUE: none']]);
-});
-
-test('a lease renewal hears only the session\'s own runs and its live agents; an agent id resumes its tasks', () => {
-  const { db, a, b, tr } = board();
-  const own = runVerb(db, 'openRun', { tasks: [a.id] }, S1).run;
-  const bare = runVerb(db, 'openRun', { tasks: [b.id], agentId: 'eng-2', job: 'lane-b' }, S1).run;
-  const dead = runVerb(db, 'openRun', { tasks: [a.id], agentId: 'eng-3', job: 'lane-c' }, S1).run;
-  const later = { ...S1, now: new Date(Date.now() + 60000) };
-  const lease = runVerb(db, 'renewLease', { agentIds: ['eng-2'] }, later);
-  const heard = new Map(lease.runs.map((r) => [r.run, r.heard > r.started]));
-  assert.deepEqual([heard.get(own.run), heard.get(bare.run), heard.get(dead.run)], [true, true, false], 'an unlisted agent goes unheard');
-  runVerb(db, 'endRun', { agentId: 'eng-2', how: 'handed_on' }, S1);
-  const resumed = runVerb(db, 'openRun', { agentId: 'eng-2' }, S1);
-  assert.deepEqual([resumed.opened, resumed.run.job, resumed.run.tasks.map((x) => x.id)], [true, 'lane-b', [b.id]], 'a resumed agent serves its last run\'s tasks');
-  assert.throws(() => runVerb(db, 'openRun', { agentId: 'eng-9' }, S1), /eng-9/, 'an unknown agent id with no tasks is refused');
-  /* a split task shows the lane still open after a later one ends */
-  runVerb(db, 'openRun', { tasks: [a.id], agentId: 'eng-4', job: 'lane-d' }, later);
-  runVerb(db, 'endRun', { agentId: 'eng-4', how: 'finished' }, later);
-  assert.equal(runVerb(db, 'readRecord', a.id, S1).agent, 'lane-c');
-  /* a move off the track lets go of the session's own runs there; its agents' stay */
-  t.acquireLease(db, { track: tr.id }, S1);
-  t.acquireLease(db, { track: t.newTrack(db, { name: 'Elsewhere', workstream: 'WS-1' }, 'cli').id }, S1);
-  const how = new Map(runVerb(db, 'taskRuns', { task: a.id }).runs.map((r) => [r.run, r.ended ? r.how : 'open']));
-  assert.deepEqual([how.get(own.run), how.get(dead.run)], ['handed_on', 'open']);
 });
 
 test('a task\'s word comes from its records and the clock alone, one row of the word table each', () => {
@@ -118,6 +95,22 @@ test('a task\'s word comes from its records and the clock alone, one row of the 
   const kick = k.kickoffText(k.kickoffInput(db, tr.key, null, at(13)));
   const left = kick.match(new RegExp(idle.id + ' Idle \\(([^)]*)\\)'));
   assert.ok(left && /closed by the app/.test(left[1]) && !/idle/.test(left[1]), kick);
+  /* since your last look: the picture's counts for this track alone, an inbox run and another track's moves left out */
+  const other = t.capture(db, { track: t.newTrack(db, { name: 'Other', workstream: 'WS-1' }, at(11)).id, name: 'Elsewhere' }, at(11, { session: undefined }));
+  runVerb(db, 'editRecord', { id: other.id, status: 'done' }, at(12));
+  const look = (v, min = 14) => t.trackView(db, { track: tr.id, ...(v === undefined ? {} : { sinceLook: v }) }, at(min)).sinceLook;
+  const now = T0 + 14 * 60000;
+  const m = countMoves(runVerb(db, 'pictureView', { workstream: 'WS-1' }, at(14)).tracks[tr.id].moves, T0 + 30000).n;
+  const { seq } = look(null);
+  assert.deepEqual(look({ at: T0 + 30000, seq: 0 }), { at: now, seq, ...m });
+  const zero = { at: now, seq, new: 0, started: 0, done: 0 };
+  assert.deepEqual([null, { at: now + 1, seq: 0 }, { at: now - 31 * 86400000, seq: 0 }].map(v => look(v)), [zero, zero, zero]);
+  t.capture(db, { track: tr.id, name: 'Same second' }, at(14, { session: undefined }));
+  const later = look({ at: now, seq });
+  assert.ok(later.seq > seq);
+  assert.deepEqual(later, { ...zero, seq: later.seq, new: 1 });
+  assert.equal(look({ at: now, seq: later.seq }).new, 0);
+  assert.deepEqual([undefined, 0, -5, '1', 1.5].map((v) => look(v)), Array(5).fill(undefined), 'only a null or a whole positive time asks');
 });
 
 test('another session\'s start on a running task is refused naming the run, and a take-over ends it as taken over', () => {

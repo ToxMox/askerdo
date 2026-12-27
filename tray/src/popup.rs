@@ -1,21 +1,17 @@
-/* The popup's model, layout and drawing: a glyph per kind beside a label line with the alert's
- * age, what happened on up to two lines, the context in names, a question's
- * pick, then the links. Blockers do not auto-hide; the rest stack in a queue.
+/* The popup's model, layout and drawing: each alert a speech bubble in the
+ * shape of AskerDo's mark, its corner saying the state, with what happened, the names it
+ * is about and its presses. Blockers do not auto-hide; the rest stack in a queue.
  *
- * Self-contained on purpose: examples/popup_preview.rs includes this file by
- * path and renders it offscreen, so nothing here names the crate, the App, the
- * network or the identity. The window and its clicks live in alert.rs.
+ * It fills scene.rs's drawing list and names no system call, so every system draws
+ * the one popup, and examples/popup_preview.rs renders it offscreen. The window and
+ * its clicks live beside each system's painter.
  */
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use windows_sys::Win32::Foundation::{RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontW, CreatePen, CreateSolidBrush, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FillRect, GetTextExtentPoint32W, HDC,
-    HFONT, LineTo, MoveToEx, PS_SOLID, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
-};
+use crate::scene::{Align, Fill, Measure, Op, Scene, Shape, Style, scale_of, wrap};
+pub use crate::scene::Rect;
 
-/* three cards on screen at most; the rest wait behind a "+N more" line */
+/* three cards on screen at most; the rest wait behind a "+N more" pill */
 pub const MAX_VISIBLE: usize = 3;
 /* a burst past this drops its oldest non-blocking alert rather than growing */
 pub const QUEUE_MAX: usize = 20;
@@ -24,22 +20,41 @@ pub const AUTO_HIDE: Duration = Duration::from_secs(8);
 pub const FILES_MAX: usize = 5;
 
 /* logical pixels at 96 dpi, scaled at layout time */
-pub const WIDTH: i32 = 380;
-const PAD_T: i32 = 10;
-const LABEL_H: i32 = 18;
-const TITLE_LINE: i32 = 20;
+pub const WIDTH: i32 = 372;
+/* from one body to the next, which holds the tail and the air under it */
+const GAP: i32 = 27;
+const TAIL_X: i32 = 24;
+const TAIL_W: i32 = 30;
+const TAIL_H: i32 = 19;
+/* the outline: its width, a blocker's, the reach of its round corners */
+const LINE: i32 = 6;
+const LINE_BIG: i32 = 7;
+const ROUND: i32 = 24;
+/* the filled corner: the reach of its disc, a blocker's, and how far in its middle lies from
+   both edges; then its sign's middle from them, a blocker's: that of the largest circle the
+   corner holds */
+pub const FILL: i32 = 43;
+const FILL_BIG: i32 = 50;
+const IN: i32 = 4;
+const SIGN: f32 = 21.5;
+const SIGN_BIG: f32 = 24.0;
+const TEXT_X: i32 = 23;
+const TEXT_R: i32 = WIDTH - 23;
+const PAD_T: i32 = 16;
+const LABEL_H: i32 = 17;
 const LINE_H: i32 = 18;
-const ACTION_GAP: i32 = 6;
-const ACTION_H: i32 = 20;
-const PAD_B: i32 = 10;
-const MORE_H: i32 = 28;
-const STRIP: i32 = 4;
-const TEXT_X: i32 = 60;
-const TEXT_R: i32 = WIDTH - 16;
-const CLOSE: i32 = 24;
-/* font sizes, logical pixels */
-const TITLE_PX: i32 = 15;
-const SMALL_PX: i32 = 12;
+const PILL_H: i32 = 32;
+const PILL_PAD: i32 = 15;
+const PILL_GAP: i32 = 8;
+const PAD_B: i32 = 18;
+const MORE_H: i32 = 30;
+/* a title's size and its line's height, and a blocker's */
+const TITLE: (Style, i32) = (Style::new(15, 600), 21);
+const TITLE_BIG: (Style, i32) = (Style::new(19, 600), 25);
+const SMALL: Style = Style::new(12, 400);
+const PICK: Style = Style::new(13, 400);
+const PICK_NAME: Style = Style::new(13, 600);
+const PILL: Style = Style::new(13, 600);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -76,24 +91,6 @@ impl Kind {
         })
     }
 
-    /* Segoe UI Symbol glyphs, escaped so the source stays ASCII */
-    pub fn glyph(self) -> &'static str {
-        match self {
-            Kind::Question => "?",
-            Kind::Blocker => "!",
-            Kind::Answer => "\u{21A9}",
-            Kind::Track => "\u{2261}",
-            Kind::Handoff => "\u{21C4}",
-            Kind::Done => "\u{2713}",
-            Kind::Dropped => "\u{2715}",
-            Kind::Closed => "\u{2691}",
-            Kind::Depth => "\u{25D4}",
-            Kind::Info => "i",
-            /* the raised hand, the reply's own forecast for a session waiting on the person */
-            Kind::NeedsYou => "\u{270B}",
-        }
-    }
-
     /* the icon package's own colours (assets/icons/README.md), dark then light;
        Done and Closed read finished in a clean green, 5 to 1 on the light card */
     pub fn colour(self, light: bool) -> u32 {
@@ -113,11 +110,11 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Question => "Question",
-            Kind::Blocker => "Blocking question",
+            Kind::Blocker => "Stopped until you answer",
             Kind::Answer => "Answer",
             Kind::Track => "Track waiting",
             Kind::Handoff => "Handoff written",
-            Kind::Done => "Done",
+            Kind::Done => "Finished",
             Kind::Dropped => "Dropped",
             Kind::Closed => "Closed",
             Kind::Depth => "Depth mark reached",
@@ -136,6 +133,28 @@ impl Kind {
     }
 }
 
+/* The sign in a bubble's filled corner. */
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mark {
+    /* work stands still until it is answered */
+    Stop,
+    /* someone is asked */
+    Ask,
+    Check,
+    /* the close button, under the pointer */
+    Cross,
+}
+
+/* none for news alone, whose corner is as the others are */
+fn mark(a: &Alert) -> Option<Mark> {
+    match a.kind {
+        _ if a.blocking => Some(Mark::Stop),
+        Kind::Question | Kind::Blocker | Kind::Track | Kind::NeedsYou => Some(Mark::Ask),
+        Kind::Done | Kind::Closed | Kind::Answer => Some(Mark::Check),
+        Kind::Handoff | Kind::Dropped | Kind::Depth | Kind::Info => None,
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct File {
     pub id: String,
@@ -151,11 +170,15 @@ pub struct Alert {
     pub place: String,
     /* a question's recommended option, by name; empty for none */
     pub pick: String,
-    /* when the alert reached the tray, for the label line's age */
-    pub arrived: Instant,
+    /* when the alert reached the tray, for the label line's age: by the wall clock, since a
+       Mac's Instant stands still while it sleeps */
+    pub arrived: SystemTime,
     pub blocking: bool,
     /* a URL under the board root, or empty for the board itself */
     pub card: String,
+    pub t3: bool,
+    /* the local T3 chat's title, drawn only on a T3 card; empty for none */
+    pub t3_title: String,
     /* the question the card is about, empty for none: a retract names it */
     pub question: String,
     pub files: Vec<File>,
@@ -299,41 +322,34 @@ impl Stack {
 
 /* ---- layout and hit test ------------------------------------------------ */
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Rect {
-    pub l: i32,
-    pub t: i32,
-    pub r: i32,
-    pub b: i32,
-}
-
-impl Rect {
-    pub fn has(&self, x: i32, y: i32) -> bool {
-        x >= self.l && x < self.r && y >= self.t && y < self.b
-    }
-    fn win(&self) -> RECT {
-        RECT {
-            left: self.l,
-            top: self.t,
-            right: self.r,
-            bottom: self.b,
-        }
-    }
-}
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CardBox {
     pub key: u64,
+    /* the body with its outline; the tail hangs below it */
     pub card: Rect,
-    pub glyph: Rect,
+    pub tail: Rect,
     pub label: Rect,
-    /* one rect per line of what happened, one or two */
-    pub title: Vec<Rect>,
-    pub place: Option<Rect>,
+    /* what happened, line by line */
+    pub title: Vec<(Rect, String)>,
+    pub names: Option<Rect>,
     pub pick: Option<Rect>,
-    pub action: Rect,
+    /* the presses drawn as pills; none where the whole bubble is the one press */
+    pub action: Option<Rect>,
+    pub board: Option<Rect>,
     pub files: Option<Rect>,
+    /* the corner, which closes the card */
     pub close: Rect,
+}
+
+impl CardBox {
+    fn down(&mut self, by: i32) {
+        let lines = self.title.iter_mut().map(|(r, _)| r);
+        let rows = [&mut self.names, &mut self.pick, &mut self.action, &mut self.board, &mut self.files].into_iter().flatten();
+        for r in [&mut self.card, &mut self.tail, &mut self.label, &mut self.close].into_iter().chain(lines).chain(rows) {
+            r.t += by;
+            r.b += by;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -351,13 +367,10 @@ pub struct Layout {
 pub enum Hit {
     Close(u64),
     Action(u64),
+    Board(u64),
     Files(u64),
     Body(u64),
     More,
-}
-
-pub fn scale_of(dpi: u32) -> f32 {
-    if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 }
 }
 
 /* the desktop app's toast zone over its window's bottom edge, logical pixels: the
@@ -399,152 +412,118 @@ pub fn corner(work: Rect, gap: i32, wins: &[AppWin], zone: i32) -> (i32, i32, St
     (x, y, why)
 }
 
-/* What happened, as at most two lines at `width` device pixels: the first line
-   breaks at a space (or mid-word for a word wider than the line), the second
-   is the rest, which the painter ends with an ellipsis when it still overflows. */
-pub fn wrap(text: &str, width: i32, measure: &dyn Fn(&str) -> i32) -> Vec<String> {
-    let text = text.trim();
-    if text.is_empty() || measure(text) <= width {
-        return vec![text.to_string()];
-    }
-    let mut first = String::new();
-    let mut used = 0;
-    for (at, _) in text.match_indices(' ').chain(std::iter::once((text.len(), ""))) {
-        if measure(&text[..at]) > width {
-            break;
-        }
-        first = text[..at].to_string();
-        used = at;
-    }
-    if first.is_empty() {
-        /* one word wider than the line: cut it at the last char that fits */
-        for (at, _) in text.char_indices().skip(1) {
-            if measure(&text[..at]) > width {
-                break;
-            }
-            used = at;
-        }
-        if used == 0 {
-            used = text.chars().next().map(char::len_utf8).unwrap_or(text.len());
-        }
-        first = text[..used].to_string();
-    }
-    let rest = text[used..].trim();
-    if rest.is_empty() { vec![first] } else { vec![first, rest.to_string()] }
+/* the line of names: a T3 card's chat title, then where the alert is from */
+pub fn names_line(a: &Alert) -> String {
+    let chat = if a.t3 { a.t3_title.as_str() } else { "" };
+    [chat, &a.place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(DOT)
 }
 
-/* the context line's words: the names, else "blocks work" for a blocker */
-pub fn place_label(a: &Alert) -> String {
-    if a.place.is_empty() && a.blocking { "blocks work".to_string() } else { a.place.clone() }
+/* One card with its top at 0, its title on `most` lines at most. */
+fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBox {
+    let px = |n: i32| (n as f32 * s).round() as i32;
+    let at = |l: i32, t: i32, r: i32, h: i32| Rect { l: px(l), t: px(t), r: px(r), b: px(t + h) };
+    let (style, line_h) = if a.blocking { TITLE_BIG } else { TITLE };
+    let reach = if a.blocking { FILL_BIG } else { FILL };
+    /* where a line with its top at `y` ends: before the corner, which any bubble can get */
+    let end = |y: i32| {
+        let up = (reach * reach - (y - IN) * (y - IN)).max(0) as f32;
+        TEXT_R.min(WIDTH - IN - up.sqrt() as i32 - 9)
+    };
+    let mut y = PAD_T + LABEL_H + if a.blocking { 4 } else { 1 };
+    let mut right = end(y);
+    let title = wrap(&a.title, px(right) - px(TEXT_X), px(TEXT_R) - px(TEXT_X), most, &|t: &str| m.width(t, style, s))
+        .into_iter()
+        .map(|line| {
+            let r = at(TEXT_X, y, right, line_h);
+            (y, right) = (y + line_h, TEXT_R);
+            (r, line)
+        })
+        .collect();
+    y += if a.blocking { 3 } else { 1 };
+    let mut row = |there: bool, h: i32| {
+        there.then(|| {
+            y += h;
+            at(TEXT_X, y - h, TEXT_R, h)
+        })
+    };
+    let names = row(!names_line(a).is_empty(), LINE_H);
+    let pick = row(!a.pick.is_empty(), LINE_H + 3);
+
+    let (mut action, mut board, mut files) = (None, None, None);
+    if a.blocking || a.t3 || !a.files.is_empty() {
+        y += 10;
+        let mut x = px(TEXT_X);
+        /* the last one gives way when the row is full: a file's name */
+        let mut pill = |label: &str| {
+            let r = Rect { l: x, t: px(y), r: (x + m.width(label, PILL, s) + 2 * px(PILL_PAD)).min(px(TEXT_R)), b: px(y + PILL_H) };
+            x = r.r + px(PILL_GAP);
+            Some(r)
+        };
+        action = pill(action_label(a));
+        if a.t3 {
+            board = pill("Board");
+        }
+        if !a.files.is_empty() {
+            files = pill(&files_label(a));
+        }
+        y += PILL_H + 2;
+    }
+    y += PAD_B;
+    let card = at(0, 0, WIDTH, y);
+    CardBox {
+        key,
+        card,
+        tail: at(TAIL_X, y, TAIL_X + TAIL_W, TAIL_H),
+        label: at(TEXT_X, PAD_T, end(PAD_T), LABEL_H),
+        title,
+        names,
+        pick,
+        action,
+        board,
+        files,
+        close: corner_of(card, reach, s),
+    }
 }
 
-/* One card's height in logical pixels for this many title lines. */
-fn card_h(a: &Alert, lines: i32) -> i32 {
-    let mut h = PAD_T + LABEL_H + 2 + TITLE_LINE * lines + 2;
-    if !place_label(a).is_empty() {
-        h += LINE_H;
-    }
-    if !a.pick.is_empty() {
-        h += LINE_H;
-    }
-    h + ACTION_GAP + ACTION_H + PAD_B
-}
-
-/* `measure` is the title font's width in device pixels at this dpi; `max_h` the
-   room on screen, 0 for none. A stack taller than the room leaves its oldest
-   non-blocking cards to the "+N more" line. */
-pub fn layout(view: &[(u64, &Alert)], hidden: usize, dpi: u32, max_h: i32, measure: &dyn Fn(&str) -> i32) -> Layout {
+/* `max_h` is the room on screen, 0 for none. A stack taller than the room leaves its oldest
+   non-blocking cards to the "+N more" pill, and a last card taller than it cuts its title. */
+pub fn layout(view: &[(u64, &Alert)], hidden: usize, dpi: u32, max_h: i32, m: &dyn Measure) -> Layout {
     let s = scale_of(dpi);
     let px = |n: i32| (n as f32 * s).round() as i32;
-    let width = px(WIDTH);
-    let title_w = px(TEXT_R) - px(TEXT_X);
-    let mut keep: Vec<(u64, &Alert, Vec<String>)> = view
-        .iter()
-        .map(|(k, a)| (*k, *a, wrap(&a.title, title_w, measure)))
-        .collect();
+    let lines = |a: &Alert| if a.blocking { 3 } else { 2 };
+    let mut keep: Vec<(&Alert, CardBox)> = view.iter().map(|(k, a)| (*a, card_box(*k, a, lines(a), s, m))).collect();
     let mut hidden = hidden;
-    let total = |keep: &[(u64, &Alert, Vec<String>)], more: bool| -> i32 {
-        keep.iter().map(|(_, a, t)| px(card_h(a, t.len() as i32))).sum::<i32>()
-            + if more { px(MORE_H) } else { 0 }
+    /* under the last body: its tail, or beside that the pill */
+    let foot = |hidden: usize| if hidden > 0 { px(GAP - TAIL_H + MORE_H) } else { px(TAIL_H) };
+    let total = |keep: &[(&Alert, CardBox)], hidden: usize| -> i32 {
+        keep.iter().map(|(_, c)| c.card.b + px(GAP)).sum::<i32>() - px(GAP) + foot(hidden)
     };
-    while max_h > 0 && keep.len() > 1 && total(&keep, hidden > 0) > max_h {
-        let at = keep.iter().position(|(_, a, _)| !a.blocking).unwrap_or(0);
+    while max_h > 0 && keep.len() > 1 && total(&keep, hidden) > max_h {
+        let at = keep.iter().position(|(a, _)| !a.blocking).unwrap_or(0);
         keep.remove(at);
         hidden += 1;
+    }
+    if let [(a, c)] = keep.as_mut_slice() {
+        for most in (1..lines(a)).rev() {
+            if max_h > 0 && c.card.b + foot(hidden) > max_h {
+                *c = card_box(c.key, a, most, s, m);
+            }
+        }
     }
 
     let mut y = 0;
     let mut cards = Vec::new();
-    for (key, alert, lines) in &keep {
-        let top = y;
-        let at = |l: i32, t: i32, r: i32, b: i32| Rect {
-            l: px(l),
-            t: top + px(t),
-            r: px(r),
-            b: top + px(b),
-        };
-        let mut row = PAD_T + LABEL_H + 2;
-        let title = (0..lines.len() as i32)
-            .map(|n| at(TEXT_X, row + n * TITLE_LINE, TEXT_R, row + (n + 1) * TITLE_LINE))
-            .collect();
-        row += TITLE_LINE * lines.len() as i32 + 2;
-        let place = if place_label(alert).is_empty() {
-            None
-        } else {
-            row += LINE_H;
-            Some(at(TEXT_X, row - LINE_H, TEXT_R, row))
-        };
-        let pick = if alert.pick.is_empty() {
-            None
-        } else {
-            row += LINE_H;
-            Some(at(TEXT_X, row - LINE_H, TEXT_R, row))
-        };
-        row += ACTION_GAP;
-        let h = card_h(alert, lines.len() as i32);
-        cards.push(CardBox {
-            key: *key,
-            card: Rect {
-                l: 0,
-                t: top,
-                r: width,
-                b: top + px(h),
-            },
-            glyph: at(14, PAD_T, 50, PAD_T + 36),
-            label: at(TEXT_X, PAD_T, WIDTH - 12 - CLOSE, PAD_T + LABEL_H),
-            title,
-            place,
-            pick,
-            action: at(TEXT_X, row, TEXT_X + 110, row + ACTION_H),
-            files: if alert.files.is_empty() {
-                None
-            } else {
-                Some(at(TEXT_X + 118, row, TEXT_R, row + ACTION_H))
-            },
-            close: at(WIDTH - 8 - CLOSE, 6, WIDTH - 8, 6 + CLOSE),
-        });
-        y += px(h);
+    for (_, mut c) in keep {
+        c.down(y);
+        y = c.card.b + px(GAP);
+        cards.push(c);
     }
-    let more = if hidden > 0 {
-        let r = Rect {
-            l: 0,
-            t: y,
-            r: width,
-            b: y + px(MORE_H),
-        };
-        y += px(MORE_H);
-        Some(r)
-    } else {
-        None
-    };
-    Layout {
-        width,
-        height: y,
-        cards,
-        more,
-        hidden,
-        scale: s,
-    }
+    let last = y - px(GAP);
+    let more = (hidden > 0).then(|| {
+        let t = last + px(GAP - TAIL_H);
+        Rect { l: px(WIDTH) - m.width(&more_label(hidden), PILL, s) - 2 * px(PILL_PAD), t, r: px(WIDTH), b: t + px(MORE_H) }
+    });
+    Layout { width: px(WIDTH), height: last + foot(hidden), cards, more, hidden, scale: s }
 }
 
 pub fn hit(l: &Layout, x: i32, y: i32) -> Option<Hit> {
@@ -554,21 +533,22 @@ pub fn hit(l: &Layout, x: i32, y: i32) -> Option<Hit> {
         return Some(Hit::More);
     }
     for c in &l.cards {
-        if !c.card.has(x, y) {
-            continue;
-        }
-        if c.close.has(x, y) {
+        let over = |r: Option<Rect>| r.is_some_and(|r| r.has(x, y));
+        if in_corner(c.close, l.scale, x, y) {
             return Some(Hit::Close(c.key));
         }
-        if let Some(f) = c.files
-            && f.has(x, y)
-        {
-            return Some(Hit::Files(c.key));
+        if !c.card.has(x, y) && !c.tail.has(x, y) {
+            continue;
         }
-        if c.action.has(x, y) {
-            return Some(Hit::Action(c.key));
-        }
-        return Some(Hit::Body(c.key));
+        return Some(if over(c.board) {
+            Hit::Board(c.key)
+        } else if over(c.files) {
+            Hit::Files(c.key)
+        } else if over(c.action) {
+            Hit::Action(c.key)
+        } else {
+            Hit::Body(c.key)
+        });
     }
     None
 }
@@ -579,25 +559,24 @@ pub fn hit(l: &Layout, x: i32, y: i32) -> Option<Hit> {
 pub fn age_label(age: Duration) -> String {
     let m = age.as_secs() / 60;
     match m {
-        0 => "just now".to_string(),
-        1..=59 => format!("{m} min ago"),
-        60..=1439 => format!("{} hr ago", m / 60),
-        _ => {
-            let d = m / 1440;
-            if d == 1 { "1 day ago".to_string() } else { format!("{d} days ago") }
-        }
+        0 => "now".to_string(),
+        1..=59 => format!("{m} min"),
+        60..=1439 => format!("{} hr", m / 60),
+        1440..=2879 => "1 day".to_string(),
+        _ => format!("{} days", m / 1440),
     }
 }
 
 /* the label line in full, as the painter draws it and the timer compares it */
-pub fn label_line(a: &Alert, now: Instant) -> String {
-    format!("{}{}{}", a.kind.label(), DOT, age_label(now.saturating_duration_since(a.arrived)))
+pub fn label_line(a: &Alert, now: SystemTime) -> String {
+    format!("{}   {}", a.kind.label(), age_label(now.duration_since(a.arrived).unwrap_or_default()))
 }
 
-const DOT: &str = " \u{00B7} ";
-const PICK_HEAD: &str = "My pick: ";
+pub const DOT: &str = " \u{00B7} ";
+const PICK_HEAD: &str = "Suggested: ";
 
 pub fn action_label(a: &Alert) -> &'static str {
+    if a.t3 { return "Answer in T3"; }
     if a.card.is_empty() { "Open board" } else { a.kind.verb() }
 }
 
@@ -605,13 +584,13 @@ pub fn action_label(a: &Alert) -> &'static str {
 pub fn files_label(a: &Alert) -> String {
     match a.files.len() {
         0 => String::new(),
-        1 => format!("Open {}", a.files[0].name),
-        n => format!("Open files ({n})"),
+        1 => a.files[0].name.clone(),
+        n => format!("{n} files"),
     }
 }
 
 pub fn more_label(hidden: usize) -> String {
-    format!("+{hidden} more, open the board")
+    format!("+{hidden} more")
 }
 
 /* ---- drawing ------------------------------------------------------------ */
@@ -619,226 +598,180 @@ pub fn more_label(hidden: usize) -> String {
 pub struct Palette {
     pub back: u32,
     pub hover: u32,
-    pub rule: u32,
+    /* an outlined pill's own line */
+    pub edge: u32,
     pub text: u32,
     pub muted: u32,
-    pub link: u32,
 }
 
 /* the icon package's preview panels, dark; a plain light twin */
 pub fn palette(light: bool) -> Palette {
     if light {
-        Palette {
-            back: 0xFFFFFF,
-            hover: 0xF3F1F8,
-            rule: 0xDAD6E4,
-            text: 0x131321,
-            muted: 0x5A6178,
-            link: 0x008AC7,
-        }
+        Palette { back: 0xFFFFFF, hover: 0xF3F1F8, edge: 0xC6C1D6, text: 0x131321, muted: 0x5A6178 }
     } else {
-        Palette {
-            back: 0x202031,
-            hover: 0x2A2A40,
-            rule: 0x393E53,
-            text: 0xFAF6FF,
-            muted: 0xA8B3CB,
-            link: 0x39C9FF,
+        Palette { back: 0x202031, hover: 0x2A2A40, edge: 0x4A5070, text: 0xFAF6FF, muted: 0xA8B3CB }
+    }
+}
+
+fn light_of(c: u32) -> f32 {
+    let part = |shift: u32| (((c >> shift) & 0xFF) as f32 / 255.0).powf(2.2);
+    0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+}
+
+/* words on a filled shape: dark or white, whichever stands out more */
+pub fn ink(on: u32) -> u32 {
+    if (light_of(on) + 0.05).powi(2) > 1.05 * 0.0572 { 0x131321 } else { 0xFFFFFF }
+}
+
+/* a sign in a filled corner: dark, or in light mode white wherever that is 3 to 1 */
+pub fn sign_ink(on: u32, light: bool) -> u32 {
+    if light && 1.05 / (light_of(on) + 0.05) >= 3.0 { 0xFFFFFF } else { ink(on) }
+}
+
+/* a filled corner under the pointer: a shade further from its sign */
+pub fn shade(c: u32, light: bool) -> u32 {
+    let away = if sign_ink(c, light) == 0xFFFFFF { 0x131321 } else { 0xFFFFFF };
+    let part = |shift: u32| {
+        let of = |c: u32| ((c >> shift) & 0xFF) as f32;
+        ((of(c) + (of(away) - of(c)) * 0.28).round() as u32) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
+/* the mark's own check, a line of 6 in a drawing 17.6 wide; its middle at `at` */
+pub fn check(at: (f32, f32), k: f32) -> Shape {
+    Shape::read("M-8.8,-.1l6.2,6.2,11.4-12", k, at)
+}
+
+fn cross(at: (f32, f32), k: f32) -> Shape {
+    Shape::read("M-1-1L1 1M1-1L-1 1", k, at)
+}
+
+/* The middle of a rounded body's outline, `line` wide inside `r`; the body is what it holds.
+   A `tail` hangs at the bottom left. */
+pub fn bubble(r: Rect, line: f32, k: f32, tail: bool) -> Shape {
+    let i = line / 2.0;
+    let (l, t, r, b) = (r.l as f32 + i, r.t as f32 + i, r.r as f32 - i, r.b as f32 - i);
+    let c = ROUND as f32 * k;
+    let mut s = Shape::from((r - c, t)).round((l + c, t), (l, t), (l, t + c)).round((l, b - c), (l, b), (l + c, b));
+    if tail {
+        s = s.to((l + c, b + TAIL_H as f32 * k)).to((l + c + TAIL_W as f32 * k, b));
+    }
+    s.round((r - c, b), (r, b), (r, b - c)).round((r, t + c), (r, t), (r - c, t)).close()
+}
+
+/* The filled corner's square in a body, and whether a point is on its disc: the press. */
+pub fn corner_of(r: Rect, reach: i32, k: f32) -> Rect {
+    let side = ((reach + IN) as f32 * k).round() as i32;
+    Rect { l: r.r - side, b: r.t + side, ..r }
+}
+
+pub fn in_corner(c: Rect, k: f32, x: i32, y: i32) -> bool {
+    let i = IN as f32 * k;
+    let far = (x as f32 + 0.5 - (c.r as f32 - i)).hypot(y as f32 + 0.5 - (c.t as f32 + i));
+    c.has(x, y) && far <= (c.r - c.l) as f32 - i
+}
+
+/* The filled corner itself: as far out as the middle of the outline, which is drawn over it,
+   so that the two are one piece. With no outline (`line` 0) it is square. */
+pub fn corner_fill(c: Rect, line: f32, k: f32) -> Shape {
+    let (i, d) = (line / 2.0, IN as f32 * k);
+    let (r, t, reach) = (c.r as f32 - i, c.t as f32 + i, (c.r - c.l) as f32 - d);
+    let side = (reach * reach - (d - i) * (d - i)).sqrt();
+    let top = (c.r as f32 - d - side, t);
+    let s = Shape::from(top);
+    let turn = if line > 0.0 { ROUND as f32 * k } else { 0.0 };
+    s.round((r - turn, t), (r, t), (r, t + turn)).to((r, c.t as f32 + d + side)).arc(reach, top).close()
+}
+
+/* the sign in the corner `c`, drawn along with round ends; each one's own middle, its line's
+   width counted, is its zero point */
+pub fn corner_sign(s: &mut Scene, c: Rect, mark: Mark, big: bool, ink: u32) {
+    let d = if big { SIGN_BIG } else { SIGN } * s.scale;
+    let at = (c.r as f32 - d, c.t as f32 + d);
+    let k = 1.15 * s.scale;
+    let mut dot = |y: f32, r: f32| s.shape(Shape::circle((at.0, at.1 + y * k), r * k), ink);
+    let (shape, width) = match mark {
+        Mark::Stop => {
+            dot(7.6, 2.6);
+            (Shape::read("M0-7.8V1.4", k, at), 4.6)
         }
-    }
-}
-
-/* GDI wants 0x00BBGGRR */
-pub fn bgr(rgb: u32) -> u32 {
-    ((rgb & 0xFF) << 16) | (rgb & 0xFF00) | ((rgb >> 16) & 0xFF)
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-unsafe fn font(px: i32, weight: i32, underline: bool, face: &str) -> HFONT {
-    let name = wide(face);
-    unsafe {
-        CreateFontW(
-            -px,
-            0,
-            0,
-            0,
-            weight,
-            0,
-            underline as u32,
-            0,
-            1, /* DEFAULT_CHARSET */
-            0,
-            0,
-            5, /* CLEARTYPE_QUALITY */
-            0,
-            name.as_ptr(),
-        )
-    }
-}
-
-fn title_font_px(scale: f32) -> i32 {
-    (TITLE_PX as f32 * scale).round() as i32
-}
-
-/* the width of `s` in `f`, device pixels */
-unsafe fn width_in(hdc: HDC, s: &str, f: HFONT) -> i32 {
-    let w: Vec<u16> = s.encode_utf16().collect();
-    let mut size = SIZE { cx: 0, cy: 0 };
-    unsafe {
-        let old = SelectObject(hdc, f as _);
-        GetTextExtentPoint32W(hdc, w.as_ptr(), w.len() as i32, &mut size);
-        SelectObject(hdc, old);
-    }
-    size.cx
-}
-
-/* Runs `f` with the title font's measure at `dpi`, for layout(); any DC will do,
-   a screen DC or a memory one.
-   # Safety: `hdc` is a live device context the caller owns. */
-pub unsafe fn with_measure<R>(hdc: HDC, dpi: u32, f: impl FnOnce(&dyn Fn(&str) -> i32) -> R) -> R {
-    unsafe {
-        let tf = font(title_font_px(scale_of(dpi)), 600, false, "Segoe UI");
-        let out = f(&|s: &str| width_in(hdc, s, tf));
-        DeleteObject(tf as _);
-        out
-    }
-}
-
-unsafe fn fill(hdc: HDC, r: Rect, rgb: u32) {
-    unsafe {
-        let brush = CreateSolidBrush(bgr(rgb));
-        FillRect(hdc, &r.win(), brush);
-        DeleteObject(brush as _);
-    }
-}
-
-unsafe fn text(hdc: HDC, s: &str, r: Rect, f: HFONT, rgb: u32, centre: bool) {
-    let w: Vec<u16> = s.encode_utf16().collect();
-    let mut rc = r.win();
-    let align = if centre { DT_CENTER } else { DT_LEFT };
-    unsafe {
-        let old = SelectObject(hdc, f as _);
-        SetTextColor(hdc, bgr(rgb));
-        DrawTextW(
-            hdc,
-            w.as_ptr(),
-            w.len() as i32,
-            &mut rc,
-            align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
-        SelectObject(hdc, old);
-    }
-}
-
-/* A head in one font and colour, then the rest in another, on one line. */
-unsafe fn two_part(hdc: HDC, head: &str, rest: &str, r: Rect, fonts: (HFONT, HFONT), colours: (u32, u32)) {
-    unsafe {
-        text(hdc, head, r, fonts.0, colours.0, false);
-        let at = r.l + width_in(hdc, head, fonts.0);
-        if at < r.r {
-            text(hdc, rest, Rect { l: at, ..r }, fonts.1, colours.1, false);
+        Mark::Ask => {
+            dot(6.9, 2.1);
+            (Shape::read("M-3.9-3.3A3.9 3.9 0 1 1 1.7 .2C.5 .8 0 1.3 0 2.3", k, at), 3.4)
         }
-    }
+        Mark::Check => (check(at, 0.8 * k), 4.4),
+        Mark::Cross => (cross(at, 5.0 * k), 3.6),
+    };
+    s.line(shape, width * k, ink);
 }
 
-/* Draws the whole stack into `hdc` at the layout's own scale. `hot` is what the
-   pointer is over: its link is underlined and its card lifted a shade. `now`
-   dates the label line's age.
-   # Safety: `hdc` is a live device context the caller owns. */
-pub unsafe fn paint(hdc: HDC, view: &[(u64, &Alert)], l: &Layout, light: bool, hot: Option<Hit>, now: Instant) {
+/* one press: filled in `full`, or outlined; under the pointer its line takes the words' colour */
+fn pill(s: &mut Scene, r: Rect, label: &str, full: Option<u32>, hot: bool, p: &Palette) {
+    let k = s.scale;
+    let line = if hot { p.text } else { full.unwrap_or(p.edge) };
+    let radius = (r.b - r.t) as f32 / 2.0;
+    s.ops.push(Op::Box { rect: r, radius, fill: full.map(Fill::from), border: Some(((2.5 * k).round(), line.into())) });
+    let pad = (10.0 * k).round() as i32;
+    s.text(label, Rect { l: r.l + pad, r: r.r - pad, ..r }, PILL, full.map_or(p.text, ink), Align::Center);
+}
+
+/* The whole stack at the layout's own scale, see-through between the bubbles. `hot` is what
+   the pointer is over: its bubble is lifted a shade and its corner is the close button. `now` dates
+   the label line's age. */
+pub fn draw(view: &[(u64, &Alert)], l: &Layout, light: bool, hot: Option<Hit>, now: SystemTime, m: &dyn Measure) -> Scene {
     let p = palette(light);
-    let px = |n: i32| (n as f32 * l.scale).round() as i32;
-    unsafe {
-        SetBkMode(hdc, TRANSPARENT as _);
-        fill(
-            hdc,
-            Rect {
-                l: 0,
-                t: 0,
-                r: l.width,
-                b: l.height,
-            },
-            p.back,
-        );
-        let title_f = font(title_font_px(l.scale), 600, false, "Segoe UI");
-        let small = font(px(SMALL_PX), 400, false, "Segoe UI");
-        let small_u = font(px(SMALL_PX), 400, true, "Segoe UI");
-        let link_f = font(px(SMALL_PX), 600, false, "Segoe UI");
-        let link_u = font(px(SMALL_PX), 600, true, "Segoe UI");
-        let glyph_f = font(px(26), 600, false, "Segoe UI Symbol");
-        let close_f = font(px(11), 400, false, "Segoe UI Symbol");
-        let pen = CreatePen(PS_SOLID, 1, bgr(p.rule));
-        let old_pen = SelectObject(hdc, pen as _);
-
-        for (n, cb) in l.cards.iter().enumerate() {
-            let Some((_, a)) = view.iter().find(|(k, _)| *k == cb.key) else {
-                continue;
-            };
-            let on = |h: Hit| hot == Some(h);
-            let lifted = matches!(hot, Some(Hit::Body(k) | Hit::Action(k) | Hit::Files(k) | Hit::Close(k)) if k == cb.key);
-            if lifted {
-                fill(hdc, cb.card, p.hover);
-            }
-            let tint = a.kind.colour(light);
-            fill(
-                hdc,
-                Rect {
-                    l: 0,
-                    t: cb.card.t,
-                    r: px(STRIP),
-                    b: cb.card.b,
-                },
-                tint,
-            );
-            text(hdc, a.kind.glyph(), cb.glyph, glyph_f, tint, true);
-            let age = format!("{DOT}{}", age_label(now.saturating_duration_since(a.arrived)));
-            two_part(hdc, a.kind.label(), &age, cb.label, (link_f, small), (tint, p.muted));
-            /* the same wrap layout() counted, so the lines land in its rects */
-            let width = cb.title.first().map(|r| r.r - r.l).unwrap_or(0);
-            let lines = wrap(&a.title, width, &|s: &str| width_in(hdc, s, title_f));
-            for (line, r) in lines.iter().zip(cb.title.iter()) {
-                text(hdc, line, *r, title_f, p.text, false);
-            }
-            if let Some(r) = cb.place {
-                text(hdc, &place_label(a), r, small, p.muted, false);
-            }
-            if let Some(r) = cb.pick {
-                two_part(hdc, PICK_HEAD, &a.pick, r, (small, link_f), (p.muted, p.text));
-            }
-            let act = on(Hit::Action(cb.key)) || on(Hit::Body(cb.key));
-            text(hdc, action_label(a), cb.action, if act { link_u } else { link_f }, p.link, false);
-            if let Some(fr) = cb.files {
-                let f = if on(Hit::Files(cb.key)) { small_u } else { small };
-                text(hdc, &files_label(a), fr, f, p.link, false);
-            }
-            let x = if on(Hit::Close(cb.key)) { p.text } else { p.muted };
-            text(hdc, "\u{2715}", cb.close, close_f, x, true);
-            if n + 1 < l.cards.len() || l.more.is_some() {
-                MoveToEx(hdc, px(STRIP), cb.card.b - 1, std::ptr::null_mut());
-                LineTo(hdc, l.width, cb.card.b - 1);
-            }
+    let k = l.scale;
+    let on = |h: Hit| hot == Some(h);
+    let mut s = Scene::new(l.width, l.height, k, None);
+    for cb in &l.cards {
+        let Some((_, a)) = view.iter().find(|(key, _)| *key == cb.key) else {
+            continue;
+        };
+        let over = matches!(hot, Some(Hit::Body(n) | Hit::Action(n) | Hit::Board(n) | Hit::Files(n) | Hit::Close(n)) if n == cb.key);
+        let own = a.kind.colour(light);
+        /* the corner and its outline are one piece under the pointer too */
+        let tint = if on(Hit::Close(cb.key)) { shade(own, light) } else { own };
+        let line = (if a.blocking { LINE_BIG } else { LINE } as f32 * k).round();
+        let body = bubble(cb.card, line, k, true);
+        s.shape(body.clone(), if over { p.hover } else { p.back });
+        let mark = if over { Some(Mark::Cross) } else { mark(a) };
+        if mark.is_some() {
+            s.shape(corner_fill(cb.close, line, k), tint);
         }
-        if let Some(m) = l.more {
-            if hot == Some(Hit::More) {
-                fill(hdc, m, p.hover);
-            }
-            let r = Rect {
-                l: px(16),
-                ..m
-            };
-            let f = if hot == Some(Hit::More) { small_u } else { small };
-            text(hdc, &more_label(l.hidden), r, f, p.muted, false);
+        s.line(body, line, tint);
+        if let Some(mark) = mark {
+            corner_sign(&mut s, cb.close, mark, a.blocking, sign_ink(own, light));
         }
-
-        SelectObject(hdc, old_pen);
-        DeleteObject(pen as _);
-        for f in [title_f, small, small_u, link_f, link_u, glyph_f, close_f] {
-            DeleteObject(f as _);
+        s.text(&label_line(a, now), cb.label, SMALL, p.muted, Align::Left);
+        let title = if a.blocking { TITLE_BIG.0 } else { TITLE.0 };
+        for (r, words) in &cb.title {
+            s.text(words, *r, title, p.text, Align::Left);
+        }
+        if let Some(r) = cb.names {
+            s.text(&names_line(a), r, SMALL, p.muted, Align::Left);
+        }
+        if let Some(r) = cb.pick {
+            s.runs(&[(PICK_HEAD, PICK, p.text), (&a.pick, PICK_NAME, p.text)], r, m);
+        }
+        if let Some(r) = cb.action {
+            pill(&mut s, r, action_label(a), Some(own), on(Hit::Action(cb.key)) || on(Hit::Body(cb.key)), &p);
+        }
+        if let Some(r) = cb.board {
+            pill(&mut s, r, "Board", None, on(Hit::Board(cb.key)), &p);
+        }
+        if let Some(r) = cb.files {
+            pill(&mut s, r, &files_label(a), None, on(Hit::Files(cb.key)), &p);
         }
     }
+    if let Some(r) = l.more {
+        let line = if on(Hit::More) { p.text } else { p.muted };
+        let back = if on(Hit::More) { p.hover } else { p.back };
+        let radius = (r.b - r.t) as f32 / 2.0;
+        s.ops.push(Op::Box { rect: r, radius, fill: Some(back.into()), border: Some(((3.0 * k).round(), line.into())) });
+        s.text(&more_label(l.hidden), r, PILL, p.text, Align::Center);
+    }
+    s
 }
 
 #[cfg(test)]
@@ -851,18 +784,23 @@ mod tests {
             title: "t".into(),
             place: String::new(),
             pick: String::new(),
-            arrived: Instant::now(),
+            arrived: SystemTime::now(),
             blocking,
             card: card.into(),
+            t3: false,
+            t3_title: String::new(),
             question: String::new(),
             files: Vec::new(),
             sound: String::new(),
         }
     }
 
-    /* a fixed-pitch stand-in for the title font: 7 pixels a char */
-    fn mono(s: &str) -> i32 {
-        s.chars().count() as i32 * 7
+    /* a fixed-pitch stand-in for the system's font: 7 logical pixels a char */
+    struct Mono;
+    impl Measure for Mono {
+        fn width(&self, text: &str, _: Style, scale: f32) -> i32 {
+            (text.chars().count() as f32 * 7.0 * scale) as i32
+        }
     }
 
     #[test]
@@ -872,7 +810,6 @@ mod tests {
             "closed", "depth", "info", "needs-you",
         ] {
             let kind = Kind::parse(k).unwrap_or_else(|| panic!("{k}"));
-            assert!(!kind.glyph().is_empty());
             assert_ne!(kind.colour(false), kind.colour(true), "{k} has a light twin");
         }
         assert_eq!(Kind::parse("thread"), Kind::parse("track"), "the senders' old word reads track");
@@ -981,89 +918,90 @@ mod tests {
         assert!(s.visible().iter().any(|(_, a)| a.blocking));
     }
 
+    fn mid(r: Rect) -> (i32, i32) {
+        ((r.l + r.r) / 2, (r.t + r.b) / 2)
+    }
+
     #[test]
-    fn the_layout_scales_and_the_hit_test_reads_it() {
-        let a = Alert {
-            files: vec![File {
-                id: "Q1".into(),
-                index: 0,
-                name: "a.md".into(),
-            }],
-            ..alert(Kind::Blocker, true, "http://127.0.0.1:1/s/q/Q1")
-        };
+    fn the_presses_and_the_corner_hit_and_the_air_between_does_not() {
+        let file = File { id: "Q1".into(), index: 0, name: "a.md".into() };
+        let a = Alert { t3: true, files: vec![file], ..alert(Kind::Blocker, true, "http://127.0.0.1:1/s/q/Q1") };
         let b = alert(Kind::Done, false, "");
         let view = vec![(1, &a), (2, &b)];
-        let l = layout(&view, 1, 96, 0, &mono);
-        /* a blocker with no names still says it blocks work; a plain card has
-           no context line at all */
-        let (ha, hb) = (106, 88);
-        assert_eq!(card_h(&a, 1), ha);
-        assert_eq!(card_h(&b, 1), hb);
-        assert_eq!(l.width, WIDTH);
-        assert_eq!(l.height, ha + hb + MORE_H);
+        let l = layout(&view, 1, 96, 0, &Mono);
+        let at = |r: Rect| hit(&l, mid(r).0, mid(r).1);
+        let (c, d) = (&l.cards[0], &l.cards[1]);
+        assert_eq!(at(c.action.unwrap()), Some(Hit::Action(1)));
+        assert_eq!(at(c.board.unwrap()), Some(Hit::Board(1)));
+        assert_eq!(at(c.files.unwrap()), Some(Hit::Files(1)));
+        assert!(c.action.unwrap().r < c.board.unwrap().l && c.board.unwrap().r < c.files.unwrap().l);
+        assert!(d.action.is_none() && d.board.is_none() && d.files.is_none(), "one press is the whole bubble");
+        assert_eq!(at(d.label), Some(Hit::Body(2)));
+        for c in [c, d] {
+            assert_eq!(at(c.close), Some(Hit::Close(c.key)));
+            assert!(c.close.r - c.close.l >= 24 && c.close.b - c.close.t >= 24);
+            assert_eq!(hit(&l, c.close.l + 3, c.close.b - 3), Some(Hit::Body(c.key)), "the corner is round");
+            assert_eq!(at(c.tail), Some(Hit::Body(c.key)), "the tail is the bubble's");
+        }
+        assert_eq!(hit(&l, WIDTH / 2, (c.card.b + d.card.t) / 2), None);
+        assert_eq!(at(l.more.unwrap()), Some(Hit::More));
+        assert_eq!(hit(&l, WIDTH / 2, l.height - 5), None, "beside the pill is air too");
         assert_eq!(l.hidden, 1);
-        assert!(l.cards[0].files.is_some() && l.cards[0].place.is_some());
-        assert!(l.cards[1].files.is_none() && l.cards[1].place.is_none());
-        let c = &l.cards[0];
-        assert_eq!(hit(&l, c.close.l + 2, c.close.t + 2), Some(Hit::Close(1)));
-        assert_eq!(hit(&l, c.action.l + 2, c.action.t + 2), Some(Hit::Action(1)));
-        let f = c.files.unwrap();
-        assert_eq!(hit(&l, f.l + 2, f.t + 2), Some(Hit::Files(1)));
-        assert!(c.close.b <= c.title[0].t + 2, "the close box sits in the label row");
-        assert_eq!(hit(&l, 30, ha + 5), Some(Hit::Body(2)));
-        assert_eq!(hit(&l, 30, ha + hb + 5), Some(Hit::More));
-        assert_eq!(hit(&l, 30, l.height + 5), None);
-        let big = layout(&view, 0, 144, 0, &|s: &str| mono(s) * 3 / 2);
-        assert_eq!(big.width, WIDTH * 3 / 2);
-        assert_eq!(big.height, (ha + hb) * 3 / 2);
-        assert!(big.more.is_none());
+        assert!(l.more.unwrap().b <= l.height && d.tail.b <= l.height);
+        let big = layout(&view, 1, 192, 0, &Mono);
+        assert_eq!((big.width, big.height), (l.width * 2, l.height * 2));
+        assert!(layout(&view, 0, 96, 0, &Mono).more.is_none());
     }
 
     #[test]
     fn every_line_of_a_full_card_has_its_own_row() {
         let a = Alert {
-            title: "Q512 needs you: which carrier for the band, the output style or a hook that rewrites each turn?".into(),
+            title: "Q512 needs you: which carrier for the band, the output style or a hook that rewrites each turn of the chat?".into(),
             place: "tidewatch \u{00B7} the board".into(),
             pick: "the output style".into(),
+            files: vec![File { id: "Q1".into(), index: 0, name: "a-long-file-name-".repeat(6) }],
             ..alert(Kind::Blocker, true, "u")
         };
-        let view = vec![(1, &a)];
-        let l = layout(&view, 0, 96, 0, &mono);
+        let l = layout(&[(1, &a)], 0, 96, 0, &Mono);
         let c = &l.cards[0];
-        assert_eq!(c.title.len(), 2, "what happened wraps to a second line");
-        let (p, k) = (c.place.unwrap(), c.pick.unwrap());
-        assert!(c.label.b <= c.title[0].t && c.title[0].b <= c.title[1].t);
-        assert!(c.title[1].b <= p.t && p.b <= k.t && k.b <= c.action.t, "label, title, names, pick, links");
-        assert!(c.action.b <= c.card.b);
-        assert_eq!(l.height, 10 + 18 + 2 + 40 + 2 + 18 + 18 + 6 + 20 + 10);
+        assert_eq!(c.title.len(), 3, "a blocker's title takes three lines");
+        let rows: Vec<Rect> = [c.label].into_iter().chain(c.title.iter().map(|(r, _)| *r)).chain([c.names.unwrap(), c.pick.unwrap(), c.action.unwrap()]).collect();
+        assert!(rows.windows(2).all(|w| w[0].b <= w[1].t), "{rows:?}");
+        assert!(c.action.unwrap().b < c.card.b);
+        let clear = |r: Rect| !in_corner(c.close, 1.0, r.r + 4, r.t);
+        assert!(clear(c.label) && clear(c.title[0].0) && c.title[1].0.r == TEXT_R, "only the lines beside the corner end before it");
+        assert!(c.files.unwrap().r <= TEXT_R, "a long file name gives way");
+        let calm = Alert { blocking: false, kind: Kind::Done, ..a.clone() };
+        assert_eq!(layout(&[(1, &calm)], 0, 96, 0, &Mono).cards[0].title.len(), 2);
+        /* a chat title reaches a card only through the T3 path, and adds no line */
+        let stray = Alert { t3_title: "Gauge feeds".into(), ..a.clone() };
+        assert_eq!(names_line(&stray), a.place);
+        let t3 = Alert { t3: true, ..stray };
+        assert!(names_line(&t3).starts_with("Gauge feeds") && names_line(&t3).ends_with(&a.place));
+        assert_eq!(layout(&[(1, &t3)], 0, 96, 0, &Mono).height, l.height);
     }
 
     #[test]
-    fn three_full_cards_and_the_more_line_fit_the_corner() {
-        let full = |k| Alert {
-            title: "x ".repeat(80),
-            place: "p".into(),
-            pick: "q".into(),
-            ..alert(k, true, "u")
-        };
-        let (a, b, c, d) = (full(Kind::Blocker), full(Kind::Question), full(Kind::Handoff), full(Kind::Track));
+    fn a_stack_taller_than_the_room_waits_behind_the_pill() {
+        let full = |k, blocking| Alert { title: "x ".repeat(80), place: "p".into(), pick: "q".into(), ..alert(k, blocking, "u") };
+        let (a, b, c) = (full(Kind::Blocker, true), full(Kind::Question, false), full(Kind::Track, false));
         let view = vec![(1, &a), (2, &b), (3, &c)];
-        let l = layout(&view, 1, 96, 0, &mono);
+        let l = layout(&view, 1, 96, 0, &Mono);
         /* 1366x768 at 100 percent leaves about 728 above the taskbar */
-        assert!(l.height <= 480, "{} logical pixels", l.height);
-        let tall = layout(&view, 1, 192, 0, &|s: &str| mono(s) * 2);
-        assert!(tall.height <= 1000 - 48, "1080p at 200 percent: {}", tall.height);
-        /* a screen shorter than the stack sends the oldest non-blocker to the more line */
-        let mixed = vec![(1, &a), (2, &b), (4, &d)];
-        let b2 = Alert { blocking: false, ..b.clone() };
-        let mixed2 = vec![(1, &a), (2, &b2), (4, &d)];
-        let short = layout(&mixed2, 0, 96, l.height - 100, &mono);
-        assert_eq!(short.cards.len(), 2);
+        assert!(l.height <= 728 - 2 * 12, "{} logical pixels", l.height);
+        let short = layout(&view, 0, 96, l.height - 60, &Mono);
+        assert_eq!(short.cards.iter().map(|c| c.key).collect::<Vec<_>>(), [1, 3], "the oldest that does not block went first");
         assert_eq!(short.hidden, 1);
-        assert!(short.height <= l.height - 100);
-        assert!(short.cards.iter().all(|c| c.key != 2), "the non-blocker went first");
-        assert_eq!(layout(&mixed, 0, 96, 50, &mono).cards.len(), 1, "one card always draws");
-        /* the corner: the desktop app's window over it lifts the stack clear of its toast */
+        assert!(short.height <= l.height - 60);
+        /* one card always draws, and in less room than it wants its title gives way */
+        let alone = layout(&view[..1], 0, 96, 0, &Mono);
+        let tight = layout(&view[..1], 0, 96, alone.height - 30, &Mono);
+        assert!(tight.height <= alone.height - 30 && !tight.cards[0].title.is_empty());
+        assert_eq!(layout(&view, 0, 96, 50, &Mono).cards.len(), 1);
+    }
+
+    #[test]
+    fn the_corner_stands_over_the_app_s_own_toast() {
         let work = Rect { l: 0, t: 0, r: 2560, b: 1392 };
         let at = |wins: &[AppWin]| {
             let (x, y, _) = corner(work, 12, wins, APP_TOAST_ZONE);
@@ -1079,38 +1017,22 @@ mod tests {
         assert_eq!(at(&[left_half, app]), (2548, y), "the covering window wins over a foreground one off the corner");
         assert_eq!(at(&[left_half]), (2548, 1380), "an app window off the corner leaves it");
         assert_eq!(at(&[AppWin { minimized: true, ..app }]), (2548, 1380), "a minimized app leaves it");
-        /* the lifted stack still fits three full cards on a 1366x768 screen */
-        let small = Rect { l: 0, t: 0, r: 1366, b: 728 };
-        let (_, y, _) = corner(small, 12, &[AppWin { rect: small, ..app }], APP_TOAST_ZONE);
-        assert!(l.height <= y - 12, "{} in {}", l.height, y - 12);
-    }
-
-    #[test]
-    fn the_wrap_breaks_at_a_space_and_hands_the_rest_to_line_two() {
-        assert_eq!(wrap("short", 100, &mono), vec!["short"]);
-        assert_eq!(wrap("", 100, &mono), vec![""]);
-        /* 14 chars fit in 100 px */
-        assert_eq!(wrap("one two three four five", 100, &mono), vec!["one two three", "four five"]);
-        assert_eq!(wrap("abcdefghijklmnopqrstuvwxyz end", 100, &mono), vec!["abcdefghijklmn", "opqrstuvwxyz end"]);
-        let long = wrap(&"word ".repeat(40), 100, &mono);
-        assert_eq!(long.len(), 2, "never a third line; the painter ends line two with an ellipsis");
-        assert_eq!(wrap("\u{00E9}\u{00E9}\u{00E9}", 14, &mono), vec!["\u{00E9}\u{00E9}", "\u{00E9}"], "cuts on a char boundary");
     }
 
     #[test]
     fn the_label_line_names_the_kind_and_its_age() {
-        assert_eq!(age_label(Duration::from_secs(0)), "just now");
-        assert_eq!(age_label(Duration::from_secs(59)), "just now");
-        assert_eq!(age_label(Duration::from_secs(60)), "1 min ago");
-        assert_eq!(age_label(Duration::from_secs(150)), "2 min ago");
-        assert_eq!(age_label(Duration::from_secs(3600 * 3)), "3 hr ago");
-        assert_eq!(age_label(Duration::from_secs(86400)), "1 day ago");
-        assert_eq!(age_label(Duration::from_secs(86400 * 3)), "3 days ago");
+        let age = |s: u64| age_label(Duration::from_secs(s));
+        assert_eq!(age(59), age(0));
+        assert_ne!(age(60), age(59));
+        for (secs, says) in [(150, "2 min"), (3600 * 3, "3 hr"), (86400, "1 day"), (86400 * 3, "3 days")] {
+            assert_eq!(age(secs), says);
+        }
         let mut a = alert(Kind::Blocker, true, "");
-        let t0 = Instant::now();
+        let t0 = SystemTime::now();
         a.arrived = t0;
-        assert_eq!(label_line(&a, t0), "Blocking question \u{00B7} just now");
-        assert_eq!(label_line(&a, t0 + Duration::from_secs(125)), "Blocking question \u{00B7} 2 min ago");
+        let later = label_line(&a, t0 + Duration::from_secs(125));
+        assert!(later.starts_with(Kind::Blocker.label()) && later.ends_with("2 min"));
+        assert_ne!(label_line(&a, t0), later, "the timer repaints on this");
         let words: Vec<&str> = [
             Kind::Question, Kind::Blocker, Kind::Answer, Kind::Track, Kind::Handoff,
             Kind::Done, Kind::Dropped, Kind::Closed, Kind::Depth, Kind::Info, Kind::NeedsYou,
@@ -1122,8 +1044,6 @@ mod tests {
         unique.sort_unstable();
         unique.dedup();
         assert_eq!(unique.len(), words.len(), "one label per kind");
-        assert_eq!(place_label(&alert(Kind::Blocker, true, "")), "blocks work");
-        assert_eq!(place_label(&alert(Kind::Done, false, "")), "");
     }
 
     #[test]
@@ -1136,12 +1056,11 @@ mod tests {
             index: 0,
             name: "plan.md".into(),
         });
-        assert_eq!(files_label(&a), "Open plan.md");
+        assert_eq!(files_label(&a), "plan.md");
         a.files.push(a.files[0].clone());
-        assert_eq!(files_label(&a), "Open files (2)");
+        assert_eq!(files_label(&a), "2 files");
         assert_eq!(action_label(&alert(Kind::Done, false, "")), "Open board");
         assert_eq!(action_label(&alert(Kind::Handoff, false, "u")), action_label(&alert(Kind::Track, false, "u")));
-        assert_eq!(more_label(4), "+4 more, open the board");
-        assert_eq!(bgr(0x112233), 0x332211);
+        assert!(more_label(4).contains("+4"));
     }
 }
