@@ -1,0 +1,28 @@
+<!-- guide: public after 0.10.1 -->
+# What AskerDo writes, and where
+
+Every file AskerDo writes on a PC with the Claude Code plugin. AskerDo for T3 writes more, after you agree to its list: [what it changes](../t3/install.md#what-it-changes).
+
+|Path|Content|
+|-|-|
+|`~/.claude/output-styles/askerdo.md`|the contract, as a generated output style ending with its desktop and terminal sections (where the mod runs it adds the session's one to the prompt); rewritten whole on every change|
+|`~/.claude/settings.json`|one key, `"outputStyle": "AskerDo"`; every other setting is preserved. A session start that finds the style's earlier lowercase name `"askerdo"` there rewrites it to `"AskerDo"`, after the same backup copy. On a yes to the auto-update offer, also `autoUpdate` on the `askerdo` entry under `extraKnownMarketplaces` when that entry is there|
+|`~/.claude/plugins/known_marketplaces.json`|on a yes to the auto-update offer, `"autoUpdate": true` on the `askerdo` entry, the switch `/plugin` shows under Marketplaces; every other key is preserved|
+|`~/.claude/settings.json.bak` (then `.bak1`, ...)|copy taken before that key is written, which normally happens once|
+|`<data>/config.json`|your saved options, custom rules included|
+|`.claude/questions/<session-id>/` (in each project)|the session's question queue in text queue mode: one markdown file per registered question plus its index. Untracked working state the model never stages; add `.claude/questions/` to your repo's ignore rules if the git-status noise bothers you|
+|`AGENTS.override.md` (in a project that keeps an `AGENTS.md`)|on a board PC, for Codex, which reads it in place of `AGENTS.md` while Claude Code never reads it: `AGENTS.md`'s text, then the rules in force on the board for the project's agents each procedure card that binds the project (what sets it off and the file holding its steps), and each decision governing the project's files or commands ("When editing `src/gen/**`: ..."), within the project instruction budget Codex reads (`project_doc_max_bytes`, 32 KiB unless the project's or the user's Codex config sets it). What does not fit goes to `AGENTS.override.rest.md` beside it, which the override names with a count of what it holds. When a Claude session starts in a Git repo with an `AGENTS.md` at its top, AskerDo refreshes changed instructions unless T3 says another agent started the thread. The repo's `.git/info/exclude` keeps both files out of Git. Use `askerdo codex refresh` to refresh them explicitly. AskerDo never creates an `AGENTS.md`, and an `AGENTS.override.md` it did not write is left alone|
+|`~/.claude/askerdo/`|a board PC's folder, outside every repo: the CLI launcher, the local server's state, the answer inboxes and the log ([what each holds](architecture.md#files-on-disk))|
+|`~/.claude/askerdo/board/notify.json`|this PC's notification settings and its notification destinations, keys included, readable by you alone and never sent to the board; `destinations-state.json` and `destinations-sent.json` beside it hold each destination's last failure and the sends a settled question takes back ([notification destinations](troubleshooting.md#notification-destinations))|
+|`~/.claude/askerdo/board-host/`|on a PC that hosts its board: the board's database, its daily copies (unless the `boardBackups` setting names another folder), `host.json` and `board.log` ([a board on this PC](board-setup.md#a-board-on-this-pc))|
+|`~/.askerdo/t3/`|only on a PC with T3 Code: the address and key T3's panel and hooks reach this PC's local server by, renewed while it runs, and what the panel last showed of each thread. The T3 package changes more, after you agree to its list ([what it changes](../t3/install.md#what-it-changes))|
+|`<data>/handoffs/`, `<data>/kept/`|the loose-file, worktree and branch lists of each handoff written on this PC and the dispositions kept per repo; they stay on this PC, and the board holds only each repo's pass-or-fail summary|
+|`<data>/queued-answers.json`|answers you queued on a question card until **Send**, by session; they stay on this PC|
+|`<data>/onboard/<project>/`|the onboard and doctor work folder: `facts.json`, the doctor's `checkup.json`, `proposal.json`, `plan.json`, the rehearsal report and `manifest.json`, which the undo reads; it stays on this PC|
+|`<data>/sweeps/`|each sweep's folder (the session digests, the filtered candidates, the board scan and the reader's brief), the newest five kept, and `last.json`, the time of this PC's last sweep of each project; read from the app's transcripts, which the sweep never writes|
+|`<data>/claude-chat-preferences.md`|the claude.ai text as last exported|
+|`<data>/sync.log`|one line per state change, warning, or error; a run that changes nothing logs nothing|
+|`<data>/commit-links.log`|a line for each time a handoff, a resume or `coverage --scan` could not link the commits whose subjects lead with a task id|
+|`<data>/last-sync`|zero-byte stamp, touched by every flagless sync run, that collapses the harness's duplicate hook spawns to one set of messages|
+
+`<data>` is this PC's folder, `~/.claude/askerdo/pc/`. It sits outside the plugin's own data directory and outside the versioned plugin cache, like the rest of `~/.claude/askerdo/`, so a plugin update, an uninstall or a marketplace remove never deletes your options, the launcher path or the inboxes; the records live on the board server. Where this PC's files are still in the plugin data directory (`~/.claude/plugins/data/askerdo-askerdo/` or a sibling holding `config.json`), they are read there until the next session start copies them into `pc/`, which leaves the old folder as it was.

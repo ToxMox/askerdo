@@ -226,6 +226,16 @@ A profile name is lowercase letters, digits and dashes, at most 40. `profile sho
 
 `profile rule-add` on a slug the profile already holds replaces that line and prints the words it replaced; `profile rule-undo` puts them back. When two profiles held on one record set the same setting, the one added or changed last wins, and the command says which one it wins over. `profile list --rules` shows each slug with its words. `profile rule-rename` moves a line to a new slug with its words, audience and ruling. A line from a ruling changes only with a newer ruling, except that the session that made a change puts it back with `profile rule-undo <profile> <n>`, the history number the change printed; another session's change stays locked.
 
+## Task placement
+
+A session files work it finds on the track it holds at once, ahead of what needs it or, when nothing waits on it, first among the ready work; last on that track or anywhere off it, it asks you first. Three roads take that question away, each yours to turn on:
+
+- **A go answer.** A planned set of moves across tracks is asked once, as one question. Your yes carries every placement under the task it gates until that task closes.
+- **The tray.** The tray's right-click menu has **Task placement bypass**: every session or one session, for a time from your list, one session until it ends, or every session until you turn it off. Any tray switch outranks the setting.
+- **The Task placement setting.** On the Settings tab's Sessions sub-tab: `ask me`, the built-in, or `let the model choose`, at any layer, the more specific layer winning. It changes by your press.
+
+Under each road a move lands at the place named, another session's running task included, and agents draft lists of moves that their session applies.
+
 ## Related
 
 - [Reply rules](reply-rules.md): every reply rule with an example, and which settings change which rules.

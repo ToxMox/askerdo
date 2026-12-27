@@ -77,9 +77,9 @@ git diff --stat -- test/fixtures
 
 Read the fixture diff: it should show the new rule text and nothing else.
 
-### 8. README and CHANGELOG
+### 8. The guide and CHANGELOG
 
-Edit `README.md`: the options wording and the "What it writes, and where" table. Edit `CHANGELOG.md`: one bullet under `## Unreleased`, a short paragraph (the lead clause, the ruling it answers, what changed, the measured numbers).
+Edit `docs/guide/files.md` when the option changes what AskerDo writes on a PC, and `docs/guide/claude.md` when it changes what a skill does. Edit `CHANGELOG.md`: one bullet under `## Unreleased`, a short paragraph (the lead clause, the ruling it answers, what changed, the measured numbers).
 
 ### 9. Run the build
 
@@ -110,7 +110,8 @@ git status --short
 - `skills/configure/SKILL.md`: the interview list.
 - `test/builder.test.mjs`: the case configs the fixture regen copies verbatim.
 - `test/fixtures/`: the golden fixtures, regenerated never hand-edited.
-- `README.md`: options wording and the what-it-writes table.
+- `docs/guide/files.md`: the table of what AskerDo writes.
+- `docs/guide/claude.md`: the six skills.
 - `CHANGELOG.md`: the Unreleased bullet.
 - `scripts/build.mjs`: writes and checks `docs/guide/reply-rules.md`.
 - `docs/guide/reply-rules.md`: the generated rules page.

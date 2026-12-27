@@ -178,7 +178,7 @@ The icon wears one of three faces: nothing waiting, questions waiting, or a ques
 |Add a PC|A page on the local server that mints a join code.|
 |Notification settings|Which alerts show, quiet hours, sounds, and a test button for the popup.|
 |Pause notifications|For an hour, until tomorrow morning, or until you resume; the line reads `Paused until 15:40` while a pause holds.|
-|Task placement bypass|Lets every session, or one, [place the work it finds](../../README.md#task-placement) without asking, for a time you pick.|
+|Task placement bypass|Lets every session, or one, [place the work it finds](settings-and-rules.md#task-placement) without asking, for a time you pick.|
 |Exit|Closes the icon until the local server next starts.|
 
 Alerts draw as cards of AskerDo's own, by the tray corner on Windows and at the top right on a Mac, where they also show during a Focus and follow the Mac's alert volume: a blocking question, a new open question, a question closed or woken, a task done or dropped, a plan or workstream closed, and one summary card when many arrive at once. Each kind can be switched off on the Notification settings page. On Windows the tray is also the one program that opens the files and folders a record links, and a Start Menu entry named AskerDo opens the board. On a Mac the local server opens them, and **Show in Finder** takes the place of Open With.

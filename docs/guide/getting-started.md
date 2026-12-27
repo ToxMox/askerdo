@@ -137,6 +137,12 @@ Never remove the marketplace to update: a remove uninstalls the plugin. Your opt
 
 For updates with no command, turn on the Claude app's auto-update for AskerDo: `/askerdo:configure` offers it once on each PC, and `askerdo settings set pluginUpdates on` (or the Settings tab's Plugin auto-update row) turns it on later. It sets the switch that `/plugin` shows under Marketplaces, which the desktop app has no panel for: `"autoUpdate": true` on the `askerdo` entry in `~/.claude/plugins/known_marketplaces.json`, and on the `askerdo` entry under `extraKnownMarketplaces` in `~/.claude/settings.json` when that entry is there. Claude Code then fetches a new release in the background as a session starts, and the next session runs it. `askerdo status` says whether it is on.
 
+## Uninstall
+
+`claude plugin uninstall askerdo@askerdo`, then delete `~/.claude/output-styles/askerdo.md` and remove the `"outputStyle"` line from `~/.claude/settings.json`; the plugin never edits your settings on the way out, and Claude Code falls back to its default style once that line is gone. An uninstall never touches `~/.claude/askerdo/`: your saved options and board join in `pc/` stay for a later reinstall, and a board on this PC under `board-host/` stays too. Your questions are yours, so delete that directory by hand if you want no trace.
+
+AskerDo for T3 has a removal of its own: [Remove it](../t3/install.md#remove-it).
+
 ## Where to go next
 
 - [Daily use](daily-use.md): the band, the status line, the pane and every `/askerdo` command.

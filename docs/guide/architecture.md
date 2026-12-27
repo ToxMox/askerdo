@@ -51,6 +51,19 @@ The local server starts at login through a scheduled task on Windows (`lib/board
 
 ## Working on the code
 
+```sh
+node scripts/run-tests.mjs       # the tests: golden fixtures, sandboxed sync, the contract save and the rest
+node scripts/build.mjs           # write docs/guide/reply-rules.md, the generated part of docs/guide/cli.md and server/version.json
+node scripts/build.mjs --check   # verify those are current
+node hooks/board-server.mjs      # run this PC's local server, print its URL
+node server/cli.mjs serve --db F # run a board server on a database file (the container runs this)
+node scripts/build-viewer.mjs    # dev-side: rebuild the vendored viewer assets under assets/ from pinned versions
+node scripts/build-tray.mjs      # dev-side: rebuild assets/askerdo-tray.exe from tray/ and its licence notices
+claude plugin validate .         # manifest sanity
+```
+
+The golden fixture bodies were produced by the original configurator page's generator, so the tests prove the extraction stayed byte-faithful; they pin the whole output-style file, frontmatter included. The rules page is written from the builder's own output, so page and plugin can never drift. There is no CI: the release procedure runs the tests, the build check, manifest validation and the plugin tests locally. The `assets/` directory is committed prebuilt so the runtime stays zero-dependency.
+
 - The nine places a new option touches, as exact steps: [docs/procedures/add-config-option.md](../procedures/add-config-option.md).
 - Recurring operations (tests, release, a new option) as exact steps: [docs/procedures/](../procedures/README.md).
 - The tray's contract with the local server: [tray/README.md](../../tray/README.md).

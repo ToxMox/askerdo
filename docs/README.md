@@ -7,6 +7,7 @@ This folder holds two kinds of document: the guide, written for people, and the 
 |Page|For|
 |-|-|
 |[Getting started](guide/getting-started.md)|Install on one PC, set up your replies, the first question, what a board adds|
+|[AskerDo in the Claude app and Claude Code](guide/claude.md)|A tour in pictures, and the six skills|
 |[Daily use](guide/daily-use.md)|The band, the status line, the pane's tabs, answering, and each `/askerdo` command|
 |[Concepts](guide/concepts.md)|Questions, workstreams, tracks, handoffs, the depth meter, profiles, knowledge, decisions, procedures|
 |[Set up a board](guide/board-setup.md)|Running the board server: Docker, ports, the data volume, tokens, backups, upgrades|
@@ -17,6 +18,7 @@ This folder holds two kinds of document: the guide, written for people, and the 
 |[Doctor a project](guide/doctor.md)|Checking a project already on the board and fixing what drifted|
 |[Reply rules](guide/reply-rules.md)|Every rule of the reply contract, with an example of each|
 |[Settings and rules](guide/settings-and-rules.md)|Reply settings, profiles and their layers, rule lines|
+|[What AskerDo writes, and where](guide/files.md)|Every file on your computer|
 |[CLI reference](guide/cli.md)|Every `askerdo` verb|
 |[Troubleshooting](guide/troubleshooting.md)|The board offline, paused notifications, a stuck track, the logs|
 |[Architecture](guide/architecture.md)|The parts and how a question travels between them|
