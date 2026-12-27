@@ -12,11 +12,11 @@ import { seal } from '../integration/t3/install/package.mjs';
 import { endTree } from '../integration/t3/install/system.mjs';
 import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs';
 import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
-import { readyWindow } from '../integration/t3/install/ready.mjs';
+import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
 import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
-import { buildDue, buildOf, startUpdateWatch, updateWatch, windowFollows } from '../lib/t3-update.mjs';
+import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
 import { pcDir } from '../lib/node-helpers.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 import { image } from './helpers/t3-native-image.mjs';
@@ -176,6 +176,7 @@ test('a PC makes the window for its new T3 only when the user turned that on, an
   assert.equal(step({ was: was({ state: 'changed' }) }), 'rest');
   assert.equal(step({ was: was({ state: 'changed', id: 'older' }) }), 'build', 'a newer AskerDo can follow');
   assert.equal(step({ was: was({ state: 'changed' }), running: t3(6740) }), 'build');
+  assert.equal(step({ was: was({ state: 'waiting', how: 'ready ', again: now + 1 }), how: 'on ' }), 'build', 'another choice is looked at once');
 
   const local = tempDir('askerdo-t3-', t), base = join(local, 'AskerDo-T3'), exe = join(local, 'Programs/t3code/T3 Code (Nightly).exe');
   mkdirSync(join(exe, '..'), { recursive: true });
@@ -215,7 +216,18 @@ test('a build ends when another AskerDo is installed meanwhile, and the next loo
   process.env.ASKERDO_SANDBOX_HOME = home;
   t.after(() => { if (before === undefined) delete process.env.ASKERDO_SANDBOX_HOME; else process.env.ASKERDO_SANDBOX_HOME = before; });
   mkdirSync(pcDir(), { recursive: true });
-  writeFileSync(join(pcDir(), 'config.json'), '{"t3Build":"on"}');
+  const set = t3Build => writeFileSync(join(pcDir(), 'config.json'), JSON.stringify({ t3Build, t3Builder: 'http://127.0.0.1:9#' + publicOf(newKey()) }));
+  assert.equal(t3Follow().mode, 'ready', 'a PC that never saved a setting has the default');
+  writeFileSync(join(pcDir(), 'config.json'), '{');
+  assert.equal(t3Follow().mode, 'off', 'what cannot be read turns nothing on');
+  // A PC that takes finished windows alone never makes one, says nothing while there is none, and looks again later.
+  set('ready');
+  await follow(at, data, t3(6733));
+  assert.ok(buildOf(local).state === 'waiting' && buildOf(local).again > Date.now() && !existsSync(join(base, 'build')));
+  assert.deepEqual(windowFollows(local), {});
+  assert.ok(buildOf(local).tries === 0 && buildOf(local).waits === 1, 'looking again is no failed build');
+  rmSync(join(base, 'build.json'));
+  set('on');
   const over = follow(at, data, t3(6733));
   assert.equal(buildOf(local).state, 'making');
   // T3's windows show the part the build says it is at.
@@ -267,8 +279,12 @@ test('a PC takes only a finished window the builder signed for its own AskerDo a
   await refused('for another AskerDo');
   offer(signed({ ...facts, sha256: 'c'.repeat(64) }, pem));
   await refused('other bytes');
-  // The builder is still at it, so the PC waits for it.
   rmSync(join(web, name + '.json'));
+  const asked = async said => { writeFileSync(join(web, 'builder.json'), JSON.stringify(said)); return offered(address + '#' + publicOf(pem), { commit, t3: version }); };
+  assert.equal(await asked({ serves: ['b'.repeat(40)] }), 'older', 'it makes none for this AskerDo');
+  assert.equal(await asked({ serves: [commit], making: { commit, t3: version, since: Date.now() } }), 'making');
+  assert.equal(await asked({ serves: [commit], making: { commit, t3: version, since: Date.now() - 2 * 3600000 } }), null, 'that build was cut off');
+  // The builder is still at it, so the PC waits for it.
   writeFileSync(join(web, 'builder.json'), JSON.stringify({ making: { commit, t3: version } }));
   setTimeout(() => offer(signed(facts, pem)), 100);
   assert.equal((await take()).selected, facts.selected);

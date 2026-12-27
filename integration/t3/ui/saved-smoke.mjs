@@ -281,7 +281,7 @@ if (import.meta.main) await withReplay(async ({ openPage }) => {
   // The panel too, with every tab, since a PC that builds this for a new T3 runs no other check that draws it.
   if (!errors.length) try {
     await page.setViewportSize({ width: 1360, height: 880 });
-    await page.getByRole('button', { name: 'AskerDo workspace and activity' }).click();
+    await page.locator('[data-askerdo-toggle]').first().click();
     const panel = page.getByRole('complementary', { name: 'AskerDo' });
     for (const name of ['Questions', 'Tracks', 'Activity', 'Now']) {
       await panel.getByRole('tab', { name: new RegExp('^' + name) }).click();

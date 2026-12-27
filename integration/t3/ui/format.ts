@@ -10,6 +10,8 @@ export function duration(ms: number) {
   return hr >= 24 ? Math.floor(hr / 24) + "d " + hr % 24 + "h" :
     hr > 0 ? hr + "h " + min % 60 + "m" : min + "m";
 }
+// A flag such as --live stays whole at a line's end: a browser breaks after each of its dashes.
+export const wholeFlags = (text: string) => text.replace(/(?<=^|\s)-{1,2}(?=\w)/g, dashes => dashes.replaceAll("-", "-\u2060"));
 export const age = (at?: number | null) => at != null && at <= Date.now() ? duration(Date.now() - at) : null;
 
 // A key or password in a command or an agent's words.

@@ -79,7 +79,7 @@ export function NowView() {
   return <div ref={root} data-askerdo-now="" className="space-y-5 text-xs">
     {(sources.length > 0 || calls.length > 0 || told.length > 0 || asking.length > 0 || stuck.length > 0) && <Section title="Needs you" name="needs">
       {(asking.length > 0 || stuck.length > 0) && <ul className="space-y-1.5">
-        {asking.map(agent => <WaitingRow key={agent.id()} name={agent.name} kind={agent.request === "approval" ? "needs your approval" : "has a question for you"} words={agent.doing || agent.said}
+        {asking.map(agent => <WaitingRow key={agent.id()} name={agent.name} kind={agent.request === "approval" ? "needs your approval" : "has a question for you"} words={agent.said}
           open={session.roster?.actions?.open && agent.chat ? () => session.roster!.actions!.open!(agent) : undefined} />)}
         {stuck.map(row => <WaitingRow key={row.id()} name={row.name} kind="waits for you" words={row.command} open={undefined} />)}
       </ul>}
@@ -121,7 +121,7 @@ export function NowView() {
       held={task => gating(task)[0]?.name} />
     <BackgroundSection rows={background} />
     {track && <ReadySection ready={track.ready} open={id => go("Tracks", { record: id })} all={() => go("Tracks", { section: "ready" })} />}
-    <FinishedSection rows={done} open={id => go("Tracks", { record: id })} />
+    <FinishedSection rows={done} />
     {project?.failed && !stale && <p role="status" className={"flex flex-wrap items-center gap-x-2 " + muted}>{project.failed}
       <button type="button" className={calm + " underline underline-offset-2"} onClick={() => void project.refresh()}>Try again</button></p>}
   </div>;

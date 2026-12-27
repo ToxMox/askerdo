@@ -5,7 +5,6 @@ import { activeStep, backgroundRows } from "./agents";
 import { useBuildNotice } from "./buildNotice";
 import { builtFor, nativeBoard, nativeFinish, styleNote as defaultStyle, workRequest } from "./built";
 import { Commands, Rings, Strip } from "./chatSlots";
-import { DockButton } from "./DockButton";
 import { draftReview } from "./handoffBatch";
 import { checkHandoffDrafts } from "./handoffDrafts";
 import { Limits, RowLimits } from "./Limits";
@@ -316,7 +315,6 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
       onChanges={isGitRepo ? addDiffSurfaceStable : undefined} limits={<Limits {...limits} />} version={version} {...view} />
   ) : null;
   return {
-    button: key ? <DockButton dock={dock} context={activeContextWindow} compacting={isCompacting} {...view} /> : null,
     rings: key ? <RowLimits {...limits} environment={environmentId} busy={pendingApprovals.length > 0 || pendingUserInputs.length > 0} open={openUsage} /> : null,
     room: dock.id, panel, strip: view.strip, commands: !!view.command, take, movesToStash,
     route, jumps, rows: view.answers, desk: view.desk, inline: view.inline,

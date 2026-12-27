@@ -5,9 +5,10 @@ import type { Decision, Panel, TextQuestion } from "./desktop";
 import { age } from "./format";
 import { laterSteps, pastSteps, stepsOf } from "./onTask";
 import { Tooltip } from "./HoverCard";
-import { completed, sky, success, violet } from "./palette";
+import { sky, success, violet } from "./palette";
 import { boardLocator, PanelContext } from "./panelContext";
 import { useBoardPage } from "./RecordLink";
+import { StepBar } from "./SharedParts";
 import { stateColors, type WorkState } from "./stateColors";
 import { StationMark, type MarkKind, type Row } from "./StationRow";
 import { muted, pressable, tiny } from "./styles";
@@ -32,15 +33,6 @@ export function TaskJump({ row, mark, label, press }: { row: { id: string; name:
     <span className="shrink-0 font-mono text-xs text-muted-foreground">{row.id}</span>
     <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground opacity-50 group-hover/jump:opacity-100" />
   </button>;
-}
-
-export function StepBar({ steps, label, idle }: { steps: { done: number; total: number }; label?: string; idle?: boolean }) {
-  const named = label ? { role: "img", "aria-label": label } : { "aria-hidden": true };
-  return <span {...named} className="flex h-1.5 min-w-0 gap-[2px]">
-    {steps.total <= 24 ? Array.from({ length: steps.total }, (_, i) =>
-      <span key={i} className={"min-w-0 flex-1 rounded-full " + (i < steps.done ? completed : i === steps.done && !idle ? sky.fill : "bg-foreground/15")} />) :
-      <span className="flex-1 overflow-hidden rounded-full bg-foreground/15"><span className={"block h-full " + completed} style={{ width: 100 * steps.done / steps.total + "%" }} /></span>}
-  </span>;
 }
 
 function Steps({ work, steps, running }: { running: boolean; work: NonNullable<Panel["track"]["work"]>[number] | undefined; steps: Row["steps"] }) {

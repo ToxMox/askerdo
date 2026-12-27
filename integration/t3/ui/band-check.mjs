@@ -114,6 +114,7 @@ const fixture = `
   const feed = list => ({ total: list.length, active: list.length, summary: '', groups: [], recent: [], list, readings, actions: { stop: async a => { calls.push(['stop', a.name]); return undefined; }, open: a => calls.push(['open chat', a.name]) } });
   Object.assign(states, {
     agents: { dock: { roster: feed(crew.slice(0, 2)) } },
+    oneAgent: { dock: { roster: feed(crew.slice(0, 1)) } },
     crowd: { mine: ['go', 'choice'], panel: () => { const p = panelOf(); return { ...p, track: { ...p.track, inHand: [{ ...p.track.inHand[0], name: long }] } }; }, arrivals: [{ id: 'Q9', name: 'Meter colors', version: 2 }],
       dock: { roster: feed([...crew.slice(0, 4), asking]) } },
     oneAsks: { dock: { roster: feed([asking]) } },
@@ -288,7 +289,7 @@ try {
   await page.getByRole('tooltip').getByText('Antigravity limits').waitFor();
   await page.mouse.move(1, 1);
   // Two accounts of one provider share its logo, and the second is named by its machine while there is room.
-  for (const [width, layout, logos, named] of [[1000, 'named', 3, 1], [750, 'beside', 3, 0], [500, 'behind', 5, 0], [360, 'own', 2, 0]]) {
+  for (const [width, layout, logos, named] of [[1000, 'named', 3, 1], [720, 'beside', 3, 0], [500, 'behind', 5, 0], [360, 'own', 2, 0]]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => window.show(true));
     const row = band('limits accounts').locator('[data-askerdo-limits-row="' + layout + '"]');

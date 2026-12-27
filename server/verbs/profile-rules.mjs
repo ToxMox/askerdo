@@ -385,19 +385,19 @@ export const PC_SETTINGS = Object.freeze({
     choices: { off: 'off', on: 'on' },
     example: { kind: 'values', values: { off: 'Asked to pick up TR-12, the thread takes it, and its panel shows no agents or context figure.', on: 'Asked to pick up TR-12, the thread connects and opens TR-12 in its panel.' } },
   },
-  /* one yes per PC, since each PC downloads and builds for itself */
+  /* building here downloads and takes minutes, so it is one yes per PC; a finished window is the default */
   t3Build: {
-    kind: 'choice', values: ['off', 'on'], def: 'off', pc: true, label: 'Follow T3 updates', takes: 't3',
-    line: 'Whether this PC makes the AskerDo window for a new T3 version by itself.',
-    changes: "On lets AskerDo download T3's public source and what its build needs after T3 updated, make and check the matching window behind your other programs, and install it. T3's windows then reload once. Until it passes, the present window stays. Off ends a running build and deletes what it kept. It works on Windows and on a Mac, with the AskerDo package for T3.",
-    choices: { off: 'off', on: 'on' },
-    example: { kind: 'values', values: { off: 'T3 updates, and you keep its earlier screens until you add a newer AskerDo package.', on: 'T3 updates, and minutes later its new screens are there with AskerDo in them.' } },
+    kind: 'choice', values: ['off', 'ready', 'on'], def: 'ready', pc: true, label: 'Follow T3 updates', takes: 't3',
+    line: 'How this PC gets the AskerDo window for a new T3 version.',
+    changes: "Ready takes the finished window from AskerDo's page on GitHub, or from your own builder, checks its signature and installs it. It never builds one here. On does the same, and when no finished window is there it downloads T3's public source and what its build needs, and makes and checks the window behind your other programs. T3's windows reload once when it is in, and the present window stays until then. Off looks for nothing, ends a running build and deletes what it kept. It works on Windows and on a Mac, with the AskerDo package for T3.",
+    choices: { off: 'off', ready: 'ready', on: 'on' },
+    example: { kind: 'values', values: { off: 'T3 updates, and you keep its earlier screens until you add a newer AskerDo package.', ready: 'T3 updates, and its new screens come in with AskerDo in them once they are ready on GitHub.', on: 'The same, and when they are not ready there, this PC makes them in a few minutes.' } },
   },
   /* a builder on the user's own server; the key travels with the address, so one line sets it */
   t3Builder: {
     kind: 'text', def: '', max: 1024, pattern: /^(https?:\/\/[^\s#]+#[A-Za-z0-9_-]{43})?$/, takesText: "the builder's address and its key, as the builder prints them", pc: true, label: 'T3 window builder', takes: 't3',
-    line: 'Where this PC looks for a finished AskerDo window after T3 updated.',
-    changes: 'With Follow T3 updates on, this PC asks this builder first and takes the window only when it carries the signature of the key in this line. When the builder is off or has no window for this T3, the PC makes its own. Empty asks no builder.',
+    line: 'Your own builder of finished AskerDo windows, in place of the one on GitHub.',
+    changes: 'After T3 updated, this PC asks this builder and takes the window only when it carries the signature of the key in this line. When the builder is off or has no window for this T3, a PC with Follow T3 updates on makes its own, and one at ready looks again later. Empty asks GitHub.',
     example: { kind: 'text', text: 'http://<server>:17490#<key>, the line the builder prints as it starts.' },
   },
 });

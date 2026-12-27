@@ -138,7 +138,7 @@ A public package has to be made from the cleaned public copy, since it contains 
 
 ## Where a PC finds a newer one
 
-The installer and the local server look in the places listed in [updates.mjs](../../integration/t3/install/updates.mjs). Nothing is downloaded. A download source would be added there. When none has the version T3 is at, a PC with `t3Build` on [makes the package itself](auto-build.md), with the same code as here ([package.mjs](../../integration/t3/install/package.mjs)).
+The installer and the local server look in the places listed in [updates.mjs](../../integration/t3/install/updates.mjs). They download nothing. A [finished window](builder.md) is no package until it is on the PC. When none has the version T3 is at, a PC with `t3Build` on [makes the package itself](auto-build.md), with the same code as here ([package.mjs](../../integration/t3/install/package.mjs)).
 
 ## Check an installed copy
 

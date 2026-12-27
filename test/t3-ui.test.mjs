@@ -75,7 +75,10 @@ test('a checkout mounts only as one complete supported build, never a mix', () =
   assert.throws(() => hostOfSet(partial, table), /Missing T3 host file/);
   // A file one build left unchanged counts for both; the rest of the set decides.
   table.new.blobs[files.composer] = table.old.blobs[files.composer];
-  assert.equal(hostOfSet({ ...source('new'), [files.composer]: source('old')[files.composer] }, table), 'new');
+  const same = { ...source('new'), [files.composer]: source('old')[files.composer] };
+  assert.equal(hostOfSet(same, table), 'new');
+  // T3 6859 left all five as 6846 had them. The newest is meant, or no window could be made for it.
+  assert.equal(hostOfSet(same, { ...table, newest: table.new }), 'newest');
 });
 
 test('a typed command is read as the user meant it', () => {

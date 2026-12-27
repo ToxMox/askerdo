@@ -158,7 +158,7 @@ export async function fromParts({ root = resolve(repository, '..'), out = join(r
   const cargo = join(home, '.rustup/toolchains', rust + '-' + CHIPS[on].rust + '/bin/cargo');
   if (!existsSync(cargo)) throw new Error('Rust is missing. Run: rustup toolchain install ' + rust + ' --profile minimal');
 
-  const work = join(root, 'work'), stage = join(work, 's'), store = join(root, 'native');
+  const work = join(root, 'work'), stage = join(work, 's'), store = join(root, 'native', chip);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   try {

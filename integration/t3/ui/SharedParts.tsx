@@ -36,3 +36,12 @@ export function SectionHeading({ title, note, level: Level = "h3" }: { title: Re
     <div className="min-w-0 text-end">{note}</div>
   </div>;
 }
+
+export function StepBar({ steps, label, idle }: { steps: { done: number; total: number }; label?: string; idle?: boolean }) {
+  const named = label ? { role: "img", "aria-label": label } : { "aria-hidden": true };
+  return <span {...named} className="flex h-1.5 min-w-0 gap-[2px]">
+    {steps.total <= 24 ? Array.from({ length: steps.total }, (_, i) =>
+      <span key={i} className={"min-w-0 flex-1 rounded-full " + (i < steps.done ? completed : i === steps.done && !idle ? sky.fill : "bg-foreground/15")} />) :
+      <span className="flex-1 overflow-hidden rounded-full bg-foreground/15"><span className={"block h-full " + completed} style={{ width: 100 * steps.done / steps.total + "%" }} /></span>}
+  </span>;
+}

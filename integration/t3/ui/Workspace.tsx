@@ -225,6 +225,8 @@ export function Workspace({ dock, model, effort, branch, title, working, compact
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // A card or menu drawn outside the panel closes itself.
       if (!event.currentTarget.contains(event.target as Node)) return;
+      // So does one that just opened and has no focus yet.
+      if (event.currentTarget.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
       if (page !== "search" && isElement(event.target) && event.target.matches("input, textarea")) return;
       event.stopPropagation();
       if (page) leave();

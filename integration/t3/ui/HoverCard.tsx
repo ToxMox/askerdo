@@ -17,10 +17,10 @@ export function Tooltip({ text, children, anchor, disabled }: {
 }
 
 // Details that open on hover or keyboard focus. Content with buttons or links needs
-// pin and label: a press then holds the card open so they can be reached.
-export function HoverCard({ card, children, anchor, pin, label }: {
-  card: ReactNode; children: ReactElement; anchor?: Anchor;
-} & ({ pin: true; label: string } | { pin?: false; label?: undefined })) {
+// pin and label: a press then holds the card open so they can be reached. A card that only repeats its trigger's
+// own press needs neither: it is a function, given what closes it.
+export function HoverCard({ card, children, anchor, pin, label }: { children: ReactElement; anchor?: Anchor } &
+  ({ pin: true; label: string; card: ReactNode } | { pin?: false; label?: undefined; card: ReactNode | ((close: () => void) => ReactNode) })) {
   return pin ? <Pinnable card={card} anchor={anchor} label={label}>{children}</Pinnable> :
     <Floating content={card} rich anchor={anchor}>{children}</Floating>;
 }
@@ -36,7 +36,7 @@ function page(event: KeyboardEvent<HTMLElement>, popup: HTMLElement | null) {
 }
 
 function Floating({ content, rich, children, anchor, disabled = false }: {
-  content: ReactNode; rich: boolean; children: ReactElement; anchor: Anchor | undefined; disabled?: boolean | undefined;
+  content: ReactNode | ((close: () => void) => ReactNode); rich: boolean; children: ReactElement; anchor: Anchor | undefined; disabled?: boolean | undefined;
 }) {
   const id = useId();
   const actions = useRef<Hover.Root.Actions>(null);
@@ -80,7 +80,7 @@ function Floating({ content, rich, children, anchor, disabled = false }: {
       <Hover.Portal container={usePopupHome()}>
         <Hover.Positioner anchor={anchor} side="top" sideOffset={6} collisionPadding={8} className="z-[9999]">
           <Hover.Popup id={id} role="tooltip" className={surface + (rich ? cardShape : lineShape)}>
-            <Zoomed>{content}</Zoomed>
+            <Zoomed>{typeof content === "function" ? content(() => actions.current?.close()) : content}</Zoomed>
           </Hover.Popup>
         </Hover.Positioner>
       </Hover.Portal>

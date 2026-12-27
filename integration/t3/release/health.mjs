@@ -47,11 +47,11 @@ export function t3Health(env, project) {
   try {
     report.expected = readReceipt(json(join(local(place), 'installed.json'))).release;
   } catch {}
-  function check(key, says, fix, note = false) {
+  function check(key, says, fix, note = false, problem = says) {
     checks.push({ key, says, ok: !fix, ...(note && { note }) });
     if (fix) {
       // Said both ways: rows read says, and a list of problems reads problem.
-      problems.push({ key, says, problem: says, fix });
+      problems.push({ key, says, problem, fix });
       report.ok = false;
     }
   }
@@ -111,10 +111,12 @@ export function t3Health(env, project) {
           (finish ? finish.says : '') +
           (provider === 'antigravity-t3' && global === 'current' ? ' Use another system model for background text.' : '');
         if (global !== 'absent' && legacy !== 'absent')
-          check(key,summary,'Check for duplicate delivery. Verify the user hook before retiring the project copy.');
+          check(key,summary,'Check for duplicate delivery. Verify the user hook before retiring the project copy.',false,
+            name + ': AskerDo\'s hook is there twice, for you and in this project.');
         else if (status === 'absent') check(key,summary,null,true);
         else if (status === 'current') check(key,summary + ' Provider trust and delivery require separate checks.');
-        else check(key,summary,finish.fix ?? (packed || 'Run askerdo t3 setup, review the change, then repeat it with the approval it prints.'));
+        else check(key,summary,finish.fix ?? (packed || 'Run askerdo t3 setup, review the change, then repeat it with the approval it prints.'),false,
+          name + ': ' + (status === 'outdated' ? 'AskerDo\'s hook is out of date.' : status === 'damaged' ? 'AskerDo\'s hook is incomplete.' : 'AskerDo cannot tell whether its hook is right.'));
       }
     } catch {
       check('Provider hooks','Could not verify hook locations.','Check the selected provider directories.');

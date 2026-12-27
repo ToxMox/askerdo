@@ -5,6 +5,8 @@ import { createReadStream } from 'node:fs';
 
 const NIGHTLY = /^\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/, COMMIT = /^[a-f0-9]{40}$/, SHA = /^[a-f0-9]{64}$/;
 export const ADDRESS = /^(https?:\/\/[^\s#]+)#([A-Za-z0-9_-]{43})$/;
+// Where a PC looks that has no builder of its own: the files of one release, and the key they are signed with.
+export const WINDOWS = 'https://github.com/ToxMox/askerdo/releases/download/t3-windows#I4PqSP8Y1ppL1dxGOXhYSGBZZMMA1oFBPb229f6SXPk';
 export const nightly = name => { const t3 = String(name).replace(/^v/, ''); return NIGHTLY.test(t3) ? t3 : null; };
 
 export function windowName(commit, t3) {

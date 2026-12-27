@@ -60,7 +60,8 @@ const panel = {
       { n: 4, state: 'current', text: 'Draw the meter beside the fader' }, { n: 5, state: 'open', text: 'Check both themes' }] }],
     facts: { since: ago(190), stalled: false, previousGoal: 'Rebuild the mixer.' },
     focus: { id: 'T-212', since: ago(31), steps: { done: 3, total: 5 }, waits: [], intent: 'The strip is the part of the mixer people touch most.', note: { text: 'Names wrap to two lines below 360 px.', at: ago(9) } },
-    map: mapOf(rows, 23), found: { since: ago(190), handoff: true, here: 3, elsewhere: 1, unplaced: 1, tasks: [{ id: 'T-219', name: 'Warn before a preset replaces unsaved work', state: 'open' }, { id: 'T-211', name: 'Snap faders to whole decibels', state: 'done' }] }, activity },
+    map: mapOf(rows, 23), found: { since: ago(190), handoff: true, here: 7, elsewhere: 1, unplaced: 1, tasks: [['T-219', 'Warn before a preset replaces unsaved work', 'open'], ['T-211', 'Snap faders to whole decibels', 'done'],
+      ['T-212', 'Draw the channel strip at every width', 'open'], ['T-1004', 'Save the mixer layout with the project it belongs to', 'done'], ['T-208', 'Print the mixer', 'dropped'], ['T-220', 'Review the mixer round', 'open']].map(([id, name, state]) => ({ id, name, state })) }, activity },
   workers: [], continuity: { cycle: 3, hasSnapshot: true, savedCycle: 3, revision: 4, phase: 'idle', wrap: false, intent: 'Rebuild the mixer.', next: 'Draw the meter beside the fader, then check both themes.', decisions: ['Meters read peak, never average.', 'One strip width per window size.'], verification: ['The strip holds at 320 px.'] },
 };
 const track = (id, name, section, more) => ({ id, name, section, workstream: 'WS-4', workstreamName: 'Mixer', path: '/r/' + id, ...(more?.pickup && { ticket: 'd'.repeat(64) }), state: section === 'elsewhere' ? 'active' : section === 'parked' ? 'parked' : 'waiting', ...more });
@@ -299,6 +300,14 @@ try {
   await page_.waitForTimeout(80);
   assert.equal((await sent('refresh')).length, 1);
 
+  // The last line of a task's card does what a press on its name does, and the card goes with it.
+  await show('normal', true, 'Tracks');
+  await page_.locator('[data-askerdo-found] summary').click();
+  await page_.locator('[data-askerdo-found] [data-askerdo-record="T-212"]').hover();
+  await page_.locator('[data-askerdo-card-action]').click();
+  assert.deepEqual(await sent('go'), [['go', 'Tracks', { record: 'T-212' }]]);
+  await page_.locator('[data-askerdo-card-action]').waitFor({ state: 'detached' });
+
   // Activity: only new changes count as new, once. A search reads every project once and gives the scope back.
   await show('normal', true, 'Activity', undefined, 50);
   assert.equal(await page_.locator('[data-askerdo-new]').count(), 4);
@@ -328,13 +337,14 @@ try {
     const frames = [...Object.keys(states).map(name => [name, 'Tracks']), ['normal', 'Tracks', { view: 'Tracks', section: 'map' }, 'map'], ['normal', 'Tracks', { view: 'Tracks', record: 'T-212' }, 'map-task'],
       ['normal', 'Tracks', undefined, 'handoff', () => button('Add a note first').click()], ['normal', 'Tracks', undefined, 'finish', () => button('Finish').click()],
       ['normal', 'Tracks', undefined, 'card', () => page_.locator('[data-askerdo-record="TR-9"]').first().hover()],
+      ['normal', 'Tracks', undefined, 'task-card', async () => { await page_.locator('[data-askerdo-found] summary').click(); await page_.locator('[data-askerdo-found] [data-askerdo-record="T-212"]').hover(); }],
       ['normal', 'Tracks', undefined, 'pickup', () => button('Pick up TR-9 Preset library').first().click()],
       ['normal', 'Tracks', undefined, 'open', () => page_.evaluate(() => document.querySelectorAll('details').forEach(el => { el.open = true; }))],
       ['crowded', 'Tracks', { view: 'Tracks', section: 'map' }, 'map'], ['long', 'Tracks', { view: 'Tracks', section: 'map' }, 'map'], ...Object.keys(states).filter(name => name !== 'finished').map(name => [name, 'Activity'])];
     for (const [name, view, target, tag, act] of frames) for (const dark of [true, false]) for (const width of [320, 440, 900, 1400]) {
       const file = [view.toLowerCase(), name, tag, dark ? 'dark' : 'light', width].filter(Boolean).join('-');
       if (only && !file.includes(only)) continue;
-      const still = tag === 'card' || tag === 'pickup';
+      const still = tag?.endsWith('card') || tag === 'pickup';
       await page_.setViewportSize({ width, height: 900 });
       await show(name, dark, view, target, 100);
       await act?.();

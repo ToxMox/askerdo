@@ -4,7 +4,7 @@ import type { Measured } from "./agentContexts";
 import { statusWord, type Agent, type AgentActions } from "./agents";
 import type { AgentReading, AgentReadings } from "./agentReadings";
 import { CompactName, Row } from "./cardParts";
-import { ContextRing } from "./ContextRing";
+import { AgentHead } from "./AgentHead";
 import { clock, formatNumber } from "./format";
 import { HoverCard, Tooltip } from "./HoverCard";
 import { RecordId, StateDot } from "./SharedParts";
@@ -22,8 +22,8 @@ const modelOf = (agent: Agent) => [agent.model, agent.effort].filter(Boolean).jo
 export const kindWords = (agent: Agent) => agent.kind === "chat" ? "T3 thread" : agent.kind === "workflow" ? "Workflow" :
   agent.kind === "member" ? "Workflow step" : "Built-in agent";
 
-// The same ring wherever an agent is drawn. An old figure stays, dimmed.
-export function ringOf(agent: Agent, reading: AgentReading | undefined, measured: Measured | undefined, now: number) {
+// The same head wherever an agent is drawn. An old figure stays, dimmed.
+export function headOf(agent: Agent, reading: AgentReading | undefined, measured: Measured | undefined, now: number) {
   const { used, limit, compacts, at } = shownContext(reading, measured) ?? {};
   return { used, limit, compacts, workflow: agent.kind === "workflow", old: agent.active && at !== undefined && now - at >= oldAfter };
 }
@@ -86,7 +86,7 @@ function Details({ agent, reading, measured, task, held, now, footer }: {
   const words = agent.said ?? agent.doing;
   return <div data-askerdo-card="agent" className="text-start">
     <div className="flex items-center gap-2.5 border-b border-foreground/10 px-3.5 py-3">
-      <ContextRing logo={agent.logo} {...ringOf(agent, reading, measured, now)} />
+      <AgentHead logo={agent.logo} {...headOf(agent, reading, measured, now)} />
       <div className="min-w-0 flex-1">
         <div className="line-clamp-2 text-[0.8125rem] leading-snug font-semibold"><bdi>{agent.name}</bdi></div>
         <div className={muted}>{[agent.logo?.name, modelOf(agent)].filter(Boolean).join(", ") || kindWords(agent)}</div>
@@ -172,7 +172,7 @@ export function AgentRow({ agent, actions, readings, layout = "two", task, held,
   return <div role="listitem" data-askerdo-agent={agent.state} style={{ paddingInlineStart: 8 + indent }}
     className={"group/agent relative rounded-lg py-1.5 pe-2 text-xs tabular-nums " + (waits ? "bg-amber-500/10" : "hover:bg-foreground/5 focus-within:bg-foreground/5")}>
     <div className={"flex min-w-0 gap-2.5 " + (narrow ? "items-start" : "items-center")}>
-      <ContextRing logo={agent.logo} {...ringOf(agent, reading, measured, now)} size={one ? 24 : 30} />
+      <AgentHead logo={agent.logo} {...headOf(agent, reading, measured, now)} size={one ? 24 : 30} />
       <HoverCard pin label={agent.name + " details"} card={card}>
         <button type="button" className={"min-w-0 flex-1 rounded-md text-start " + focusRing}>
           {one ? <span className="grid items-center gap-2" style={{ gridTemplateColumns: `calc(10rem - ${indent}px) minmax(5rem,1fr) 8.75rem 6.5rem 5.75rem 4.5rem 3rem` + (waits ? "" : " 4.75rem") }}>

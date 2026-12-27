@@ -323,7 +323,7 @@ For an agent on the Mac, one step after the other, with a new package, another c
 
    ```bash
    cd ~/askerdo-mac
-   for f in source/assets/askerdo-tray native/*/*/AskerDoT3 node/node; do echo "$f"; file -b "$f"; codesign -dvv "$f" 2>&1 | grep -E "^(Identifier|CodeDirectory|Authority|TeamIdentifier|Signature)"; done
+   for f in source/assets/askerdo-tray native/*/*/*/AskerDoT3 node/node; do echo "$f"; file -b "$f"; codesign -dvv "$f" 2>&1 | grep -E "^(Identifier|CodeDirectory|Authority|TeamIdentifier|Signature)"; done
    source/assets/askerdo-tray --version; echo $?
    sh packages/AskerDo-for-T3-*.command check
    ```

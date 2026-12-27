@@ -1,0 +1,106 @@
+# Makes AskerDo's window for each new T3 Code Nightly and offers it to every PC (docs/t3/builder.md).
+name: T3 windows
+on:
+  schedule:
+    - cron: '3/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Only this AskerDo commit, also when an earlier try failed
+        required: false
+permissions: {}
+concurrency:
+  group: t3-windows
+
+jobs:
+  look:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'ToxMox/askerdo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    outputs:
+      commit: ${{ steps.look.outputs.commit }}
+      t3: ${{ steps.look.outputs.t3 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - id: look
+        run: node integration/t3/builder/github.mjs look
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.commit }}
+
+  # T3's packages run programs of their own here, so this job has no key and may only read.
+  make:
+    needs: look
+    if: needs.look.outputs.commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      COMMIT: ${{ needs.look.outputs.commit }}
+      T3: ${{ needs.look.outputs.t3 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.look.outputs.commit }}
+          persist-credentials: false
+      - name: The same system the builder has on a server
+        run: docker build -q -t window-builder -f integration/t3/builder/Dockerfile integration/t3/builder
+      - name: Make the window
+        run: |
+          mkdir -p work/askerdo work/home work/tmp made
+          git archive "$COMMIT" | tar -x -C work/askerdo
+          sudo chown -R 17490:17490 work
+          for part in source window; do
+            docker run --rm --init -u 17490:17490 --cap-drop ALL --security-opt no-new-privileges -e HOME=/work/home -e TMPDIR=/work/tmp -e LANG=C.UTF-8 \
+              -v "$PWD/work:/work" -w /work window-builder node /work/askerdo/integration/t3/builder/make.mjs "$part" /work "$T3"
+          done
+          tar -czf made/window.tgz -C work/window .
+      - name: Keep what the build said
+        if: always()
+        run: cp work/result.json made/ || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: made
+          path: made
+          retention-days: 1
+          compression-level: 0
+
+  offer:
+    needs: [look, make]
+    if: always() && needs.look.outputs.commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: t3-windows
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: made
+          path: made
+      - run: node integration/t3/builder/github.mjs offer made
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          WINDOW_KEY: ${{ secrets.T3_WINDOW_KEY }}
+          COMMIT: ${{ needs.look.outputs.commit }}
+          T3: ${{ needs.look.outputs.t3 }}

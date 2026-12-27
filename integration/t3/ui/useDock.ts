@@ -38,7 +38,6 @@ export function useDock(identity: string | null, thread = identity) {
   const id = useId();
   const [narrow, setNarrow] = useState(false);
   const open = identity !== null && shown.open && (!narrow || shown.at === chat);
-  const trigger = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLElement | null>(null);
   // Set by a press that opens the panel. A switch or a reload shows it without taking focus.
   const pressed = useRef(false);
@@ -82,7 +81,7 @@ export function useDock(identity: string | null, thread = identity) {
   }
   function rememberOrigin() {
     // A popped-out thread shares the opener's React tree, but has its own focus.
-    const el = trigger.current?.ownerDocument.activeElement?.closest<HTMLButtonElement>("[data-askerdo-strip] button");
+    const el = owner.document.activeElement?.closest<HTMLButtonElement>("[data-askerdo-strip] button");
     if (el) origin.current = el;
     else if (!open) origin.current = null;
   }
@@ -106,7 +105,7 @@ export function useDock(identity: string | null, thread = identity) {
   const request = useMemo(() => destinationOf(target), [target]);
   const sessionRequest = useMemo<{ section: SessionSection } | undefined>(() =>
     target?.section === "compactions" || target?.section === "replies" ? { section: target.section } : undefined, [target]);
-  return { id, trigger, pressed, open, sample, samplePanel: panel, view, scrolls,
+  return { id, pressed, open, sample, samplePanel: panel, view, scrolls,
     update: (next: Example | null) => put({ example: next }),
     page: open ? page : undefined, target: open ? target : undefined,
     request: open ? request : undefined, sessionRequest: open ? sessionRequest : undefined,
@@ -130,7 +129,7 @@ export function useDock(identity: string | null, thread = identity) {
       // Closed in every chat of this window, until a press opens it again.
       showIn(owner, { open: false, at: null });
       const back = !sample && origin.current?.isConnected && origin.current.getClientRects().length ?
-        origin.current : trigger.current;
+        origin.current : owner.document.querySelector<HTMLElement>(`[data-askerdo-room="${id}"] [data-askerdo-toggle]`);
       back?.focus({ preventScroll: true });
       origin.current = null;
     } };

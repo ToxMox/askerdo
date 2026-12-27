@@ -43,7 +43,8 @@ export function hostOf(code, file, expected, table = hosts) {
   return names[0];
 }
 
-// The build of a whole checkout: one build must pin every file.
+// The build of a whole checkout: one build must pin every file. A Nightly can leave all five as they were, and then the
+// newest of those builds is meant, the current target.
 export function hostOfSet(sources, table = hosts) {
   let common;
   for (const file of Object.values(files)) {
@@ -51,9 +52,9 @@ export function hostOfSet(sources, table = hosts) {
     const names = candidates(sources[file].replace(/\r\n/g, '\n'), file, undefined, table);
     common = common ? common.filter(name => names.includes(name)) : names;
   }
-  if (common.length !== 1)
+  if (!common.length)
     throw new Error('The T3 host files do not form one supported build. Mount one complete, unmodified build.');
-  return common[0];
+  return common.at(-1);
 }
 
 // The line where most of the expected lines still stand together, or 0.

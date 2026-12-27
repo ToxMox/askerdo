@@ -8,7 +8,7 @@ You can use AskerDo for questions alone. Workstreams, tracks and handoffs are th
 
 ## Questions
 
-A question is a decision Claude needs from you, put as lettered options with one marked as its pick: `Q617 Live predictions or the bundled sample: the sample by default (a, my pick), live on every run (b), or live once a day (c)?`. The board numbers it, so it outlives the reply that asked it: you can answer it later, from another PC, or after the session has ended.
+A question is a decision Claude needs from you, put as one short ask with lettered answers, one marked as its pick. Q617 (live predictions or the bundled sample) asks `When live predictions come in, what should the CLI read by default?`, and its answers are the sample by default (`617a`, the pick), live on every run (`617b`) or live once a day (`617c`). The board numbers it, so it outlives the reply that asked it: you can answer it later, from another PC, or after the session has ended.
 
 - **Blocking or not.** A blocking question stops some work until you answer; it shows in amber. One that is not blocking waits in blue while the session carries on with what it can.
 - **Gates.** A question can gate tasks: a gated task is not ready until the question is answered (in the picture, T-579 waits on Q617).
@@ -36,7 +36,7 @@ Use a workstream when work has a goal bigger than one sitting. Small one-off wor
 
 On the board, a workstream's page draws each track as a pill, joined by lines for the waits between them, and under the picture what needs you and the inbox:
 
-![The board's page for WS-16 Tidewatch: TR-29, TR-31 and TR-30 as pills with their open, ready and done counts, a line marked 1 wait from TR-29 to TR-30, TR-32 parked below them, the legend, and panels for Needs you with Q617, Q618 and Q619, the parked TR-32, and the inbox with 1 due: T-593 due now that T-592 is done, T-594 waking Nov 14, and T-595 waking when TR-32 ends](../img/readme/board-workstream.png)
+![The board's page for WS-16 Tidewatch: TR-29, TR-31 and TR-30 as pills with their open, running, ready and done counts, a line marked 1 wait from TR-29 to TR-30, TR-32 parked below them, the legend, and panels for Needs you with Q617, Q618 and Q619, the parked TR-32, and the inbox with 1 due: T-593 due now that T-592 is done, T-594 waking Jan 1, and T-595 waking when TR-32 ends](../img/readme/board-workstream.png)
 
 ## Tracks and the ready set
 

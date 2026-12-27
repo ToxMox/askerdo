@@ -6,7 +6,7 @@ The open AskerDo panel in T3's desktop app, on Windows and on a Mac, compares th
 |-|-|-|
 |Same release|Nothing|T3 version: Matches this build|
 |A later Nightly on a panel built from 6574 or later|One quiet line that everything keeps working and a newer package brings the new screens. Closing it hides it for that T3 version|Newer Nightly, with both versions, how to update, and a reminder that the AskerDo connector checks compatibility at connection time|
-|A later Nightly on a PC that [makes the window itself](auto-build.md)|Nothing beside the [notice of the build](auto-build.md#what-you-see), or one quiet line that says why the new screens are not here|The same|
+|A later Nightly on a PC that [follows T3](auto-build.md), as each does unless `t3Build` is `off`|Nothing beside the [notice of the build](auto-build.md#what-you-see), or one quiet line that says why the new screens are not here|The same|
 |An older release, a different channel or another mismatch|One notice naming both versions|Different|
 |Not reported, disconnected or a server of another system than the window's|Nothing|Unconfirmed, with the release this build expects|
 

@@ -18,7 +18,7 @@ A new T3 version can break the panel in two places only: the changes AskerDo mak
 
 |T3 file|Changes|What they are for|What they rely on|
 |-|-:|-|-|
-| `ChatView.tsx` | 6 |Read the open chat with `useAskerDo`, then draw the button, the panel, the timeline and the message box with it|The early return for a view with no thread, the opening lines of `ChatHeader`, `ThreadFindCanvas`, `ThreadTimeline` and `ChatComposer`, and one closing line. The names of the values `useAskerDo` takes|
+| `ChatView.tsx` | 5 |Read the open chat with `useAskerDo`, then draw the panel, the timeline and the message box with it|The early return for a view with no thread, the opening lines of `ThreadFindCanvas`, `ThreadTimeline` and `ChatComposer`, and one closing line. The names of the values `useAskerDo` takes|
 | `ChatComposer.tsx` | 3 |The strip above the message box, the provider limits in its bottom row, and the typed commands in the slash menu|The line that opens the box's content, the two lines that open the row's right side, and the two neighboring lines that give the menu its commands|
 | `composerContextPresentation.tsx` | 1 |The header of a reply-style chip|The line that opens the heading of a review comment|
 | `TimelineAssistantRows.tsx` | 1 |Questions and answers in a reply|The two lines that draw a reply's text, and the names `ctx` and `row`|
@@ -42,7 +42,7 @@ A module that a plain Node test loads takes only types from the adapter. React, 
 
 The Labs thread pop-out renders the thread from the main React tree into a separate window. A default Base UI tooltip portal can therefore draw over the main thread using coordinates from the other window. The shared [hover card and tooltip](../../integration/t3/ui/HoverCard.tsx) pass T3's `usePortalContainer()`, which the adapter calls `usePopupHome`, to their portal, the same routing used by T3's own tooltip component. With no pop-out container, Base UI uses its normal destination.
 
-A focus change that a link schedules runs in the window that shows the section, and is cancelled when the user has moved to another control there. The dock remembers its button in the header's own document. Whether the panel is open is held apart for each window. Preferences are shared.
+A focus change that a link schedules runs in the window that shows the section, and is cancelled when the user has moved to another control there. When the panel closes, focus goes back to the strip's button that opened it, or else to the mark on the message box of the same window. Whether the panel is open is held apart for each window. Preferences are shared.
 
 ## Moving between threads
 
@@ -90,7 +90,7 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |-|-|
 |[Workspace.tsx](../../integration/t3/ui/Workspace.tsx)|The panel frame, which view or page shows, focus, scrolling, and the data every view reads|
 |[panelContext.ts](../../integration/t3/ui/panelContext.ts)|The four views, what a link can ask for, and the one mapping from earlier link targets|
-|[PanelHeader.tsx](../../integration/t3/ui/PanelHeader.tsx)|The header: mark, project, thread state, context, Handoff, Reminder timing, Settings and Help|
+|[PanelHeader.tsx](../../integration/t3/ui/PanelHeader.tsx)|The header: the project's icon with its card, the track, thread state, context, Handoff, Reminder timing, Settings and Help|
 |[TrackSwitcher.tsx](../../integration/t3/ui/TrackSwitcher.tsx)|The track name and the list of tracks behind it|
 |[ProgressStrip.tsx](../../integration/t3/ui/ProgressStrip.tsx)|One cell for each task in play on the track|
 |[WorkspaceTabs.tsx](../../integration/t3/ui/WorkspaceTabs.tsx)|The Now, Questions, Tracks and Activity tabs, and the bar over an open page|
@@ -105,7 +105,6 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |[system.ts](../../integration/t3/ui/system.ts)|What this computer's system is called and which keys and commands it has, from [system-words.mjs](../../integration/t3/system-words.mjs)|
 |[panelZoom.tsx](../../integration/t3/ui/panelZoom.tsx)|The panel's own zoom, on top of the window's. Cards the panel opens follow it|
 |[panelMemory.ts](../../integration/t3/ui/panelMemory.ts)|What the panel remembers. Open or closed belongs to the window. The place in it (tab, open page, scroll) belongs to the thread, for the last 40 threads that are not at the top of **Now**|
-|[DockButton.tsx](../../integration/t3/ui/DockButton.tsx)|The button that opens the panel|
 |[Mark.tsx](../../integration/t3/ui/Mark.tsx)|The AskerDo mark with its question dot|
 
 |Views and pages|Holds|
@@ -160,12 +159,12 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |[NowAgents.tsx](../../integration/t3/ui/NowAgents.tsx)|The Agents section: grouping, folded crews and finished agents|
 |[NowLists.tsx](../../integration/t3/ui/NowLists.tsx)|Calls, plan, background, updates, ready and finished lists|
 |[AgentRow.tsx](../../integration/t3/ui/AgentRow.tsx)|One agent on two lines, or one line from 940 px, with its details card, Stop, Open and Message|
-|[ContextRing.tsx](../../integration/t3/ui/ContextRing.tsx)|The provider's logo inside its context use. A dotted ring means no figure is reported.|
+|[AgentHead.tsx](../../integration/t3/ui/AgentHead.tsx)|An agent: a robot's head with the provider's logo as its face and its context use as the outline. A dashed outline means no figure is reported.|
 |[agents.ts](../../integration/t3/ui/agents.ts)|The agent list from T3's records, its order, groups and folds|
 |[useAgents.ts](../../integration/t3/ui/useAgents.ts)|T3's own commands to stop, open and write to an agent|
 |[agentReadings.ts](../../integration/t3/ui/agentReadings.ts)|Calls and context use, read from T3 only for the agents on screen and only while the page is visible|
 |[useAgentTasks.ts](../../integration/t3/ui/useAgentTasks.ts)|Which task each agent works on, and the context figure of an agent T3 has none for|
-|[agentContexts.ts](../../integration/t3/ui/agentContexts.ts)|The scale of a Claude agent's ring, and the words for a figure that is missing|
+|[agentContexts.ts](../../integration/t3/ui/agentContexts.ts)|The scale of a Claude agent's context, and the words for a figure that is missing|
 
 T3 reports no context use for a built-in Claude agent. The AskerDo connector reads it from that agent's own transcript in Claude's project folder ([agent-context.mjs](../../integration/t3/agent-context.mjs)): the newest reply's token count, its model and where it last compacted, and nothing it wrote. It reads only the agents of the paired thread, first the end of the file and then only what was added. The ring shows the count as a share of the point where Claude compacts by itself. Until the first reply, and for a built-in Codex or Antigravity agent, the ring stays dotted and its card says why.
 

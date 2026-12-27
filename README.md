@@ -13,7 +13,9 @@
 </tr>
 </table>
 
-AskerDo runs inside the Claude desktop app and Claude Code, and [in T3 Code on Windows and on a Mac](#in-t3-code). Its board runs on your one PC, or on a server that every PC you use shares.
+> **I built this for myself.** AskerDo is shaped around my own workflow and how I like to work, down to the wording and the rules. It is very opinionated, and you may look at it and think it is not great. That is fine. I share it in case someone else finds it useful, whole or in parts.
+
+AskerDo runs inside the Claude desktop app and Claude Code, and [on Windows and on a Mac](#in-t3-code) in [T3 Code](https://t3.codes). Its board runs on your one PC, or on a server that every PC you use shares.
 
 ## A mod, not only a plugin
 
@@ -39,11 +41,11 @@ Claude Code in a terminal gets the same band, status row and `/askerdo` command,
 
 **Questions on a card.** A question arrives as a card under the reply that asked it, in the shape of its kind: a look at finished work lists where to look and the things to try, which you tick off as you go; a choice sets its options side by side, each with what you get and the catch; a go-ahead lists the steps a go runs, any one-way step flagged; and any other question puts its answers right under the ask. Every card opens with what waits on your answer and how hard it is to undo, and the session's pick is starred. Press an answer, or type its token (`619a`), and the answer reaches the session even mid-task. The band above the prompt keeps every open question in reach with its answer chips.
 
-![A choice card: its kind, what waits on the answer and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred and framed, why the pick, and the question's line with its track](docs/img/readme/question-card.png)
+![A choice card: its kind, what waits on the answer and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred and framed, why the pick, the note field, and the question's line with its track](docs/img/readme/question-card.png)
 
 **One board for every PC.** Questions and work live on the board, not in one session's memory, so a question outlives the session that asked it and any session or PC can answer it. The board's web pages draw the same picture at three zooms: every workstream, one workstream's tracks and one track's tasks, with what waits on what and what needs you; a page's link keeps the view it shows.
 
-![The board's workstream page: each track a pill with its open, ready and done counts, a line marked 1 wait from Units and the table to Moon phase column, a parked track below them, the legend, and panels for the three questions that need you, the parked track and the inbox's three tasks on no track, each with its wake: one due now that the task it waited on is done, one waking Nov 14 and one when the parked track ends](docs/img/readme/board-workstream.png)
+![The board's workstream page: each track a pill with its open, running, ready and done counts, a line marked 1 wait from Units and the table to Moon phase column, a parked track below them, the legend, and panels for the three questions that need you, the parked track and the inbox's three tasks on no track, each with its wake: one due now that the task it waited on is done, one waking Jan 1 and one when the parked track ends](docs/img/readme/board-workstream.png)
 
 The AskerDo mark on the status row shows what waits elsewhere; hover it for the list, under the session's project and folder.
 
@@ -162,16 +164,20 @@ The [docs index](docs/README.md) also lists the reference Claude reads and the b
 
 ## In T3 Code
 
+[T3 Code](https://t3.codes) is an open-source app for coding agents, and a joy to work in: Claude, Codex, Antigravity and more in one fast window, on the desktop, in a browser and on a phone, with threads that run on any of your computers. It also lets you bring your own frontend, and that openness is what makes AskerDo's panel possible. Thanks to [the people who make it](https://github.com/pingdotgg/t3code). AskerDo is a separate project and not made by them.
+
+![T3 Code with AskerDo: a thread's reply with a question card, the message box with the track, its agents as robots' heads and the usage rings, and the panel with six agents on three machines](docs/img/readme/t3-window.png)
+
 In T3 Code Nightly, on Windows and on a Mac, AskerDo adds a panel beside the thread and puts question cards in it, for Claude, Codex and Antigravity threads alike. It uses the same board, so a question asked in T3 can be answered in Claude Code, and a track moves between the two.
 
-- **The panel** opens with the AskerDo mark in a thread's header: what the thread works on, its open questions, the project's tracks and what changed.
+- **The panel** opens with the AskerDo mark on the message box: what the thread works on, its open questions, the project's tracks and what changed.
 - **Questions** come as cards you answer with one press, or by typing the token.
 - **Tracks** start with a sentence, such as "Pick up TR-12", and stay with the thread through a restart, a compaction or another provider.
 - **Without T3** nothing of this runs or shows.
 
 One file sets it up, updates it, goes back a version and removes it. Download it from the [releases page](https://github.com/ToxMox/askerdo/releases): [which file to take](#t3-code).
 
-**When T3 updates itself,** the panel keeps working with the T3 screens it was made for. With the [`t3Build` setting](docs/t3/auto-build.md) on, your computer then makes the matching window by itself, which takes minutes. A [builder](docs/t3/builder.md) on a server of yours can make it for all your PCs.
+**When T3 updates itself,** the panel keeps working with the T3 screens it was made for. AskerDo then takes the matching window, made and signed on this repository, as soon as it is there, and T3 reloads once. The [`t3Build` setting](docs/t3/auto-build.md) turns that off, or lets your computer make the window itself when there is none yet.
 
 [Use one project in Claude Code and T3](docs/guide/t3.md) shows how to work with it.
 

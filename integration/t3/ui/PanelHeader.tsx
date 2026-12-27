@@ -37,9 +37,9 @@ function CardAction({ icon: Icon, children, note, onClick }: { icon: LucideIcon;
   </button>;
 }
 
-// The mark counts this thread's questions, as every other mark does. The rest of the project has its own counts on the card.
+// The project's own icon opens what the whole project holds. AskerDo's mark stands in only where T3 knows no project.
 function ProjectMark({ count, blocking, name }: { count: number; blocking: number; name: string }) {
-  const { go, project } = usePanel();
+  const { go, project, t3Project } = usePanel();
   const page = project?.page, elsewhere = page?.totals.questions ?? 0, held = page?.totals.blocking ?? 0, calls = page?.totals.calls ?? 0;
   const line = (icon: LucideIcon, label: string, n: number, view: View, warn = false, section?: string) =>
     <CardAction icon={icon} note={<span className={n ? warn ? amber + " font-semibold" : "font-semibold" : muted}>{n}</span>} onClick={() => go(view, section ? { section } : undefined)}>{label}</CardAction>;
@@ -53,11 +53,9 @@ function ProjectMark({ count, blocking, name }: { count: number; blocking: numbe
     </> : <p className={"px-2 py-1.5 " + muted}>{project?.failed ?? "The rest of the project has not been read yet."}</p>}
     {blocking + held > 0 && <p className={"mx-2 mt-1 border-t border-foreground/10 pt-2 " + amber}>{[blocking && blocking + " here", held && held + " elsewhere"].filter(Boolean).join(" and ")} {blocking + held === 1 ? "holds" : "hold"} up work</p>}
   </div>}>
-    <button type="button" data-askerdo-project-mark="" aria-label={"Project. " + count + (count === 1 ? " open question" : " open questions") + " in this thread" +
-      (blocking ? ", " + blocking + " blocking" : "")} className={pressable + " flex h-7 shrink-0 items-center gap-1 px-1 pointer-coarse:h-10"}>
-      <Mark count={count} blocking={blocking} />
-      {count > 0 && <span className={"min-w-4 rounded-full px-1 text-center text-xs leading-4 font-bold tabular-nums " +
-        (blocking ? "bg-[#ffb300] text-black" : "bg-foreground/10")}>{count}</span>}
+    <button type="button" data-askerdo-project-mark="" aria-label={"Project " + name}
+      className={pressable + " relative -top-px flex h-8 shrink-0 items-center px-1 pointer-coarse:h-11 pointer-coarse:min-w-11 pointer-coarse:justify-center"}>
+      {t3Project ? <ProjectIcon project={t3Project} className="size-6" /> : <Mark count={count} blocking={blocking} />}
     </button>
   </HoverCard>;
 }
@@ -132,7 +130,7 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
   band: Parameters<typeof bandGround>[0]; page: Page | undefined; turn: (page: Page | undefined) => void;
   badge: ReactNode; showConnection: (() => void) | undefined; closeRef: RefObject<HTMLButtonElement | null>; close: () => void;
 }) {
-  const { board, session, transition, t3Project, sample, go, project: whole } = usePanel();
+  const { board, session, transition, sample, go, project: whole } = usePanel();
   const settings = useSettings();
   const [timing, showTiming] = useState(false);
   const corner = useRef<HTMLDivElement>(null);
@@ -165,8 +163,6 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
     <div data-askerdo-header="" data-askerdo-band={band} className={"shrink-0 space-y-1 px-2 pt-2 pb-1 " + bandGround(band)}>
       <div className="flex min-w-0 items-center gap-0.5">
         <ProjectMark count={count} blocking={blocking} name={project} />
-        {t3Project && <Tooltip text={"Project: " + t3Project.title}><span role="img" aria-label={"Project " + t3Project.title} className="ms-0.5 shrink-0 @max-[18rem]/workspace:hidden">
-          <ProjectIcon project={t3Project} className="size-4" /></span></Tooltip>}
         <h2 className="sr-only">AskerDo</h2>
         <TrackSwitcher name={name} id={track} />
         <div ref={corner} className="flex shrink-0 items-center">

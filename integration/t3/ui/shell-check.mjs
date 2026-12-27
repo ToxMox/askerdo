@@ -62,7 +62,7 @@ const fixture = `
         locateBoard: async () => { window.log.push('locate'); if (window.boardGone) throw new Error('no'); return { kind: 'real', origin: 'https://board.invalid' }; } }) };
     const project = none && !ended ? undefined : { page: pageFor(crowded), client: {}, failed: offline ? 'The project could not be read just now.' : undefined, refresh: async () => {} };
     const timing = useTiming('b'.repeat(64), { usedTokens: 87000, maxTokens: 258000, autoCompactThreshold: 245000 }, false, undefined, undefined, undefined);
-    if (!dock.open) return <button ref={dock.trigger} onClick={dock.toggle}>Open</button>;
+    if (!dock.open) return <button onClick={dock.toggle}>Open</button>;
     return <Workspace dock={dock} connection={connection} recheck={async () => { window.log.push('recheck'); }} project={project} board={board} boardPanel={board && panel}
       model="Astra" effort="High" branch="feature/meters" title="Header work" working={!offline} compacting={false} context={{ usedTokens: crowded ? 239000 : 87000, maxTokens: 258000, autoCompactThreshold: 245000 }}
       limits={<p>Weekly 41% used</p>} agents={crowded ? 12 : 2} active count={crowded ? 9 : name === 'normal' ? 0 : board ? 1 : 0} blocking={board && name !== 'normal' ? 1 : 0}
@@ -265,7 +265,8 @@ try {
   await small.page.getByRole('button', { name: 'More', exact: true }).tap();
   await small.page.getByRole('menuitem', { name: 'Reminder timing' }).tap();
   await small.page.getByRole('region', { name: 'Reminder timing' }).waitFor();
-  await small.page.keyboard.press('Escape');
+  // Escape closes the card alone, even while focus is still on its way there.
+  await small.page.getByRole('button', { name: 'More', exact: true, includeHidden: true }).dispatchEvent('keydown', { key: 'Escape', code: 'Escape' });
   await small.page.getByRole('region', { name: 'Reminder timing' }).waitFor({ state: 'hidden' });
   await small.panel.waitFor();
   await small.page.getByRole('button', { name: 'More', exact: true }).tap();

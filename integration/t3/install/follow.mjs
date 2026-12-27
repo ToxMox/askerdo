@@ -6,30 +6,32 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, closeSync, readF
 import { constants, setPriority } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { loadConfig } from '../../../lib/node-helpers.mjs';
 import { nodeName, t3Stamp } from '../../../lib/places.mjs';
 import { writeAtomic } from '../../../lib/store-io.mjs';
-import { buildDue, buildOf } from '../../../lib/t3-update.mjs';
+import { buildDue, buildOf, t3Follow } from '../../../lib/t3-update.mjs';
+import { WINDOWS } from '../builder/window.mjs';
 import { newerNightly } from '../ui/localVersion.ts';
 import { endTree, its, mac } from './system.mjs';
+import { offered } from './ready.mjs';
 import { ownPackages } from './updates.mjs';
 
-const HOUR = 3600000, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 3000;
+const HOUR = 3600000, MINUTE = 60000, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 3000;
 // How the programs that download say it: pnpm in Windows' words, the browser's in Node's.
 const LOST = /^(?:T3's packages|The test browser): FAILED[^]*?(?:client error|dns error|os error 1\d{4}\b|\b(?:ENOTFOUND|EAI_AGAIN|ECONN\w+|ETIMEDOUT|ENETUNREACH)\b)|^The tools for the build could not be downloaded/m;
 const self = 'integration/t3/install/follow.mjs';
 const gone = path => rmSync(path, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
-const follows = () => loadConfig()?.t3Build === 'on', builder = () => loadConfig()?.t3Builder ?? '';
+// 'ready' takes a finished window and never makes one here. The user's own builder comes before the one on GitHub.
+const mode = () => t3Follow().mode, follows = () => mode() !== 'off', own = () => t3Follow().own, builder = () => own() || WINDOWS;
 
 // clear: turned off. rest: nothing to make now. build: this PC's T3 has no window yet.
-export function nextStep({ on, data, running, was, have }, now = Date.now()) {
+export function nextStep({ on, how, data, running, was, have }, now = Date.now()) {
   if (!on) return 'clear';
   const has = data.current?.panel?.release.slice(1), due = buildDue(was, now);
   // The panel from before the package has no AskerDo here to build from.
   if (!has || !data.current.id || data.hold || !newerNightly(has, running) || have.includes(running)) return 'rest';
   // A build at work sees a newer T3 by itself.
   if (was?.state === 'making' && !due) return 'rest';
-  return was?.t3 === running && was.id === data.current.id && !due ? 'rest' : 'build';
+  return was?.t3 === running && was.id === data.current.id && was.how === how && !due ? 'rest' : 'build';
 }
 
 // What the next build uses again: T3's packages, the tools and the test browser. `source` keeps T3's archive too, for
@@ -56,7 +58,10 @@ export async function endBuild(at) {
 export function followLines(at, running, data) {
   if (!follows() || data.hold) return [];
   const was = buildOf(at.local), log = join(places(at).root, 'build.log');
-  if (!was || was.t3 !== running || was.state === 'again') return [{ state: 'ok', text: 'AskerDo makes the window for a new T3 version by itself' + (builder() ? ', and takes it ready made from ' + builder().split('#')[0] + ' when it is there' : '') }];
+  const from = own() ? own().split('#')[0] : 'GitHub';
+  if (!was || was.t3 !== running || was.state === 'again') return [{ state: 'ok', text: mode() === 'on' ? 'AskerDo makes the window for a new T3 version by itself, and takes it ready made from ' + from + ' when it is there' : 'AskerDo takes the window for a new T3 version from ' + from + ' by itself' }];
+  if (was.state === 'waiting' && was.older) return [{ state: 'note', text: 'There is no window for T3 ' + was.t3 + ' at ' + from + ' for this AskerDo, so the one from ' + data.current.panel.release.slice(1) + ' stays.', next: 'Install the newest AskerDo.' }];
+  if (was.state === 'waiting') return [{ state: 'ok', text: 'The window for T3 ' + was.t3 + ' is not at ' + from + ' yet. AskerDo looks again by itself, and the one from ' + data.current.panel.release.slice(1) + ' stays until then' }];
   if (was.state === 'making') return [{ state: 'ok', text: 'AskerDo is making the window for T3 ' + was.t3 + ' now' }];
   if (was.state === 'made') return [];
   const why = was.state === 'offline' ? 'There was no connection.' : was.text;
@@ -65,29 +70,29 @@ export function followLines(at, running, data) {
 }
 
 // For `check`: a builder that is off or has another key costs this PC minutes at each T3 update, and nothing else says so.
-export async function builderLines(from = follows() ? builder() : '') {
+export async function builderLines(from = follows() ? own() : '') {
   const [address, key] = from.split('#');
   if (!address) return [];
-  const own = ' Until then this ' + its.pc + ' makes its own windows.';
+  const until = mode() === 'on' ? ' Until then this ' + its.pc + ' makes its own windows.' : ' Until then the screens stay as they are.';
   try {
     const said = await fetch(address.replace(/\/+$/, '') + '/builder.json', { signal: AbortSignal.timeout(5000) }).then(one => one.json());
-    return said.key && said.key !== key ? [{ state: 'note', text: 'The builder at ' + address + ' has another key than the one set on this ' + its.pc + '.' + own, next: 'Set t3Builder to the line in the builder\'s log.' }] : [];
-  } catch { return [{ state: 'note', text: 'The builder at ' + address + ' does not answer.' + own, next: 'Start it on your server.' }]; }
+    return said.key && said.key !== key ? [{ state: 'note', text: 'The builder at ' + address + ' has another key than the one set on this ' + its.pc + '.' + until, next: 'Set t3Builder to the line in the builder\'s log.' }] : [];
+  } catch { return [{ state: 'note', text: 'The builder at ' + address + ' does not answer.' + until, next: 'Start it on your server.' }]; }
 }
 
 export async function follow(at, data, running) {
-  const { file, root } = places(at), was = buildOf(at.local), on = follows();
-  const step = nextStep({ on, data, running, was, have: ownPackages(at, data).map(one => one.t3) });
+  const { file, root } = places(at), was = buildOf(at.local), { mode: wanted, how } = t3Follow();
+  const step = nextStep({ on: wanted !== 'off', how, data, running, was, have: ownPackages(at, data).map(one => one.t3) });
   if (step === 'rest') {
     // In use now, so the file that brought it has done its work.
     if (was && was.state !== 'making' && data.current?.panel.release.slice(1) === running) { if (was.package) rmSync(was.package, { force: true }); rmSync(file, { force: true }); }
     return;
   }
   if (step === 'clear') return endBuild(at);
-  const { id, version, commit, made } = data.current, tries = was?.t3 === running && was.id === id ? was.tries ?? 0 : 0;
+  const { id, version, commit, made } = data.current, same = was?.t3 === running && was.id === id && was.how === how, tries = same ? was.tries ?? 0 : 0, waits = same ? was.waits ?? 0 : 0;
   // Windows refuses it while another program reads the file. How a build ended is worth a few seconds of trying.
   const note = (more, left = 20) => {
-    try { writeAtomic(file, JSON.stringify({ t3: running, id, pid: process.pid, at: Date.now(), tries, ...more })); }
+    try { writeAtomic(file, JSON.stringify({ t3: running, id, pid: process.pid, at: Date.now(), how, tries, waits, ...more })); }
     catch (error) { if (!left) throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250); note(more, left - 1); }
   };
   // A state that cannot be read at this moment is still this build's. `endBuild` takes the file away.
@@ -98,22 +103,28 @@ export async function follow(at, data, running) {
   const failed = text => note({ state: 'failed', text, tries: tries + 1, again: Date.now() + Math.min(24, 2 ** tries) * HOUR });
   if (was?.package && (was.t3 === data.current.panel.release.slice(1) || was.id !== id)) rmSync(was.package, { force: true });
   // The build names the part it is at, for the notice in T3.
-  let ended = '', child, doing = 'source', output;
+  let ended = '', child, doing = 'look', output;
   note({ state: 'making', step: doing });
-  const stop = () => endTree(child.pid);
+  const stop = () => endTree(child.pid), makes = wanted === 'on', from = builder();
   const copy = join(root, 'askerdo'), log = join(root, 'build.log');
   try {
+    const has = await offered(from, { commit, t3: running });
+    if (!mine()) return;
+    if (!makes && has !== 'here') return note(has === 'changed' ? { state: 'changed', text: 'T3 changed code this AskerDo relies on.' }
+      // Looking again is no failure, so it has a count of its own.
+      : { state: 'waiting', older: has === 'older', waits: has === 'making' ? waits : waits + 1, again: Date.now() + (has === 'making' ? 1 : Math.min(60, 5 * 2 ** waits)) * MINUTE });
+    note({ state: 'making', step: doing = has === 'here' || has === 'making' ? 'ready' : 'source' });
     tidy(root, was?.t3 === running);
     mkdirSync(root, { recursive: true });
-    const room = need => { const free = statfsSync(root); return free.bavail * free.bsize >= need; }, from = builder();
-    if (!room(from ? READY_ROOM : ROOM)) return failed('The drive has less than ' + (from ? 2 : 8) + ' GB free.');
+    const room = need => { const free = statfsSync(root); return free.bavail * free.bsize >= need; }, ready = has === 'here' || has === 'making';
+    if (!room(ready ? READY_ROOM : ROOM)) return failed('The drive has less than ' + (ready ? 2 : 8) + ' GB free.');
     cpSync(join(at.versions, id), copy, { recursive: true });
     // The version in use came before AskerDo could do this.
     if (!existsSync(join(copy, self))) return rmSync(file, { force: true });
     writeFileSync(join(root, 'work.json'), JSON.stringify({ t3: running, version, commit, made, native: at.native, node: at.node, packages: at.packages, builder: from }));
     const out = openSync(log, 'w');
     try {
-      for (const part of from ? ['ready', 'source', 'window'] : ['source', 'window']) {
+      for (const part of [...(ready ? ['ready'] : []), ...(makes ? ['source', 'window'] : [])]) {
         if (part === 'source' && !room(ROOM)) return failed('The drive has less than 8 GB free.');
         child = spawn(at.node, [join(copy, self), part, root], { cwd: root, windowsHide: true, stdio: ['ignore', out, out, 'ipc'],
           // T3's packages reach Windows' limit of 260 letters, so nothing is put between. What stays behind goes with `tidy`.
@@ -128,7 +139,7 @@ export async function follow(at, data, running) {
           try { note({ state: 'making', step: doing }, 0); } catch { /* the next one */ }
         }
         // A ready made window is the whole work. Without one, this PC makes its own.
-        if (part === 'ready') { if (code === 0) break; doing = 'source'; gone(join(root, 's')); continue; }
+        if (part === 'ready') { if (code === 0) break; if (!makes) return failed('The finished window could not be used.'); doing = 'source'; gone(join(root, 's')); continue; }
         if (code === 0) continue;
         const said = readFileSync(log, 'utf8'), result = (() => { try { return JSON.parse(readFileSync(join(root, 'result.json'), 'utf8')); } catch { return {}; } })();
         // The types of T3 that AskerDo uses are no longer what it was written for. A check that ran out of memory names no type.

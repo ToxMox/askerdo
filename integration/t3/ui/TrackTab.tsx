@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, ChevronRight, CircleHelp, Flag, History, LoaderCircle, LockKeyhole, Map as MapIcon, MilestoneIcon, PackagePlus, Pause, PencilLine } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, CircleHelp, Flag, History, LoaderCircle, LockKeyhole, Map as MapIcon, MilestoneIcon, PackagePlus, Pause, PencilLine, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { watchSize } from "./t3Parts";
 import { WriteButton } from "./Away";
@@ -13,11 +13,10 @@ import { usePanel, type PanelData } from "./panelContext";
 import { foldScope } from "./paneContext";
 import { gatesOf } from "./questionDesk";
 import { RecordLink, taskWords } from "./RecordLink";
-import { Meter } from "./SharedParts";
+import { Meter, StepBar } from "./SharedParts";
 import { stateColors } from "./stateColors";
 import { StationMark, type MarkKind } from "./StationRow";
 import { muted, pressable, tiny } from "./styles";
-import { StepBar } from "./TaskPane";
 import { FinishHeld, FinishTrack } from "./TrackActions";
 import { handoffDraftKind, HandoffTrack } from "./TrackHandoff";
 import { TrackPickup } from "./TrackPickup";
@@ -63,21 +62,31 @@ function Goal({ goal, earlier }: { goal: string; earlier: string | undefined }) 
   </div>;
 }
 
-// Work this stretch turned up, so nothing found on the way is lost.
-function FoundWork({ found }: { found: NonNullable<Panel["track"]["found"]> }) {
+// Work this stretch turned up, so nothing found on the way is lost. What is still open comes first.
+function FoundWork({ found, track }: { found: NonNullable<Panel["track"]["found"]>; track: Panel["track"] }) {
   const total = found.here + found.elsewhere + found.unplaced;
   if (!total) return null;
+  const rows = new Map(track.map?.rows.map(row => [row.id, row]));
+  const tasks = [...found.tasks.filter(task => task.state === "open"), ...found.tasks.filter(task => task.state !== "open")];
+  const rest = [found.here > tasks.length && found.here - tasks.length + " more here", found.elsewhere && found.elsewhere + " on other tracks", found.unplaced && found.unplaced + " on no track yet"].filter(Boolean);
   return <details data-askerdo-found="" className="group/found text-xs">
     <summary className={pressable + " flex min-h-9 cursor-pointer list-none items-center gap-2 px-1.5 [&::-webkit-details-marker]:hidden"}>
       <PackagePlus aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 font-medium">{total} {total === 1 ? "task" : "tasks"} added {found.handoff ? "since the last handoff" : "since the track began"}</span>
-      {found.unplaced > 0 && <span className={"shrink-0 text-xs " + stateColors.needsYou.ink}>{found.unplaced} on no track yet</span>}
+      <span className="min-w-0 flex-1 font-medium">{found.handoff ? "Added since the last handoff" : "Added since the track began"}</span>
+      {found.unplaced > 0 && <span className={"shrink-0 " + stateColors.needsYou.ink}>{found.unplaced} on no track yet</span>}
+      <span className={"shrink-0 tabular-nums " + muted}>{total} {total === 1 ? "task" : "tasks"}</span>
       <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-open/found:rotate-90" />
     </summary>
-    <div className="space-y-1 ps-7 pe-1.5 pb-2">
-      <ul>{found.tasks.map(task => <li key={task.id} className="flex min-w-0 items-baseline gap-2 py-1"><RecordLink id={task.id} name={task.name} className="flex-1" />
-        {task.state !== "open" && <span className={"shrink-0 text-xs " + muted}>{task.state === "done" ? "Done" : "Dropped"}</span>}</li>)}</ul>
-      <p className={muted}>{[found.here > found.tasks.length && found.here - found.tasks.length + " more here", found.elsewhere && found.elsewhere + " on other tracks", found.unplaced && found.unplaced + " on no track yet"].filter(Boolean).join(", ")}</p>
+    <div className="px-1.5 pb-2">
+      <ul>{tasks.map(task => {
+        const row = rows.get(task.id), past = task.state !== "open";
+        return <li key={task.id} className="flex min-h-7 min-w-0 items-center gap-2">
+          <span className="grid w-4 shrink-0 place-items-center">{task.state === "dropped" ? <X role="img" aria-label="Dropped" className="size-3.5 text-muted-foreground" /> :
+            <StationMark kind={past ? "done" : row?.state ?? "waiting"} review={row?.review} className="size-3.5" />}</span>
+          <RecordLink id={task.id} name={task.name} row className={"flex-1 " + (past ? "font-normal" : "") + (task.state === "dropped" ? " text-muted-foreground [&>bdi]:line-through" : "")} />
+          {task.state === "done" && <span className="sr-only">Done</span>}</li>;
+      })}</ul>
+      {rest.length > 0 && <p className={"ps-6 pt-1 " + muted}>{rest.join(", ")}</p>}
     </div>
   </details>;
 }
@@ -216,7 +225,7 @@ export function ThisTrack({ board, openMap }: { board: Board; openMap: (target?:
 
       <div className={"min-w-0 space-y-2 " + (wide ? "border-s border-foreground/10 ps-6" : "border-t border-foreground/10 pt-3")}>
         <LastHandoff panel={panel} />
-        {track.found && <FoundWork found={track.found} />}
+        {track.found && <FoundWork found={track.found} track={track} />}
         {!sample && <SharedSettings panel={panel} locate={board.locateBoard} scope={foldScope(panel, sample)} />}
         {drift && <p data-askerdo-drift="" className={"rounded-lg px-2.5 py-2 " + stateColors.needsYou.badge}>
           {[drift.missing > 0 && drift.missing + (drift.missing === 1 ? " file named in this project's instructions is gone" : " files named in this project's instructions are gone"),

@@ -72,7 +72,7 @@ The steps are the same on both. Where a file, a key or a command differs, this p
    ~/.askerdo/AskerDo-T3/askerdo-t3 run board here
    ```
 
-6. Start a new thread in a project. Threads already open keep what they started with. The AskerDo mark in the thread's header opens the panel. To begin, tell the thread what you want to work on, for example "Start a new track for the import page". [Give a T3 thread a track](../guide/t3.md#give-a-t3-thread-a-track) and [Answer questions](../guide/t3.md#answer-questions) go on from there.
+6. Start a new thread in a project. Threads already open keep what they started with. The AskerDo mark on the message box opens the panel. To begin, tell the thread what you want to work on, for example "Start a new track for the import page". [Give a T3 thread a track](../guide/t3.md#give-a-t3-thread-a-track) and [Answer questions](../guide/t3.md#answer-questions) go on from there.
 
 AskerDo's icon is then in the Windows tray or the Mac's menu bar, with your alerts, the board and the Activity window. [Its menu](../guide/add-a-pc.md#the-tray-or-menu-bar-icon) is the same on both.
 
@@ -116,7 +116,8 @@ T3 keeps using the AskerDo panel after it updates itself, so its screens stay at
 |The panel was made for this version|Nothing|
 |The panel was made for an earlier version|Everything keeps working. The panel says once that newer T3 screens are available|
 |A package for the new version is in AskerDo's `packages` folder|It installs itself within a minute, and T3 windows reload once. No question and no new **Trust and Use**|
-|You turned on [`t3Build`](auto-build.md)|AskerDo makes the matching window on this PC and installs it, in 3 to 5 minutes, or takes it from [your builder](builder.md) in seconds. No question, no new **Trust and Use**|
+|A [finished window](builder.md) for the new version is on GitHub, or at your own builder|AskerDo takes it and installs it, and T3 windows reload once. It looks again by itself while there is none. No question, no new **Trust and Use**|
+|There is none yet, and you turned [`t3Build`](auto-build.md) `on`|AskerDo makes the window on this PC and installs it, in 3 to 5 minutes|
 |T3 can no longer talk to the panel's screens|A page says so, with one button, **Use T3's own screens**. Your threads are safe. Run a newer AskerDo package when you have one, then choose **Trust and Use** again|
 
 |System|The `packages` folder|What to put there|
@@ -128,7 +129,7 @@ You can put a package in that folder before T3 updates. It waits until T3 is at 
 
 A package in the folder you last ran one from, such as Downloads, is only offered by `update` and `check`. A browser can save a file there without asking you.
 
-AskerDo never downloads a package by itself. You download each one, or let the PC [make its own](auto-build.md), which downloads T3's source. That is off until you turn it on.
+AskerDo never downloads a newer AskerDo by itself. After a T3 update it downloads only the window that fits the AskerDo you have, from its [page on GitHub](https://github.com/ToxMox/askerdo/releases/tag/t3-windows), and takes it only with the right signature. `askerdo-t3 run settings set t3Build off` stops that.
 
 If this PC also has the AskerDo plugin or a checkout, that copy runs the local server that watches for the update. Keep it up to date too.
 
@@ -187,7 +188,7 @@ Run `askerdo-t3 check`. It changes nothing, marks what stops AskerDo with STOP a
 |T3 is older than the package|Let T3 update itself, then run the file again|
 |macOS does not open the install app|See which chip the Mac has, and take the file for it. For [a file somebody made](#a-file-somebody-made), press **Open Anyway** in **System Settings**, **Privacy & Security**|
 |The file says it is for a Mac with the other chip|Use the file with your chip in its name. Nothing was changed|
-|T3 has no AskerDo mark in a thread's header|Repeat step 4 of [Install](#install). T3 loads the panel only after **Trust and Use**|
+|T3 has no AskerDo mark on the message box|Repeat step 4 of [Install](#install). T3 loads the panel only after **Trust and Use**|
 |The panel says **No board for this thread**, or an AskerDo command says `board not configured`|This PC is on no board. Do step 5 of [Install](#install), or join the board of another PC|
 |On a Mac, a board on another computer does not answer|If the board is running, open **System Settings**, **Privacy & Security**, **Local Network**, and turn on **node**|
 |A Codex or Antigravity thread does not know AskerDo|Start a new thread. If you answered **o** or added the provider later, run `askerdo-t3 setup`|

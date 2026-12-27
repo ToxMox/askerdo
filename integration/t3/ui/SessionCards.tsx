@@ -162,18 +162,3 @@ export function ElsewhereCard({ counts, page, go }: { counts: Elsewhere; page?: 
     </button>)}
   </div>;
 }
-
-export function DockCard({ open, count, blocking, summary, board, sample, connection }: { open: boolean; count: number;
-  connection?: Connection | undefined;
-  blocking: number; summary?: string | undefined; board?: boolean | undefined; sample?: boolean | undefined }) {
-  const quietLink = !connection || connection.kind === "paired" || connection.kind === "missing";
-  return <Sheet topic="AskerDo" title={open ? "Hide the AskerDo panel" : "Show the AskerDo panel"}
-    warn={!sample && !!connection?.warning} aside={sample ? "Sample" : connection?.warning ? connection.label : undefined}>
-    <div className="space-y-1.5">
-      <Fact label="Questions" tone={blocking ? amber : ""}>{count ? count + " open" + (blocking ? ", " + blocking + (blocking === 1 ? " holds" : " hold") + " up work" : "") : "None open"}</Fact>
-      {summary && <Fact label="Context">{summary}</Fact>}
-    </div>
-    {!sample && !quietLink && <p className={connection.warning ? amber : ""}>{connection.title}</p>}
-    {!sample && quietLink && !board && <p className={muted}>This thread has no track. The panel still shows its plan, agents and activity.</p>}
-  </Sheet>;
-}

@@ -9,8 +9,25 @@ import { ADDRESS, readSigned, windowName } from '../builder/window.mjs';
 import { wordsFor } from '../system-words.mjs';
 
 const its = wordsFor(process.platform);
-const LIMIT = 1e9, PATIENCE = 15 * 60000;
+const LIMIT = 1e9, PATIENCE = 15 * 60000, STILL = 60000;
 const get = (url, seconds) => fetch(url, { signal: AbortSignal.timeout(seconds * 1000), redirect: 'follow' });
+
+// No build takes an hour, so one that says so was cut off.
+const makes = (said, { commit, t3 }) => said?.making?.commit === commit && said.making.t3 === t3 && !(Date.now() - said.making.since > 4 * PATIENCE);
+
+// Whether the builder has it, is making it, or says that only a newer AskerDo can have it: T3 'changed', or this AskerDo is
+// 'older' than the ones it makes windows for. Asked before anything is copied.
+export async function offered(builder, want) {
+  const [, address] = ADDRESS.exec(builder) ?? [];
+  if (!address) return null;
+  const base = address.replace(/\/+$/, ''), { commit, t3 } = want;
+  try {
+    if ((await get(base + '/' + windowName(commit, t3) + '.json', 15)).ok) return 'here';
+    const said = await get(base + '/builder.json', 15).then(one => one.ok ? one.json() : null);
+    return makes(said, want) ? 'making' : said?.failed?.some?.(one => one.commit === commit && one.t3 === t3 && one.changed) ? 'changed'
+      : said?.serves?.includes && !said.serves.includes(commit) ? 'older' : null;
+  } catch { return null; }
+}
 
 async function facts(base, key, want, { say, every, patience }) {
   const until = Date.now() + patience;
@@ -19,8 +36,8 @@ async function facts(base, key, want, { say, every, patience }) {
     if (answer.ok) return readSigned(await answer.text(), key, want);
     if (answer.status !== 404) throw new Error('The builder answered ' + answer.status + '.');
     // It may be at work on this very window, and then waiting is quicker than making it here.
-    const making = await get(base + '/builder.json', 15).then(one => one.ok ? one.json() : null, () => null).then(one => one?.making);
-    if (making?.commit !== want.commit || making.t3 !== want.t3 || Date.now() > until) throw new Error('The builder has no window for this AskerDo and T3.');
+    const said = await get(base + '/builder.json', 15).then(one => one.ok ? one.json() : null).catch(() => null);
+    if (!makes(said, want) || Date.now() > until) throw new Error('The builder has no window for this AskerDo and T3.');
     say('The builder is making it now');
     await wait(every);
   }
@@ -31,15 +48,20 @@ export async function readyWindow(builder, want, { root, to, list, say = () => {
   const [, address, key] = ADDRESS.exec(builder) ?? [];
   if (!address) throw new Error('The builder set on this ' + its.pc + ' has no address and key.');
   const base = address.replace(/\/+$/, ''), pack = join(root, 'ready.tgz'), known = readFileSync(list, 'utf8');
+  let late;
   try {
     const { entry, selected, size, sha256 } = await facts(base, key, want, { say, every, patience });
     if (size > LIMIT) throw new Error('The window is larger than any AskerDo makes.');
-    const answer = await get(base + '/' + windowName(want.commit, want.t3) + '.tgz', 600);
+    // A slow line may take its time. One that brings nothing for a minute is lost.
+    const lost = new AbortController();
+    late = setTimeout(() => lost.abort(new Error('The download of the window stopped.')), STILL);
+    const answer = await fetch(base + '/' + windowName(want.commit, want.t3) + '.tgz', { signal: lost.signal, redirect: 'follow' });
     if (!answer.ok) throw new Error('The builder answered ' + answer.status + ' for the window.');
     const hash = createHash('sha256'), file = openSync(pack, 'w');
     let had = 0;
     try {
       for await (const bytes of answer.body) {
+        late.refresh();
         if ((had += bytes.length) > size) break;
         hash.update(bytes);
         writeSync(file, bytes);
@@ -59,5 +81,5 @@ export async function readyWindow(builder, want, { root, to, list, say = () => {
     writeFileSync(list, known);
     rmSync(to, { recursive: true, force: true, maxRetries: 6 });
     throw error;
-  } finally { rmSync(pack, { force: true, maxRetries: 6 }); }
+  } finally { clearTimeout(late); rmSync(pack, { force: true, maxRetries: 6 }); }
 }

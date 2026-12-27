@@ -16,7 +16,7 @@ try {
     page.on('pageerror', error => errors.push(error.stack ?? error.message));
     await visit();
     const panel = page.getByRole('complementary', { name: 'AskerDo' }), tab = name => panel.getByRole('tab', { name: new RegExp('^' + name) });
-    await page.getByRole('button', { name: 'AskerDo workspace and activity' }).click();
+    await page.locator('[data-askerdo-toggle]').first().click();
     for (const name of ['Questions', 'Tracks', 'Activity', 'Now']) {
       await tab(name).click();
       await panel.getByRole('tab', { name: new RegExp('^' + name), selected: true }).waitFor();

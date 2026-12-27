@@ -30,7 +30,8 @@ export const replayHashes = source => Object.fromEntries(Object.entries(parts).m
 // The presenter is checked where it is used.
 export function replaySource(source) {
   const here = replayHashes(source);
-  const pin = pins.find(({ replay }) => Object.keys(parts).every(part => part === 'presenter' || replay[part] === here[part]));
+  // Two T3 versions can leave all four as they were, and then the newest is meant.
+  const pin = pins.findLast(({ replay }) => Object.keys(parts).every(part => part === 'presenter' || replay[part] === here[part]));
   if (!pin) throw new Error('Expected a pinned T3 replay agent, CLI, lockfile and desktop window');
   return { release: pin.release, fixtures: pin.fixtures, desktop: pin.replay.desktop, presenter: pin.replay.presenter, replay: join(source, parts.driver), bin: join(source, parts.bin) };
 }

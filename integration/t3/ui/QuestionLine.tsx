@@ -16,6 +16,7 @@
 import { Check, CornerDownRight, Eye, GitFork, LoaderCircle, MessageCircleQuestion, MessagesSquare, Play, Send, Star, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useAway } from "./Away";
+import { wholeFlags } from "./format";
 import { HoverCard, Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, violet } from "./palette";
 import type { ProjectData } from "./panelContext";
@@ -244,7 +245,7 @@ function Line({ source, open, discuss, answered, missed, after }: Props) {
           onClick={event => choose(event, option)}
           className={reply + (star ? " ring-1 ring-inset " + recommended : "")}>
           <span className={key}>{option.type}</span>
-          <bdi className="min-w-0 line-clamp-2">{option.option}</bdi>
+          <bdi className="min-w-0 line-clamp-2">{wholeFlags(option.option)}</bdi>
           {star && <Star aria-hidden="true" className={"size-3 shrink-0 fill-current " + sky.ink} />}
         </button>
       </HoverCard>;
@@ -272,7 +273,7 @@ function Line({ source, open, discuss, answered, missed, after }: Props) {
           className={small + " px-2.5 font-medium aria-disabled:opacity-50 " + primary}>Send</button>
         <button type="button" onClick={() => arm(undefined)} className={quiet + " px-2"}>Cancel</button>
       </span>
-    </div> : <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5">
+    </div> : <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pt-0.5 pb-1">
       <HoverCard card={<Details facts={facts} reason={reason} />}>
         <button type="button" onClick={open} data-askerdo-questions="" aria-label={(blocking ? "Work waits on this question. " : "") + "Open " + name}
           className={"flex min-h-7 min-w-0 max-w-full grow-[999] items-center gap-1.5 rounded-md px-1 py-1 text-start hover:bg-foreground/5 pointer-coarse:min-h-11 " + (reason || pressed ? "basis-44 " : "") + focusRing}>

@@ -1,13 +1,19 @@
 # The window follows T3 by itself
 
-You update T3, and AskerDo makes the matching window on that PC and puts it in. Until then the present window keeps working. One setting turns this on for a PC, `t3Build`, and it is off.
+You update T3, and AskerDo puts the matching window in. Until then the present window keeps working. One setting of the PC, `t3Build`, says how:
+
+|`t3Build`|What the PC does after a T3 update|
+|-|-|
+|`ready`, unless you change it|Takes the finished window [from GitHub or your own builder](builder.md), and looks again while it is not there yet. It never makes one|
+|`on`|The same, and makes the window itself when there is no finished one|
+|`off`|Nothing. The screens stay until you run a newer AskerDo package|
 
 ## What happens
 
 1. T3 updates itself. AskerDo's local server sees the new program within 20 seconds.
-2. If no [package](install.md#after-a-t3-update) for that version is on the PC, a build starts from the AskerDo installed there. It never reads a checkout, so work in progress cannot get in.
-3. With a [builder](builder.md) set on this PC, it takes the finished window from there, and the next step falls away.
-4. It fetches T3's source for exactly that version, applies AskerDo's changes, builds the web client and [proves what a new T3 can break](#what-it-proves).
+2. If no [package](install.md#after-a-t3-update) for that version is on the PC, it asks [the builder](builder.md) for the window that fits the AskerDo installed there. It never reads a checkout, so work in progress cannot get in.
+3. A finished window is taken, and the next step falls away. Without one, a PC at `ready` looks again after 5 minutes, then 10, up to an hour apart.
+4. At `on` it fetches T3's source for exactly that version, applies AskerDo's changes, builds the web client and [proves what a new T3 can break](#what-it-proves).
 5. Only a window that passed becomes a package, in the folder where packages install themselves. T3's windows reload once.
 
 It asks nothing. [One notice](#what-you-see) says how far it is. A T3 version you skipped is never built. If T3 updates again meanwhile, the build starts over for the newer one.
@@ -24,7 +30,7 @@ T3's own Update button and pill show T3's part. Then a notice of T3's kind comes
 |4 of 5|The saved thread in the hidden browser, and the rest of the type check|
 |5 of 5|The package is made and installs itself|
 
-- **From a builder** there are no steps to count: it says that it is taking the new screens from your builder.
+- **For a finished window** there are no steps to count: it says that it is taking the finished screens. While none is there yet, nothing shows.
 - **The step comes from the build.** `follow.mjs` writes it into `build.json` as each part begins. The local server hands it out on the panel's route `build`, and [buildNotice.tsx](../../integration/t3/ui/buildNotice.tsx) asks for it every 2 seconds during a build and every 10 seconds otherwise.
 - **Closed, it stays closed** for that T3 version, in every window. After the reload a window that showed it says for 6 seconds that AskerDo's screens match the new T3.
 - **When the build stops without a window,** the notice goes away. The [one line](version-notice.md) in the panel says why, when there is something to say.
@@ -47,6 +53,8 @@ AskerDo's own behaviour was proven where AskerDo was built, by every panel check
 All the code AskerDo takes from T3 is named in `ui/t3*.ts` and in the changes to T3's files, and T3's types cover it. The panel checks draw AskerDo's files with stand-in data, so none of them proves a tie to T3 that these five miss.
 
 ## What it downloads
+
+A finished window is one file of about 113 MB. The rest is for a PC that makes its own:
 
 |From|What|First build|Later builds|
 |-|-|-:|-:|
@@ -109,11 +117,11 @@ In Terminal on a Mac:
 ~/.askerdo/AskerDo-T3/askerdo-t3 run settings set t3Build on
 ```
 
-`off` ends a running build and deletes what it kept. The window in use stays. The setting belongs to one PC.
+`ready` goes back to finished windows alone. `off` ends a running build and deletes what it kept. The window in use stays. The setting belongs to one PC.
 
 ## Why a PC can build its own
 
-- **It works for everyone.** A PC needs nothing but the AskerDo package: no server, no second PC and no source checkout.
-- **It never waits for anyone.** The PC with the AskerDo source has files in progress, and a builder can be off.
+- **It needs nobody.** A PC needs nothing but the AskerDo package: no server, no second PC and no source checkout.
+- **It never waits for anyone.** GitHub can be late, and a builder can be off.
 
-With a server at home, one [builder](builder.md) makes the window for all your PCs, and this build is what a PC falls back to.
+A [finished window](builder.md) is quicker, and this build is what a PC at `on` falls back to.

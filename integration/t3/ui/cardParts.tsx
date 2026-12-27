@@ -1,14 +1,15 @@
 import { ArrowRight, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { amber, violet } from "./palette";
-import { icon, muted, tiny } from "./styles";
+import { icon, muted, pressable, tiny } from "./styles";
 
 // The frame and lines every hover card in the band is built from.
 const title = "text-[0.8125rem] font-semibold leading-snug";
 
 export function Card({ glyph: Glyph, topic, label, badge, children, action, warn = false }: {
   glyph: LucideIcon; topic: string; label: ReactNode; badge?: ReactNode; children: ReactNode;
-  action?: ReactNode; warn?: boolean;
+  // What a press on the name does too, so the keyboard passes it by.
+  action?: { words: string; press: () => void } | undefined; warn?: boolean;
 }) {
   const tone = warn ? amber : violet;
   return <div data-askerdo-card={topic}>
@@ -22,8 +23,9 @@ export function Card({ glyph: Glyph, topic, label, badge, children, action, warn
       {badge && <span className={"shrink-0 rounded-md bg-background/75 px-2 py-0.5 font-medium tabular-nums " + tone}>{badge}</span>}
     </div>
     <div className="space-y-2.5 px-3.5 py-3">{children}</div>
-    {action && <div className={"flex items-center gap-2 border-t border-foreground/10 px-3.5 py-2 text-xs " + muted}>
-      {action}<ArrowRight aria-hidden="true" className={icon + " ms-auto"} /></div>}
+    {action && <div className="border-t border-foreground/10 p-1.5"><button type="button" tabIndex={-1} data-askerdo-card-action="" onClick={action.press}
+      className={pressable + " flex w-full items-center gap-2 px-2 py-1.5 text-start text-xs font-medium"}>
+      {action.words}<ArrowRight aria-hidden="true" className={icon + " ms-auto " + muted} /></button></div>}
   </div>;
 }
 

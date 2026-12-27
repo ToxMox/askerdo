@@ -9,11 +9,12 @@ import { Tooltip } from "./HoverCard";
 import { pressed, violet } from "./palette";
 import type { Target } from "./panelContext";
 import { RecordLink } from "./RecordLink";
+import { StepBar } from "./SharedParts";
 import { stateColors, type WorkState } from "./stateColors";
 import { PLATE_WORD, railCounts, railLabel, railLayout, type RailStretch } from "./stationRail";
 import { linkKey, StationMark, StationRow, type MarkKind, type Row } from "./StationRow";
 import { muted, pressable, tiny } from "./styles";
-import { StepBar, TaskPane, type Gate } from "./TaskPane";
+import { TaskPane, type Gate } from "./TaskPane";
 import { longestChain, mapLayout, reach, type Station } from "./trackLines";
 
 const symbols = {

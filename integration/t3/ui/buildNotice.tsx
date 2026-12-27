@@ -18,7 +18,7 @@ const all = () => localStorage, own = () => sessionStorage;
 
 function Progress({ step }: { step: string | undefined }) {
   const at = parts.findIndex(([name]) => name === step);
-  if (step === "ready") return <span data-askerdo-build="ready" className="flex flex-col gap-1.5"><span>Taking the new screens from your builder.</span><span>Then T3 reloads once. Nothing you typed is lost.</span></span>;
+  if (step === "ready") return <span data-askerdo-build="ready" className="flex flex-col gap-1.5"><span>Taking the finished screens.</span><span>Then T3 reloads once. Nothing you typed is lost.</span></span>;
   return <span data-askerdo-build={step ?? ""} className="flex flex-col gap-1.5">
     {at >= 0 && <>
       <span>Step {at + 1} of {parts.length}: {parts[at]![1]}.</span>

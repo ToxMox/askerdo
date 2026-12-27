@@ -67,8 +67,8 @@ export function CallRow({ call, project, open }: { call: ProjectCall; project: P
 
 // An agent or a background wait that goes no further without the user, in its own words. T3 has the box that answers it.
 export function WaitingRow({ name, kind, words, open }: { name: string; kind: string; words?: string | undefined; open: (() => void) | undefined }) {
-  return <li data-askerdo-waiting-agent="" className="flex items-start gap-2 rounded-lg border border-amber-500/45 bg-amber-500/[.07] px-2.5 py-2">
-    <Hand aria-hidden="true" className={icon + " mt-0.5 " + stateColors.needsYou.ink} />
+  return <li data-askerdo-waiting-agent="" className={(words ? "items-start" : "items-center") + " flex gap-2 rounded-lg border border-amber-500/45 bg-amber-500/[.07] px-2.5 py-2"}>
+    <Hand aria-hidden="true" className={icon + (words ? " mt-0.5 " : " ") + stateColors.needsYou.ink} />
     <p className="min-w-0 flex-1 wrap-anywhere"><bdi className="font-medium">{name}</bdi> <span className={muted}>{kind}</span>
       {words && <bdi className="line-clamp-4 whitespace-pre-wrap">{words}</bdi>}</p>
     {open && <button type="button" className={button} aria-label={"Open " + name} onClick={open}>Open</button>}
@@ -150,12 +150,12 @@ export function ReadySection({ ready, open, all }: { ready: Panel["track"]["read
   </Section>;
 }
 
-export function FinishedSection({ rows, open }: { rows: NonNullable<Panel["track"]["finished"]>; open: (id: string) => void }) {
+export function FinishedSection({ rows }: { rows: NonNullable<Panel["track"]["finished"]> }) {
   if (!rows.length) return null;
   return <Section title="Finished since you looked" name="finished">
     <ul className="space-y-0.5">{rows.map(task => <li key={task.id} className="flex min-w-0 items-center gap-2 px-1">
       <Check aria-hidden="true" className={icon + " " + stateColors.done.ink} />
-      <span className="flex min-w-0 flex-1"><RecordLink id={task.id} name={task.name} onOpen={() => open(task.id)} /></span>
+      <span className="flex min-w-0 flex-1"><RecordLink id={task.id} name={task.name} /></span>
       {task.commit && <Tooltip text="Its newest commit"><code tabIndex={0} className={"shrink-0 rounded text-xs " + muted + " " + focusRing}>{task.commit}</code></Tooltip>}
       <span className={"shrink-0 tabular-nums " + muted}>{age(task.at) ?? "now"}</span></li>)}</ul>
   </Section>;

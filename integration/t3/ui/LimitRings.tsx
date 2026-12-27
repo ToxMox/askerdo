@@ -29,10 +29,10 @@ const leads = (providers: readonly Pick<ProviderLimits, "driver">[], i: number) 
 export function layoutFor(width: number, providers: readonly Pick<ProviderLimits, "own" | "items" | "driver" | "place">[], busy = false) {
   if (busy) return "own";
   const sum = (each: (p: (typeof providers)[number], i: number) => number) => providers.reduce((all, p, i) => all + each(p, i), 0);
-  const beside = 350 + sum((p, i) => p.own ? 34 + ringsOf(p).length * 70 : leads(providers, i) ? 68 : 46);
+  const beside = 350 + sum((p, i) => p.own ? 34 + ringsOf(p).length * 64 : leads(providers, i) ? 62 : 40);
   if (providers.some(p => p.place) && width >= beside + sum(p => p.place ? Math.min(80, p.place.length * 7) + 4 : 0)) return "named";
   if (width >= beside) return "beside";
-  return width >= 290 + sum(p => ringsOf(p).length * 32) ? "behind" : "own";
+  return width >= 290 + sum(p => ringsOf(p).length * 30) ? "behind" : "own";
 }
 
 // The provider limits in the free space of the message box's bottom row. busy: an open request puts wide buttons there.

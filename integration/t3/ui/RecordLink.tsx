@@ -9,7 +9,7 @@ import type { Locate } from "./paneContext";
 import { boardLocator, PanelContext, type PanelData, type View } from "./panelContext";
 import type { ProjectTrack } from "./project";
 import { pageHref, pagePath } from "./settingsMap";
-import { RecordId, StateDot } from "./SharedParts";
+import { RecordId, StateDot, StepBar } from "./SharedParts";
 import { stateColors, type WorkState } from "./stateColors";
 import { muted, pressable } from "./styles";
 
@@ -22,6 +22,7 @@ export type KnownRecord = {
   topic: string; glyph: LucideIcon; name?: string | undefined; state?: string | undefined; tone?: WorkState | undefined;
   // One line each. Only what the panel has already read.
   facts: string[];
+  steps?: { done: number; total: number } | undefined; now?: string | undefined;
   // The view that can show the record. Without one, its board page opens.
   view?: View | undefined; path?: string | undefined;
 };
@@ -49,11 +50,11 @@ export function knownRecord(data: PanelData | null, id: string): KnownRecord {
     if (row) {
       const [state, tone] = taskWords[row.state];
       const step = panel?.track.work?.find(work => work.id === id)?.checks.find(check => check.state === "current");
-      return { ...found, name: row.name, state, tone, view: "Tracks", topic: row.review ? "Review" : row.look ? "Visual check" : topic, facts: [
-        ...step ? ["Now: " + step.text] : [],
-        ...row.steps ? [row.steps.done + " of " + row.steps.total + " steps done"] : [],
-        ...row.waits.length ? ["Starts " + row.waits.join(", ")] : [],
-      ] };
+      // One started early says how it goes, not what it would have waited for.
+      const first = row.state === "waiting" ? row.waits[0] : undefined, on = first?.replace(/^after /, "") ?? "", more = row.waits.length - 1;
+      const what = map!.rows.find(task => task.id === on)?.name ?? data?.questions?.desk?.cards.find(q => q.id === on)?.name;
+      return { ...found, name: row.name, state, tone, view: "Tracks", topic: row.review ? "Review" : row.look ? "Visual check" : topic, steps: row.steps, now: step?.text,
+        facts: first ? [(what ? "After " + what + " (" + on + ")" : "Starts " + first) + (more > 0 ? " and " + more + " more" : "")] : [] };
     }
     const past = map?.coverage.find(task => task.id === id);
     if (past) return { ...found, name: past.name, state: "Done, needs a review", tone: "review", view: "Tracks" };
@@ -116,10 +117,13 @@ export function useBoardPage(locate: Locate | undefined) {
   return { state, open: locate ? open : undefined, dismiss: () => report("idle") };
 }
 
-export function RecordCard({ id, known, action, children }: { id: string; known: KnownRecord; action?: ReactNode; children?: ReactNode }) {
+export function RecordCard({ id, known, action, children }: { id: string; known: KnownRecord; action?: { words: string; press: () => void } | undefined; children?: ReactNode }) {
   return <Card glyph={known.glyph} topic={known.topic} badge={id} label={<bdi>{known.name ?? id}</bdi>} action={action}>
     {known.state && <p className={"flex items-center gap-1.5 font-medium " + stateColors[known.tone ?? "waiting"].ink}>
-      <StateDot state={known.tone ?? "waiting"} />{known.state}</p>}
+      <StateDot state={known.tone ?? "waiting"} />{known.state}
+      {known.steps && <span className={"ms-auto font-normal tabular-nums " + muted}>{known.steps.done} of {known.steps.total} steps</span>}</p>}
+    {known.steps && <StepBar steps={known.steps} idle={known.tone !== "running"} />}
+    {known.now && <p className="line-clamp-4"><span className={muted}>Now:{" "}</span><bdi>{known.now}</bdi></p>}
     {known.facts.map((fact, i) => <p key={i} className="line-clamp-4"><bdi>{fact}</bdi></p>)}
     {children}
     {!known.state && !known.facts.length && !children && <p className={muted}>The panel has not read more about this one.</p>}
@@ -128,12 +132,14 @@ export function RecordCard({ id, known, action, children }: { id: string; known:
 
 // A record's name with its number quiet beside it. The hover says what it is and how it stands,
 // and a press shows it in the panel when it is loaded here, else on its board page.
-export function RecordLink({ id, name, path, className = "", about, onOpen, page: outside, lines = 1 }: {
+export function RecordLink({ id, name, path, className = "", about, onOpen, page: outside, lines = 1, row = false }: {
   id: string; name?: string | undefined; path?: string | undefined; className?: string;
   // More for the hover than the panel knows by itself, and a press that stays inside the current view.
   about?: { known?: Partial<KnownRecord>; body?: ReactNode } | undefined; onOpen?: (() => void) | undefined; lines?: 1 | 2;
   // Always its board page, for a place that already shows what the panel has.
   page?: boolean;
+  // A line of a list, where the numbers stand in one column at the end.
+  row?: boolean;
 }) {
   const data = useContext(PanelContext);
   const known = knownRecord(data, id);
@@ -141,12 +147,12 @@ export function RecordLink({ id, name, path, className = "", about, onOpen, page
   const shown = name || known.name;
   const inside = outside ? undefined : onOpen ?? (data && known.view ? () => data.go(known.view!, { record: id }) : undefined);
   const press = inside ?? (page.open && (() => void page.open!({ id, path: path ?? known.path })));
-  const action = inside ? "Show it here" : page.open ? "Open its page on the board" : undefined;
+  const says = !inside ? "Open its page on the board" : id.startsWith("T-") ? "Show it on the map" : id.startsWith("Q") ? "Open the question" : "Show it under Tracks";
   const words = <>
-    <bdi className={"min-w-0 " + (lines === 1 ? "truncate" : "line-clamp-2 wrap-anywhere")}>{shown ?? id}</bdi>
+    <bdi className={(row ? "min-w-0 flex-1 " : "min-w-0 ") + (lines === 1 ? "truncate" : "line-clamp-2 wrap-anywhere")}>{shown ?? id}</bdi>
     {shown && <RecordId>{id}</RecordId>}
     {page.state === "opening" && <LoaderCircle aria-hidden="true" className="size-3 shrink-0 self-center motion-safe:animate-spin" />}
-    {page.state !== "opening" && !inside && press && <ArrowUpRight aria-hidden="true"
+    {page.state !== "opening" && !inside && !row && press && <ArrowUpRight aria-hidden="true"
       className="size-3 shrink-0 self-center text-muted-foreground opacity-0 group-hover/record:opacity-100 group-focus-visible/record:opacity-100" />}
   </>;
   const shape = "group/record inline-flex min-w-0 max-w-full items-baseline gap-1.5 rounded-md text-start font-medium focus-visible:outline-2 focus-visible:outline-ring " + className;
@@ -154,7 +160,8 @@ export function RecordLink({ id, name, path, className = "", about, onOpen, page
     className={shape + " " + pressable + " decoration-foreground/30 underline-offset-2 hover:underline"}>{words}</button> :
     <span tabIndex={0} data-askerdo-record={id} className={shape}>{words}</span>;
   return <>
-    <HoverCard card={<RecordCard id={id} known={{ ...known, ...about?.known, name: shown }} action={action}>{about?.body}</RecordCard>}>{trigger}</HoverCard>
+    <HoverCard card={close => <RecordCard id={id} known={{ ...known, ...about?.known, name: shown }}
+      action={press && { words: says, press: () => { close(); press(); } }}>{about?.body}</RecordCard>}>{trigger}</HoverCard>
     {page.state === "failed" && <span role="status" className={"text-xs " + stateColors.needsYou.ink}>The board did not answer. Press again to retry.</span>}
   </>;
 }

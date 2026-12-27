@@ -10,8 +10,9 @@ import { pipeline as copied } from 'node:stream/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { newKey, nightly, publicOf, sha256, signed, windowName } from './window.mjs';
 
-const DATA = process.env.BUILDER_DATA ?? '/data', PORT = Number(process.env.BUILDER_PORT ?? 17490), USER = 17490, KEEP = 12, MINUTE = 60000;
-const RELEASES = 'https://api.github.com/repos/pingdotgg/t3code/releases?per_page=30';
+const DATA = process.env.BUILDER_DATA ?? '/data', PORT = Number(process.env.BUILDER_PORT ?? 17490), USER = 17490, MINUTE = 60000;
+export const KEEP = 12;
+export const RELEASES = 'https://api.github.com/repos/pingdotgg/t3code/releases?per_page=30';
 const work = join(DATA, 'work'), out = join(DATA, 'out'), sources = join(DATA, 'askerdo'), keyFile = join(DATA, 'key/private.pem');
 const say = text => console.log(new Date().toISOString().slice(0, 19) + 'Z ' + text);
 const age = t3 => t3.split('-nightly.').flatMap(part => part.split('.').map(Number));
@@ -25,7 +26,13 @@ export function nextWindow({ commits, t3, made, failed }, now = Date.now()) {
   return commit ? { commit, t3 } : null;
 }
 
-const newestT3 = releases => releases.filter(one => !one.draft).map(one => nightly(one.tag_name)).filter(Boolean).reduce((best, one) => !best || newer(one, best) ? one : best, null);
+// `why` is what the build left behind, if it came that far.
+export function notMade(before, { commit, t3 }, why, otherwise, now = Date.now()) {
+  const tries = (before?.tries ?? 0) + 1;
+  return { commit, t3, tries, changed: !!why?.changed, again: now + Math.min(360, 10 * 2 ** tries) * MINUTE, text: String(why?.failed ?? otherwise).slice(0, 2000) };
+}
+
+export const newestT3 = releases => releases.filter(one => !one.draft).map(one => nightly(one.tag_name)).filter(Boolean).reduce((best, one) => !best || newer(one, best) ? one : best, null);
 // The commits of the newest three, the newest first.
 function newestSources() {
   const named = readdirSync(sources).map(name => ({ name, commit: /^source-([a-f0-9]{40})\.tgz$/.exec(name)?.[1] })).filter(one => one.commit)
@@ -88,9 +95,9 @@ async function make({ commit, t3 }, pem) {
   } catch (error) {
     rmSync(part, { force: true });
     const why = (() => { try { return resultOf(); } catch { return {}; } })();
-    const tries = (before?.tries ?? 0) + 1, text = String(why.failed ?? error.message).slice(0, 2000);
-    tell({ making: null, failed: [...others, { commit, t3, tries, changed: !!why.changed, again: Date.now() + Math.min(360, 10 * 2 ** tries) * MINUTE, text }] });
-    say('Not made: ' + text);
+    const one = notMade(before, { commit, t3 }, why, error.message);
+    tell({ making: null, failed: [...others, one] });
+    say('Not made: ' + one.text);
   } finally { closeSync(log); }
   withdraw(windows().map(one => ({ one, at: statSync(join(out, one + '.json')).mtimeMs })).sort((a, b) => b.at - a.at).slice(KEEP).map(({ one }) => one));
 }
@@ -132,7 +139,10 @@ if (import.meta.main) {
         tell({ looked: Date.now(), newest: t3 });
       } catch (error) { say('Could not look for a new T3: ' + error.message); }
     }
-    const next = nextWindow({ commits: newestSources(), t3, made: windows(), failed: state.failed });
+    const serves = newestSources();
+    // A PC with another AskerDo learns that waiting brings it nothing.
+    if (serves.join() !== state.serves?.join()) tell({ serves });
+    const next = nextWindow({ commits: serves, t3, made: windows(), failed: state.failed });
     if (next) await make(next, pem);
     await wait(15000);
   }

@@ -36,32 +36,28 @@ export function StationMark({ kind, review, look, className = "size-4" }: { kind
   </svg>;
 }
 
-const pitch = 14, edge = 12, center = 19, head = 44;
-const railX = (at: number) => edge + at * pitch;
-export const gutterWidth = (width: number) => railX(width - 1) + 14;
+const edge = 12, center = 19, head = 44;
+// Many rails stand closer, so the names keep their room. A mark still fits between two of them.
+const railX = (at: number, width: number) => edge + at * (width > 2 ? 10 : 14);
+export const gutterWidth = (width: number) => railX(width - 1, width) + 14;
 const linkKey = ([from, to]: readonly [string, string]) => from + ">" + to;
 
 // One row's share of the rails. A rail joins its station from above and leaves it below.
+// All of it is one drawing in solid inks: a second element, or a see-through ink where two rails meet, shows as a bump.
 function Rails({ station, lit, width }: { station: Station; lit: ReadonlySet<string>; width: number }) {
-  const x = railX(station.at);
-  const strokes = station.rails.map(({ at, part, links }) => {
-    const a = railX(at), on = links.some(link => lit.has(linkKey(link)));
-    const d = part === "through" ? `M${a} 0V${head}` : part === "down" ? `M${x} ${center}V${head}` :
-      part === "in" ? at === station.at ? `M${a} 0V${center}` : `M${a} 0C${a} ${center - 5} ${x} 3 ${x} ${center}` :
-      `M${x} ${center}C${x} ${head - 6} ${a} ${center + 6} ${a} ${head}`;
-    // Below the drawn head only the rails that go on continue, for as tall as the row is.
-    return { at, part, d, on, on2: part !== "in" };
-  }).sort((a, b) => Number(a.on) - Number(b.on));
-  const ink = (on: boolean) => on ? "text-[#7521e4] dark:text-[#bc82ff]" : "text-foreground/22";
-  const tails = new Map<number, boolean>();
-  for (const { at, on, on2 } of strokes) if (on2) tails.set(at, on || !!tails.get(at));
+  const x = railX(station.at, width);
+  const strokes = station.rails.map(({ at, part, links }) => ({ at, part, a: railX(at, width), on: links.some(link => lit.has(linkKey(link))) }))
+    .sort((a, b) => Number(a.on) - Number(b.on));
   return <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 start-0" style={{ width: gutterWidth(width) }}>
-    <svg width={gutterWidth(width)} height={head} className="absolute start-0 top-0 overflow-visible">
-      {strokes.map(({ at, part, d, on }) => <path key={at + part} d={d} data-askerdo-rail-link={on ? "lit" : ""} fill="none" stroke="currentColor"
-        strokeWidth={on ? 3 : 2.5} className={ink(on)} />)}
+    {/* One pixel into the next row, so no gap opens between rows at a zoom. */}
+    <svg width={gutterWidth(width)} className="absolute start-0 top-0 overflow-visible" style={{ height: "calc(100% + 1px)" }}>
+      {strokes.map(({ at, part, a, on }) => <g key={at + part} data-askerdo-rail-link={on ? "lit" : ""} fill="none" stroke="currentColor" strokeWidth={on ? 3 : 2}
+        {...on ? { className: "text-[#7521e4] dark:text-[#bc82ff]" } : { style: { color: "color-mix(in srgb, var(--foreground) 24%, var(--background))" } }}>
+        {part === "through" ? <line shapeRendering="crispEdges" x1={a} x2={a} y1="0" y2="100%" /> : part === "down" ? <line shapeRendering="crispEdges" x1={x} x2={x} y1={center} y2="100%" /> :
+          part === "in" ? a === x ? <line shapeRendering="crispEdges" x1={x} x2={x} y1="0" y2={center} /> : <path d={`M${a} 0C${a} ${center - 5} ${x} 3 ${x} ${center}`} /> :
+          <><path d={`M${x} ${center}C${x} ${head - 6} ${a} ${center + 6} ${a} ${head}`} /><line shapeRendering="crispEdges" x1={a} x2={a} y1={head - 1} y2="100%" /></>}
+      </g>)}
     </svg>
-    {[...tails].map(([at, on]) => <span key={at} className={"absolute bottom-0 bg-current " + ink(on)}
-      style={{ left: railX(at) - (on ? 1.5 : 1.25), width: on ? 3 : 2.5, top: head }} />)}
   </span>;
 }
 
@@ -74,7 +70,7 @@ export function StationRow({ id, station, width, mark, lit, dim, children, detai
   const fade = dim ? " opacity-55 group-focus-within/stop:opacity-100 group-hover/stop:opacity-100" : "";
   return <li data-askerdo-task={id} {...item} className="group/stop relative flow-root scroll-my-14" style={{ minHeight: head }}>
     {station && <Rails station={station} lit={lit} width={width} />}
-    <span className={"pointer-events-none absolute" + fade} style={{ left: railX(station?.at ?? 0) - 8, top: center - 8 }}>{mark}</span>
+    <span className={"pointer-events-none absolute" + fade} style={{ left: railX(station?.at ?? 0, width) - 8, top: center - 8 }}>{mark}</span>
     <div className={fade} style={{ paddingInlineStart: gutterWidth(width) }}>{children}{details}</div>
   </li>;
 }

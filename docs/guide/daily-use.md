@@ -8,7 +8,7 @@ If a word here is new (track, shelf, handoff), [Concepts](concepts.md) says what
 
 The band sits above the prompt box. It shows what waits on you in this session and, on its last row, the status line.
 
-![The band in a real session: question Q617 with its answer chips and its age, the status line under it, then the prompt box](img/band.png)
+![The band: question Q617, blocking, with its kind, its answer chips and its age, over the status line with the project, two agents running, the held track and the task in hand](img/band.png)
 
 From the top, a band can hold:
 
@@ -26,11 +26,11 @@ An answer you gave on the board, waiting for the session that asked, with the ch
 
 ![The band with an answer waiting and the chip that starts a turn with it, over the status line](img/band-waiting.png)
 
-Hover a row or a chip for a card that says what it is and what pressing it does. A question's row gives the whole ask, the fact that decides it, and whether it blocks; a chip gives its option, what happens, the catch, and the token a press records:
+Hover a row or a chip for a card that says what it is and what pressing it does. A question's row gives its kind, what waits on it, the whole ask, and what its kind puts first (a choice, why the pick); a chip gives its option, what happens, the catch, and the token a press records:
 
-![The hover card of the Q617 row on the band: the question in full, the fact that decides it, and blocking, asked 43m ago](img/hover-question-row.png)
+![The hover card of the Q617 row on the band: Choice, work stops until you answer, the ask, Why my pick, and asked 42m ago](img/hover-question-row.png)
 
-![The hover card of Q617's starred chip: option a with what happens, its catch in amber, and My pick. Press to answer with 617a](img/hover-answer-chip.png)
+![The hover card of Q617's starred chip: option a with what happens, its catch in amber, and My pick. Press to answer or queue 617a](img/hover-answer-chip.png)
 
 With several questions, the band shows the count line instead of a row per question. With nothing waiting, only the status line is left:
 
@@ -68,7 +68,7 @@ The pane opens beside the conversation. Open it from the band (the mark, the cou
 
 ### Home
 
-![The pane on Home: the drawn header across the body's full width on the mark's gradient, with the small mark beside the project's name tidewatch and its folder; under them, from the card's left edge, the held track TR-29 Units and the table, T-577 and its name, then the track's station rail with done stations in green about a plate of 2, a pink review station, 2 to review, 1 in hand and 7 to go, the depth and weekly rings at 11% and 32%, the agent guard and the board link, and under them the six tabs, each an icon over its name, Home filled, Activity's badge at 2 in blue and Questions' at 1 in amber; Agents unfolded with two running agents and a stop button at the right of each; Where we stand on In hand: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, TR-29's tasks as a row of small cells, and under them, drawn in the same picture in smaller print, the count line on one row: 4 of 12 done in bold, then each piece of work left led by a swatch of its cell, 2 to review, 1 in hand, 6 to go, and after a pink ring 1 to go (one review to go), with a fold ring at its end; and this session's card, led by its task's name, with its depth meter at 11% and 27 minutes, and T-577 with the start of its description under it](img/pane-home.png)
+![The pane on Home: the drawn header across the body's full width on the mark's gradient, with the small mark beside the project's name tidewatch and its folder; under them, from the card's left edge, the held track TR-29 Units and the table, T-577 and its name, then the track's station rail with done stations in green about a plate of 2, a pink review station, 2 to review, 1 in hand and 7 to go, the depth and weekly rings at 11% and 32%, the agent guard and the board link, and under them the six tabs, each an icon over its name, Home filled, Activity's badge at 2 in blue and Questions' at 1 in amber; Agents unfolded with two running agents and a stop button at the right of each; Where we stand on In hand: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, TR-29's tasks as a row of small cells, and under them, drawn in the same picture in smaller print, the count line on one row: 4 of 12 done in bold, then each piece of work left led by a swatch of its cell, 2 to review, 1 in hand, 6 to go, and after a pink ring 1 to go (one review to go), with a fold ring at its end; and this session's card, led by its task's name, with its depth meter at 11% and 28 minutes, and T-577 with the start of its description under it](img/pane-home.png)
 
 - **The calls only you can close** at the top (on a terminal, over the status line at the pane's width; on the desktop the header carries the status row). Home draws no questions, open, blocking or snoozed: the questions live on the Questions tab. A problem with AskerDo on this PC leads them with its fix (**Start**, **Restart**, **Run** or **Copy**). Then a review due on a track (**Open the track**), and an override request (its act, **Withdraw**, **Fix** or **Scrub**, and **Keep**; the same presses sit on its card under the reply that asked). Several override requests fold into one line. A press records your call on the board at once, with no model turn. The board's Needs you page lists the same calls. A held track whose session has gone quiet, a stalled track and a stalled inbox are no calls: they carry their mark on the shelf, on the Tracks tab and in a kickoff.
 - **Agents**, while any run. Shut, it is one line: the deepest agent's depth meter, how many run and the longest running time; press the ring to unfold a row per agent with its depth meter, job, model, running time, tool calls, current tool and depth (in a narrow pane that line gives up the depth's limit, then the depth, which the meter shows, to stay within two lines). An agent that another agent started sits indented under it and counts with it. A running workflow shows here too, led by its icon (two linked boxes) with its running time, its agents indented under it with their depth meters, a finished one dimmed while the workflow runs; each of its agents counts as an agent, and the workflow's one Stop stops them all. A finished agent or workflow waits in a done fold below the running ones while another runs, a workflow with its agents under it.
@@ -90,7 +90,7 @@ The board's changes in this project, newest first, grouped by day, each id and n
 
 ### Questions
 
-![The pane on Questions, under the drawn header with Questions filled in its tab row: 1 open question, 1 blocking, and 2 from elsewhere; Q617 pinned as a full card: its head saying work stops until you answer, the ask, its three options as rows with the pick starred, what decides it and the note field; Q618 on this PC and Q619 on TR-31 from the laptop under Also waiting](img/pane-questions.png)
+![The pane on Questions, under the drawn header with Questions filled in its tab row: 1 open question, 1 blocking, and 2 from elsewhere; Q617 pinned as a full card: Choice, work stops until you answer, the ask, its three options side by side with what you get and the catch, the pick starred as My pick and framed, Why my pick and the note field; Q618 on this PC and Q619 on TR-31 from the laptop under Also waiting](img/pane-questions.png)
 
 The header counts this session's open questions and its blocking ones, as the band does, then the ones from elsewhere. One is pinned as a full card (below): the one you pressed open, else one from the track this session holds or from this session itself, blocking ones first. **Also waiting** lists the rest grouped by track and PC, with chips naming each; "this PC" and the track this session holds are drawn in sky blue so your own stand out. Each row has its option badges and age: press a badge to answer, or the name to pin its card.
 
@@ -109,15 +109,15 @@ Every track, task, question and decision name on the tab opens its board page: a
 
 ### Settings
 
-![The pane on Settings, under the drawn header with Settings filled in its tab row: the Sessions sub-tab with the depth meter on, the handoff window at 30%, the wrap line at 40%, the drift line and knowledge pointers on, task placement on ask me, the band colour on none, the session name pattern with this session's name under it and the legend of its fields, the bypass times 15, 60, 240 and 480 minutes, each set built-in, and the ring at the end of each row that unfolds its help](img/pane-settings.png)
+![The pane on Settings, under the drawn header with Settings filled in its tab row: the Settings map link, the search and Changed only, then the Sessions sub-tab with the depth meter on, At the session marks on Plan a handoff, the handoff window at 30%, the wrap line at 40%, the drift line and knowledge pointers on, task placement on ask me, the band colour on none, the session name pattern with this session's name under it and the legend of its fields, the bypass times 15, 60, 240 and 480 minutes, each set built-in, and the ring at the end of each row that unfolds its help](img/pane-settings.png)
 
-The first line names the record this session's settings come from (its track, else its project). Search across every setting, or turn on **Changed only**. The sub-tabs are **Replies**, **Sessions**, **Agents**, **Tests**, **Rules** and **This PC**, each with a count of changed values. Every row has a label, one line on what it does, its control, a chip naming where the value is set, and the ring at the end of its first line, which unfolds the full help: what changes, what each choice does, when it takes effect and its command; press the chip to set it somewhere else. [Settings and rules](settings-and-rules.md) covers every setting and the layers.
+The first line names the record this session's settings come from (its track, else its project). **Settings map** beside it opens the board's [map of where each setting comes from](settings-and-rules.md#the-settings-map). Search across every setting, or turn on **Changed only**. The sub-tabs are **Replies**, **Sessions**, **Agents**, **Tests**, **Rules** and **This PC**, each with a count of changed values. Every row has a label, one line on what it does, its control, a chip naming where the value is set, and the ring at the end of its first line, which unfolds the full help: what changes, what each choice does, when it takes effect and its command; press the chip to set it somewhere else. [Settings and rules](settings-and-rules.md) covers every setting and the layers.
 
 ### Guide
 
 The Guide tab lists the README and the guide pages of the AskerDo install the session runs, this one among them, in the order the README links them.
 
-![The pane on Guide, under the drawn header with Guide filled in its tab row: the version, then each guide page by its title and first line](img/pane-guide.png)
+![The pane on Guide, under the drawn header with Guide filled in its tab row: the version, then each guide page by its title and first line, the page on Claude Code and T3 with links to its sections](img/pane-guide.png)
 
 - **The top line** names the version the links point at.
 - **A row per page**: its title, then its first line. Press the title to open the page on GitHub at the release you run.
@@ -130,7 +130,7 @@ When a reply asks you something, the card for that question appears right under 
 
 A card takes the shape of its question's kind: a look at finished work, a choice between options, a go-ahead for a run of steps, or any other question. Here is Q620, a choice:
 
-![A choice card: Choice, what waits on the answer (amber, as it is blocking) and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred as My pick and framed, Why my pick, and the question's line with its track, this PC, its age and the link to its board page](../img/readme/question-card.png)
+![A choice card: Choice, what waits on the answer (amber, as it is blocking) and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred as My pick and framed, Why my pick, the note field with ask about an option, drop and snooze, and the question's line with its track, this PC, its age and the link to its board page](../img/readme/question-card.png)
 
 Every card is one framed box, from the top:
 
@@ -138,7 +138,7 @@ Every card is one framed box, from the top:
 - **The top line**: the kind's icon and word (**Look**, **Choice**, **Go-ahead** or **Question**), then what waits on your answer beside a clock, amber when work stops until you answer, then how hard it is to undo beside an arrow back, or beside a lock in amber when a step cannot be taken back. When the session leaves these out, the card says them from the question: `Work stops until you answer` on a blocking one, the tasks it holds back, or `Nothing waits on this`; a look says `Something is off reopens the work`, and a go-ahead with a one-way step `One step cannot be taken back`.
 - **The ask**, in bold.
 - **The kind's body and its answers**, below.
-- **The foot**: the **note** field, **ask about an option**, **drop** and **snooze**, then a dim line: the id and name, who asked when no track places it, the track and its name, the PC (`this PC` for this one) and the question's age, and `↗`, which opens its board page. While an option's strip is open, the note field sits in the strip.
+- **The foot**: the **note** field, **ask about an option**, **drop** and **snooze**, then a dim line: the id and name, who asked when no track places it, the track and the question's age (the Questions tab adds the track's name and the PC, `this PC` for this one), and `↗`, which opens its board page. While an option's strip is open, the note field sits in the strip.
 
 Each kind's body:
 
@@ -193,7 +193,7 @@ Several answers go in one line: each token is its own answer, and the words afte
 
 The board's page for a question (`/askerdo board` links the project's) shows its options with the recommended one marked and, once given, the answer, but takes none: every answer goes through one of the rows above.
 
-![The board's page for Q617: Why, the three options with what each gets you and costs you and the pick marked, the task it holds, and its fields](img/board-question.png)
+![The board's page for Q617: Choice, work stops until you answer, the ask, Why my pick, the three options with what you get and the catch and the pick marked, the task it holds, and its fields](img/board-question.png)
 
 A session that has not started using the board yet keeps its questions under local labels, `L1`, `L2`, and you answer them the same way: `L1a`. Once it uses the board, they are filed there with board numbers.
 

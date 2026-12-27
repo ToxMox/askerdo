@@ -23,7 +23,6 @@ const chatValues = `
 export const edits = Object.freeze([
   { file: files.chatView, take: ['AskerDoComposer', 'AskerDoRoom', 'AskerDoTimeline', 'useAskerDo'], from: 'ChatHost', changes: [
     ['reads the chat', '  if (!activeThread) {\n    return embedded ? null : <NoActiveThreadState />;', '  const askerdo = useAskerDo({ ' + chatValues.join(', ') + ' });\n$&'],
-    ['adds its button to the header', '            <ChatHeader\n', '            {askerdo.button}\n$&'],
     ['makes room for the panel', '          <ThreadFindCanvas\n', '          <AskerDoRoom on={askerdo}>\n$&'],
     ['makes room for the panel', '          </ThreadFindCanvas>', '$&\n          </AskerDoRoom>'],
     ['draws the timeline', '                <ThreadTimeline\n', '                <AskerDoTimeline\n'],

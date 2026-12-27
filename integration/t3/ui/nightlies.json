@@ -125,5 +125,24 @@
       "desktop": "f30ab48a4a36e5a1f37aef40db17ffec2d69f120fab9c9c69c0dc328c6610893",
       "presenter": "a88797ddea52eb86920cd37b40ee7a0cf0236fd9a270ce100734df1f0ea92b07"
     }
+  },
+  {
+    "release": "v0.1.19-nightly.20261227.6859",
+    "commit": "e642c1fa8fc2a4ee34376427185afc6b5859538d",
+    "archive": "23434a9d3e04e25612c28f83f584ac6f8832d0fab74ac8f3422e74925a4a95da",
+    "blobs": {
+      "apps/web/src/components/ChatView.tsx": "b36873a62dbd028c49979c083f0840acc22cf2cf",
+      "apps/web/src/components/chat/ChatComposer.tsx": "4f2ecd00844ed8fcde211063d9cc85586c1d89fe",
+      "apps/web/src/components/composerContextPresentation.tsx": "3c24a800bb83d9bff4b40b2efcd9559decf3afc4",
+      "apps/web/src/components/chat/TimelineAssistantRows.tsx": "87205d86e5dae3545e66e03966276a72318a0e18",
+      "apps/web/src/components/chat/TimelineUserMessageRow.tsx": "d8ccfb304ba59bfa12a47dd92d1494a54c5e25a2"
+    },
+    "replay": {
+      "driver": "2d44e58dbda9d9cdca1e50e9b6f8d147d8584b74ff16f74a83e27331e1ee2593",
+      "bin": "a4f0563645948c97f124f4175aac1bb7ebdb983dc78f749b0cb35345fcd29305",
+      "lock": "bb1e550ffd005436142ecddb568a20f0664a8f4bda500f58f201b3ad6e4e08bf",
+      "desktop": "f30ab48a4a36e5a1f37aef40db17ffec2d69f120fab9c9c69c0dc328c6610893",
+      "presenter": "a88797ddea52eb86920cd37b40ee7a0cf0236fd9a270ce100734df1f0ea92b07"
+    }
   }
 ]

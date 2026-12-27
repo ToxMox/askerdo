@@ -1,11 +1,11 @@
 import { Bot, ChevronRight } from "lucide-react";
 import type { ComponentProps } from "react";
-import { AgentRow, ringOf } from "./AgentRow";
+import { AgentRow, headOf } from "./AgentRow";
 import { countWords, needsUser, splitAgents, type Agent } from "./agents";
 import type { Dock } from "./Band";
 import { chip } from "./bandGround";
 import { Fact, Sheet } from "./cardParts";
-import { ContextRing } from "./ContextRing";
+import { AgentHead } from "./AgentHead";
 import type { Panel } from "./desktop";
 import { HoverCard } from "./HoverCard";
 import { amber } from "./palette";
@@ -16,7 +16,7 @@ import { muted, pressable } from "./styles";
 import { useAgentReading, useSecond } from "./useAgentFacts";
 import { useAgentLinks, type AgentLinks } from "./useAgentTasks";
 
-// This chat's agents, what a press can do, and the readings behind their rings.
+// This chat's agents, what a press can do, and the readings behind their heads.
 // It is the same list the Now view draws, carried by the roster.
 type Row = ComponentProps<typeof AgentRow>;
 export type AgentFeed = Pick<Row, "actions" | "readings"> & { list?: readonly Agent[] | undefined };
@@ -26,8 +26,8 @@ const inCard = 8;
 const plural = (n: number) => n + (n === 1 ? " agent" : " agents");
 const waiting = (n: number) => n + (n === 1 ? " needs you" : " need you");
 
-function Ring({ agent, readings, links, now }: { agent: Agent; readings: AgentFeed["readings"]; links: AgentLinks; now: number }) {
-  return <ContextRing logo={agent.logo} {...ringOf(agent, useAgentReading(readings, agent), links.measured(agent), now)} size={20} />;
+function Head({ agent, readings, links, now }: { agent: Agent; readings: AgentFeed["readings"]; links: AgentLinks; now: number }) {
+  return <AgentHead logo={agent.logo} {...headOf(agent, useAgentReading(readings, agent), links.measured(agent), now)} size={24} />;
 }
 
 function AgentsCard({ feed, links, live, go }: { feed: AgentFeed; links: AgentLinks; live: readonly Agent[]; go: PanelData["go"] }) {
@@ -62,11 +62,12 @@ function Crew({ feed, panel, contexts, chat, go }: { feed: AgentFeed; panel: Pan
     <button type="button" data-askerdo-agents="" className={chip + " " + (asks.length ? "font-medium " + amber : muted)}
       aria-label={plural(live.length) + (asks.length ? ", " + waiting(asks.length) : "")}>
       {order.slice(0, 3).map((agent, i) => <span key={agent.id()} className={"relative inline-flex" + (i ? " @max-[30rem]/strip:hidden" : "")}>
-        <Ring agent={agent} readings={feed.readings} links={links} now={now} />
-        {needsUser(agent) && <span aria-hidden="true" className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-amber-500 ring-2 ring-card" />}</span>)}
+        <Head agent={agent} readings={feed.readings} links={links} now={now} />
+        {/* The light on its antenna, down to the head and not over it. */}
+        {needsUser(agent) && <span aria-hidden="true" className="absolute inset-x-0 -top-1 mx-auto size-2 rounded-full bg-amber-500" />}</span>)}
       {live.length > 1 && <span className={asks.length ? "@min-[52rem]/strip:hidden" : ""}>{live.length}</span>}
       {asks.length > 0 && <span className="hidden @min-[52rem]/strip:inline">
-        {(live.length > 1 ? asks.length + " of " + live.length + " " : "") + (asks.length === 1 ? "needs you" : "need you")}</span>}
+        {(live.length > 1 ? asks.length + " of " + plural(live.length) : plural(1)) + (asks.length === 1 ? " needs you" : " need you")}</span>}
     </button>
   </HoverCard>;
 }
@@ -78,7 +79,7 @@ function Counted({ n, asks, rows, go }: { n: number; asks: ChildRequest | null |
     {rows.length > 0 && <div className="space-y-1">{rows.slice(0, inCard).map((row, i) => <Fact key={i} label={row.provider ?? "Agent"}>{row.title}</Fact>)}</div>}
   </Sheet>}>
     <button type="button" data-askerdo-agents="" onClick={() => go("Now", { section: "agents" })} aria-label={need || plural(n) + " running"}
-      className={chip + " " + (asks ? "font-medium " + amber : muted)}><Bot aria-hidden="true" className="size-3.5" />{n || null}</button>
+      className={chip + " " + (asks ? "font-medium " + amber : muted)}><Bot aria-hidden="true" className="size-4" />{n > 0 && n}</button>
   </HoverCard>;
 }
 

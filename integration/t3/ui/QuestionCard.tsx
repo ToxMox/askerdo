@@ -2,6 +2,7 @@ import { AlarmClock, Check, ChevronRight, CircleCheck, CornerUpLeft, Eye, FilePl
   MessagesSquare, Moon, PencilLine, Play, RefreshCw, Send, ShieldAlert, Split, Star, Trash2, TriangleAlert, Undo2, X, type LucideIcon } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DeskAway, useAway, WriteButton } from "./Away";
+import { wholeFlags } from "./format";
 import { Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, touch, violet } from "./palette";
 import { QuestionAge } from "./QuestionCards";
@@ -103,7 +104,7 @@ function Tile({ card, option, on, change, disabled, press }: { card: AskCard; op
       <kbd aria-hidden="true" className={"mt-px grid size-[18px] shrink-0 place-items-center rounded font-mono text-[length:var(--ask-note,0.75rem)] font-semibold " +
         (on ? "bg-[#7521e4] text-white" : "bg-foreground/8 " + muted)}>{option.type}</kbd>
       {/* The badge drops under a name it does not fit beside, so it never squeezes the name. */}
-      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2"><bdi className="min-w-0 grow font-semibold">{option.option}</bdi>
+      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2"><bdi className="min-w-0 grow font-semibold">{wholeFlags(option.option)}</bdi>
       {mine && <span className={"mt-0.5 inline-flex shrink-0 items-center gap-1 text-[length:var(--ask-note,0.75rem)] leading-4 font-medium " + sky.ink}>
         <Star aria-hidden="true" className="size-3 fill-current" />Recommended</span>}</span>
     </span>

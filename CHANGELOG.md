@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-27
+
+- **After a T3 update the matching screens come by themselves.** This repository makes AskerDo's window for each new T3 Code Nightly, checks it, signs it and offers it to every PC. AskerDo takes it as soon as it is there, and T3 reloads once. Your PC builds nothing ([Where finished windows come from](docs/t3/builder.md)).
+- **`t3Build` has three values.** `ready`, the default, takes the finished window. `on` also makes it on your PC when none is there, and `off` looks for nothing ([The window follows T3 by itself](docs/t3/auto-build.md)).
+- **AskerDo gets a window again for a T3 that left its screens' files unchanged.** 0.10.0 took two alike T3 versions for a T3 it does not know, first with 0.1.19-nightly.20261227.6859, and kept T3's earlier screens.
+- **`askerdo status` no longer calls two of T3's start hooks outdated** on a PC that runs AskerDo from another copy of the same version.
+- **The panel names what a fix is for.** "AskerDo needs one fix on this PC" says which provider's hook is out of date, and a fix that several problems share stands there once.
+- **The track map's lines run straight** from task to task at every zoom, and a map with many of them sets them closer, so the task names have more room.
+- **The usage rings at the message box are smaller,** and each number sits in the middle of its ring.
+- **AskerDo has one button in a T3 thread,** its mark on the message box, which opens and closes the panel. The second one in the thread's header is gone.
+- **The panel's corner shows the project's icon alone,** and pressing it opens what the whole project holds. The count of open questions is on the **Questions** tab.
+- **The card over a task, track or question can be pressed.** Its last line says where it goes, such as **Show it on the map**, and goes there. A finished task opens its page on the board.
+- **The tasks added to a track stand in clean columns,** each with its state in front and the open ones first.
+- **Escape closes a card or menu first and leaves the panel open,** also when you press it right after opening one.
+- **An agent looks like an agent.** It is a small robot's head with its provider's logo as the face, in the message box, the agent lists and the cards. The head's outline shows how full its context is, and a light on the antenna means it needs you. A circle is always the thread's own context or an account's limit.
+
 ## 0.10.0 - 2026-12-26
 
 - **AskerDo works in T3 Code, on Windows and on a Mac.** A panel beside the thread shows what it works on, its questions, the project's tracks and what changed. Questions come as cards for Claude, Codex and Antigravity threads. It needs T3 Code Nightly ([Use one project in Claude Code and T3](docs/guide/t3.md)).
