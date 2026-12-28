@@ -1,17 +1,16 @@
 import { ArrowRight, LoaderCircle } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { foldScope } from "./paneContext";
 import { boardLocator, trackRead, usePanel } from "./panelContext";
 import { needsUser } from "./agents";
 import { boardAway } from "./Away";
-import { AgentsSection } from "./NowAgents";
 import { BackgroundSection, button, CallRow, FinishedSection, PlanSection, ReadySection, Section, StepSection, WaitingRow } from "./NowLists";
-import { TaskCard } from "./NowTasks";
-import { elsewhereOn, onTask } from "./onTask";
+import { WorkSection } from "./NowWork";
+import { elsewhereOn } from "./onTask";
 import { gatesOf, lineOf } from "./questionDesk";
 import { AnswerNotice, QuestionLine, type AnswerNote, type LineSource } from "./QuestionLine";
 import { useBoardPage } from "./RecordLink";
-import { RecordId } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
 import { stateColors } from "./stateColors";
 import { focusRing, muted } from "./styles";
 import { useAgentLinks } from "./useAgentTasks";
@@ -37,17 +36,11 @@ export function NowView() {
   const panel = board?.panel, track = panel?.track;
   const root = useRef<HTMLDivElement>(null);
   const [notes, setNotes] = useState<readonly AnswerNote[]>([]);
-  const [lit, setLit] = useState<string>();
-  useEffect(() => {
-    if (!lit) return;
-    const timer = setTimeout(() => setLit(undefined), 2500);
-    return () => clearTimeout(timer);
-  }, [lit]);
   const page = useBoardPage(boardLocator(data));
   const list = session.roster?.list ?? [];
   const links = useAgentLinks(list, panel, panel?.agents ?? project?.contexts, session.context);
-  useFollow("Now", root, target, ({ record, section }, el) => record ? el.querySelector<HTMLElement>('[data-askerdo-task="' + CSS.escape(record) + '"] button') :
-    section === "task" ? el.querySelector<HTMLElement>("[data-askerdo-task] button") : el.querySelector<HTMLElement>('[data-askerdo-section="' + CSS.escape(section!) + '"]'));
+  useFollow("Now", root, target, ({ record, section }, el) => record ? el.querySelector<HTMLElement>('[data-askerdo-task="' + CSS.escape(record) + '"] [data-askerdo-task-toggle]') :
+    section === "task" ? el.querySelector<HTMLElement>("[data-askerdo-task-toggle]") ?? el.querySelector<HTMLElement>("[data-askerdo-section=agents]") : el.querySelector<HTMLElement>('[data-askerdo-section="' + CSS.escape(section!) + '"]'));
 
   const desk = data.questions?.desk;
   const sources = sample ? (panel?.questions ?? []).map((question): LineSource => ({ from: "title", question })) :
@@ -61,21 +54,11 @@ export function NowView() {
   const calls = project?.page?.calls ?? [];
   const open = (id?: string) => go("Questions", id ? { record: id } : undefined);
   const gates = gatesOf(panel, desk), gating = (task: string) => gates.filter(q => q.waiting.some(row => row.id === task));
-  const inHand = track?.inHand ?? [];
   const others = track ? elsewhereOn(track) : [];
-  const gated = inHand.filter(task => gating(task.id).length).length, lost = inHand.filter(task => task.unconfirmed).length;
-  const named = track ? inHand.reduce((n, task) => n + (list.some(a => links.task(a)?.id === task.id) ? 0 : onTask(track, task.id)?.agents.length ?? 0), 0) : 0;
   const background = session.activity?.background ?? [];
   const stuck = background.filter(row => row.needsUser);
   const done = (track?.finished ?? []).filter((row, i) => since ? i < since.done : Date.now() - row.at < recent);
   const read = trackRead(data), checking = !board && connection?.kind === "checking";
-  function jump(task: string) {
-    setLit(task);
-    const el = root.current?.querySelector<HTMLElement>('[data-askerdo-agent-task="' + CSS.escape(task) + '"] button') ??
-      root.current?.querySelector<HTMLElement>('[data-askerdo-section="agents"]');
-    el?.focus({ preventScroll: true });
-    el?.scrollIntoView({ block: "center" });
-  }
   return <div ref={root} data-askerdo-now="" className="space-y-5 text-xs">
     {(sources.length > 0 || calls.length > 0 || told.length > 0 || asking.length > 0 || stuck.length > 0) && <Section title="Needs you" name="needs">
       {(asking.length > 0 || stuck.length > 0) && <ul className="space-y-1.5">
@@ -95,30 +78,21 @@ export function NowView() {
     </Section>}
     <StepSection session={session} />
     {checking && <p role="status" data-askerdo-reading="" className={"flex items-center gap-1.5 " + muted}><LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />Looking for this thread's track…</p>}
-    {track && <Section title="In hand" name="task" note={inHand.length > 0 && <>
-      {gated > 0 && <span className={"font-medium " + stateColors.needsYou.ink}>{gated} {gated === 1 ? "waits" : "wait"} on you</span>}
-      {gated > 0 && inHand.length - gated - lost > 0 && ", "}{inHand.length - gated - lost > 0 && inHand.length - gated - lost + " running"}
-      {lost > 0 && <span className={stateColors.needsYou.ink}>{gated < inHand.length - lost || gated > 0 ? ", " : ""}{lost} not confirmed</span>}</>}>
-      {!inHand.length && <p className={muted}>{!track.inHand ? "This board does not say which tasks are being worked on." :
-        track.total > 0 && track.done >= track.total ? "Every task on " + track.id + " is done." :
-        "This thread has " + track.id + ", " + track.name + ". Nothing is being worked on right now."}</p>}
-      <div className="space-y-1.5">{inHand.map(task => <TaskCard key={task.id} task={task} track={track} scope={panel ? foldScope(panel, !!sample) : undefined}
-        gates={gating(task.id)} agents={list.filter(a => links.task(a)?.id === task.id)} readings={session.roster?.readings}
-        answer={open} jump={() => jump(task.id)} show={() => go("Tracks", { record: task.id })} />)}</div>
-      {others.length > 0 && <p className={muted}>Another thread is working on {others.slice(0, 2).map((task, i) => <span key={task.id}>{i > 0 && ", "}<bdi>{task.name}</bdi> <RecordId>{task.id}</RecordId></span>)}
-        {others.length > 2 && " and " + (others.length - 2) + " more"}</p>}
-    </Section>}
-    {!board && !checking && <Section title="In hand" name="task">
-      <p className={muted}>{unread[read] ?? (project?.page?.tracks.held ? "This thread has " + project.page.tracks.held.id + ", " + project.page.tracks.held.name + ". " : "") + "Its tasks have not been read yet."}</p>
-      <div className="flex flex-wrap gap-1.5">
-        {read === "none" && !!project?.page?.tracks.totals.ready && <button type="button" className={button} onClick={() => go("Tracks")}>Pick up a track</button>}
-        {start?.sample && <button type="button" className={button} onClick={start.sample}>See a sample</button>}
-        {read !== "reading" && <button type="button" className={calm} onClick={() => data.open("help")}>How it works</button>}
-      </div>
-    </Section>}
+    <WorkSection session={session} track={track} links={links} scope={panel ? foldScope(panel, !!sample) : undefined} gating={gating}
+      answer={open} show={task => go("Tracks", { record: task })}>
+      {track ? <p className={muted}>{!track.inHand ? "This board does not say which tasks are being worked on." :
+        track.total > 0 && track.done >= track.total ? <>Every task on <RecordNumber id={track.id} /> is done.</> :
+        <>This thread has <RecordNumber id={track.id} />, {track.name}. It has no task in hand right now.</>}</p> : checking ? null : <>
+        <p className={muted}>{unread[read] ?? <>{project?.page?.tracks.held && <>This thread has <RecordNumber id={project.page.tracks.held.id} />, {project.page.tracks.held.name}. </>}Its tasks have not been read yet.</>}</p>
+        <div className="flex flex-wrap gap-1.5">
+          {read === "none" && !!project?.page?.tracks.totals.ready && <button type="button" className={button} onClick={() => go("Tracks")}>Pick up a track</button>}
+          {start?.sample && <button type="button" className={button} onClick={start.sample}>See a sample</button>}
+          {read !== "reading" && <button type="button" className={calm} onClick={() => data.open("help")}>How it works</button>}
+        </div></>}
+    </WorkSection>
+    {others.length > 0 && <p className={muted}>Another thread is working on {others.slice(0, 2).map((task, i) => <span key={task.id}>{i > 0 && ", "}<bdi>{task.name}</bdi> <RecordNumber id={task.id} /></span>)}
+      {others.length > 2 && " and " + (others.length - 2) + " more"}</p>}
     <PlanSection session={session} />
-    <AgentsSection roster={session.roster} links={links} count={session.agents} named={named} lit={lit} onOpenAll={session.onAgents} tasks={inHand.map(t => t.id)}
-      held={task => gating(task)[0]?.name} />
     <BackgroundSection rows={background} />
     {track && <ReadySection ready={track.ready} open={id => go("Tracks", { record: id })} all={() => go("Tracks", { section: "ready" })} />}
     <FinishedSection rows={done} />

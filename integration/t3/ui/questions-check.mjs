@@ -23,7 +23,7 @@ const fixture = `
   import { useMemo, useReducer, useState } from 'react';
   import { createRoot } from 'react-dom/client';
   import { PortalContainerContext } from './components/ui/portal-container';
-  import { PanelContext, ViewVisible } from './components/askerdo/panelContext';
+  import { ChatRecords, PanelContext, ViewVisible } from './components/askerdo/panelContext';
   import { samplePanel } from './components/askerdo/Sample';
   import { ComposerQuestion } from './components/askerdo/QuestionCard';
   import { QuestionsView } from './components/askerdo/QuestionsView';
@@ -95,16 +95,17 @@ ${standInBoard}  function Scene({ name, place }) {
     const told = useTold(messages);
     window.late = post => tellLate({ store: deskStore(name + place), delivery }, board.client, [post], messages);
     const desk = useDesk(none ? undefined : { chat: name + place, read, live: true, once: !!window.once, box: window.box, delivery, draft: text => { calls.push(['draft', text]); return 'Added to the draft.'; }, refresh: async () => redraw(), messages }, project);
-    if (place === 'chat') return <TimelineAnswers route="r" rows={undefined} desk={desk}><div className="mx-auto max-w-3xl p-4 text-sm">
+    const records = { go: (view, to) => calls.push(['go', view, to]), questions: { desk }, board: { locateBoard: async path => { calls.push(['locate', path]); } } };
+    if (place === 'chat') return <ChatRecords value={records}><TimelineAnswers route="r" rows={undefined} desk={desk}><div className="mx-auto max-w-3xl p-4 text-sm">
       <div className="mb-3 ms-auto w-fit max-w-lg rounded-xl bg-foreground/5 p-3"><ReplyBubble as={({ text }) => text} {...rowOf('u1', 'Small is fine, 180a. About 193b, not sure.')} /></div>
-      <AnsweredQuestion as={Words} {...rowOf('m1', reply)} /></div></TimelineAnswers>;
-    if (place === 'composer') return <div className="mx-auto w-full max-w-3xl p-3">{desk && <ComposerQuestion desk={desk} skip={told.latest} otherwise={<p>no card</p>} />}
-      <div className="rounded-2xl border border-border p-4 text-muted-foreground">Message</div></div>;
+      <AnsweredQuestion as={Words} {...rowOf('m1', reply)} /></div></TimelineAnswers></ChatRecords>;
+    if (place === 'composer') return <ChatRecords value={records}><div className="mx-auto w-full max-w-3xl p-3">{desk && <ComposerQuestion desk={desk} skip={told.latest} otherwise={<p>no card</p>} />}
+      <div className="rounded-2xl border border-border p-4 text-muted-foreground">Message</div></div></ChatRecords>;
     const sample = scene.sample;
     const panelData = { sample, target: window.target, go: () => {}, open: () => {}, session: { working: false }, t3Project: { environmentId: 'e', workspaceRoot: 'D:/x', title: 'Northwind', faviconPath: null },
       connection: name === 'loading' ? { kind: 'checking' } : { kind: 'paired', replies: window.replies }, project, questions: { desk },
       board: sample ? { panel: samplePanel({ stage: answered ? 'ready' : 'question', started: now }), answer: async (_, pick) => { calls.push(['sample', pick]); answer(true); } } :
-        scene.none ? undefined : { panel: { ...samplePanel({ stage: 'ready', started: now }), testMode: undefined, answerHere: true, answerScope: hex, questions: [] }, readAnswers: () => calls.push(['read']) } };
+        scene.none ? undefined : { panel: { ...samplePanel({ stage: 'ready', started: now }), testMode: undefined, answerHere: true, answerScope: hex, questions: [] }, locateBoard: async path => { calls.push(['locate', path]); }, readAnswers: () => calls.push(['read']) } };
     return <PanelContext.Provider value={panelData}><ViewVisible.Provider value={true}><div data-panel="" className="@container/workspace p-3 text-xs"><QuestionsView /></div></ViewVisible.Provider></PanelContext.Provider>;
   }
   function Frame({ name, place }) {
@@ -298,7 +299,7 @@ try {
     await saved('T-690').locator('s').waitFor();
     await saved('K-31').getByRole('button', { name: /^Undo/ }).click();
     await saved('K-31').locator('s').waitFor();
-    assert.equal(await saved('K-31').getByRole('button').count(), 0);
+    assert.equal(await saved('K-31').getByRole('button', { name: /^Undo/ }).count(), 0);
     assert.deepEqual((await calls('undo')).map(([, { record, at }]) => [record, at]), [['T-690', 'n'], ['K-31', undefined]]);
     // T3 takes no message now, and the thread reads the answer from the board meanwhile.
     await page.evaluate(() => { window.refuses = true; });
@@ -310,6 +311,15 @@ try {
     assert.match(await card('Q193').innerText(), /You answered a/);
     assert.equal((await calls('send')).length, 1);
     await page.close();
+  });
+  // In the chat and above the message box its number opens it in the panel. In Questions, which shows it already, the number opens its board page.
+  await scenario('A card\'s number opens its question', async () => {
+    for (const [place, kind, opened] of [['chat', 'go', ['go', 'Questions', { record: 'Q193' }]], ['composer', 'go', ['go', 'Questions', { record: 'Q193' }]], ['panel', 'locate', ['locate', '/r/Q193']]]) {
+      const { page, card, calls } = await open('normal', place);
+      await card('Q193').locator('[data-askerdo-number="Q193"]').click();
+      assert.deepEqual(await calls(kind), [opened]);
+      await page.close();
+    }
   });
   // While T3's own question box is open the card folds, and its press answers the box instead of sending a message.
   await scenario('The card folds under T3\'s own box and answers it', async () => {

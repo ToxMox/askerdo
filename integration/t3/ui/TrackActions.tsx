@@ -3,6 +3,7 @@ import { WriteButton } from "./Away";
 import { finishHeld, type Panel } from "./desktop";
 import { primary } from "./palette";
 import type { PaneProps } from "./paneContext";
+import { RecordNumber } from "./RecordLink";
 import { stateColors } from "./stateColors";
 import { focusRing, muted } from "./styles";
 
@@ -34,7 +35,7 @@ export function FinishTrack({ panel, waiting, finish, show, close }: { panel: Pa
   const held = finishHeld(track);
   if (open > 0 || held) return <FinishHeld track={track} show={show} close={close} />;
   return <section data-askerdo-finish-track="" aria-label={"Finish " + track.id} className="space-y-3 text-xs">
-      <p>This closes {track.id} on the board and frees this thread for another track. Work that waits for it may start.</p>
+      <p>This closes <RecordNumber id={track.id} /> on the board and frees this thread for another track. Work that waits for it may start.</p>
       {held === undefined && track.total > 0 && <p className={warn}>Whether a review is still owed is not known here. The board checks before it closes the track.</p>}
       {waiting > 0 && <p className={warn}>{waiting} open or sleeping {waiting === 1 ? "question stays" : "questions stay"} on the board. One about where this track's work goes must be answered first.</p>}
       <label className="block font-medium">How it ended <span className={"font-normal " + muted}>Optional</span>

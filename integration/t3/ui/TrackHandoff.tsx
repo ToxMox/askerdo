@@ -6,6 +6,7 @@ import { Tooltip } from "./HoverCard";
 import { checkpointHandoff } from "./chatCheckpoints";
 import { primary } from "./palette";
 import type { HandoffSource, PaneProps } from "./paneContext";
+import { RecordNumber } from "./RecordLink";
 import { focusRing } from "./styles";
 import { sys } from "./system";
 
@@ -147,7 +148,7 @@ export function HandoffTrack({ scope, track, submit, drafting, ask, start = "han
       {tooLong && <p role="alert">Use up to 20 lines of 400 characters each, within 4 KB total.</p>}
       {park && <label className={label}>Why park it<input className={field} maxLength={400} value={reason}
         onChange={event => why(event.target.value)} /></label>}
-      <p className="flex items-start gap-1.5 text-muted-foreground"><span className="min-w-0">This lets go of {track} and saves this folder's branch and commit with the note. Open work stays on the track. No thread starts.</span>
+      <p className="flex items-start gap-1.5 text-muted-foreground"><span className="min-w-0">This lets go of <RecordNumber id={track} /> and saves this folder's branch and commit with the note. Open work stays on the track. No thread starts.</span>
         <Tooltip text={"No files move. To pick " + track + " up, open this folder at this branch and commit. Another " + sys.other + " can use its own folder when both have the same Git remote."}>
           <button type="button" aria-label="What the next thread needs" className={"shrink-0 rounded p-0.5 hover:text-foreground " + focusRing}><Info aria-hidden="true" className="size-3.5" /></button></Tooltip></p>
       <div className="flex flex-wrap items-center gap-2">

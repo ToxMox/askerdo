@@ -1,8 +1,18 @@
 import { Popover } from "@base-ui/react/popover";
 import { Tooltip as Hover } from "@base-ui/react/tooltip";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from "react";
 import { usePopupHome } from "./t3Parts";
 import { Zoomed } from "./panelZoom";
+
+// Set on and inside anything with a hover of its own, so what stands there adds no second one.
+// close: puts the card around it away, and one that card stands in. passive: the keyboard never enters that card.
+export const HoverAround = createContext<{ close?: () => void; passive?: boolean } | null>(null);
+const beside = {};
+// What a trigger passes on, and what its card gives: a press that leads away closes every card on top of where it leads.
+function useAround(own: () => void) {
+  const outer = useContext(HoverAround)?.close;
+  return { trigger: outer ? { close: outer } : beside, close: () => { own(); outer?.(); } };
+}
 
 type Anchor = RefObject<HTMLElement | null>;
 const surface = "overflow-y-auto overscroll-contain [scrollbar-width:thin] border border-foreground/15 bg-popover text-xs leading-relaxed text-popover-foreground wrap-anywhere ";
@@ -40,6 +50,7 @@ function Floating({ content, rich, children, anchor, disabled = false }: {
 }) {
   const id = useId();
   const actions = useRef<Hover.Root.Actions>(null);
+  const around = useAround(() => actions.current?.close());
   const [focused, setFocused] = useState<Element | null>(null);
   // Base UI keeps a focus-opened card pinned even when the keyboard user
   // switches back to the mouse. The card can then cover native queue actions.
@@ -75,12 +86,12 @@ function Floating({ content, rich, children, anchor, disabled = false }: {
     <Hover.Root actionsRef={actions} disabled={disabled} disableHoverablePopup={!rich} onOpenChange={(open, details) => {
       setFocused(open && details.reason === "trigger-focus" ? details.trigger ?? null : null);
     }}>
-      <Hover.Trigger aria-describedby={disabled ? undefined : id} render={children} delay={rich ? 170 : 220} closeDelay={rich ? 130 : 0}
-        onKeyDown={event => { if (rich) page(event, event.currentTarget.ownerDocument.getElementById(id)); }} />
+      <HoverAround.Provider value={around.trigger}><Hover.Trigger aria-describedby={disabled ? undefined : id} render={children} delay={rich ? 170 : 220} closeDelay={rich ? 130 : 0}
+        onKeyDown={event => { if (rich) page(event, event.currentTarget.ownerDocument.getElementById(id)); }} /></HoverAround.Provider>
       <Hover.Portal container={usePopupHome()}>
         <Hover.Positioner anchor={anchor} side="top" sideOffset={6} collisionPadding={8} className="z-[9999]">
           <Hover.Popup id={id} role="tooltip" className={surface + (rich ? cardShape : lineShape)}>
-            <Zoomed>{typeof content === "function" ? content(() => actions.current?.close()) : content}</Zoomed>
+            <HoverAround.Provider value={{ close: around.close, passive: true }}><Zoomed>{typeof content === "function" ? content(around.close) : content}</Zoomed></HoverAround.Provider>
           </Hover.Popup>
         </Hover.Positioner>
       </Hover.Portal>
@@ -106,6 +117,7 @@ function Pinnable({ card, children, anchor, label }: {
     trigger.current?.focus({ preventScroll: true });
     returning.current = false;
   }
+  const around = useAround(close);
   // The panel closes on an Escape nobody has used, so the card has to use it first.
   function escape(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Escape" || mode === "closed") return;
@@ -121,17 +133,17 @@ function Pinnable({ card, children, anchor, label }: {
       } else if (mode === "pinned" && details.reason === "trigger-hover") details.cancel();
       else setMode(open ? "peek" : "closed");
     }}>
-      <Popover.Trigger ref={trigger} render={children} openOnHover delay={170} closeDelay={130}
+      <HoverAround.Provider value={around.trigger}><Popover.Trigger ref={trigger} render={children} openOnHover delay={170} closeDelay={130}
         onFocus={event => {
           if (!returning.current && mode === "closed" && event.currentTarget.matches(":focus-visible")) setMode("peek");
         }}
-        onKeyDown={event => { escape(event); if (mode !== "closed") page(event, popup.current); }} />
+        onKeyDown={event => { escape(event); if (mode !== "closed") page(event, popup.current); }} /></HoverAround.Provider>
       <Popover.Portal container={usePopupHome()}>
         <Popover.Positioner anchor={anchor} side="top" sideOffset={6} collisionPadding={8} className="z-[9999]">
           <Popover.Popup ref={popup} aria-label={label} data-askerdo-pinned={mode === "pinned" ? "" : undefined} onKeyDown={escape}
             initialFocus={() => keyboard.current && mode === "pinned" ? popup.current : false} finalFocus={false}
             className={surface + cardShape + " outline-none data-askerdo-pinned:border-foreground/30"}>
-            <Zoomed>{card}</Zoomed>
+            <HoverAround.Provider value={{ close: around.close }}><Zoomed>{card}</Zoomed></HoverAround.Provider>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

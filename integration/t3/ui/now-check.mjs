@@ -41,12 +41,12 @@ async function open(scene, options) {
   const presses = () => page.evaluate(() => window.presses);
   return { page, presses };
 }
-const scenes = only ? only.split(',') : ['agents', 'oneagent', 'normal', 'crowded', 'quiet', 'loading', 'notrack', 'away', 'offline', 'error', 'long'];
+const scenes = only ? only.split(',') : ['agents', 'oneagent', 'fleet', 'normal', 'crowded', 'quiet', 'loading', 'notrack', 'away', 'offline', 'error', 'long'];
 const snap = async (page, name) => { if (shots) await page.screenshot({ fullPage: true, path: resolve(shots, 'now-' + name + '.png') }); };
 try {
   if (!only) {
     const { page, presses } = await open('normal');
-    const row = name => page.locator('[data-askerdo-agent]').filter({ has: page.getByText(name, { exact: true }) }).first();
+    const row = name => page.locator('[data-askerdo-agent]').filter({ has: page.getByRole('button', { name: new RegExp('^' + name) }) }).first();
     const last = async () => (await presses()).at(-1);
     // Stop needs two presses, sends once, and says when T3 refuses.
     const helper = row('Background helper');
@@ -84,22 +84,36 @@ try {
     assert.deepEqual(await last(), ['open', 'Mac worker check']);
     // A task opens in place, and its agent count finds its agents.
     const card = page.locator('[data-askerdo-task="T-664"]');
-    await card.locator('[data-askerdo-task-toggle]').click();
+    await card.locator('[data-askerdo-task-toggle] > span:last-child').click();
     await card.getByText('Settings button in the header').waitFor();
     await card.getByRole('button', { name: '4 steps done' }).click();
     await card.getByText('Read the brief').waitFor();
     await snap(page, 'task-open');
-    await card.locator('button[data-askerdo-who]').click();
-    assert.ok(await helper.evaluate(el => el.contains(document.activeElement)), 'the names on a task did not reach its agents');
+    // Its agents stand on the card, and nowhere else.
+    assert.equal(await card.locator('[data-askerdo-agent]').count(), 2);
+    assert.equal(await page.locator('[data-askerdo-agent]').filter({ has: page.getByRole('button', { name: /^Background helper/ }) }).count(), 1, 'an agent is listed twice');
+    // The main thread leads: one dot for each agent the list shows, amber for the one that waits.
+    const main = page.locator('[data-askerdo-task="T-672"] [data-askerdo-main-head]');
+    assert.equal(await main.locator('[data-askerdo-dot]').count(), await page.locator('[data-askerdo-agent]:visible').count());
+    assert.equal(await main.locator('[data-askerdo-dot=needsYou]').count(), 1);
+    // Its number is a press of its own and leaves the card as it is.
+    await card.locator('[data-askerdo-number="T-664"]').first().click();
+    assert.equal(await card.locator('[data-askerdo-task-toggle]').getAttribute('aria-expanded'), 'true');
+    // As a list the agents stand apart, and the task that waits keeps its card and its Answer.
+    const count = await page.locator('[data-askerdo-agent]:visible').count();
+    await page.getByRole('button', { name: 'List', exact: true }).click();
+    assert.equal(await page.locator('[data-askerdo-agent]:visible').count(), count);
+    await page.locator('[data-askerdo-task="T-672"]').getByRole('button', { name: /^Answer/ }).waitFor();
+    await page.getByRole('button', { name: 'Task', exact: true }).click();
     // A struck step is counted nowhere, and stands in its own list crossed out.
     const struck = page.locator('[data-askerdo-task="T-660"]'), toggle = struck.locator('[data-askerdo-task-toggle]');
     assert.match(await struck.innerText(), /\b1 of 3\b/);
-    assert.equal(await toggle.locator('xpath=following-sibling::span').locator('span[aria-hidden] > span').count(), 3, 'one block for each step that counts');
-    await toggle.click();
+    assert.equal(await toggle.locator('span[aria-hidden] > span').count(), 3, 'one block for each step that counts');
+    await toggle.locator('> span').last().click();
     await struck.getByRole('button', { name: /^1 step done, 1 crossed/ }).click();
     assert.equal(await struck.getByText('Ask for the tools').evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
     await snap(page, 'struck');
-    await toggle.click();
+    await toggle.locator('> span').last().click();
     await page.locator('[data-askerdo-task="T-672"]').getByRole('button', { name: /^Answer/ }).click();
     assert.deepEqual(await last(), ['go', 'Questions', { record: 'Q90' }]);
     // A call that cannot be undone asks once more, and Escape takes it back.
@@ -115,7 +129,7 @@ try {
     await call.getByRole('status').waitFor();
     assert.deepEqual((await presses()).slice(before), [['choose', 'Withdraw', true], ['refresh']]);
     // The details open by keyboard and hold every fact and action.
-    await helper.getByRole('button').first().focus();
+    await helper.getByRole('button', { name: /^Background helper/ }).focus();
     await page.keyboard.press('Enter');
     const details = page.getByRole('dialog', { name: 'Background helper details' });
     await details.getByText('Its own checkout').waitFor();
@@ -144,11 +158,12 @@ try {
     assert.deepEqual(await phone.presses(), [['stop', 'Background helper']]);
     await phone.page.close();
   }
-  // A task that only an agent works on shows under the track with who is on it, and the agent's row names it.
+  // A task with one agent is one card: the task's name and number once, with what the agent does under it.
   if (!only) {
     const { page } = await open('oneagent');
-    assert.match(await page.locator('[data-askerdo-task="T-776"] [data-askerdo-who]').innerText(), /Docs repair/);
-    assert.match(await page.locator('[data-askerdo-agent]').first().innerText(), /T-776/);
+    const only = page.locator('[data-askerdo-task="T-776"]');
+    assert.match(await only.innerText(), /Put the finished work together[\s\S]*Rewriting the guide/);
+    assert.equal((await page.locator('main').innerText()).split('T-776').length, 2, 'the number stands more than once');
     assert.match(await page.locator('main').innerText(), /T-774/);
     await page.evaluate(() => window.show('quiet', true));
     await page.getByText('TR-19').first().waitFor();

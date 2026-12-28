@@ -631,8 +631,8 @@ test('agent checks: none with no rules in force, the state note and size rule by
   assert.deepEqual(hubAnswers(cli + 'answer Q4 --pick b && ' + cli + 'drop --note "no" Q5 && ASKERDO_BOARD_URL=memory: ' + cli + 'answer Q6 --pick a && ' + cli + 'answer 5 --pick b; ' + cli + 'drop q07'),
     ['Q4', 'Q5', 'Q5', 'Q7']);
   /* the user's message names a placement question by its Q form, a token or its label; another record's number, or a bare number, does not */
-  assert.deepEqual(['Q12 b', 'go with 12a', 'L3a', 'T-12 is done', 'Q120', 'run the 12 tests', '12', '12z'].map((t) => namesQuestion(t, 'Q12', 'L3', ['a', 'b', 'c', 'd'])),
-    [true, true, true, false, false, false, false, false]);
+  assert.deepEqual(['Q12 b', 'go with 12a', 'L3a', 'T-12 is done', 'Q120', 'run the 12 tests', '12', '12z', '12: do it now', '12:30 works', 'step 12: go'].map((t) => namesQuestion(t, 'Q12', 'L3', ['a', 'b', 'c', 'd'])),
+    [true, true, true, false, false, false, false, false, true, false, false]);
   /* an /askerdo line the model starts may not carry the user's mark */
   assert.deepEqual(['12b', 'L1a', 'track capture inbox x', 'track finish', 'track park "r"', 'keep 3', ''].map(userMarked), [true, false, true, true, false, true, false]);
   /* the lane's tasks lead its prompt, else its brief, else the session's own runs of its job; a row, a range or a report's title is data */

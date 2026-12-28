@@ -180,6 +180,13 @@ try {
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => window.dock.target.record), 'TR-41');
+  // A number in its list shows that track and closes the list. The header's own never opens it.
+  await page.locator('[data-askerdo-switcher]').click();
+  await page.getByRole('option', { name: /Undo across windows/ }).locator('[data-askerdo-number]').click();
+  await page.getByRole('listbox', { name: 'Tracks' }).waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => window.dock.target.record), 'TR-42');
+  await page.locator('[data-askerdo-switcher] [data-askerdo-number]').click();
+  assert.deepEqual([await page.evaluate(() => window.dock.target.record), await page.getByRole('listbox', { name: 'Tracks' }).count()], ['TR-35', 0]);
 
   // Settings opens the board's page once, and says how to go on when the board is gone.
   await page.evaluate(() => { window.log.length = 0; window.open = href => { window.log.push(href); return null; }; });

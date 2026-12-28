@@ -122,7 +122,7 @@ No name, team or password is in the repository. Node keeps the signature of its 
 The panel and the connector's two programs build side by side. Each piece is used again only while the bytes it is made from are the same:
 
 - **A finished panel or connector program,** in the store and the cache above.
-- **The T3 source with its packages,** in `askerdo-t3-build` in the folder `git config askerdo.scratch` names, else in Temp, about 3 GB. Every build puts T3's own files back and mounts AskerDo's again first, then compiles the whole web client. A copy unused for 7 days goes on the next build, and deleting the folder only costs the next build its downloads.
+- **The T3 source with its packages,** in `askerdo-t3-build` in the folder `git config askerdo.scratch` names, else in Temp, about 3 GB. Every build puts T3's own files back and mounts AskerDo's again first, then compiles the whole web client. A copy unused for 2 days goes on the next build, and deleting the folder only costs the next build its downloads.
 - **A panel check that passed,** as an empty file in `checks/passed` in the cache. It runs again when a file it reads, the finished styles, the T3 source or Node has changed. One that fails runs once more by itself, because on a busy PC a check can run out of time beside the others.
 
 The saved thread opens in every new build, and only the exact files it opened are saved. To run every check again, delete `checks/passed` and the saved build.

@@ -12,7 +12,7 @@ import { letTrackGo, mayLetGo } from "./letGo";
 import { usePanel, type PanelData } from "./panelContext";
 import { foldScope } from "./paneContext";
 import { gatesOf } from "./questionDesk";
-import { RecordLink, taskWords } from "./RecordLink";
+import { RecordLink, RecordNumber, taskWords } from "./RecordLink";
 import { Meter, StepBar } from "./SharedParts";
 import { stateColors } from "./stateColors";
 import { StationMark, type MarkKind } from "./StationRow";
@@ -36,7 +36,7 @@ function TaskLine({ id, name, mark, review, note, steps, open }: { id: string; n
   return <li><button type="button" onClick={open} data-askerdo-open-task={id} aria-label={"Show " + name + ", " + id + " on the map"}
     className={pressable + " flex min-h-9 w-full min-w-0 items-start gap-2.5 px-1.5 py-1.5 text-start"}>
     <StationMark kind={mark} review={review} className="mt-0.5 size-3.5" />
-    <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1.5"><bdi className="line-clamp-2 min-w-0 font-medium wrap-anywhere">{name}</bdi><span className="shrink-0 font-mono text-xs text-muted-foreground">{id}</span></span>
+    <span className="min-w-0 flex-1"><span className="flex min-w-0 items-baseline gap-1.5"><bdi className="line-clamp-2 min-w-0 font-medium wrap-anywhere">{name}</bdi><RecordNumber within id={id} onOpen={open} tabIndex={-1} /></span>
       {note && <span className="block truncate text-xs">{note}</span>}</span>
     {steps && <span className="mt-1 flex w-16 shrink-0 flex-col items-end gap-1 text-xs leading-none tabular-nums text-muted-foreground">{steps.done} of {steps.total}<span className="w-full"><StepBar steps={steps} /></span></span>}
   </button></li>;

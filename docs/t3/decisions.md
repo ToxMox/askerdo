@@ -32,7 +32,7 @@ What the user settled for AskerDo in T3.
 
 - **Shared rules** Follow Claude's rule audiences on the paired track across providers. Apply the session's rules and personal reply preferences to the owner. Give each agent the shared and agent lines plus the matching role lines when brief injection is on. Keep these instructions out of the generic style card and viewer panels. Hook installation and live board access remain separate from the implementation.
 
-- **Tasks in hand** Group active work by task in both panels. Keep the title, progress, current step, agent summary and any question needing an answer useful before expansion. Keep agent activity in a separate section. A task with several agents has one checklist. A disappeared task counts as finished only after the track confirms completion.
+- **Tasks in hand** Group active work by task in both panels. Keep the title, progress, current step, agent summary and any question needing an answer useful before expansion. In T3 each task's agents stand on its card, and agents with no task stand under the cards. A task with several agents has one checklist. A disappeared task counts as finished only after the track confirms completion.
 
 - **Track work** Give the main T3 thread the same authority to manage tasks and reviews on its own track as the Claude session. Use the existing board operations. Delegates, other tracks and answering for the user are outside that authority.
 

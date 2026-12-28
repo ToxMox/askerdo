@@ -9,6 +9,7 @@ import { QuestionAge } from "./QuestionCards";
 import { answeredCard, deliveryOf, earlierNote, free, lacks, NOTE_MAX, sendAnswers, setAside, slotOf, takeBack, talk, token, unsaidNote, waitsFor, where as route,
   type AskCard, type Desk, type Draft, type Outcome } from "./questionDesk";
 import type { ProjectClient } from "./project";
+import { RecordNumber } from "./RecordLink";
 import { standingOf } from "./standing";
 import { chatText, muted, pressable } from "./styles";
 
@@ -25,6 +26,7 @@ const kinds: Record<AskCard["kind"], { name: string; icon: LucideIcon; hint: str
 const frame = "@container/ask min-w-0 rounded-xl border bg-card text-[length:var(--ask-body,0.8125rem)] leading-5 text-foreground outline-none whitespace-normal wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring ";
 const small = "text-[length:var(--ask-small,0.75rem)] leading-[1.45] ";
 const line = "flex min-w-0 items-start gap-2 " + small;
+const number = "text-[length:var(--ask-note,0.75rem)] font-normal " + muted;
 const glyph = "mt-0.5 size-3.5 shrink-0 ";
 // The narrowest card drops these, so its buttons keep to two rows.
 const lead = "size-3.5 @max-[18.25rem]/ask:hidden";
@@ -43,7 +45,7 @@ function Line({ icon: Icon, tone = muted, children }: { icon: LucideIcon; tone?:
 }
 
 // bare: the row this card opened from shows its name already.
-function Header({ id, name, kind, blocking, children, close, bare }: Pick<AskCard, "id" | "name" | "kind"> & { blocking?: boolean; children?: ReactNode; close?: ReactNode; bare?: boolean | undefined }) {
+function Header({ id, name, kind, place, blocking, children, close, bare }: Pick<AskCard, "id" | "name" | "kind"> & { place: Place; blocking?: boolean; children?: ReactNode; close?: ReactNode; bare?: boolean | undefined }) {
   const { name: label, icon: Icon, hint } = kinds[kind];
   return <header className="space-y-0.5">
     <div className="flex min-w-0 items-center gap-2 text-[length:var(--ask-small,0.75rem)]">
@@ -52,7 +54,7 @@ function Header({ id, name, kind, blocking, children, close, bare }: Pick<AskCar
       {bare ? <span className={"flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 " + muted}>{label}{children && <><span aria-hidden="true">·</span>{children}</>}</span> :
         <bdi className="min-w-0 flex-1 truncate font-semibold">{name}</bdi>}
       <Tooltip text={"Its number on your board. Type " + id.slice(1) + " and a letter in any message to answer from there."}>
-        <span tabIndex={0} className={"shrink-0 rounded font-mono text-[length:var(--ask-note,0.75rem)] outline-none focus-visible:ring-2 focus-visible:ring-ring " + muted}>{id}</span></Tooltip>
+        <RecordNumber id={id} page={place === "panel"} tabIndex={0} look={number} /></Tooltip>
       {close}
     </div>
     {children && !bare && <div className={"flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[length:var(--ask-note,0.75rem)] " + muted}>{children}</div>}
@@ -225,7 +227,7 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
   return <article ref={root} tabIndex={-1} data-askerdo-board-question={card.id} data-askerdo-card-place={place} aria-labelledby={uid} aria-busy={saving || undefined} onKeyDown={key}
     className={frame + touch + (card.blocking && !change ? " border-amber-500/40" : " border-border") + (place === "panel" ? "" : " shadow-sm")}>
     <div className={"space-y-3 p-3.5 " + (place === "composer" ? "max-h-[min(30rem,52dvh)] overflow-y-auto overscroll-contain" : "")}>
-      <Header {...card} blocking={card.blocking && !change} close={close} bare={bare}>
+      <Header {...card} place={place} blocking={card.blocking && !change} close={close} bare={bare}>
         {change ? <span>Changing your answer</span> : card.blocking ? <span className={"font-medium " + amber}>Holds up work</span> : <span>Can wait</span>}
         {!bare && <QuestionAge at={card.askedAt} />}
         {card.back !== undefined && <span>Back{card.back ? ", " : ""}<bdi>{card.back}</bdi></span>}
@@ -239,7 +241,7 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
         <Line icon={History} tone={amber}><p className={"font-semibold " + amber}>You decided this before</p>
           <p className="whitespace-pre-wrap"><Words>{prior.why}</Words></p></Line>
         {prior.rulings.map(row => <div key={row.id} className="space-y-1 border-t border-amber-500/20 pt-2">
-          <p className="flex gap-2"><bdi className="min-w-0 flex-1 font-medium">{row.name}</bdi><span className={"font-mono text-[length:var(--ask-note,0.75rem)] " + muted}>{row.id}</span></p>
+          <p className="flex gap-2"><bdi className="min-w-0 flex-1 font-medium">{row.name}</bdi><RecordNumber id={row.id} look={number} /></p>
           <blockquote className="border-s-2 border-amber-500/40 ps-2 whitespace-pre-wrap"><Words>{row.quote}</Words></blockquote>
           {row.declined.map((text, i) => <p key={i} className={muted}>Turned down: <Words>{text}</Words></p>)}
         </div>)}
@@ -249,8 +251,8 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
       {files && <Line icon={FilePlus2} tone={violet}><p>Adds the task <bdi className="font-semibold">{files.name}</bdi></p>
         {files.about && <p className={"line-clamp-4 whitespace-pre-wrap " + muted}><Words>{files.about}</Words></p>}</Line>}
       {(waiting.length > 0 || detail?.waits) && <Line icon={Hourglass}>
-        {waiting.length > 0 ? <>Waiting on this: {waiting.slice(0, every ? undefined : 3).map((task, i) => <span key={task.id}>{i > 0 && ", "}<bdi className="font-medium">{task.name ?? task.id}</bdi>
-          {task.name && <span className={"ms-1 font-mono text-[length:var(--ask-note,0.75rem)] whitespace-nowrap " + muted}>{task.id}</span>}</span>)}
+        {waiting.length > 0 ? <>Waiting on this: {waiting.slice(0, every ? undefined : 3).map((task, i) => <span key={task.id}>{i > 0 && ", "}{task.name && <><bdi className="font-medium">{task.name}</bdi>{" "}</>}
+          <RecordNumber id={task.id} look={number} /></span>)}
           {waiting.length > 3 && !every && <button type="button" className="ms-1 rounded font-medium underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => showEvery(true)}>and {waiting.length - 3} more</button>}</> : <Words>{detail!.waits!}</Words>}
       </Line>}
       {detail?.undo && <Line icon={Undo2}><Words>{detail.undo}</Words></Line>}
@@ -305,13 +307,13 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
 }
 
 // A question that has its answer, or was put aside: what was said, where it went, and the ways back.
-function Settled({ id, name, kind, ask, tone = success, icon: Icon, title, choice, note, detail, warn, unsent, actions, close, fold, bare }: {
-  id: string; name: string; kind: AskCard["kind"]; ask?: string | undefined; tone?: string; icon: LucideIcon; title: string;
+function Settled({ id, name, kind, place, ask, tone = success, icon: Icon, title, choice, note, detail, warn, unsent, actions, close, fold, bare }: {
+  id: string; name: string; kind: AskCard["kind"]; place: Place; ask?: string | undefined; tone?: string; icon: LucideIcon; title: string;
   choice?: string | undefined; note?: string | undefined; detail?: string | undefined; warn?: boolean; unsent?: ReactNode; actions?: ReactNode; close?: ReactNode; fold?: ReactNode; bare?: boolean | undefined;
 }) {
   return <article tabIndex={-1} data-askerdo-board-question={id} data-askerdo-settled="" aria-label={name + ". " + title} className={frame + touch + " border-border"}>
     <div className="space-y-2 p-3.5">
-      <Header id={id} name={name} kind={kind} close={close} bare={bare} />
+      <Header id={id} name={name} kind={kind} place={place} close={close} bare={bare} />
       {ask && <p className={"line-clamp-3 whitespace-pre-wrap " + muted}><Words>{ask}</Words></p>}
       <div className="flex min-w-0 items-start gap-2">
         <Icon aria-hidden="true" className={"mt-0.5 size-4 shrink-0 " + tone} />
@@ -418,7 +420,7 @@ function Boxed({ card, children }: { card: AskCard; children: ReactNode }) {
   return <details data-askerdo-boxed={card.id} className={"group/boxed " + frame + "border-border"}>
     <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl p-3 hover:bg-foreground/4 focus-visible:outline-2 focus-visible:outline-ring text-[length:var(--ask-small,0.75rem)] [&::-webkit-details-marker]:hidden">
       <MessageCircleQuestion aria-hidden="true" className={"size-4 shrink-0 " + violet} />
-      <span className="min-w-0 flex-1"><bdi className="font-semibold">{card.name}</bdi> <span className={"font-mono text-[length:var(--ask-note,0.75rem)] " + muted}>{card.id}</span>
+      <span className="min-w-0 flex-1"><bdi className="font-semibold">{card.name}</bdi> <RecordNumber within id={card.id} look={number} />
         <span className={"block " + muted}>T3's question box is open. Answer there, or on this card.</span></span>
       <span className={"flex shrink-0 items-center gap-1 rounded-md border border-foreground/15 py-1 ps-2.5 pe-1.5 font-medium"}><span className="group-open/boxed:hidden">Open</span><span className="hidden group-open/boxed:inline">Close</span>
         <ChevronRight aria-hidden="true" className="size-3.5 group-open/boxed:rotate-90 motion-safe:transition-transform" /></span></summary>

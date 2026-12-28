@@ -15,7 +15,7 @@ import { endTree, its, mac } from './system.mjs';
 import { offered } from './ready.mjs';
 import { ownPackages } from './updates.mjs';
 
-const HOUR = 3600000, MINUTE = 60000, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 3000;
+const HOUR = 3600000, MINUTE = 60000, GRACE = 20 * MINUTE, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 3000;
 // How the programs that download say it: pnpm in Windows' words, the browser's in Node's.
 const LOST = /^(?:T3's packages|The test browser): FAILED[^]*?(?:client error|dns error|os error 1\d{4}\b|\b(?:ENOTFOUND|EAI_AGAIN|ECONN\w+|ETIMEDOUT|ENETUNREACH)\b)|^The tools for the build could not be downloaded/m;
 const self = 'integration/t3/install/follow.mjs';
@@ -89,10 +89,10 @@ export async function follow(at, data, running) {
     return;
   }
   if (step === 'clear') return endBuild(at);
-  const { id, version, commit, made } = data.current, same = was?.t3 === running && was.id === id && was.how === how, tries = same ? was.tries ?? 0 : 0, waits = same ? was.waits ?? 0 : 0;
+  const { id, version, commit, made } = data.current, same = was?.t3 === running && was.id === id && was.how === how, tries = same ? was.tries ?? 0 : 0, waits = same ? was.waits ?? 0 : 0, since = same ? was.since ?? Date.now() : Date.now();
   // Windows refuses it while another program reads the file. How a build ended is worth a few seconds of trying.
   const note = (more, left = 20) => {
-    try { writeAtomic(file, JSON.stringify({ t3: running, id, pid: process.pid, at: Date.now(), how, tries, waits, ...more })); }
+    try { writeAtomic(file, JSON.stringify({ t3: running, id, pid: process.pid, at: Date.now(), how, tries, waits, since, ...more })); }
     catch (error) { if (!left) throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250); note(more, left - 1); }
   };
   // A state that cannot be read at this moment is still this build's. `endBuild` takes the file away.
@@ -103,16 +103,17 @@ export async function follow(at, data, running) {
   const failed = text => note({ state: 'failed', text, tries: tries + 1, again: Date.now() + Math.min(24, 2 ** tries) * HOUR });
   if (was?.package && (was.t3 === data.current.panel.release.slice(1) || was.id !== id)) rmSync(was.package, { force: true });
   // The build names the part it is at, for the notice in T3.
-  let ended = '', child, doing = 'look', output;
+  let ended = '', child, doing = same && was.state === 'waiting' && !was.older ? 'waiting' : 'look', output;
   note({ state: 'making', step: doing });
   const stop = () => endTree(child.pid), makes = wanted === 'on', from = builder();
   const copy = join(root, 'askerdo'), log = join(root, 'build.log');
   try {
     const has = await offered(from, { commit, t3: running });
     if (!mine()) return;
-    if (!makes && has !== 'here') return note(has === 'changed' ? { state: 'changed', text: 'T3 changed code this AskerDo relies on.' }
+    // A finished window is mostly minutes away, and making one here is heavy, so this PC makes its own only after a while.
+    if (has !== 'here' && (!makes || has === null && Date.now() - since < GRACE)) return note(has === 'changed' ? { state: 'changed', text: 'T3 changed code this AskerDo relies on.' }
       // Looking again is no failure, so it has a count of its own.
-      : { state: 'waiting', older: has === 'older', waits: has === 'making' ? waits : waits + 1, again: Date.now() + (has === 'making' ? 1 : Math.min(60, 5 * 2 ** waits)) * MINUTE });
+      : { state: 'waiting', older: has === 'older', waits: has === 'making' ? waits : waits + 1, again: Date.now() + (has === 'making' ? 1 : Math.min(60, 5 * 2 ** Math.max(0, waits - 3))) * MINUTE });
     note({ state: 'making', step: doing = has === 'here' || has === 'making' ? 'ready' : 'source' });
     tidy(root, was?.t3 === running);
     mkdirSync(root, { recursive: true });

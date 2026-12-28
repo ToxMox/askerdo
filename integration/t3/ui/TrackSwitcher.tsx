@@ -7,7 +7,8 @@ import { Zoomed } from "./panelZoom";
 import { PickList } from "./PickList";
 import { PickupContext } from "./pickup";
 import type { ProjectTrack } from "./project";
-import { RecordId, StateDot } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
+import { StateDot } from "./SharedParts";
 import type { WorkState } from "./stateColors";
 import { muted, pressable } from "./styles";
 
@@ -36,7 +37,7 @@ function Tracks({ name: held, close }: { name: string; close: () => void }) {
   const hidden = page ? page.tracks.totals.ready + page.tracks.totals.elsewhere + page.tracks.totals.parked -
     page.tracks.ready.length - page.tracks.elsewhere.length - page.tracks.parked.length : 0;
   return <>
-    <PickList label="Tracks" placeholder="Find a track" query={query} type={type} field={rows.length > 6}
+    <PickList label="Tracks" opened={close} placeholder="Find a track" query={query} type={type} field={rows.length > 6}
       rows={found.map(row => ({ ...row, number: row.key, lead: <StateDot state={row.state} />, ...(takes(row) && { note: <>{row.note}{row.note && " · "}<span className="font-medium text-foreground">Pick up</span></> }) }))} className="max-h-[min(24rem,60dvh)]"
       pick={row => {
         close();
@@ -58,7 +59,7 @@ export function TrackSwitcher({ name, id }: { name: string; id: string | undefin
     <Tooltip text={id ? "Track " + id + " " + name : name} disabled={open}><PopoverTrigger aria-label={id ? "Track " + id + " " + name + ". Show all tracks" : "Tracks. " + name} data-askerdo-switcher=""
       className={pressable + " flex min-w-0 flex-1 items-center gap-1 px-1.5 text-start aria-expanded:bg-foreground/5 " + (id ? "py-0.5" : "py-1")}>
       <span className="min-w-0">
-        {id && <span className={"flex items-baseline gap-1 text-xs leading-3.5 " + muted}>Track <RecordId>{id}</RecordId></span>}
+        {id && <span className={"flex items-baseline gap-1 text-xs leading-3.5 " + muted}>Track <RecordNumber within id={id} opened={() => show(false)} /></span>}
         <bdi className="line-clamp-1 text-sm leading-5 font-semibold wrap-anywhere @max-[36rem]/workspace:line-clamp-2">{name}</bdi></span>
       <ChevronDown aria-hidden="true" className={"size-3.5 shrink-0 self-end mb-1 transition-transform motion-reduce:transition-none " + muted + (open ? " rotate-180" : "")} />
     </PopoverTrigger></Tooltip>

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { completed, sky } from "./palette";
 import { stateColors, type WorkState } from "./stateColors";
 import { eyebrow } from "./styles";
@@ -25,14 +25,16 @@ export function StateDot({ state, size = "normal", label }: { state: WorkState; 
 }
 
 // A record's number, quiet beside its name. The name gives way first when space is short, never the number.
-export function RecordId({ children }: { children: string }) {
-  return <span className="shrink-0 font-mono text-xs font-normal whitespace-nowrap text-muted-foreground">{children}</span>;
+// look: another size or ink, where the text around it has its own.
+export const quietNumber = "text-xs font-normal text-muted-foreground";
+export function RecordId({ children, look = quietNumber, className = "", ...rest }: { children: string; look?: string | undefined } & Omit<ComponentProps<"span">, "children">) {
+  return <span {...rest} className={"shrink-0 font-mono whitespace-nowrap " + look + " " + className}>{children}</span>;
 }
 
 export function SectionHeading({ title, note, level: Level = "h3" }: { title: ReactNode; note?: ReactNode; level?: "h3" | "h4" }) {
   if (note == null) return <Level className={eyebrow}>{title}</Level>;
   return <div className="flex items-center justify-between gap-2">
-    <Level className={eyebrow}>{title}</Level>
+    <Level className={eyebrow + " shrink-0"}>{title}</Level>
     <div className="min-w-0 text-end">{note}</div>
   </div>;
 }

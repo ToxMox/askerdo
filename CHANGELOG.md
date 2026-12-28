@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-27
+
+- **A procedure card can name a repo by its place beside its own,** `../example-site` in `repos`, so the card's checks and triggers work on every PC, wherever it keeps its repos. A command after a `cd` into such a repo is checked there, and a card that watches files of another repo reaches Codex and Antigravity threads in T3. An absolute root still works ([The steps file](docs/procedures/README.md)).
+- **The check of procedure cards finds a missing script** that a step names after `pwsh -File` or copies with `Copy-Item`.
+- **An answer typed as `12: your words` counts for the question with that number,** also where only you may answer, such as where found work goes.
+- **AskerDo's screens for a new T3 come sooner, and you see when they are not there yet.** A small timer on a server starts GitHub's job as soon as T3 has a new version, because GitHub's own schedule ran once in 10 hours. A PC that waits says so in T3's notice. With `t3Build` at `on` it gives the finished window 20 minutes before it makes its own. Finished windows stay on GitHub for two weeks, so a PC with an earlier T3 finds one too.
+- **One section in the panel shows the work: Working on.** Each task has a card with its agents on it, and a task with one agent shares the card's lines with it. A press on the card opens its steps, its newest commit and why it matters. What waits for you comes first, and agents with no task stand under the cards. It takes the place of **In hand** and **Agents**, which showed the same task twice. The card over the agents on the message box shows the same.
+- **The main thread wears a crown.** On a task it works on itself, its circle shows its own context, with a dot around it for each agent at work: amber when one needs you, red when one failed or reached its limit, faint when one has been quiet for five minutes.
+- **A number of a task, question, track or decision is a press wherever AskerDo draws it in T3:** in the panel, on the message box and on the cards. It shows the record in the panel, or opens its page on the board.
+- **Claude's own agents stand on their task's card.** One named after its task, such as "T-12: fix the import", was listed under "No task".
+
 ## 0.10.1 - 2026-12-27
 
 - **After a T3 update the matching screens come by themselves.** This repository makes AskerDo's window for each new T3 Code Nightly, checks it, signs it and offers it to every PC. AskerDo takes it as soon as it is there, and T3 reloads once. Your PC builds nothing ([Where finished windows come from](docs/t3/builder.md)).

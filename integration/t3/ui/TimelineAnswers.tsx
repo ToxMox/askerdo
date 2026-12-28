@@ -6,6 +6,7 @@ import { marks } from "./artwork";
 import { amber, recommended, sky, success, violet } from "./palette";
 import { DeliveryMark } from "./DeliveryMark";
 import type { TypedAnswer } from "./project";
+import { RecordNumber } from "./RecordLink";
 import { QuestionSlot, useDeskState } from "./QuestionCard";
 import { slotOf, type Desk } from "./questionDesk";
 import { toldBlocks } from "./toldBlock";
@@ -134,7 +135,7 @@ function Reply(props: Target & { render: (text: string) => ReactNode }) {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <span className={"flex min-w-0 items-center gap-2 text-xs font-semibold " + violet}>
           <img src={marks.quiet} width={18} height={18} alt="" className="shrink-0" />
-          <bdi>{part.number && part.number + " · "}{part.name}</bdi>
+          <bdi>{part.number && <><RecordNumber id={part.number} look="text-xs" />{" · "}</>}{part.name}</bdi>
         </span>
         {status === "saved" || status === "amended" ?
           <span className={"text-xs " + sky.ink}>{status === "amended" ? "Changed on board" : "Saved on board"}</span> :
@@ -191,7 +192,7 @@ function Bubble(props: Target & { children: ReactNode }) {
     {answer.parts.map((part, index) => <div key={index} className="space-y-1.5 border-t border-current/10 pt-2 first:border-0 first:pt-0">
       <p className={"flex min-w-0 items-center gap-1.5 text-xs font-medium " + violet}>
         <MessageSquareReply aria-hidden="true" className="size-3.5 shrink-0" />
-        <bdi>{part.number && part.number + " · "}{part.name}</bdi>
+        <bdi>{part.number && <><RecordNumber id={part.number} look="text-xs" />{" · "}</>}{part.name}</bdi>
       </p>
       {part.board && <p className={"text-xs " + muted}>{part.board}</p>}
       {part.ask && <p className="font-medium"><bdi>{part.ask}</bdi></p>}

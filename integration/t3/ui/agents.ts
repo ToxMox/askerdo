@@ -232,7 +232,7 @@ export function withAway(roster: Roster | undefined, away: readonly AwayRun[] = 
 export const needsUser = (agent: Agent) => !!agent.request && !agent.nonblocking;
 // Trouble stays among the running agents for a while, then joins the finished ones.
 const lingering = 10 * 60_000;
-const current = (agent: Agent, now: number) => agent.active || !!agent.request || agent.status === "unconfirmed" ||
+export const current = (agent: Agent, now: number) => agent.active || !!agent.request || agent.status === "unconfirmed" ||
   (agent.resumes !== undefined && agent.resumes > now) || (agent.status === "failed" && agent.ended !== undefined && now - agent.ended < lingering);
 
 // A parent stays above any child that is still listed.

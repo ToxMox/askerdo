@@ -7,7 +7,7 @@ import { laterSteps, pastSteps, stepsOf } from "./onTask";
 import { Tooltip } from "./HoverCard";
 import { sky, success, violet } from "./palette";
 import { boardLocator, PanelContext } from "./panelContext";
-import { useBoardPage } from "./RecordLink";
+import { RecordNumber, useBoardPage, WithNumbers } from "./RecordLink";
 import { StepBar } from "./SharedParts";
 import { stateColors, type WorkState } from "./stateColors";
 import { StationMark, type MarkKind, type Row } from "./StationRow";
@@ -30,7 +30,7 @@ export function TaskJump({ row, mark, label, press }: { row: { id: string; name:
     className={pressable + " group/jump flex min-h-7 w-full min-w-0 items-center gap-2 px-1.5 py-1 text-start"}>
     <StationMark kind={mark} review={kind.review} look={kind.look} className="size-3.5" />
     <bdi className="min-w-0 flex-1 truncate">{row.name}</bdi>
-    <span className="shrink-0 font-mono text-xs text-muted-foreground">{row.id}</span>
+    <RecordNumber within id={row.id} onOpen={() => press(row.id)} tabIndex={-1} />
     <ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground opacity-50 group-hover/jump:opacity-100" />
   </button>;
 }
@@ -76,7 +76,7 @@ export function TaskPane({ row, track, state, gates, before, after, partial, tra
       <div className="min-w-0 flex-1 space-y-1">
         {trail && <button type="button" onClick={back} className={quiet + " -ms-1.5 max-w-full " + violet}>
           <ArrowLeft aria-hidden="true" className="size-3.5 shrink-0" /><span className="truncate">Back to <bdi>{trail.name}</bdi></span></button>}
-        {side && <h4 className="text-sm leading-snug font-semibold wrap-anywhere"><bdi>{row.name}</bdi> <span className="font-mono text-xs font-normal text-muted-foreground">{row.id}</span></h4>}
+        {side && <h4 className="text-sm leading-snug font-semibold wrap-anywhere"><bdi>{row.name}</bdi> <RecordNumber id={row.id} page /></h4>}
         <p className="flex flex-wrap items-center gap-1.5">
           <span className={"rounded px-1.5 py-0.5 font-medium " + stateColors[state.tone].badge}>{state.words}</span>
           {row.review && <span className={"rounded px-1.5 py-0.5 " + stateColors.review.badge}>Review</span>}
@@ -90,7 +90,7 @@ export function TaskPane({ row, track, state, gates, before, after, partial, tra
     {focus?.intent && <p className="wrap-anywhere"><bdi>{focus.intent}</bdi></p>}
     {gates.map(({ question, decision }) => <div key={question.id} data-askerdo-gate={question.id} className="space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-500/[.07] p-2.5">
       <p className={"flex items-baseline gap-1.5 font-medium " + stateColors.needsYou.ink}><bdi className="min-w-0 flex-1 wrap-anywhere">{question.name}</bdi>
-        <span className="shrink-0 font-mono text-xs font-normal">{question.id}</span></p>
+        <RecordNumber id={question.id} look="text-xs font-normal" /></p>
       {decision.detail && <p className="wrap-anywhere"><bdi>{decision.detail.ask}</bdi></p>}
       <div className="flex flex-wrap items-center gap-2">
         {answer && <button type="button" onClick={() => answer(question.id)} aria-label={"Answer " + question.id}
@@ -104,7 +104,7 @@ export function TaskPane({ row, track, state, gates, before, after, partial, tra
     <Steps running={row.state === "running"} work={work} steps={stepsOf(track, row.id)} />
     {(before.length > 0 || others.length > 0) && <Part title="Waits for" note={before.length + others.length + more > 1 ? before.length + others.length + more : undefined}>
       {before.map(task => <TaskJump key={task.id} row={task} mark={markOf(task)} label="Go to" press={select} />)}
-      {others.map((line, i) => <p key={i} className={"px-1.5 wrap-anywhere " + muted}>Starts <bdi>{line}</bdi></p>)}
+      {others.map((line, i) => <p key={i} className={"px-1.5 wrap-anywhere " + muted}>Starts <bdi><WithNumbers>{line}</WithNumbers></bdi></p>)}
       {more > 0 && <p className={"px-1.5 " + muted}>and {more} more on the board</p>}
     </Part>}
     {after.length > 0 ? <Part title="Lets start" note={after.length > 1 ? after.length : undefined}>

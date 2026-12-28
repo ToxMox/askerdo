@@ -4,7 +4,7 @@
 
 ## On GitHub
 
-[A workflow](../../.github/workflows/t3-windows.yml) looks for a new Nightly every 10 minutes, later when GitHub is busy. For the newest three AskerDo releases it makes the window with the [same checks](auto-build.md#what-it-proves) a PC makes, signs it and offers it as files of the [T3 windows release](https://github.com/ToxMox/askerdo/releases/tag/t3-windows), the 12 newest.
+[A workflow](../../.github/workflows/t3-windows.yml) makes a window for each new Nightly. [A timer](#the-timer) on a server starts it when T3 has one. Its own schedule, every 10 minutes, is the backup, because GitHub starts it hours late or not at all. For the newest three AskerDo releases it makes the window with the [same checks](auto-build.md#what-it-proves) a PC makes, signs it and offers it as files of the [T3 windows release](https://github.com/ToxMox/askerdo/releases/tag/t3-windows). They stay there for two weeks.
 
 It works in three jobs, because T3's packages run programs of their own during a build:
 
@@ -19,6 +19,18 @@ The key signs only these windows. It is a secret of the environment `t3-windows`
 A PC with an older release, or with an AskerDo you changed, finds no window there. The panel then says that the new screens need a newer AskerDo. [A builder of your own](#a-builder-of-your-own) can make them.
 
 A PC sends GitHub nothing but the request for the file.
+
+### The timer
+
+[timer.mjs](../../integration/t3/builder/timer.mjs) looks every 2 minutes whether T3 has a Nightly for which the workflow would make a window, and only then starts it. It builds nothing. It needs a server that is always on and a GitHub key of the repository's owner: a fine-grained token for this one repository with **Actions: Read and write**. Such a key starts and stops jobs and cannot change code or read secrets.
+
+On Unraid, put the key in `/mnt/cache/appdata/askerdo-t3-timer/key`, then as root, from a copy of AskerDo:
+
+```bash
+bash integration/t3/builder/timer-unraid.sh <owner>/<repository>
+```
+
+It becomes an app on the Docker tab, `AskerDo-T3-timer`. Its log names each job it started, and says when GitHub refuses the key.
 
 ## A builder of your own
 
@@ -39,7 +51,7 @@ After T3 updated, a PC asks the builder first. It takes a window only when all o
 |The size, the checksum and every file in it|A damaged download|
 |The AskerDo connector it opens|A window that does not fit this PC's AskerDo|
 
-With [`t3Build`](auto-build.md#turn-it-on-or-off) at `ready`, a PC looks again later while the window is missing. At `on` it waits up to 15 minutes for one being made, and makes its own when it is missing or refused. Both hold for GitHub too.
+With [`t3Build`](auto-build.md#turn-it-on-or-off) at `ready`, a PC looks again later while the window is missing. At `on` it waits up to 15 minutes for one being made. It makes its own when one is refused, or still missing after 20 minutes. Both hold for GitHub too.
 
 The signature is no Windows code signing. It is how your PCs know that a window came from your builder.
 

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ActivityRow } from "./desktop";
 import { usePanel } from "./panelContext";
 import { PickList } from "./PickList";
+import { RecordNumber } from "./RecordLink";
 import { find, kinds, searchable, type FoundKind } from "./search";
 import { muted, pressable } from "./styles";
 
@@ -32,7 +33,8 @@ export function PanelSearch() {
   const order = [...new Set(found.map(row => row.kind))];
   const rows = order.flatMap(kind => found.filter(row => row.kind === kind)).map(row => {
     const Icon = icons[row.kind];
-    return { ...row, group: row.kind, note: row.note ? row.note + (row.id ? " · " + row.id : "") : row.id,
+    return { ...row, group: row.kind, note: <span className="flex min-w-0 items-baseline"><span className="min-w-0 truncate">{row.note}</span>
+        {row.id && <>{row.note && <span className="shrink-0 whitespace-pre"> · </span>}<RecordNumber within id={row.id} tabIndex={-1} /></>}</span>,
       lead: <Icon aria-hidden="true" className={"size-3.5 shrink-0 " + muted} /> };
   });
   return <div className="flex min-h-0 flex-1 flex-col">

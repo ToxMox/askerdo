@@ -2,8 +2,8 @@
 // matches and the notes it says. A matching call never records a run.
 import { createHash } from 'node:crypto';
 import { pointerNotes } from '../../lib/mod-core.mjs';
-import { procNote } from '../../lib/proc-match.mjs';
-import { normDir, sharedName, topOf } from '../../lib/project-id.mjs';
+import { procNote, repoRoots } from '../../lib/proc-match.mjs';
+import { checkoutOf, normDir, sharedName, topOf } from '../../lib/project-id.mjs';
 import { cardsOfProject } from '../../server/verbs/proc-cards.mjs';
 
 const launcher = 'node "$HOME/.claude/askerdo/cli.mjs" ';
@@ -23,11 +23,12 @@ export async function ownerPointers(call, cwd, knowledge) {
     call('decisionTriggers', { project }).catch(missing),
     call('triggerCards', {}).catch(missing),
   ]);
-  const entries = new Map();
+  // A card names another repo by its place beside the main checkout.
+  const entries = new Map(), main = checkoutOf(cwd);
   function add(row, procedure) {
     const id = createHash('sha256').update(JSON.stringify([procedure, row])).digest('hex');
     const { commands, files, live } = row;
-    entries.set(id, { row, procedure, pattern: { id, commands, files, ...(procedure && { procedure, live }) } });
+    entries.set(id, { row, procedure, pattern: { id, commands, files, ...(procedure && { procedure, live, repos: repoRoots(main, row.repos) }) } });
   }
   for (const row of records) {
     if (row.type && row.type !== 'decision' && !knowledge) continue;

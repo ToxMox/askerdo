@@ -53,7 +53,7 @@ function New-AskerDoReviewSelection($Link, $Scope, $Run, $Message, $Request, $Du
 # version and server version pairs with exactly one executable name.
 # An [ordered] map matches keys case-insensitively, so test versions with -cin.
 function Get-AskerDoReviewBuilds {
-    return [ordered]@{ '0.1.16' = 'T3 Code (Beta).exe'; '0.1.19-nightly.20261227.6859' = 'T3 Code (Nightly).exe' }
+    return [ordered]@{ '0.1.16' = 'T3 Code (Beta).exe'; '0.1.19-nightly.20261227.6885' = 'T3 Code (Nightly).exe' }
 }
 
 function Resolve-AskerDoReviewTarget($Runtime, $Base) {

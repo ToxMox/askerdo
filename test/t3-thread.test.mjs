@@ -11,7 +11,7 @@ import { createPanelKeys, createThreads, handlePanel, PANEL } from '../lib/t3-th
 import { ownerOf } from '../lib/t3-owner.mjs';
 import { changeWords } from '../integration/t3/ui/activityWords.ts';
 import { stepsOf } from '../integration/t3/ui/onTask.ts';
-import { endedInT3, threadClient, withoutRuns } from '../integration/t3/ui/threadPanel.ts';
+import { builtinTask, endedInT3, threadClient, withoutRuns } from '../integration/t3/ui/threadPanel.ts';
 import { postsOf, toldElsewhere } from '../lib/t3-posts.mjs';
 import { panelNotes, parkedHere } from '../integration/t3/ui/panelNote.ts';
 import { tempDir } from './helpers/sandbox.mjs';
@@ -459,6 +459,9 @@ test('the panel believes T3 when an agent the board stopped hearing from is over
   assert.deepEqual(endedInT3({ working: [{ ...view.working[0], who: { ...who, job: long.slice(0, 120).trim() } }] }, [agent(long, going)]), []);
   assert.deepEqual(endedInT3({ ...view, agents: [{ ...who, agent: 't3-worker-2', job: 'Sand the lid', tasks: task }] }, [agent('Sand the lid', going)]), []);
   assert.deepEqual(endedInT3({ ...view, track: { ...view.track, work: [{ id: 'T-1', workers: [{ kind: 'agent' }, { kind: 'self' }] }] } }, []), []);
+  /* the board's work list drops the task a name leads with, so the name itself tells, then the open runs */
+  const runs = [{ job: 'Sand the lid', id: 'T-1' }, { job: 'Twins', id: 'T-1' }, { job: 'Twins', id: 'T-2' }];
+  assert.deepEqual(['T-7: Glue, step 2', 'Sand the lid', 'Twins', 'Look up T-1'].map((name) => builtinTask(name, runs)), ['T-7', 'T-1', undefined, undefined]);
   /* a built-in agent and the thread's own run are nothing T3's list ends */
   assert.deepEqual(endedInT3({ working: [{ ...view.working[0], who: { ...who, agent: 'a1' } }, { ...view.working[0], who: { by: 'thread' } }] }, []), []);
   const { working, track } = withoutRuns(view, ['T-1']);

@@ -4,7 +4,8 @@ import { finishHeld, type Chain, type Panel } from "./desktop";
 import { age, formatNumber, percent } from "./format";
 import { onTask, onTaskWords, stepsOf } from "./onTask";
 import { amber, violet } from "./palette";
-import { Meter, RecordId } from "./SharedParts";
+import { RecordNumber, WithNumbers } from "./RecordLink";
+import { Meter } from "./SharedParts";
 import { icon, lane, muted, pressable, rule, tiny } from "./styles";
 import { MiniMap, type FollowTask } from "./TrackMap";
 
@@ -24,7 +25,7 @@ function Names({ chain, label, full, destinations }: {
         destinations.track.map?.rows.some(row => row.id === t.id && row.name === t.name);
       const name = <>
         <bdi className={full ? "min-w-0 wrap-anywhere" : "line-clamp-2"}>{t.name || "Outside this track"}</bdi>
-        <span className={"shrink-0 font-mono text-xs " + violet}>{t.id}</span>
+        <RecordNumber within={!!loaded} id={t.id} look={"text-xs " + violet} />
       </>;
       return <div key={t.id + "/" + i} className="flex items-start gap-2 leading-snug">
         {loaded && destinations ? <button type="button" onClick={event => destinations.follow(t.id, event.currentTarget)}
@@ -68,8 +69,8 @@ export function TaskDetails({ track, full = false, follow }: { track: Panel["tra
       <div className={"flex items-center gap-1.5 font-medium " + amber}>
         <Clock3 aria-hidden="true" className={icon} />Waiting on
       </div>
-      {f.waits.map((line, index) => <bdi key={index} className="block wrap-anywhere">{line.replace(/^after /, "")}</bdi>)}
-    </div> : <Row glyph={Clock3} label="Waits for" tone={amber}>{f.waits.join(", ")}</Row>)}
+      {f.waits.map((line, index) => <bdi key={index} className="block wrap-anywhere"><WithNumbers look="text-xs">{line.replace(/^after /, "")}</WithNumbers></bdi>)}
+    </div> : <Row glyph={Clock3} label="Waits for" tone={amber}><WithNumbers look="text-xs">{f.waits.join(", ")}</WithNumbers></Row>)}
     {f?.frees && <div className={rule}>
       {f.frees.total ? <Names chain={f.frees} label="Unblocks directly" full={full} destinations={destinations} /> :
         <span className={muted}>No other open task on this track depends on this one.</span>}
@@ -95,7 +96,7 @@ export function TrackCard({ panel }: { panel: Panel }) {
   const checks = track.work?.find(row => row.id === first?.id)?.checks;
   const step = checks?.find(c => c.state === "current") ?? checks?.find(c => c.state === "open");
   const written = age(f?.note?.at);
-  return <Sheet topic="Track" over={"Track " + track.id} title={track.name} warn={!!first?.unconfirmed}>
+  return <Sheet topic="Track" over={<>Track <RecordNumber id={track.id} /></>} title={track.name} warn={!!first?.unconfirmed}>
     {track.total > 0 && <>
       <Fact label="Tasks done">{formatNumber(track.done)} of {formatNumber(track.total)}</Fact>
       {map && track.total <= 200 ? <MiniMap track={track} /> : <Meter value={percent(track.done, track.total)} tone="done" />}
@@ -106,7 +107,7 @@ export function TrackCard({ panel }: { panel: Panel }) {
         {hand.slice(0, 4).map(task => {
           const who = onTask(track, task.id), steps = stepsOf(track, task.id);
           return <div key={task.id} className="py-0.5">
-            <p className="flex items-baseline gap-1.5"><bdi className="min-w-0 truncate font-medium">{task.name}</bdi><RecordId>{task.id}</RecordId></p>
+            <p className="flex items-baseline gap-1.5"><bdi className="min-w-0 truncate font-medium">{task.name}</bdi><RecordNumber id={task.id} /></p>
             <p className={"flex items-baseline gap-2 " + muted}><bdi className="min-w-0 truncate">{task.unconfirmed ? "No recent report" : who ? onTaskWords(who, task.name) : ""}</bdi>
               {steps && <span className="ms-auto shrink-0">{steps.done} of {steps.total} steps</span>}</p>
           </div>;
@@ -116,12 +117,12 @@ export function TrackCard({ panel }: { panel: Panel }) {
     </div>
     {hand?.length === 1 && (step || !!f?.waits.length || f?.note) && <div className={rule}>
       {step && <p className="line-clamp-2"><span className={muted}>{step.state === "current" ? "Now" : "Next"}{" "}</span><bdi>{step.text}</bdi></p>}
-      {!!f?.waits.length && <p className={"line-clamp-2 " + amber}>Waits for <bdi>{f.waits.map(line => line.replace(/^after /, "")).join(", ")}</bdi></p>}
+      {!!f?.waits.length && <p className={"line-clamp-2 " + amber}>Waits for <bdi><WithNumbers look="text-xs">{f.waits.map(line => line.replace(/^after /, "")).join(", ")}</WithNumbers></bdi></p>}
       {f?.note && <><p className={"text-xs " + muted}>Latest note{written && ", " + written + " ago"}</p>
         <bdi className="line-clamp-3">{f.note.text}</bdi></>}
     </div>}
     <div className={rule + " empty:hidden"}>
-      {track.ready[0] && <Fact label={track.ready.length === 1 ? "Ready next" : track.ready.length + " ready, next"}>{track.ready[0].name} <RecordId>{track.ready[0].id}</RecordId></Fact>}
+      {track.ready[0] && <Fact label={track.ready.length === 1 ? "Ready next" : track.ready.length + " ready, next"}>{track.ready[0].name} <RecordNumber id={track.ready[0].id} /></Fact>}
       {facts?.stalled && <p className={amber}>Nothing on this track can move right now.</p>}
       {finishHeld(track) && <p className={amber}>It can't be finished before its review is done.</p>}
     </div>

@@ -21,6 +21,7 @@ import { HoverCard, Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, violet } from "./palette";
 import type { ProjectData } from "./panelContext";
 import type { ProjectDetail, ProjectOption, ProjectQuestion } from "./project";
+import { RecordNumber } from "./RecordLink";
 import { focusRing, muted, rule } from "./styles";
 
 export type LineSource =
@@ -133,7 +134,7 @@ function Details({ facts, reason }: { facts: Facts; reason: string | undefined }
     <div className={"flex items-center gap-1.5 text-[0.75rem] " + muted}>
       <Icon aria-hidden="true" className={"size-3.5 " + (blocking ? amber : violet)} />
       {!facts.unread && <span>{word}</span>}{blocking && <span className={"font-medium " + amber}>Work waits on it</span>}
-      {id && <span className="ms-auto font-mono">{id}</span>}
+      {id && <RecordNumber id={id} className="ms-auto" />}
     </div>
     <div>
       <bdi className="block text-[0.8125rem] font-semibold leading-snug">{name}</bdi>

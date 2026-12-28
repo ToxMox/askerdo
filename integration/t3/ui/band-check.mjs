@@ -25,6 +25,7 @@ const fixture = `
   import { PortalContainerContext } from './components/ui/portal-container';
   import { sessionBand } from './components/askerdo/Band';
   import { LimitRows } from './components/askerdo/ContextCards';
+  import { ChatRecords } from './components/askerdo/panelContext';
   import { LimitRings } from './components/askerdo/LimitRings';
   import { QuestionLine } from './components/askerdo/QuestionLine';
   import { samplePanel } from './components/askerdo/Sample';
@@ -143,7 +144,7 @@ ${standInBoard}
         send: async (operation, text, prefix, options) => { said('send', operation, text, options); return { accepted: true, detail: 'Reply sent to T3.', messageId: 'm' }; } } }, project);
     if (state.above) queueMicrotask(() => deskStore(chatOf(name)).raise(state.above));
     return <section aria-label={name} className="rounded-2xl border border-border bg-card">
-      {sessionBand(dock, { panel, desk, arrivals: state.arrivals, project }).strip}
+      <ChatRecords value={{ go: dock.go, board: panel && { panel, locateBoard: async path => { said('locate', path); } }, project, questions: { desk } }}>{sessionBand(dock, { panel, desk, arrivals: state.arrivals, project }).strip}</ChatRecords>
       <div className="px-3 py-3 text-sm text-muted-foreground">Ask anything</div></section>;
   }
   function Other() {
@@ -310,6 +311,15 @@ try {
   assert.equal((await calls('usage')).length, 1);
   await page.setViewportSize({ width: 760, height: 900 });
 
+  // A number in the band opens its own record and never the button it stands in, by mouse or keyboard.
+  await reset('task');
+  const number = id => band('task').locator('[data-askerdo-number="' + id + '"]');
+  await number('TR-19').click();
+  for (const key of ['Enter', 'Space']) await number('TR-19').press(key);
+  assert.deepEqual(await calls('go'), Array(3).fill(['go', 'Tracks', { record: 'TR-19' }]));
+  await number('T-684').click();
+  assert.deepEqual([(await calls('go')).length, await calls('locate')], [3, [['locate', '/r/T-684']]]);
+
   // A double click while the save is on its way answers once, and the outcome replaces the question.
   await reset('choice');
   await page.evaluate(() => { window.hold = true; });
@@ -400,6 +410,7 @@ try {
   // An agent stops only on a second press.
   await reset('agents');
   await part(band('agents'), 'agents').click();
+  await page.locator('[data-askerdo-card="Agents"] [data-askerdo-task="T-684"] [data-askerdo-main-head="2"]').waitFor(); // The panel's own cards, with the crowned thread.
   const row = page.locator('[data-askerdo-card="Agents"] [data-askerdo-agent]').first();
   await row.hover();
   const stop = row.getByRole('button', { name: /^Stop/ });
@@ -408,6 +419,9 @@ try {
   await page.waitForTimeout(450);
   await stop.click();
   assert.equal((await calls('stop')).length, 1);
+  // A press that leads to the panel puts the card away, which would cover it.
+  await part(page, 'agents-panel').click();
+  await page.locator('[data-askerdo-card="Agents"]').waitFor({ state: 'detached' });
 
   // Another track's question goes through the project, and a question that changed is not counted as answered.
   for (const changed of [false, true]) {

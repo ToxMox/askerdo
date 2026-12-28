@@ -117,7 +117,7 @@ T3 keeps using the AskerDo panel after it updates itself, so its screens stay at
 |The panel was made for an earlier version|Everything keeps working. The panel says once that newer T3 screens are available|
 |A package for the new version is in AskerDo's `packages` folder|It installs itself within a minute, and T3 windows reload once. No question and no new **Trust and Use**|
 |A [finished window](builder.md) for the new version is on GitHub, or at your own builder|AskerDo takes it and installs it, and T3 windows reload once. It looks again by itself while there is none. No question, no new **Trust and Use**|
-|There is none yet, and you turned [`t3Build`](auto-build.md) `on`|AskerDo makes the window on this PC and installs it, in 3 to 5 minutes|
+|There is still none after 20 minutes, and you turned [`t3Build`](auto-build.md) `on`|AskerDo makes the window on this PC and installs it, in 3 to 5 minutes|
 |T3 can no longer talk to the panel's screens|A page says so, with one button, **Use T3's own screens**. Your threads are safe. Run a newer AskerDo package when you have one, then choose **Trust and Use** again|
 
 |System|The `packages` folder|What to put there|

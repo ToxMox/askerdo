@@ -83,7 +83,7 @@ const steps = ['Read what the band needs', 'Draw the agent row', 'Wire the live 
 const background = [{ id: () => 'b1', kind: 'command', name: 'Build the web client', command: 'pnpm --filter web run build\n  --log-level error', started: now - 3 * min, awaited: true },
   { id: () => 'b2', kind: 'monitor', name: 'Watch the release checks', started: now - 41 * min }];
 const roster = list => ({ total: list.length, active: list.filter(a => a.active).length, summary: '', groups: [], recent: [], list, actions, readings });
-const session = facts => ({ working: true, compacting: false, active: true, model: 'Opus 5.6', context: chatContext, limits: null, agents: 0, steps, onAgents: press('all'),
+const session = facts => ({ working: true, compacting: false, active: true, logo: claude, model: 'Opus 5.6', context: chatContext, limits: null, agents: 0, steps, onAgents: press('all'),
   signal: { previous: false, open: 2, unfinished: false, waiting: null, background: false }, activity: { entries: [], compactions: 0, partial: false, handoffs: 0, background,
     step: { id: () => 's1', kind: 'command', name: 'Build the parts for the Mac', command: 'node pack.mjs --mac', started: now - 3 * min, more: 2 } }, ...facts });
 const crewOf = (n, facts = {}) => Array.from({ length: n }, (_, i) => reading(agent('Sweep part ' + (i + 1), { depth: 1, doing: 'Reading file ' + (i + 1), started: now - (n - i) * min, ...facts }),
@@ -97,14 +97,24 @@ const missing = { kind: 'missing', label: 'Not connected', title: '', detail: ''
 const long = 'Make every single surface that names a project, a track or a chat show the picked icon and the whole name in each language we support';
 const base = { go: press('go'), open: press('page'), session: session({ roster: roster([...crew, agent('Installer check', { kind: 'chat', logo: codex, model: 'Astra', doing: 'Unpacking the download' }), ...ended]) }), board, project };
 // The main thread has no task of its own here. One agent works, and another thread has a task of the same track.
-const alone = agent('Docs repair', { doing: 'Rewriting the guide', started: now - 9 * min, branch: 't776-docs', checkout: 'own' });
+const alone = agent('T-776: Docs repair', { doing: 'Rewriting the guide', started: now - 9 * min, branch: 't776-docs', checkout: 'own' });
 const lane = { ...track, id: 'TR-164', name: 'The panel tells the truth about its own thread', done: 9, total: 15, focus: undefined, finished: [],
   inHand: [{ id: 'T-776', name: 'Put the finished work together', unconfirmed: false }],
   work: [work('T-776', 2, 5, [{ kind: 'agent', name: 'Docs repair', ran: '9m' }])] };
 const mapped = { counts: { ready: 1, waiting: 0, running: 2, unconfirmed: 0, reviews: 0 }, reviewed: 0, looks: 0, uncovered: 0, coverage: [], held: false,
   rows: [{ id: 'T-774', name: 'Check the setup on the Mac', state: 'running', review: false, waits: [], dependencies: [], otherSession: true }] };
 const calmProject = { ...project, page: { ...project.page, calls: [] } };
+// One agent on each of eight tasks, one of them on two, and the main thread on its own.
+const fleetTasks = [['T-701', 'The old checkout pages and their links are gone', 'remove the old checkout'], ['T-702', 'A gift card is an ordinary product that also has a balance, and the cart takes both', 'gift cards'],
+  ['T-703', 'The shop opens its own delivery window', 'its own delivery window'], ['T-704', 'Search that forgives a typing mistake', 'forgiving search'], ['T-705', 'Pictures that load as they come into view', 'late pictures'],
+  ['T-706', 'A size table for shoes', 'the size table'], ['T-707', 'Order mails in plain text too', 'plain order mails']];
+const fleet = fleetTasks.map(([id, , job], i) => reading(agent(id + ': ' + job, { doing: i % 2 ? 'Running the cart tests' : 'Running cd D:/work/project && node scripts/check.mjs --all', started: now - (i + 5) * min }),
+  { used: 60000 + i * 48000, limit: 400000, compacts: true, at: now - 1000, calls: 30 + i * 7, last: now - (i === 5 ? 6 * min : i * 9000), calling: i === 0 }));
+const fleetTrack = { ...track, finished: [], inHand: [['T-700', 'Put the finished work together'], ...fleetTasks].map(([id, name]) => ({ id, name, unconfirmed: false })),
+  work: [work('T-700', 1, 3, [{ kind: 'self', name: '', ran: '9m' }]), ...fleetTasks.slice(0, 5).map(([id, , job], i) => work(id, i, 5 + i % 3, [{ kind: 'agent', name: job, ran: '9m' }]))], focus: undefined };
 const states = {
+  fleet: { ...base, session: session({ roster: roster([...fleet, agent('T-707: check the mails on the Mac', { kind: 'builtin', machine: 'Studio Mac', logo: codex, model: 'Astra', doing: 'Opening the first mail' }),
+    agent('Look up the old price list', { doing: 'Reading the package' }), ...ended]) }), board: { ...board, panel: { ...panel, questions: [question('Q90', 'First folder', 'Which folder should the window open first?', { waiting: [{ id: 'T-703' }] })], track: fleetTrack } } },
   oneagent: { ...base, project: calmProject, session: session({ roster: roster([alone]) }), board: { ...board, panel: { ...panel, questions: [], track: { ...lane, map: mapped } } } },
   normal: { ...base, since: { new: 0, started: 0, done: 1 } },
   crowded: { ...base, session: session({ roster: roster([...many, ...ended]) }) },
@@ -121,11 +131,13 @@ const states = {
 };
 let scenesDrawn = 0;
 // The questions come from the thread view, as they do in the panel.
+const withRuns = board => board && { ...board, panel: { ...board.panel, agentRuns: (board.panel.track.work ?? []).flatMap(({ id, workers }) =>
+  workers.filter(w => w.kind === 'agent').map(w => ({ job: w.name, id, name: id }))) } };
 const Now = data => function Scene() {
   const [, draw] = useReducer(n => n + 1, 0), [chat] = useState(() => 'now' + ++scenesDrawn);
   const stand = useMemo(() => boardOf({ mine: data.board?.panel.questions ?? [] }, draw), []);
   const desk = useDesk(data.board && { chat, read: { view: stand.view(), client: stand.client }, live: true, once: true, delivery, refresh: async () => draw(), messages: [], draft: () => 'Added to your draft.' }, data.project);
-  return <PanelContext value={{ ...data, questions: { desk }, target: window.target }}><NowView /></PanelContext>;
+  return <PanelContext value={{ ...data, board: withRuns(data.board), questions: { desk }, target: window.target }}><NowView /></PanelContext>;
 };
 // The board drops while the view stays up.
 function Offline() {

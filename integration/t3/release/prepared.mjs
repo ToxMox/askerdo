@@ -92,7 +92,7 @@ function tidy(root) {
   for (const name of readdirSync(root)) {
     const slot = join(root, name), used = /^[a-f0-9]{12}-\d+$/.test(name) && statSync(join(slot, 'contents.json'), { throwIfNoEntry: false });
     // Another build may be cleaning up the same folder.
-    if (used && Date.now() - used.mtimeMs > 7 * DAY && !existsSync(slot + '.lock')) try { remove(slot); } catch { /* Next time. */ }
+    if (used && Date.now() - used.mtimeMs > 2 * DAY && !existsSync(slot + '.lock')) try { remove(slot); } catch { /* Next time. */ }
   }
 }
 

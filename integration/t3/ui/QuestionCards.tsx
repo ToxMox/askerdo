@@ -5,6 +5,7 @@ import { Fact, Sheet } from "./cardParts";
 import type { Choice } from "./desktop";
 import { duration } from "./format";
 import { amber, primary } from "./palette";
+import { RecordNumber } from "./RecordLink";
 import { focusRing, muted, pressable, rule } from "./styles";
 import type { AnswerRow } from "./thread";
 
@@ -64,7 +65,7 @@ export function QuestionNames({ items }: { items: readonly Ask[] }) {
     <ul className="space-y-1">{sorted.slice(0, 5).map((q, i) => <li key={i} className="flex items-baseline gap-2">
       <bdi className="min-w-0 flex-1 truncate font-medium">{q.name}</bdi>
       {q.blocking ? <span className={"shrink-0 text-[0.75rem] " + amber}>Holds up work</span> :
-        q.id && <span className={"shrink-0 font-mono text-[0.75rem] " + muted}>{q.id}</span>}
+        q.id && <RecordNumber id={q.id} />}
     </li>)}</ul>
     {sorted.length > 5 && <p className={muted}>and {sorted.length - 5} more</p>}
   </div>;

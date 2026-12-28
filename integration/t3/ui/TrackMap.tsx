@@ -8,7 +8,7 @@ import { age } from "./format";
 import { Tooltip } from "./HoverCard";
 import { pressed, violet } from "./palette";
 import type { Target } from "./panelContext";
-import { RecordLink } from "./RecordLink";
+import { RecordLink, RecordNumber, WithNumbers } from "./RecordLink";
 import { StepBar } from "./SharedParts";
 import { stateColors, type WorkState } from "./stateColors";
 import { PLATE_WORD, railCounts, railLabel, railLayout, type RailStretch } from "./stationRail";
@@ -204,7 +204,7 @@ function Finished({ track, review, hidden }: { track: Panel["track"]; review: ((
       {map.coverage.length > 0 && <section><h5 className={tiny + " " + stateColors.review.ink}>Still to review</h5>
         <ul>{map.coverage.slice(0, 5).map(task => <li key={task.id} className="flex min-w-0 items-center gap-2 py-1">
           <StationMark kind="coverage" className="size-3.5" /><bdi className="min-w-0 truncate">{task.name}</bdi>
-          <span className="shrink-0 font-mono text-xs text-muted-foreground">{task.id}</span></li>)}</ul>
+          <RecordNumber id={task.id} page /></li>)}</ul>
         {review && map.uncovered > 5 && <button type="button" onClick={review} className={pressable + " px-1 py-1 font-medium " + violet}>Show all {map.uncovered}</button>}</section>}
       {hidden > 0 && <p data-askerdo-unlisted="" className={muted}>{hidden} finished {hidden === 1 ? "task" : "tasks"} awaiting review {hidden === 1 ? "is" : "are"} not
         listed, because newer tasks now use {hidden === 1 ? "its number" : "their numbers"}. Find {hidden === 1 ? "it" : "them"} on the board by name.</p>}
@@ -346,6 +346,7 @@ export function TrackMap({ track, textQuestions = [], decisions = [], target, an
   function stop(task: Row, station?: Station, wide = 1) {
     const { words, tone } = stateOf(task), mark = markOf(task), on = task.id === row?.id, frees = dependents(task.id).length;
     const step = track.work?.find(work => work.id === task.id)?.checks.find(check => check.state === "current")?.text;
+    const doing = task.state === "running" && step ? step : <WithNumbers within tabIndex={-1} look="text-xs">{words}</WithNumbers>;
     return <StationRow key={task.id} id={task.id} station={station} width={wide} lit={lit} dim={!!related && !related.has(task.id)}
       data-askerdo-state={mark} mark={<StationMark kind={mark} review={task.review} look={task.look} />}
       details={on && !side ? pane(task) : undefined}>
@@ -357,13 +358,13 @@ export function TrackMap({ track, textQuestions = [], decisions = [], target, an
           (roomy ? "items-center " : "items-start ") + (on ? "bg-[#8624ff]/10 hover:bg-[#8624ff]/10" : "")}>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-baseline gap-1.5"><bdi className={"min-w-0 font-medium " + (roomy ? "truncate" : "line-clamp-2 wrap-anywhere")}>{task.name}</bdi>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{task.id}</span></span>
+            <RecordNumber within id={task.id} page tabIndex={task.id === focusRow ? 0 : -1} /></span>
           {!roomy && <span className={"flex min-w-0 items-center gap-2 text-xs " + stateColors[tone].ink}>
-            <span className="min-w-0 truncate">{task.state === "running" && step ? step : words}</span>
+            <span className="min-w-0 truncate">{doing}</span>
             {task.steps && <span className={"ms-auto shrink-0 tabular-nums " + muted}>{task.steps.done}/{task.steps.total}</span>}</span>}
         </span>
         {roomy && <>
-          <span className={"min-w-0 basis-[38%] truncate text-xs " + stateColors[tone].ink}>{task.state === "running" && step ? step : words}</span>
+          <span className={"min-w-0 basis-[38%] truncate text-xs " + stateColors[tone].ink}>{doing}</span>
           <span className="flex w-24 shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
             {task.steps && <><span className="flex-1"><StepBar steps={task.steps} idle={task.state !== "running"} /></span>{task.steps.done}/{task.steps.total}</>}</span>
         </>}

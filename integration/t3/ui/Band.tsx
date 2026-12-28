@@ -21,7 +21,8 @@ import { lineOf, type Desk } from "./questionDesk";
 import { AnswerNotice, QuestionLine, type AnswerNote, type LineSource } from "./QuestionLine";
 import { ElsewhereCard, elsewhereTotal, MarkCard, StateCard, type Elsewhere } from "./SessionCards";
 import { stateOf, type Session } from "./sessionState";
-import { RecordId, StateDot } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
+import { StateDot } from "./SharedParts";
 import { muted } from "./styles";
 import type { TerminalHost } from "./finishSetup";
 import type { AnswerRow } from "./thread";
@@ -31,6 +32,8 @@ import type { TimingControls } from "./useTiming";
 import type { Connection } from "./view";
 
 export type Dock = Session & {
+  // The provider this thread runs on now.
+  logo?: import("./panelContext").SessionData["logo"];
   // Which chat this is. What a part of the band keeps on screen ends with it.
   chat?: string | undefined;
   notice?: (title: string) => () => void;
@@ -179,11 +182,11 @@ function Work({ dock, panel, sample, beside, dense }: { dock: Dock; panel: Panel
       onClick={() => task ? dock.go("Now", { record: task.id, section: "task" }) : dock.go("Tracks", { section: track.ready.length ? "ready" : "map" })}>
       <Route aria-hidden="true" className={"size-3.5 shrink-0 " + wider + (task?.unconfirmed ? warn : task ? sky.ink : muted)} />
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className={"flex shrink-0 items-baseline gap-1 " + (task ? (dense ? wider : "@max-[15rem]/strip:hidden ") : "") + muted}><span className="@max-[30rem]/strip:hidden">Track</span><RecordId>{track.id}</RecordId></span>
+        <span className={"flex shrink-0 items-baseline gap-1 " + (task ? (dense ? wider : "@max-[15rem]/strip:hidden ") : "") + muted}><span className="@max-[30rem]/strip:hidden">Track</span><RecordNumber within id={track.id} /></span>
         <bdi className={"min-w-0 truncate " + (task ? muted + " shrink-[3] @max-[44rem]/strip:hidden" : "font-medium") + gives}>{track.name}</bdi>
         {task && <>
           <ChevronRight aria-hidden="true" className={"size-3 shrink-0 self-center " + wider + muted} />
-          <RecordId>{task.id}</RecordId>
+          <RecordNumber within id={task.id} />
           <bdi className={"min-w-0 truncate font-medium" + gives}>{task.name}</bdi>
           {more > 0 && <span className={"shrink-0 text-[0.75rem] " + muted}>+{more}</span>}
         </>}
@@ -277,7 +280,7 @@ function Band({ dock, sample, panel, questions, blocking, arrivals, project, des
               aria-label={arrivals.length === 1 ? "New answer to " + arrivals[0]!.name : arrivals.length + " new answers"}>
               <CheckCheck aria-hidden="true" className="size-3.5" />{arrivals.length}<span className="hidden @min-[30rem]/strip:inline">new</span></button>
           </HoverCard>}
-          <AgentsPart dock={dock} panel={panel} project={project} sample={sample} />
+          <AgentsPart dock={dock} panel={panel} desk={desk} project={project} sample={sample} />
           {counts && others > 0 && <HoverCard pin label="Also waiting" card={<ElsewhereCard counts={counts} page={project?.page} go={dock.go} />}>
             <button type="button" data-askerdo-elsewhere="" aria-label={others + " more waiting"} className={chip + " " + muted}>
               <span className="relative"><Layers aria-hidden="true" className="size-3.5" />

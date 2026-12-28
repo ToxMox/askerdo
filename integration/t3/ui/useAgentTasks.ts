@@ -4,6 +4,7 @@ import { claudeContext, unmeasured, type Measured } from "./agentContexts";
 import type { Panel } from "./desktop";
 import type { AgentContexts } from "./project";
 import type { Context } from "./session";
+import { builtinTask } from "./threadPanel";
 
 const digests = new Map<string, string>();
 async function digest(source: string) {
@@ -26,7 +27,7 @@ export type AgentLinks = {
 };
 // Which task each agent works on. A T3 chat is matched by its dispatch, and keeps
 // the task it was sent on after its run ends. A
-// built-in agent has none, so only a name that is unique on both sides counts.
+// built-in agent has none, so its name tells (builtinTask).
 // Its reading is matched by its own id first, so two with one name stay apart.
 export function useAgentLinks(agents: readonly Agent[], panel: Panel | undefined, contexts?: AgentContexts, chat?: Context | null): AgentLinks {
   const [, redraw] = useState(0);
@@ -41,9 +42,9 @@ export function useAgentLinks(agents: readonly Agent[], panel: Panel | undefined
     void Promise.all(sources.map(digest)).then(() => { if (current) redraw(n => n + 1); }, () => {}); // Without Web Crypto the agents still show.
     return () => { current = false; };
   }, [key]);
-  const { track, workers, agentTasks = [] } = panel ?? {};
+  const { track, workers, agentTasks = [], agentRuns = [] } = panel ?? {};
   const sent = agentTasks.flatMap(({ task, name }) => name ? [{ id: task, name }] : []);
-  const names = new Map([...sent, ...track?.finished ?? [], ...track?.inHand ?? [], ...track?.map?.rows ?? []].map(task => [task.id, task.name]));
+  const names = new Map([...sent, ...agentRuns, ...track?.finished ?? [], ...track?.inHand ?? [], ...track?.map?.rows ?? []].map(task => [task.id, task.name]));
   const runs = (track?.work ?? []).flatMap(work => work.workers.filter(w => w.kind === "agent").map(w => ({ ...w, task: work.id })));
   const byDispatch = new Map([...runs.flatMap(run => run.dispatch ? [[run.dispatch, run.task] as const] : []),
     ...agentTasks.map(row => [row.dispatch, row.task] as const)]);
@@ -56,7 +57,7 @@ export function useAgentLinks(agents: readonly Agent[], panel: Panel | undefined
   return {
     task(agent) {
       const id = agent.on ?? (agent.dispatch ? byDispatch.get(digests.get(agent.dispatch()) ?? "") :
-        agent.kind === "builtin" && named.get(agent.name) === agent ? run.get(agent.name)?.task : undefined);
+        agent.kind === "builtin" ? builtinTask(agent.name, agentRuns) : undefined);
       return id ? { id, name: names.get(id) ?? id } : undefined;
     },
     measured(agent) {

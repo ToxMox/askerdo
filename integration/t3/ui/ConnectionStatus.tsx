@@ -4,7 +4,7 @@ import { Tooltip } from "./HoverCard";
 import { amber, sky } from "./palette";
 import { usePanel } from "./panelContext";
 import type { ProjectTrack } from "./project";
-import { RecordId } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
 import { muted, pressable } from "./styles";
 import { TrackPickup } from "./TrackPickup";
 import type { Connection } from "./view";
@@ -62,12 +62,13 @@ export function ConnectionDetails({ connection, failed, recheck, id }: {
 
 const doing = { handoff: ["Handing off", "was not handed off"], park: ["Parking", "was not parked"], pickup: ["Picking up", "was not picked up"] } as const;
 // Pressed while agents still worked. It happens once they are done, and the user can still call it off.
-function Letting({ letting: { action, track = "the track", name, agents, failed, cancel } }: { letting: NonNullable<Connection["letting"]> }) {
-  const [busy, set] = useState(false), what = track + (name ? " " + name : "");
+function Letting({ letting: { action, track, name, agents, failed, cancel } }: { letting: NonNullable<Connection["letting"]> }) {
+  const [busy, set] = useState(false), [begins, fails] = doing[action];
+  const what = <>{track ? <RecordNumber id={track} /> : "the track"}{name && <> <bdi>{name}</bdi></>}</>;
   return <div role={failed ? "alert" : "status"} data-askerdo-letting={failed ? "failed" : action}
     className="flex items-start justify-between gap-2 border-b border-border px-3 py-2 text-xs">
     <Hourglass aria-hidden="true" className={"mt-0.5 size-3.5 shrink-0 " + (failed ? amber : muted)} />
-    <p className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{failed ? what + " " + doing[action][1] + "." : doing[action][0] + " " + what + "."}</span>{" "}
+    <p className="min-w-0 flex-1 wrap-anywhere"><span className="font-medium">{failed ? <>{what} {fails}.</> : <>{begins} {what}.</>}</span>{" "}
       <span className={muted}>{failed ?? agentsWait(agents)}</span></p>
     {cancel && <button type="button" disabled={busy} className={pressable + " shrink-0 px-2 py-1 font-medium"}
       onClick={() => { set(true); void cancel().catch(() => {}).finally(() => set(false)); }}>{failed ? "Dismiss" : "Call it off"}</button>}
@@ -92,7 +93,7 @@ function Ended({ ended: { id, name, handoff, dismiss } }: { ended: NonNullable<C
   const open = handoff ? [] : questions?.desk?.cards.filter(card => card.track === id) ?? [];
   return <div role="status" data-askerdo-finished={handoff ?? "finished"} className="flex items-start gap-2 border-b border-border px-3 py-2 text-xs">
     <div className="min-w-0 flex-1 space-y-1.5">
-      <p className="wrap-anywhere"><span className="font-medium"><bdi>{name}</bdi> <RecordId>{id}</RecordId></span>{" "}
+      <p className="wrap-anywhere"><span className="font-medium"><bdi>{name}</bdi> <RecordNumber id={id} /></span>{" "}
         {handoff === "parked" ? "is parked." : handoff === "waiting" ? "is handed off. Any thread can go on with it." : "is finished."}{handoff && !back && " It is under Tracks."}</p>
       {open.length > 0 && <p className={"wrap-anywhere " + amber}>{open.length === 1 ? "One question is still open: " : open.length + " questions are still open: "}
         {open.slice(0, 3).map((card, i) => <span key={card.id}>{i > 0 && ", "}<button type="button" className="rounded underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"

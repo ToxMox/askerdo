@@ -5,6 +5,7 @@ import { DeskAway, WriteButton } from "./Away";
 import { HoverCard } from "./HoverCard";
 import { amber, touch, violet } from "./palette";
 import type { Desk } from "./questionDesk";
+import { RecordNumber } from "./RecordLink";
 import { savedNow } from "./standing";
 import type { SavedRow } from "./thread";
 import { chatText, focusRing, muted, pressable, rule } from "./styles";
@@ -53,7 +54,7 @@ function Saved({ desk, row, plain = false }: { desk: Desk; row: SavedRow; plain?
       </div>}>
         <p tabIndex={0} className={"min-w-40 flex-1 rounded " + focusRing}><span className={muted}>{replaced ? "Replaced: " : gone ? "Undone: " : saved}</span>
           {gone ? <s className={muted}><bdi>{row.title}</bdi></s> : <bdi className="font-medium">{row.title}</bdi>}{" "}
-          <span className={"font-mono text-[length:var(--ask-note,0.75rem)] " + muted}>{row.id}</span></p>
+          <RecordNumber id={row.id} look={"text-[length:var(--ask-note,0.75rem)] " + muted} /></p>
       </HoverCard>
       {!gone && desk.client && <WriteButton disabled={busy} aria-label={"Undo " + row.title} className={quiet} onClick={() => void undo()}><Undo2 aria-hidden="true" className="size-3.5" />Undo</WriteButton>}
     </div>

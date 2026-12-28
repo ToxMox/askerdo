@@ -2,6 +2,7 @@ import { Eye, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import type { Decision, TaskMap, TextQuestion } from "./desktop";
 import { amber, sky, success, violet } from "./palette";
+import { RecordNumber } from "./RecordLink";
 
 const kinds = { choice: "Choice", go: "Go-ahead", look: "Visual check", general: "Question" };
 const focus = "cursor-pointer rounded font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
@@ -168,14 +169,14 @@ export function DecisionDetails({ question, decision, rows, reviewScope, draftRe
   }) ?? [];
   const affected = <ul className="mt-1 space-y-1">
     {gates.map(task => <li key={task.id} className="flex items-baseline gap-2">
-      <span className={"shrink-0 font-mono " + violet}>{task.id}</span><bdi>{task.name}</bdi>
+      <RecordNumber id={task.id} look={"text-xs " + violet} /><bdi>{task.name}</bdi>
     </li>)}
   </ul>;
   return (
     <article data-askerdo-decision={question.id}
       className="my-2 space-y-2 rounded-xl border border-border bg-card p-3 text-xs leading-relaxed wrap-anywhere">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="font-mono text-muted-foreground">{question.id}</span>
+        <RecordNumber id={question.id} />
         {current && <span className={"rounded px-1.5 font-medium " + sky.badge}>{kinds[current.kind]}</span>}
         <span className={question.blocking ? amber : "text-muted-foreground"}>{question.blocking ? "Blocking" : "Optional"}</span>
         <span className="ms-auto text-muted-foreground">{checklist ? "Local only" : "Read only"}</span>
@@ -194,8 +195,8 @@ export function DecisionDetails({ question, decision, rows, reviewScope, draftRe
       </div>}
       <div className="border-t border-border pt-2 text-muted-foreground">
         <p>{!reviewScope && current?.kind === "choice" && gates.length
-          ? <>Open Questions to review {question.id} and the tasks that depend on it.</>
-          : <>Ask in the thread to review {question.id} before deciding.{!current?.detail && " The full details are in the AskerDo text queue."}</>}</p>
+          ? <>Open Questions to review <RecordNumber id={question.id} /> and the tasks that depend on it.</>
+          : <>Ask in the thread to review <RecordNumber id={question.id} /> before deciding.{!current?.detail && " The full details are in the AskerDo text queue."}</>}</p>
         {canReview && draftReview && <ReviewRequest key={revision} id={question.id} draft={draftReview} />}
       </div>
     </article>

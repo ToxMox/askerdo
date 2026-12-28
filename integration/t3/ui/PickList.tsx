@@ -1,14 +1,16 @@
 import { Search } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { RecordId } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
 import { muted } from "./styles";
 
 export type Pick = { key: string; group?: string | undefined; name: string; number?: string | undefined; note?: ReactNode; lead?: ReactNode; disabled?: boolean };
 
 // A field over a list. Typing filters, the arrows move and Enter opens, without leaving the field.
-export function PickList<T extends Pick>({ label, placeholder, query, type, rows, pick, empty, field = true, autoFocus = true, className = "" }: {
+export function PickList<T extends Pick>({ label, placeholder, query, type, rows, pick, empty, field = true, autoFocus = true, className = "", opened }: {
   label: string; placeholder: string; query: string; type: (value: string) => void; rows: readonly T[];
   pick: (row: T) => void; empty: ReactNode; field?: boolean; autoFocus?: boolean; className?: string;
+  // Closes the list once a press on a number showed its record.
+  opened?: (() => void) | undefined;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -46,7 +48,7 @@ export function PickList<T extends Pick>({ label, placeholder, query, type, rows
           onPointerDown={event => event.preventDefault()} onClick={() => { if (!row.disabled) pick(row); }}
           className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 aria-disabled:cursor-default aria-selected:bg-foreground/8 pointer-coarse:min-h-11">
           {row.lead}
-          <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><bdi className="min-w-0 truncate font-medium">{row.name}</bdi>{row.number && <RecordId>{row.number}</RecordId>}</span>
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5"><bdi className="min-w-0 truncate font-medium">{row.name}</bdi>{row.number && <RecordNumber within id={row.number} tabIndex={-1} opened={opened} />}</span>
           {row.note != null && <span className={"max-w-[45%] shrink-0 truncate text-xs tabular-nums " + muted}>{row.note}</span>}
         </div>
       </div>)}

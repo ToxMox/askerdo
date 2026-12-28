@@ -139,6 +139,7 @@ test('each MUST of the contract is an error that keeps the file off the board', 
     [broken('summary: "Run', 'summary: "' + 'x'.repeat(200) + ' Run'), /summary is over 200 characters/],
     [broken("  words: [build the demo, demo build]\n  commands: ['scripts/build.mjs']\n  files:\n    - lib/*.mjs\n    - glob: 'conf/**/*.json'\n      contains: DEMO_KEY\n", '  words: []\n'), /at least one non-empty list/],
     [broken('    - lib/*.mjs', '    - site:lib/*.mjs'), /names repo site, which repos does not list/],
+    [broken('repos: {}', 'repos:\n  site: ../../shop/../site'), /repos: site needs its place/],
     [broken('# Build the demo\n', '# Build a demo\n'), /the H1 must equal the title/],
     [broken('## Verify', '## Check'), /the H2 headings must be/],
     [broken('### 2. Look', '### 3. Look'), /no gaps \(found 3 after 1\)/],
@@ -182,6 +183,16 @@ test('staleness: a referenced file changed, a symbol gone, a flag gone, a script
   const gone = pr.judge(dir, proc, { self: git(dir, 'rev-parse', 'HEAD') });
   assert.ok(gone.includes('gone: scripts/build.mjs'), gone.join('; '));
   assert.ok(gone.includes('command gone: scripts/build.mjs'), gone.join('; '));
+  /* a command runs where its `cd` went: a repo the card names, a folder of its own, or one nobody can judge */
+  const site = join(dirname(dir), 'site');
+  mkdirSync(join(site, 'tools'), { recursive: true });
+  writeFileSync(join(site, 'tools', 'up.sh'), 'case $1 in --now) ;; esac\n');
+  const after = (...blocks) => pr.judge(dir, { ...proc, refs: [], repos: { site: slash(site) }, commands: blocks.flatMap((lines, block) => [].concat(lines).map((line) => ({ section: 'Steps', line, block }))) }, {});
+  assert.deepEqual(after('cd ../site && bash tools/up.sh --now', 'cd "' + slash(site) + '/tools" && bash ./up.sh --later', 'cd ../site && bash tools/off.sh', 'cd ../other && node x/y.mjs', ['cd -- ../site', 'bash tools/up.sh --now', 'cd - && node a/b.mjs'], 'cd lib && node ../lib/none.mjs'),
+    ['flag gone: --later in site:tools/up.sh', 'command gone: site:tools/off.sh', 'command gone: lib/none.mjs']);
+  /* PowerShell names its script past its options, and a card may copy one. What an earlier step builds is not judged. */
+  assert.deepEqual(after('pwsh -NoProfile -File tools/gone.ps1 -Fast', 'Copy-Item -Path tools\\lost.ps1 D:/out', 'pwsh -File scripts/none.ps1; Copy-Item out/new.zip D:/out', 'pwsh -Command "x" -File y/z.ps1', 'pwsh.exe -File scripts/no.ps1; Copy-Item -Force -Destination D:/out tools/past.ps1', 'Copy-Item dist/app.js D:/out'),
+    ['command gone: tools/gone.ps1', 'command gone: tools/lost.ps1', 'command gone: scripts/none.ps1', 'command gone: scripts/no.ps1', 'command gone: tools/past.ps1']);
   assert.ok(pr.judge(dir, proc, { self: 'f'.repeat(40) }).includes('the verified commit fffffff is not in the repo'));
 });
 
@@ -317,6 +328,11 @@ function laneOf(dir) {
    judges and finds the repo's main checkout, through the local route */
 test('the proc verbs on a board: scan from a second checkout, find, ran, triggers, and show PR-n', async () => {
   const dir = demoRepo();
+  /* a repo named by its place beside this one is found beside the main checkout, from a worktree too */
+  const site = slash(join(dirname(dir), 'site'));
+  mkdirSync(site);
+  writeFileSync(join(site, 'page.html'), 'x');
+  commitFile(dir, 'docs/procedures/demo.md', DEMO.replace('repos: {}', 'repos:\n  site: ../site').replace('- `scripts/build.mjs`: the build.', '- `scripts/build.mjs`: the build.\n- `site:page.html`: the page.'));
   const lane = laneOf(dir);
   const root = join(tempDir('askerdo-proc-'), 'askerdo');
   const env = childEnv({ ASKERDO_ROOT: root, ASKERDO_BOARD_URL: 'memory:procedures-cli' });
@@ -348,6 +364,7 @@ test('the proc verbs on a board: scan from a second checkout, find, ran, trigger
     assert.equal((await cliRun(['proc', 'ran', 'demo', 'deviated', '--note', 'skipped step 2', '--fixed', 'HEAD'], { env, cwd: lane })).code, 1);
     const trig = JSON.parse((await cliRun(['proc', 'triggers', '--project', lane, '--no-scan', '--json'], { env, cwd: lane })).out);
     assert.notEqual(trig.find((c) => c.id === id).badge, 'flagged', 'a fixed card carries no flag');
+    assert.equal(trig.find((c) => c.id === id).repos.site.toLowerCase(), site.toLowerCase());
     assert.equal(slash(trig[0].path).toLowerCase(), (lane + '/docs/procedures/demo.md').toLowerCase(), 'the watcher sees it at its own checkout');
     assert.equal(JSON.parse((await cliRun(['show', id, '--json'], { env, cwd: dir })).out).kind, 'procedure');
   } finally { await route.close(); }

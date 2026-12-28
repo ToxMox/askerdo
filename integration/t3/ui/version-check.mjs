@@ -203,8 +203,10 @@ try {
   const toasts = page.locator('[data-slot="toast-title"]'), build = page.locator('[data-askerdo-build]');
   const at = part => page.locator('[data-askerdo-build="' + part + '"]').waitFor({ timeout: 15000 });
   const watch = async built => { await open(); await page.evaluate(() => window.show(false)); await page.evaluate(built => window.watch(built), built); };
-  says('making', { step: 'source' });
+  says('waiting', { waits: 1 });
   await watch(expected);
+  await at('waiting');
+  if (shots) { await page.waitForTimeout(700); await page.screenshot({ path: resolve(shots, 'waiting-light-900.png') }); }
   for (const part of ['source', 'packages', 'screens', 'checks']) { says('making', { step: part }); await at(part); assert.equal(await toasts.count(), 1); }
   for (const dark of [false, true]) for (const width of [438, 1400]) {
     await page.setViewportSize({ width, height: 700 });

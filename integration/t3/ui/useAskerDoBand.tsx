@@ -10,7 +10,7 @@ import { useDelivery, type ReplyHost, type ReplyRun } from "./delivery";
 import type { LetGoResult } from "./paneContext";
 import type { HandoffNote, Panel } from "./desktop";
 import type { DraftRequest } from "./HandoffView";
-import type { PanelData } from "./panelContext";
+import type { PanelData, RecordSource } from "./panelContext";
 import { usePickup, type Pickup } from "./pickup";
 import { computerWith } from "./system";
 import { ComposerQuestion } from "./QuestionCard";
@@ -38,6 +38,8 @@ type Composer = {
 };
 type View = { desk?: Desk | undefined; timingControl?: TimingControls | undefined; boardPanel?: Panel | undefined; strip?: ReactNode; board?: PanelData["board"]; project?: PanelData["project"];
   questions?: PanelData["questions"]; inline?: ReactNode; checkpoint?: ChatCheckpoint | undefined; answers?: AnswerRows | undefined; pickup?: Pickup | undefined;
+  // What a number in the band or on a card in the chat opens the panel with.
+  records?: RecordSource | undefined;
   // Runs a typed /askerdo command. Absent in a chat with no panel.
   command?: ReturnType<typeof useCommands> | undefined;
   draftRequest?: DraftRequest | undefined; count?: number; blocking?: number; track?: string; connection?: Connection | undefined; recheck?: (() => Promise<void>) | undefined };
@@ -318,7 +320,8 @@ export function useAskerDoView(selection: Scope | null, primary: boolean, getCom
     handoffDraft: handoffSource ? { source: handoffSource, checkpoint, turn: latestTurn } : undefined,
     readAnswers: news.rows.length ? news.acknowledge : undefined,
     readActivity: live && client ? client.activity : undefined, locateBoard: live && client ? client.locateBoard : undefined };
-  return { ...sessionBand(dock, { panel, desk, project, arrivals: news.rows }), command, ...(panel && { board, track: panel.track.name }),
+  const records: RecordSource | undefined = host && (sample ? { sample, go: host.go, board: { panel: host.samplePanel! } } : { go: host.go, board, project, questions: desk && { desk } });
+  return { ...sessionBand(dock, { panel, desk, project, arrivals: news.rows }), command, records, ...(panel && { board, track: panel.track.name }),
     ...(project && { project, pickup: host?.transition ? undefined : pickup }), ...(desk && { desk, questions: { desk },
       inline: !host?.open && <ComposerQuestion key={chat} desk={desk} skip={told.latest} /> }) };
 }

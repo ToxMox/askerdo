@@ -48,6 +48,8 @@ export function destinationOf(target: Target | undefined): Destination | undefin
 
 export type SessionData = ActivityProps & {
   working: boolean; compacting: boolean; active: boolean;
+  // The provider this thread runs on now.
+  logo?: { driver: string; name: string } | undefined;
   model: string | null; effort?: string | null | undefined; branch?: string | null | undefined;
   context: Context | null; limits: ReactNode;
   steps?: readonly { id: string; status: string; text: string }[] | undefined;
@@ -93,9 +95,17 @@ export type PanelData = {
   open: (page: Page) => void;
 };
 
+// What a record's number needs to say what it knows and where a press goes.
+export type RecordSource = Pick<PanelData, "sample" | "board" | "project" | "questions" | "go">;
 // Where a press gets the board's address: this chat's track, else its project. A sample has none.
-export const boardLocator = (data: PanelData | null) => data?.sample ? undefined : data?.board?.locateBoard ?? data?.project?.locateBoard;
+export const boardLocator = (data: RecordSource | null) => data?.sample ? undefined : data?.board?.locateBoard ?? data?.project?.locateBoard;
 export const PanelContext = createContext<PanelData | null>(null);
+// The same for the band and the cards in the chat, which stand outside the panel.
+export const ChatRecords = createContext<RecordSource | null>(null);
+export function useRecords(): RecordSource | null {
+  const panel = useContext(PanelContext), chat = useContext(ChatRecords);
+  return panel ?? chat;
+}
 export function usePanel() {
   const data = useContext(PanelContext);
   if (!data) throw new Error("A panel view needs its PanelContext");

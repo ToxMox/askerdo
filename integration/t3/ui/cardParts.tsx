@@ -30,7 +30,7 @@ export function Card({ glyph: Glyph, topic, label, badge, children, action, warn
 }
 
 export function Row({ glyph: Glyph, label, children, tone = muted }: {
-  glyph: LucideIcon; label: string; children?: ReactNode; tone?: string;
+  glyph: LucideIcon; label: ReactNode; children?: ReactNode; tone?: string;
 }) {
   return <div className="flex items-start gap-2 leading-snug">
     <Glyph aria-hidden="true" className={icon + " mt-0.5 " + tone} />
@@ -78,7 +78,7 @@ export function Sheet({ topic, over, title, sub, aside, lead, warn = false, chil
   </div>;
 }
 
-export function Fact({ label, children, tone = "" }: { label: string; children: ReactNode; tone?: string }) {
+export function Fact({ label, children, tone = "" }: { label: ReactNode; children: ReactNode; tone?: string }) {
   return <div className="flex items-baseline justify-between gap-4 leading-snug">
     <span className={"shrink-0 " + muted}>{label}</span>
     <bdi className={"line-clamp-2 min-w-0 text-end font-medium tabular-nums " + tone}>{children}</bdi>

@@ -9,6 +9,7 @@ import { draftReview } from "./handoffBatch";
 import { checkHandoffDrafts } from "./handoffDrafts";
 import { Limits, RowLimits } from "./Limits";
 import { localVersion } from "./localVersion";
+import { ChatRecords } from "./panelContext";
 import { createReplyJump } from "./replyJump";
 import { hasQueuedReply } from "./replyTrail";
 import { activityHistory, agentRoster, planSignal, type ChildRequest, type Context } from "./session";
@@ -174,6 +175,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
   const limits = { providerInstanceId: activeProviderInstanceId, model: activeUsageModel, providers: providerStatuses, sources: serverConfig?.usageLimitSources ?? noSources };
   const onAgents = subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined;
   const target = queuedRunEdit.draftTarget, targetKey = draftKey(target);
+  const logo = provider && { driver: provider.driver, name: current?.name || provider.driver };
   const view = useAskerDoView(
     selection, activeThread?.environmentId === primary, () => composerRef.current, scheduleComposerFocusStable, rows,
     key ? { ...dock, chat: route, newDraft: draft, thread, transition, replyProviders, editingQueue: editing,
@@ -212,7 +214,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
         } : undefined,
       context: activeContextWindow, working: isWorking, compacting: isCompacting, agents: serverThread?.runningSubagentCount ?? null, branch: activeThread?.branch ?? null,
       project: activeProject?.title ?? null, t3Project: activeProject ?? undefined, title: activeThread?.title ?? null, folder: folder ?? null,
-      worktree: !!activeThread?.worktreePath, model, effort, steps: plan?.steps, step: plan?.steps.find(step => step.status === "running")?.text,
+      worktree: !!activeThread?.worktreePath, logo, model, effort, steps: plan?.steps, step: plan?.steps.find(step => step.status === "running")?.text,
       activity, roster, signal, onAgents, earlier: threadHistoryControls?.onLoadEarlier, loading: serverThreadHistory.loading, limits: <Limits compact {...limits} /> } : undefined,
     serverProjection?.runs,
     key && shown && activeThread && serverThread && operates ? {
@@ -308,7 +310,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
   const panel = key && dock.open && activeThread ? (
     <Workspace key={key} dock={dock} transition={transition} reservedDrafts={reserved} styleNote={styleNote} workRequest={workRequest}
       styleAttachment={{ state: styleState, unavailable: styleBlocked, add: text => addStyle(key, targetKey, text) }}
-      model={model} effort={effort} t3Project={activeProject ?? undefined} title={activeThread.title} branch={activeThread.branch}
+      logo={logo} model={model} effort={effort} t3Project={activeProject ?? undefined} title={activeThread.title} branch={activeThread.branch}
       working={isWorking} compacting={isCompacting} context={activeContextWindow} activity={activity} signal={signal} steps={plan?.steps}
       loadOlder={serverThreadHistory.hasMoreHistory ? threadHistoryControls?.onLoadEarlier : undefined} loading={serverThreadHistory.loading}
       agents={serverThread?.runningSubagentCount ?? null} active={hasActiveSubagents} roster={roster} onAgents={onAgents}
@@ -317,7 +319,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
   return {
     rings: key ? <RowLimits {...limits} environment={environmentId} busy={pendingApprovals.length > 0 || pendingUserInputs.length > 0} open={openUsage} /> : null,
     room: dock.id, panel, strip: view.strip, commands: !!view.command, take, movesToStash,
-    route, jumps, rows: view.answers, desk: view.desk, inline: view.inline,
+    route, jumps, rows: view.answers, desk: view.desk, inline: view.inline, records: view.records ?? null,
   };
 }
 
@@ -328,7 +330,7 @@ const Open = createContext<Host | null>(null);
 export function AskerDoRoom({ on, children }: { on: Host; children: ReactNode }) {
   return <div data-askerdo-room={on.room} className="relative flex min-h-0 min-w-0 flex-1 @container/ado">
     <div className="relative flex min-h-0 min-w-0 flex-1">
-      <Open value={on}><Strip value={on.strip}><Rings value={on.rings}><Commands value={on.commands}>{children}</Commands></Rings></Strip></Open>
+      <Open value={on}><ChatRecords value={on.records}><Strip value={on.strip}><Rings value={on.rings}><Commands value={on.commands}>{children}</Commands></Rings></Strip></ChatRecords></Open>
       {on.panel}
     </div>
   </div>;

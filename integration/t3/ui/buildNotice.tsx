@@ -19,6 +19,7 @@ const all = () => localStorage, own = () => sessionStorage;
 function Progress({ step }: { step: string | undefined }) {
   const at = parts.findIndex(([name]) => name === step);
   if (step === "ready") return <span data-askerdo-build="ready" className="flex flex-col gap-1.5"><span>Taking the finished screens.</span><span>Then T3 reloads once. Nothing you typed is lost.</span></span>;
+  if (step === "waiting") return <span data-askerdo-build="waiting" className="flex flex-col gap-1.5"><span>The new screens are not out yet. AskerDo puts them in by itself once they are.</span><span>T3 works as before until then.</span></span>;
   return <span data-askerdo-build={step ?? ""} className="flex flex-col gap-1.5">
     {at >= 0 && <>
       <span>Step {at + 1} of {parts.length}: {parts[at]![1]}.</span>
@@ -52,7 +53,7 @@ export function watchBuild(door: Pick<Door, "call">, built = builtFor) {
       heard = Date.now();
     } catch { if (Date.now() - heard > 30000) last = undefined; }
     draw(last);
-    setTimeout(() => void look(), last ? 2000 : 10000);
+    setTimeout(() => void look(), last && last.step !== "waiting" ? 2000 : 10000);
   };
   void look();
 }

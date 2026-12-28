@@ -8,10 +8,24 @@ import { beat, standingIn } from "./standing.ts";
 import { sys } from "./system.ts";
 import { cleanNote } from "./transcript.ts";
 
+// The task a built-in agent works on: the one its name leads with, as AskerDo's rules have it, else its open board run's,
+// when one run alone has that name. The board keeps a job's first 120 characters.
+export function builtinTask(name: string, runs: Panel["agentRuns"] = []): string | undefined {
+  const lead = /^[\s#]*(T-[1-9]\d*)\b/.exec(name)?.[1], same = lead ? [] : runs.filter(run => run.job === name || run.job === name.slice(0, 120).trim());
+  return lead ?? (same.length === 1 ? same[0]!.id : undefined);
+}
+
+const leading = /^[\s#]*(?:T-[1-9]\d*\b[\s,:;.&-]*(?:and\s+(?=T-))?)*/;
+// An agent's name without the task numbers it leads with, and those numbers. A name of numbers alone stays whole.
+export function agentTitle(name: string): { title: string; tasks: string[] } {
+  const lead = leading.exec(name)![0], title = name.slice(lead.length).trim();
+  return title && lead.trim() ? { title: title[0]!.toUpperCase() + title.slice(1), tasks: lead.match(/T-\d+/g) ?? [] } : { title: name, tasks: [] };
+}
+
 // The tasks whose agent T3 lists as ended, while the board has only stopped hearing from it. T3 knows its own agents, and
 // one it does not list at all may run on a PC this window cannot ask. One it lists with no name could be any of them, and `working` names only the last one heard of a task's agents.
 export function endedInT3({ working, track, agents: runs = [] }: Pick<ThreadView, "working"> & Partial<Pick<ThreadView, "track" | "agents">>, agents: readonly Pick<Agent, "name" | "active" | "status" | "on">[]): string[] {
-  const bare = (text: string) => text.replace(/^[\s#]*(?:T-[1-9]\d*\b[\s,:;.&-]*(?:and\s+(?=T-))?)*/, "").replace(/\s+/g, " ").trim();
+  const bare = (text: string) => text.replace(leading, "").replace(/\s+/g, " ").trim();
   const going = agents.filter(agent => agent.active || agent.status === "unconfirmed");
   // The board keeps a job's first 120 characters.
   const same = (name: string, job: string) => name.startsWith(job) || job.startsWith(name);
@@ -41,10 +55,11 @@ export function withoutRuns(view: ThreadView, tasks: readonly string[]): ThreadV
 }
 
 // scope and look name the thread and its track in what this window remembers.
-export function panelOf({ track, working, settings, t3, handoffs, reader }: ThreadView, scope: string, look: string): Panel | undefined {
+export function panelOf({ track, working, agents, settings, t3, handoffs, reader }: ThreadView, scope: string, look: string): Panel | undefined {
   if (!track) return;
   const mine = working.filter(row => row.who.by !== "other").sort((a, b) => Number(!!a.elsewhere) - Number(!!b.elsewhere));
-  return { ...settings, track: { ...track, inHand: mine.map(({ id, name, state }) => ({ id, name, unconfirmed: state === "unconfirmed" })) },
+  const agentRuns = agents.flatMap(({ job, tasks: [task] }) => job && task ? [{ job, ...task }] : []);
+  return { ...settings, ...(agentRuns.length && { agentRuns }), track: { ...track, inHand: mine.map(({ id, name, state }) => ({ id, name, unconfirmed: state === "unconfirmed" })) },
     // Nobody says when a run ends while the connector is away.
     ...(t3?.away && { away: reader && !["paired", "elsewhere"].includes(reader.state) ? t3.away.map(run => run.status === "running" ? { ...run, status: "unconfirmed" as const } : run) : t3.away }),
     ...(t3?.contexts && { agents: t3.contexts }), ...(t3?.dispatched?.length && { agentTasks: t3.dispatched }), questions: [], answerHere: true, answerScope: scope, lookScope: look, handoffs, workers: [] };

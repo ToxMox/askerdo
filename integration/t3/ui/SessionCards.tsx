@@ -10,6 +10,7 @@ import type { ProjectPage } from "./project";
 import { QuestionNames, type Ask } from "./QuestionCards";
 import { workCount, type Activity, type PendingFacts, type PlanSignal } from "./session";
 import { modelName, stateOf, type Session } from "./sessionState";
+import { RecordNumber } from "./RecordLink";
 import { Meter } from "./SharedParts";
 import { lane, muted, pressable, rule, tiny } from "./styles";
 import type { Connection } from "./view";
@@ -96,7 +97,7 @@ export function MarkCard({ data, panel, sample, questions, icon }: { data: Sessi
     {!sample && link?.providers && <ProviderChange providers={link.providers} />}
     {questions.length > 0 && <QuestionNames items={questions} />}
     {track && <div className={rule}>
-      <Fact label={"Track " + track.id}>{track.name}</Fact>
+      <Fact label={<>Track <RecordNumber id={track.id} /></>}>{track.name}</Fact>
       {track.total > 0 && <Fact label="Tasks done">{formatNumber(track.done)} of {formatNumber(track.total)}</Fact>}
       {!!track.ready.length && <Fact label="Ready to start">{track.ready.length}</Fact>}
     </div>}

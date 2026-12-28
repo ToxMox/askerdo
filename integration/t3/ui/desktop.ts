@@ -81,6 +81,8 @@ export type Panel = {
   agents?: AgentContexts;
   // The task each listed agent was dispatched on, whatever became of its run.
   agentTasks?: AgentTask[];
+  // The open board runs of its agents, each with the first task it is on.
+  agentRuns?: { job: string; id: string; name: string }[];
   // A suggestion for the chat's title. See titleStep.
   chatTitle?: ChatTitle;
   // The runs of this thread's agents on other PCs that T3 does not follow.

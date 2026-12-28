@@ -14,6 +14,7 @@ import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs'
 import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
 import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
+import { outdated } from '../integration/t3/builder/github.mjs';
 import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
@@ -220,14 +221,18 @@ test('a build ends when another AskerDo is installed meanwhile, and the next loo
   assert.equal(t3Follow().mode, 'ready', 'a PC that never saved a setting has the default');
   writeFileSync(join(pcDir(), 'config.json'), '{');
   assert.equal(t3Follow().mode, 'off', 'what cannot be read turns nothing on');
-  // A PC that takes finished windows alone never makes one, says nothing while there is none, and looks again later.
+  // A PC that takes finished windows alone never makes one, says so while there is none, and looks again later.
   set('ready');
   await follow(at, data, t3(6733));
   assert.ok(buildOf(local).state === 'waiting' && buildOf(local).again > Date.now() && !existsSync(join(base, 'build')));
-  assert.deepEqual(windowFollows(local), {});
+  assert.equal(windowFollows(local).making.step, 'waiting');
   assert.ok(buildOf(local).tries === 0 && buildOf(local).waits === 1, 'looking again is no failed build');
   rmSync(join(base, 'build.json'));
+  // One that may make its own gives the finished window time first.
   set('on');
+  await follow(at, data, t3(6733));
+  assert.equal(buildOf(local).state, 'waiting');
+  writeFileSync(join(base, 'build.json'), JSON.stringify({ ...buildOf(local), since: Date.now() - 3600000, again: 0 }));
   const over = follow(at, data, t3(6733));
   assert.equal(buildOf(local).state, 'making');
   // T3's windows show the part the build says it is at.
@@ -304,4 +309,6 @@ test('the builder makes the newest T3 once for each AskerDo it holds, and tries 
   assert.deepEqual(next(both), want, 'the newest AskerDo first');
   assert.deepEqual(next({ ...both, made: [windowName(commit, want.t3)] }), second, 'a PC may still run the one before');
   assert.deepEqual(next({ ...both, failed: { ...want, changed: true } }), second, 'one that fails holds no other');
+  const day = 86400000, files = [[6700, 15], [6710, 13], [6733, 20]].flatMap(([one, days]) => ['json', 'tgz'].map(kind => ({ name: windowName(commit, t3(one)) + '.' + kind, created_at: new Date(30 * day - days * day).toISOString() })));
+  assert.deepEqual(outdated(files, want.t3, 30 * day), files.slice(0, 2), 'two weeks, and the one for the T3 of now stays');
 });

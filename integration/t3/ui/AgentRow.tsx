@@ -7,12 +7,15 @@ import { CompactName, Row } from "./cardParts";
 import { AgentHead } from "./AgentHead";
 import { clock, formatNumber } from "./format";
 import { HoverCard, Tooltip } from "./HoverCard";
-import { RecordId, StateDot } from "./SharedParts";
+import { RecordNumber } from "./RecordLink";
+import { StateDot } from "./SharedParts";
 import { stateColors } from "./stateColors";
 import { focusRing, muted, tiny } from "./styles";
+import { agentTitle } from "./threadPanel";
 import { span, tokens, useAgentReading, useSecond } from "./useAgentFacts";
 
-const quietAfter = 5 * 60_000, oldAfter = 2 * 60_000;
+export const quietAfter = 5 * 60_000;
+const oldAfter = 2 * 60_000;
 const action = "inline-flex items-center justify-center rounded-md px-2 py-0.5 font-medium whitespace-nowrap hover:bg-foreground/10 disabled:opacity-60 " + focusRing;
 const boxed = action + " min-h-7 border border-foreground/15 pointer-coarse:min-h-11 pointer-coarse:px-3";
 export const amberButton = "inline-flex min-h-6 shrink-0 items-center justify-center rounded-md bg-[#ffb300] px-2.5 py-0.5 text-xs font-semibold text-black hover:bg-[#ffc233] " +
@@ -97,7 +100,7 @@ function Details({ agent, reading, measured, task, held, now, footer }: {
     <div className="space-y-2 px-3.5 py-3">
       <p className={"line-clamp-4 " + (agent.error || agent.limited ? stateColors.failed.ink : "")}><bdi>{agent.error ?? (agent.request || agent.limited ? agent.doing : words)}</bdi></p>
       {agent.request && agent.requestedAt !== undefined && <Row glyph={Clock} label="Asked">{span(now - agent.requestedAt)} ago</Row>}
-      {task && <Row glyph={ListChecks} label={"Task " + task.id}>{task.name}</Row>}
+      {task && <Row glyph={ListChecks} label={<>Task <RecordNumber id={task.id} within /></>}>{task.name}</Row>}
       {held && <Row glyph={ListChecks} label="Task waits on you" tone={stateColors.needsYou.ink}>{held}</Row>}
       {agent.phase && <Row glyph={Workflow} label="Phase">{agent.phase}</Row>}
       <Row glyph={agent.kind === "chat" ? MessageCircle : GitFork} label={kindWords(agent)}>{agent.machine}{agent.offline && ", not connected"}</Row>
@@ -132,19 +135,23 @@ export type AgentLayout = "narrow" | "two" | "one";
 export const agentLayout = (width: number): AgentLayout => width >= 940 ? "one" : width && width < 360 ? "narrow" : "two";
 
 // One agent: the two-line row, or one aligned line where there is room.
-export function AgentRow({ agent, actions, readings, layout = "two", task, held, measured, headed }: {
+export function AgentRow({ agent, actions, readings, layout = "two", task, held, measured, headed, top, step, depth = agent.depth }: {
   agent: Agent; actions?: AgentActions | undefined; readings?: AgentReadings | undefined; layout?: AgentLayout;
   // Its task, and the question that task waits on.
   task?: { id: string; name: string } | undefined; held?: string | undefined; measured?: Measured | undefined;
   // It stands under its task's own heading, which has the number.
   headed?: boolean;
+  // The only agent on its task: the task's own lines stand in for the agent's name, and the step it is at in front of what it does.
+  top?: ReactNode; step?: ReactNode;
+  // How deep it stands here, when not as deep as in T3's list.
+  depth?: number;
 }) {
   const reading = useAgentReading(readings, agent);
   const now = useSecond(agent.active || !!agent.request);
   const stop = useStop(agent, actions?.stop);
   const [writing, setWriting] = useState(false);
   const one = layout === "one", narrow = layout === "narrow";
-  const indent = Math.min(agent.depth, 4) * 14;
+  const indent = Math.min(depth, 4) * 14;
   const used = shownContext(reading, measured)?.used;
   const calls = reading?.calls ?? agent.calls;
   const idle = reading?.last !== undefined && !reading.calling ? now - reading.last : undefined;
@@ -162,21 +169,33 @@ export function AgentRow({ agent, actions, readings, layout = "two", task, held,
   const tone = waits ? stateColors.needsYou.ink : agent.limited || agent.status === "failed" ? stateColors.failed.ink :
     agent.status === "unconfirmed" ? stateColors.needsYou.ink : "text-foreground/85";
   const place = <Tag gives={(agent.machine ?? "").length > 8} glyph={agent.kind === "chat" ? MessageCircle : agent.kind === "builtin" ? GitFork : Workflow} label={kindWords(agent) + " on"}>{agent.machine}</Tag>;
-  // A title that opens with the number has said it already.
-  const number = task && !headed && !agent.name.startsWith(task.id + " ") && <RecordId>{task.id}</RecordId>;
+  const { title, tasks } = agentTitle(agent.name);
+  const number = [...new Set([...task ? [task.id] : [], ...tasks])].filter(id => !headed || id !== task?.id).map(id => <RecordNumber key={id} id={id} within />);
   const pr = agent.pr && <Tag glyph={GitPullRequest} label="Pull request">#{agent.pr.number}</Tag>;
   const buttons = (style: string) => <Buttons agent={agent} stop={stop} actions={actions} onMessage={() => setWriting(true)} style={style} />;
   const any = stop.can || (agent.chat && actions?.open) || (agent.writable && agent.active && actions?.message);
+  const facts = [model, callWords, used !== undefined && tokens(used) + " tokens"].filter(Boolean).join(", ");
   const footer = any ? <div className="flex flex-wrap gap-1.5 border-t border-foreground/10 px-3.5 py-2.5">{buttons(boxed)}</div> : null;
   const card = <Details agent={agent} reading={reading} measured={measured} task={task} held={held} now={now} footer={footer} />;
   return <div role="listitem" data-askerdo-agent={agent.state} style={{ paddingInlineStart: 8 + indent }}
-    className={"group/agent relative rounded-lg py-1.5 pe-2 text-xs tabular-nums " + (waits ? "bg-amber-500/10" : "hover:bg-foreground/5 focus-within:bg-foreground/5")}>
-    <div className={"flex min-w-0 gap-2.5 " + (narrow ? "items-start" : "items-center")}>
+    className={"group/agent relative rounded-lg py-1.5 pe-2 text-xs tabular-nums " + (top ? "" : waits ? "bg-amber-500/10" : "hover:bg-foreground/5 focus-within:bg-foreground/5")}>
+    <div className={"flex min-w-0 gap-2.5 " + (narrow || top ? "items-start" : "items-center")}>
       <AgentHead logo={agent.logo} {...headOf(agent, reading, measured, now)} size={one ? 24 : 30} />
-      <HoverCard pin label={agent.name + " details"} card={card}>
-        <button type="button" className={"min-w-0 flex-1 rounded-md text-start " + focusRing}>
-          {one ? <span className="grid items-center gap-2" style={{ gridTemplateColumns: `calc(10rem - ${indent}px) minmax(5rem,1fr) 8.75rem 6.5rem 5.75rem 4.5rem 3rem` + (waits ? "" : " 4.75rem") }}>
-            <span className="flex min-w-0 items-baseline gap-1.5"><bdi className="min-w-0 truncate text-[0.8125rem] font-semibold">{agent.name}</bdi>{number}</span>
+      <div className="min-w-0 flex-1">{top}<HoverCard pin label={agent.name + " details"} card={card}>
+        <button type="button" aria-label={top ? agent.name + ", " + agent.doing : undefined} className={"block w-full min-w-0 rounded-md text-start " + focusRing}>
+          {top ? <>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className={"min-w-0 truncate " + (step ? "" : tone)}>{step ?? <bdi>{agent.doing}</bdi>}</span>
+              {!narrow && <>{place}{pr}</>}
+              <span className={"ms-auto flex shrink-0 items-center gap-2 ps-1 " + muted}>{!agent.active && <StateDot state={agent.state} size="small" label={statusWord(agent.status)} />}{time}{last}</span>
+            </span>
+            <span className="mt-px flex min-w-0 flex-wrap items-baseline gap-x-2">
+              {step && <span className={"min-w-0 flex-[1_1_9rem] truncate " + (waits || agent.limited || agent.status === "failed" ? tone : muted)}><bdi>{agent.doing}</bdi></span>}
+              <span className={"max-w-full truncate " + muted + (narrow ? " basis-full" : "")}>{facts}</span>
+              {narrow && <span className="mt-1 flex min-w-0 basis-full gap-1.5">{place}{pr}</span>}
+            </span>
+          </> : one ? <span className="grid items-center gap-2" style={{ gridTemplateColumns: `calc(10rem - ${indent}px) minmax(5rem,1fr) 8.75rem 6.5rem 5.75rem 4.5rem 3rem` + (waits ? "" : " 4.75rem") }}>
+            <span className="flex min-w-0 items-baseline gap-1.5"><bdi className="min-w-0 truncate text-[0.8125rem] font-semibold">{title}</bdi>{number}</span>
             <span className={"truncate " + tone}><bdi>{agent.doing}</bdi></span>
             <span className="flex min-w-0 gap-1 overflow-hidden">{place}{pr}</span>
             <span className={"truncate " + muted}>{model}</span>
@@ -186,23 +205,23 @@ export function AgentRow({ agent, actions, readings, layout = "two", task, held,
             {!waits && <span className={"text-end " + muted}>{last}</span>}
           </span> : <>
             <span className="flex min-w-0 items-center gap-1.5">
-              <bdi className="min-w-0 truncate text-[0.8125rem] font-semibold">{agent.name}</bdi>{number}
+              <bdi className="min-w-0 truncate text-[0.8125rem] font-semibold">{title}</bdi>{number}
               {!narrow && <>{place}{pr}</>}
               <span className={"ms-auto flex shrink-0 items-center gap-2 ps-1 " + muted}>{!agent.active && <StateDot state={agent.state} size="small" label={statusWord(agent.status)} />}
                 {time}{last}</span>
             </span>
             <span className="mt-px flex min-w-0 flex-wrap items-baseline gap-x-2">
               <span className={"min-w-0 flex-[1_1_9rem] truncate " + tone}><bdi>{agent.doing}</bdi></span>
-              <span className={"max-w-full truncate " + muted + (narrow ? " basis-full" : "")}>{[model, callWords, used !== undefined && tokens(used) + " tokens"].filter(Boolean).join(", ")}</span>
+              <span className={"max-w-full truncate " + muted + (narrow ? " basis-full" : "")}>{facts}</span>
               {narrow && <span className="mt-1 flex min-w-0 basis-full gap-1.5">{place}{pr}</span>}
             </span>
           </>}
         </button>
-      </HoverCard>
+      </HoverCard></div>
       {waits && agent.chat && actions?.open && <Tooltip text="Opens its thread, where you can answer.">
         <button type="button" className={amberButton + (one ? " -ms-0.5 w-[4.75rem]" : narrow ? " self-center" : "")} aria-label={"Open " + agent.name} onClick={() => actions.open!(agent)}>Open</button></Tooltip>}
     </div>
-    {any && !waits && <span data-askerdo-agent-actions="" className={"absolute end-1.5 flex gap-0.5 rounded-lg border border-foreground/10 bg-popover p-0.5 text-popover-foreground shadow-sm pointer-coarse:hidden " + (one ? "top-1 " : "top-0 ") +
+    {any && !waits && !writing && <span data-askerdo-agent-actions="" className={"absolute end-1.5 flex gap-0.5 rounded-lg border border-foreground/10 bg-popover p-0.5 text-popover-foreground shadow-sm pointer-coarse:hidden " + (one ? "top-1 " : top ? "bottom-1 " : "top-0 ") +
       (stop.state === "ready" ? "pointer-events-none opacity-0 group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100" : "")}>
       {buttons(action)}</span>}
     {writing && agent.writable && actions?.message && <MessageBox agent={agent} send={actions.message} onClose={() => setWriting(false)} />}

@@ -5,11 +5,11 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { KEEP, RELEASES, newestT3, nextWindow, notMade } from './builder.mjs';
+import { RELEASES, newestT3, nextWindow, notMade } from './builder.mjs';
 import { ADDRESS, WINDOWS, publicOf, sha256, signed, windowName } from './window.mjs';
 
 const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token, GITHUB_API_URL: api = 'https://api.github.com' } = process.env;
-export const TAG = 't3-windows', FIRST = [0, 10, 1];
+export const TAG = 't3-windows', FIRST = [0, 10, 1], KEPT = 14 * 86400000;
 const ABOUT = 'AskerDo\'s window for each new T3 Code Nightly, made and signed by [this repository\'s workflow](https://github.com/' + repo + '/actions/workflows/t3-windows.yml). '
   + 'AskerDo takes the right one by itself after T3 updates, so there is nothing to download here. To install AskerDo, take the [latest release](https://github.com/' + repo + '/releases/latest).';
 
@@ -34,10 +34,24 @@ function tagged() {
   return said.stdout.trim().split('\n').filter(Boolean).map(line => { const [name, own, commit] = line.trim().split(' '); return { name, commit: commit ?? own }; });
 }
 
+// Every file of a release, since GitHub hands out 100 at a time.
+export async function filesOf(read, id) {
+  for (let files = [], page = 1; ; page++) {
+    const more = await read('/releases/' + id + '/assets?per_page=100&page=' + page);
+    files = [...files, ...more];
+    if (more.length < 100) return files;
+  }
+}
+// The files of windows older than two weeks. Those for the T3 of now stay, since the job would only make them again.
+export function outdated(files, t3, now = Date.now()) {
+  const old = new Set(files.filter(one => /^window-.+\.json$/.test(one.name) && !one.name.endsWith('-' + t3 + '.json') && now - Date.parse(one.created_at) > KEPT).map(one => one.name.slice(0, -5)));
+  return files.filter(one => old.has(one.name.replace(/\.(json|tgz)$/, '')));
+}
+
 async function folder() {
   const release = await json('/releases/tags/' + TAG, { missing: true })
     ?? await json('/releases', { method: 'POST', body: JSON.stringify({ tag_name: TAG, target_commitish: process.env.GITHUB_SHA, name: 'T3 windows', body: ABOUT, prerelease: true, make_latest: 'false' }) });
-  const files = await json('/releases/' + release.id + '/assets?per_page=100');
+  const files = await filesOf(json, release.id);
   const state = files.find(one => one.name === 'builder.json');
   return { files, state: state ? await json(state.url, { accept: 'application/octet-stream' }) : { failed: [] },
     drop: one => ask('/releases/assets/' + one.id, { method: 'DELETE', missing: true }),
@@ -79,8 +93,7 @@ async function offer(made) {
   await at.put(name + '.tgz', readFileSync(file), 'application/gzip');
   await at.put(name + '.json', signed(facts, pem), 'application/json');
   await at.tell({ making: null, failed: others, key: publicOf(pem) });
-  const old = at.files.filter(one => /^window-.+\.json$/.test(one.name) && one.name !== name + '.json').sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(KEEP - 1);
-  for (const { name: gone } of old) for (const one of at.files.filter(one => one.name.replace(/\.(json|tgz)$/, '') === gone.slice(0, -5))) await at.drop(one);
+  for (const one of outdated(at.files, t3)) await at.drop(one);
   console.log('Offered ' + name + ', ' + Math.round(facts.size / 1e6) + ' MB');
 }
 

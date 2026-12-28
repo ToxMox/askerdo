@@ -126,7 +126,7 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |[pickup.ts](../../integration/t3/ui/pickup.ts)|One pickup from press to first message, and the thread title that goes with it|
 |[TrackRow.tsx](../../integration/t3/ui/TrackRow.tsx)|One track on a line|
 |[trackLines.ts](../../integration/t3/ui/trackLines.ts)|Lays a track's open tasks out as the station map|
-|[RecordLink.tsx](../../integration/t3/ui/RecordLink.tsx)|A record's name, which opens its board page signed in|
+|[RecordLink.tsx](../../integration/t3/ui/RecordLink.tsx)|A record's name or its number alone, pressed to show it in the panel, or its board page signed in|
 |[TrackHandoff.tsx](../../integration/t3/ui/TrackHandoff.tsx)|The park and handoff form|
 |[letGo.ts](../../integration/t3/ui/letGo.ts)|The one press that hands a track off or parks it, for the track and the Handoff page|
 |[BoardActivity.tsx](../../integration/t3/ui/BoardActivity.tsx)|The board's history: one row for each record and day, and its search|
@@ -155,8 +155,9 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 
 |File|What it holds|
 |-|-|
-|[NowTasks.tsx](../../integration/t3/ui/NowTasks.tsx)|One task in hand, with its checklist, agents, latest activity and newest commit|
-|[NowAgents.tsx](../../integration/t3/ui/NowAgents.tsx)|The Agents section: grouping, folded crews and finished agents|
+|[NowTasks.tsx](../../integration/t3/ui/NowTasks.tsx)|A task's card: its steps, who is on it, what it waits for, and its checklist and newest commit when open|
+|[NowWork.tsx](../../integration/t3/ui/NowWork.tsx)|**Working on**: a card for each task with its agents on it, then the agents with no task, folded crews and finished agents|
+|[MainHead.tsx](../../integration/t3/ui/MainHead.tsx)|The main thread's mark: its context as a ring, a crown, and a dot for each agent at work|
 |[NowLists.tsx](../../integration/t3/ui/NowLists.tsx)|Calls, plan, background, updates, ready and finished lists|
 |[AgentRow.tsx](../../integration/t3/ui/AgentRow.tsx)|One agent on two lines, or one line from 940 px, with its details card, Stop, Open and Message|
 |[AgentHead.tsx](../../integration/t3/ui/AgentHead.tsx)|An agent: a robot's head with the provider's logo as its face and its context use as the outline. A dashed outline means no figure is reported.|

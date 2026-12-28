@@ -207,6 +207,11 @@ try {
   await page_.keyboard.press('End');
   assert.ok(await stations.last().evaluate(el => el === document.activeElement));
   await page_.keyboard.press('Home');
+  // A number on the map opens its board page and leaves its row as it is.
+  const first = page_.locator('button[data-askerdo-station]').first(), number = first.locator('[data-askerdo-number]').first();
+  await number.click();
+  assert.deepEqual([await sent('locate'), await first.getAttribute('aria-expanded')], [[['locate', '/r/' + await number.getAttribute('data-askerdo-number')]], 'false']);
+  await first.focus();
   await page_.keyboard.press('Enter');
   await active('button[data-askerdo-station][aria-expanded=true]');
   await page_.keyboard.press('Escape');

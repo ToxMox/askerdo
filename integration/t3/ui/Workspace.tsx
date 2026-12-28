@@ -52,6 +52,7 @@ type Props = ActivityProps & {
   checkpoint?: ChatCheckpoint | undefined;
   connection?: TrackConnection | undefined; recheck?: (() => Promise<void>) | undefined;
   t3Project?: T3Project | undefined;
+  logo?: PanelData["session"]["logo"];
   dock: WorkspaceDock; model: string | null; effort?: string | null; branch?: string | null | undefined; title?: string | null | undefined;
   working: boolean; compacting: boolean; context: Context | null; limits: ReactNode;
   board?: PanelData["board"]; boardPanel?: Panel | undefined; project?: PanelData["project"]; questions?: PanelData["questions"];
@@ -60,7 +61,7 @@ type Props = ActivityProps & {
   signal?: PlanSignal | undefined; roster?: Roster | undefined; agents: number | null; active: boolean; onAgents?: (() => void) | undefined; onChanges?: (() => void) | undefined;
 };
 
-export function Workspace({ dock, model, effort, branch, title, working, compacting, context, limits, activity, loadOlder, loading = false, reservedDrafts,
+export function Workspace({ dock, logo, model, effort, branch, title, working, compacting, context, limits, activity, loadOlder, loading = false, reservedDrafts,
   board: shownBoard, boardPanel, project, questions, checkpoint, track, count = 0, blocking = 0, steps, roster: known, signal, agents, active, onAgents, onChanges,
   connection, recheck, draftRequest, styleNote, styleAttachment, workRequest, version, transition, timingControl, pickup, t3Project }: Props) {
   const roster = withAway(known, boardPanel?.away);
@@ -185,7 +186,7 @@ export function Workspace({ dock, model, effort, branch, title, working, compact
     board: { panel: dock.samplePanel, answer: picked => { dock.update({ ...example, choice: picked, stage: "ready" }); } },
   } : {
     target, go: dock.go, open: dock.show, connection, board: shownBoard, project, transition, t3Project, since,
-    session: { working, compacting, active, model, effort, branch, context, limits, steps, signal, roster, agents,
+    session: { working, compacting, active, logo, model, effort, branch, context, limits, steps, signal, roster, agents,
       timing: timingControl, onAgents, onChanges, activity, loadOlder, loading },
     questions: { ...questions, blocking },
     start: shownBoard || connection?.kind === "checking" ? undefined : { sample: () => { dock.update({ stage: "question", started: Date.now() }); dock.go("Tracks"); } },

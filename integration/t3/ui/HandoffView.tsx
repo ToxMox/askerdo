@@ -12,6 +12,7 @@ import { WriteButton } from "./Away";
 import { letTrackGo, mayLetGo } from "./letGo";
 import type { Destination, LetGoResult, Tab } from "./paneContext";
 import { trackRead, usePanel, type PanelData } from "./panelContext";
+import { RecordNumber } from "./RecordLink";
 import { stateOf, type Session } from "./sessionState";
 import { AgentRequest } from "./WorkerCards";
 import { fullness } from "./ContextCards";
@@ -21,7 +22,7 @@ export type DraftRequest = (text: string, alternatives?: readonly string[]) => s
 type Request = keyof typeof continuityRequests;
 const reasons = {
   input: ["T3 waits for you", "Answer T3's request first. The thread cannot go on without it."],
-  agent: ["An agent waits for you", "It asks for something under Agents. Answer it before you hand off, even when the run has ended."],
+  agent: ["An agent waits for you", "It asks for something under Working on. Answer it before you hand off, even when the run has ended."],
   compacting: ["The thread is summing itself up", "Let it finish, then check that it still knows what was open."],
   working: ["Work is still running", "A hand off waits until the running work is done."],
   questions: ["A question holds up work", "Answer it first, or leave it. An open question stays on the track for the next thread."],
@@ -93,7 +94,7 @@ function TrackChecks({ panel: { track }, task, visit }: { panel: Panel; task: st
   const counts = track.map?.counts;
   return <section className="rounded-xl border border-border bg-card p-1">
     <h3 className={"flex min-w-0 items-center gap-1.5 px-2 py-1.5 " + small + " " + quiet}>
-      <Route aria-hidden="true" className="size-3.5 shrink-0" /><span className="shrink-0">{track.id}</span> <bdi className="truncate">{track.name}</bdi>
+      <Route aria-hidden="true" className="size-3.5 shrink-0" /><RecordNumber id={track.id} /> <bdi className="truncate">{track.name}</bdi>
     </h3>
     <Fact icon={ClipboardList} label="In hand" value={task}
       visit={() => visit("Track", track.inHand ? "task" : undefined)} />
