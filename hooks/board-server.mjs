@@ -48,8 +48,9 @@ import { callerIn, ownEnv, settle } from '../lib/t3-owner-move.mjs';
 import { followedHere, startUpdateWatch } from '../lib/t3-update.mjs';
 import { handleT3Project } from '../lib/t3-project.mjs';
 import { handleT3Tool, landedHandoff } from '../lib/t3-tools.mjs';
-import { createRulesDoor } from '../lib/t3-rules.mjs';
+import { createRulesDoor, t3Record, userTyped } from '../lib/t3-rules.mjs';
 import { createLater } from '../lib/t3-later.mjs';
+import { createStarted } from '../lib/t3-started.mjs';
 import { t3Dir as t3DirOf, threadsDir } from '../lib/t3-posts.mjs';
 import { createPanelKeys, createThreads, handlePanel, PANEL } from '../lib/t3-thread.mjs';
 import { appendLog, writeAtomic } from '../lib/store-io.mjs';
@@ -154,6 +155,8 @@ let t3Chats = null;
 let t3Threads = null;
 let t3Later = null;
 let t3Rules = null;
+let t3Started = null;
+let t3Typed = null;
 let t3On = false;
 /* the panel's own key, renewed while this runs; the server's secret also opens the command line */
 const panelKeys = createPanelKeys({ save: ({ key, until }) => {
@@ -631,8 +634,13 @@ async function counted(work) {
 function t3RulesDoor() {
   /* the hooks of a home ask the server of its own store, never one that runs on a scratch store beside it */
   const home = (sandboxHome() || isLiveRoot(root, homedir)) && t3Home();
-  return home && createRulesDoor({ home, port, log: (s) => appendLog(root, s),
-    call: (verb, input, session) => boardCall(verb, input, { direct: true, session }),
+  if (!home) return null;
+  const log = (s) => appendLog(root, s), call = (verb, input, session) => boardCall(verb, input, { direct: true, session });
+  const record = t3Record(home);
+  t3Typed = (thread, words, since) => userTyped(record, thread, words, since);
+  t3Started = createStarted({ file: join(root, 'board', 't3-started.json'), record, call, log });
+  t3Started.start();
+  return createRulesDoor({ home, port, log, call, started: (thread) => t3Started.ask(thread),
     /* moves with every change on the board, so an unchanged one is not asked again */
     stamp: () => { const s = localBoard?.status(); return s?.online ? s.seq + ' ' + s.profilesAt : undefined; } });
 }
@@ -676,6 +684,9 @@ const threadHost = () => ({
   verb: async (name, input, session) => (localBoard.isRead(name) ? (await localBoard.read(name, input)).result : localBoard.call(name, { input, session })),
   version: version(),
   later: t3Later,
+  threads: t3Threads,
+  typed: t3Typed,
+  started: t3Started,
 });
 
 /* a caller the refusal found on this server's data dir reads the board URL and token
@@ -2753,7 +2764,7 @@ function shutdown(why, { log = true } = {}) {
   /* a call already running finishes first: its writes go through the boards stopped below; a T3
      helper gets the same moment to revoke its grant, and finishes by itself past it */
   let helpers = Boolean(t3Chats);
-  if (t3Chats) Promise.allSettled([t3Chats.stop(), t3Later.stop()]).finally(() => { helpers = false; });
+  if (t3Chats) Promise.allSettled([t3Chats.stop(), t3Later.stop(), t3Started?.stop()]).finally(() => { helpers = false; });
   const until = Date.now() + DRAIN_MS;
   const close = () => {
     if ((inFlight > 0 || helpers) && Date.now() < until) return void setTimeout(close, 25);

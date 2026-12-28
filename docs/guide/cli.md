@@ -39,7 +39,7 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 
 ## Verbs by group
 
-- Questions: [register](#register), [answer](#answer), [drop](#drop), [snooze](#snooze), [wake](#wake), [surface](#surface), [list](#list), [question edit](#question-edit)
+- Questions: [register](#register), [answer](#answer), [drop](#drop), [take-back](#take-back), [snooze](#snooze), [wake](#wake), [surface](#surface), [list](#list), [question edit](#question-edit)
 - Any record: [show](#show), [read](#read), [resolve](#resolve), [search](#search), [activity](#activity), [note](#note), [reopen](#reopen), [subscribe](#subscribe)
 - Workstreams and tasks: [ws create](#ws-create), [ws edit](#ws-edit), [ws close](#ws-close), [task create](#task-create), [task edit](#task-edit), [task update](#task-update), [check add](#check-add), [check done](#check-done), [check move](#check-move), [edge add](#edge-add), [edge remove](#edge-remove)
 - Tracks and handoffs: [resume](#resume), [shelf](#shelf), [track list](#track-list), [track show](#track-show), [track mine](#track-mine), [track new](#track-new), [track park](#track-park), [track finish](#track-finish), [track drop](#track-drop), [track splinter](#track-splinter), [track capture](#track-capture), [track layout](#track-layout), [track reorder](#track-reorder), [track found](#track-found), [handoff write](#handoff-write), [handoff update](#handoff-update), [sweep](#sweep)
@@ -70,6 +70,7 @@ askerdo answer <question id>
   record an answer: flip the question to answered and tell its subscribers
   --pick <value>: the option: 106b, or the bare letter b
   --note <value>: why, in words
+  --words <value>: the user's own words a placement answer rests on, kept with it
   --session <value>: your own session id
   --user <value>: the session the user pressed a chip in: their act, told to that session too
   --version <value>: the version the card showed: one before a rewording is refused; it never amends (--amend does)
@@ -85,6 +86,17 @@ askerdo drop <question id>
   --note <value>: why
   --session <value>: your own session id
   --user <value>: the session the user pressed drop in: their act, told to that session too
+  --json: print JSON
+```
+
+### take-back
+
+```text
+askerdo take-back <question id>
+  the session that asked it takes back its own unanswered question: a duplicate, one filed wrongly or one that no longer matters. It is no answer, and what waits on the question goes on waiting
+  --reason <value>: why, one line the user reads (required)
+  --stands <value>: your open question that stands in its place, which takes over what waits on this one
+  --session <value>: your own session id
   --json: print JSON
 ```
 
@@ -166,7 +178,7 @@ askerdo question edit <question id>
 
 ```text
 askerdo show <record id>
-  one record (several with any level but --full) at a read level: the brief form by default, a task's block for a task (its typed notes since its last rewrite, the board's own lines counted), and the last line names what it left out and the flag that brings it back
+  one record (several with any level but --full) at a read level: the brief form by default, a task's block for a task (its typed notes since its last rewrite, the board's own lines counted), and the last line names what it left out and the flag that brings it back. A question label several questions held prints the newest and names the others; a label with its day (Q13@2026-03-04) or a key names one
   --journal-tail <value>: keep the last N journal notes
   --project <value>: the project slug an old brain id belongs to
   --section <value>: one section by name, such as Intent, Answer or Journal
@@ -249,11 +261,12 @@ askerdo note <record id>
 
 ```text
 askerdo reopen <record id>
-  reopen a closed workstream, or a dropped question: open, or snoozed again with --until, --trigger or --wake-on
+  reopen a closed workstream, or a question dropped or taken back: open, or snoozed again with --until, --trigger or --wake-on
   --session <value>: your own session id
   --until <value>: a question: YYYY-MM-DD
   --trigger <value>: a question: "task-completes T-n", "track-ends TR-n" or "question-answered Q-n" wakes it when that record ends, any words after it kept as a note; other words (a deferral such as "next session") are a note for whoever reads it, and nothing wakes it by itself
   --wake-on <value>: a question: <record id>[:<ending status>]
+  --user <value>: the session the user pressed Bring it back in: their act
   --json: print JSON
   --as-words: a question: keeps --trigger as words that wake nothing, even worded as a wake (puts back a sleeper as it was)
 ```

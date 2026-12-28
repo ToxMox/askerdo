@@ -47,7 +47,7 @@ export function rightNow(db, input = {}, actor, opts) {
   return readTx(db, () => {
     const now = clockOf(actor, opts).getTime();
     let road = [], locked = false;
-    const tk = o.track ? keyOf(db, String(o.track), 'track') : null;
+    const tk = o.track ? keyOf(db, String(o.track), 'track', { read: true }) : null;
     if (tk) {
       const rows = db.stmt(`SELECT ti.task AS key, r.fields FROM track_items ti JOIN records r ON r.key = ti.task WHERE ti.track = ? ORDER BY ti.position`).all(tk)
         .map((r) => ({ key: r.key, f: JSON.parse(r.fields) }));

@@ -3,7 +3,8 @@
 import { readTx, tx } from '../db.mjs';
 import { actorOf, labelOf, logRow, talkWord } from '../records.mjs';
 import { copiedFrom } from '../handoff-text.mjs';
-import { UsageError, resolveRecord } from './labels.mjs';
+import { UsageError, theRecord } from './labels.mjs';
+import { reopenQuestion, undoAnswer } from './questions.mjs';
 import { overrideDecide, overrideRequest } from './override.mjs';
 import { retireKnowledge } from './work.mjs';
 
@@ -49,8 +50,9 @@ export function undoSaved(db, input = {}, actor) {
   if (!session) throw new UsageError('undo needs the session that saved it');
   return tx(db, () => {
     const id = String(input.id ?? '').trim();
-    const e = resolveRecord(db, id, { day: ctx.day });
-    if (!e || ['question', 'profile', 'handoff'].includes(e.kind)) throw new UsageError('nothing to undo under ' + id);
+    const e = theRecord(db, id, { day: ctx.day, justEnded: true });
+    if (e && e.kind === 'question') return undoQuestion(db, e, session, actor);
+    if (!e || ['profile', 'handoff'].includes(e.kind)) throw new UsageError('nothing to undo under ' + id);
     if (e.kind !== 'knowledge' || input.at !== undefined) return undoNote(db, e, input.at, session, ctx);
     if (!db.stmt("SELECT 1 FROM activity WHERE record = ? AND verb = 'create' AND actor = ?").get(e.key, 'session:' + session)) throw new UsageError(e.label + ' was not saved in this ' + talkWord(session) + '; the user can correct it on the board');
     if (e.front.status !== 'active') throw new UsageError(e.label + ' is ' + e.front.status + ' already');
@@ -64,6 +66,18 @@ export function undoSaved(db, input = {}, actor) {
     const { restored } = overrideDecide(db, { request: asked.request, decision: 'withdraw' }, { ...(actor && typeof actor === 'object' ? actor : {}), by: 'user:' + session });
     return { ...out, ...(restored && restored.length ? { restored } : {}) };
   });
+}
+
+/* A question this session took back is open again; an answer it recorded is taken off. */
+function undoQuestion(db, e, session, actor) {
+  const by = { ...(actor && typeof actor === 'object' ? actor : {}), session: undefined, by: 'user:' + session };
+  if (e.front.status === 'answered') return undoAnswer(db, e.key, session, by);
+  /* a decline it recorded from the user's words is undone as an answer is */
+  const declined = !e.front.takenBack && e.front.status === 'dropped'
+    && (db.stmt("SELECT actor FROM activity WHERE record = ? AND verb = 'drop' ORDER BY seq DESC LIMIT 1").get(e.key) || {}).actor === 'user:' + session;
+  if (!declined && (!e.front.takenBack || e.front.session !== session)) throw new UsageError('nothing to undo under ' + e.label + ', which is ' + e.front.status);
+  reopenQuestion(db, { id: e.key }, by);
+  return { id: e.label, key: e.key, kind: 'question', name: e.front.name, state: 'undone', broughtBack: true };
 }
 
 function undoNote(db, e, at, session, ctx) {

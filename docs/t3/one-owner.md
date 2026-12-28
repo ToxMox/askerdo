@@ -56,6 +56,8 @@ The [finish check](testing.md#the-finish-check) checks it on scratch boards, and
 
 A Claude subagent dies with its session. A T3 agent is a thread of its own. So a run records where its agent lives, and a new session ends only the runs of subagents that lived in the old one. The id of a T3 agent's run is made from the track, the owner and the dispatch, so a renewed lease keeps it.
 
+A thread that another thread started (`t3_thread_launch`, `create_threads`) is no agent. Its tasks are its own session's runs, so there is one run per task whoever looks at it. [lib/t3-started.mjs](../../lib/t3-started.mjs) in the local server of the PC that runs the thread opens them once, at the thread's first message, when the title or the message leads with task ids. The plugin asks it for Claude, the rules hook for Codex and Antigravity. A run of the thread that started it goes over, any other run stands and the thread is told. While the thread works its runs are renewed every minute, and they end as handed on once T3 has it archived, settled or deleted. An agent sent from another PC has the same kind of id. T3's record tells it apart by `delegatedFrom`, and its run stays with its owner.
+
 T3's usual answer covers only a thread's recent turns, and leaves out a finished agent of an older one. For an agent it still follows, the reader then asks T3 by the agent's own id, and after a restart it asks once for the thread's whole list. So the end of a T3 agent always ends its run, also when it came while the reader was away. A list T3 does not hand over is named in the local server's log, and the reader asks again after a minute, then less and less often.
 
 ## Who the thread is
@@ -173,7 +175,7 @@ Each press also answers with `view`, the thread as it is after it. `ask-thread` 
 |`questions`|Every open one on the track or asked by the thread: `id`, `version`, `kind`, `blocking`, `ask`, `options`, `pick`, `detail` and `path`|
 |`asleep`|Snoozed ones, with `kind`, `ask` and `wakes`|
 |`answers`|Answered ones, newest first: `chosen`, `option`, `note`, `at`, `amended`, `how` (`typed`, `pressed` or `recorded`). Every question the replies tell stays here, on a track or not, and after the track went|
-|`dropped`|Dropped ones the replies tell|
+|`dropped`|Dropped ones the replies tell. `takenBack` (`reason`, `at`, `stands`) marks one its own thread took back|
 |`typed`|One receipt for each answer typed in a message: `message`, `question`, `pick`, `state`, and `name`, `why` or `stands`|
 |`saved`|Rulings, facts and notes the thread saved: `id`, `kind`, `title`, `at`, `state`, and a note longer than its title whole in `text`|
 |`agents`, `handoffs`|The thread's agents, ended ones for an hour. The track's last ten handoffs, newest first|
@@ -230,7 +232,7 @@ Both PCs have AskerDo and joined the same board. B's T3 opens a thread that runs
 |Case|What happens|
 |-|-|
 |**The PCs are on different boards**|`notice` is `apart`: it says how to join the two. The panel may show the last known state from A's file, read only. The user answers by typing the letter|
-|**B has no AskerDo**|As a phone today: the question and its answer table are in the reply, and a typed letter answers it|
+|**B has no AskerDo**|As a phone today: the question and its answers are in the reply, and a typed letter answers it|
 |**A's AskerDo is off, its T3 runs**|`reader-away`: a press saves and reaches the thread. A typed letter may not be saved|
 |**A is off, the board is elsewhere**|`pc-away`: B shows the track and questions from the board. A press saves. The message waits on B, through a restart, until T3 reaches A|
 |**A is off and hosts the board**|`board-away`: B shows its copy, marked. A press says that nothing was saved|
@@ -270,6 +272,7 @@ A thread this PC has no record of moves at its first command there. A track whos
 - **One reader per thread.** A failure stops at one thread.
 - **The secret and origin checks** on the panel's connection. They move with the server they protect.
 - **The finish check, the agents' briefs and guards, and typed answers.** They need T3's rows, so they stay in the reader.
+- **Who wrote a message.** T3 hands Claude every message alike, and some of an agent's or T3's own carry no note saying so. T3's record of the message does say who wrote it, so the reader tells the local server which ones the user typed, as digests and never their words, and the plugin asks there (`op: typed` in [t3-tools.mjs](../../lib/t3-tools.mjs)). A message the panel sends for a press is not a typed one. With no reader, no message counts as the user's.
 - **A clear ruling saves itself, a hedged one does not.** The hedged one becomes a question.
 - **The desk's `QuestionCard` and its place in the reply.** All other cards become this one.
 

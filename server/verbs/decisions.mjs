@@ -4,7 +4,7 @@
    and the triggers hand the mod the files and commands a ruling governs. */
 import { readTx, tx } from '../db.mjs';
 import { actorOf, labelOf, logRow } from '../records.mjs';
-import { UsageError, loadEntry, resolveRecord, shownFront } from './labels.mjs';
+import { UsageError, loadEntry, resolveRecord, shownFront, theRecord } from './labels.mjs';
 import { WORK_KINDS, knowledgePayload, markSuperseded, mintKnowledge, orderFront, projectName, savedAlready, shownSectionsOf } from './work.mjs';
 import { answer, goAnswersIt, parseOptions, questionSections } from './questions.mjs';
 import { isPlacement, userAnswersIt } from './placement-answer.mjs';
@@ -107,14 +107,14 @@ export function decide(db, input = {}, actor, opts) {
     if (opts?.reviewed === true) p.words = raw.words;
     /* the label WS-n rides with its workstream, so a read by label finds it too */
     for (const w of p.workstreams) {
-      const e = resolveRecord(db, w, { kinds: ['workstream'], day: ctx.day });
+      const e = theRecord(db, w, { kinds: ['workstream'], day: ctx.day });
       if (e && e.label && !p.labels.includes(e.label)) p.labels.push(e.label);
     }
     const again = savedAlready(db, p, ctx);
     if (again && (confirmed !== true || again.confirmed)) return { ...shownRuling(db, again), superseded: replacedBy(db, again.key), already: true };
     const old = [];
     for (const s of olds) {
-      const e = resolveRecord(db, s.trim(), { kinds: ['knowledge'], day: ctx.day });
+      const e = theRecord(db, s.trim(), { kinds: ['knowledge'], day: ctx.day });
       if (!e) throw new UsageError('unknown knowledge id: ' + s.trim());
       if (e.front.type !== 'decision') throw new UsageError(e.label + ' is a ' + e.front.type + '; decide supersedes decisions (knowledge supersede replaces a gotcha)');
       if (e.front.status === 'superseded') {

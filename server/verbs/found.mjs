@@ -2,7 +2,7 @@
    with where it went, and the board's hint of the track a new task fits best. Reads
    only; the place itself is written by tracks.mjs placeTask. */
 import { labelOf } from '../records.mjs';
-import { loadRecord, readTx, recordOf } from './graph.mjs';
+import { keyOf, loadRecord, readOf, readTx } from './graph.mjs';
 import { CLI } from '../handoff-text.mjs';
 import { taskWake } from './tracks.mjs';
 
@@ -15,6 +15,9 @@ const DAY = 864e5;
 /* A release task: its name starts with Release, or it carries the label release. */
 export const isRelease = (f) => Boolean(f) && (/^release\b/i.test(flat(f.name))
   || (Array.isArray(f.labels) && f.labels.some((l) => String(l).toLowerCase() === 'release')));
+
+/* The release a track is working toward, also when its name leads with the next one ("Next Harbor release"). */
+export const isNextRelease = (f) => isRelease(f) || (Boolean(f) && /^(?:the\s+)?next\b[^:;,.]*\brelease\b/i.test(flat(f.name)));
 
 /* a review task carries the label review; its name never makes it one, since a
    build task named "Review ..." became a station twice. */
@@ -275,7 +278,7 @@ export const heldOffers = (id, hint) => [{ call: 'place', tier: 2, ...(hint ? { 
 export function offersOfHint(db, s, { held = null, ownWs = null, taskWs = null } = {}) {
   const step = held && (!taskWs || !ownWs || taskWs === ownWs) ? heldOffers(labelOf(db, held)) : [];
   if (!s) return [...step, { call: 'place', tier: 3, unparkWhen: UNPARK_FORMS }, { call: 'ask' }];
-  const t = recordOf(db, s.track, 'track');
+  const t = readOf(db, s.track, 'track');
   if (held && t.key === held) return heldOffers(s.track, s);
   const away = ownWs && t.fields.workstream !== ownWs;
   return [...step, { call: 'place', tier: away ? 4 : 3, track: s.track, ...(away ? { workstream: labelOf(db, t.fields.workstream) } : {}), hint: s }];
@@ -301,7 +304,7 @@ export function withOffers(db, items, { owed = () => true, held = null, ownWs = 
   const hint = trackHinter(db, session, { exclude });
   return list.map((t) => {
     if (!pick.has(t)) return t;
-    const rec = loadRecord(db, t.key || recordOf(db, t.id, 'task').key);
+    const rec = loadRecord(db, t.key || keyOf(db, t.id, 'task', { read: true }));
     if (!rec) return t;
     const f = rec.fields;
     const line = descLine(rec);
@@ -320,7 +323,7 @@ export function inboxOffers(db, rows, { held = null, wsKey = null, exclude = nul
    from its last handoff, as the handoff view does. */
 export function trackFound(db, input = {}) {
   return readTx(db, () => {
-    const rec = recordOf(db, input.track, 'track');
+    const rec = readOf(db, input.track, 'track');
     let since = typeof input.since === 'string' && input.since.trim() ? input.since.trim() : undefined;
     let afterSeq = null;
     if (since === 'handoff') ({ since, afterSeq } = sinceHandoff(db, rec.key));

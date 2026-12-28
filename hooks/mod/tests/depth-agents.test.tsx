@@ -308,6 +308,9 @@ describe('the agent guard', () => {
     const w = world(on)
     let spawned = 0
     on('agent.spawn', () => { spawned++; return { model: 'claude-opus-5-5', agentId: 'ag-' + spawned } })
+    let launched = 0
+    const [launch, several] = ['mcp__t3-code__t3_thread_launch', 'mcp__t3-code__create_threads']
+    for (const tool of [launch, several]) on('tool.call', { tool }, () => { launched++; return { result: 'started' } })
     const at = new Date(Date.now() - 600000).toISOString()
     w.boardRuns.push({ run: 1, worker: 'agent', agentId: 'ag-x', job: 'other-lane', session: 'other-sess', pc: 'PC-2', started: at, heard: at, ended: null, tasks: ['T-42'] })
     await start($, w)
@@ -323,6 +326,42 @@ describe('the agent guard', () => {
       await w.clock.settle()
     }
     expect(w.verbs.filter((v: any) => v.name === 'openRun').map((v: any) => v.body.input.tasks)).toEqual([['T-43'], ['T-44'], ['T-43', 'T-44']])
+    /* so is a T3 thread this one would start on it, one of several included */
+    w.env.T3CODE_THREAD_ID = 'thread:root'
+    await start($, w)
+    const sent = [await w.call($, { tool: launch, title: 'Tray', message: 'T-42 is your task.' }),
+      await w.call($, { tool: several, threads: [{ title: 'Free', prompt: 'T-50: go.' }, { title: 'T-42 Tray', prompt: 'Go.' }] })]
+    expect([launched, ...sent.map((x: any) => /run 1\b/.test(String(x.deny)))]).toEqual([0, true, true])
+    await w.call($, { tool: launch, title: 'Tray', message: 'Read what T-42 left. T-50 is next.' })
+    expect(launched).toBe(1)
+  })
+
+  /* the local server takes the tasks (lib/t3-started.mjs); the plugin asks it and passes its words on */
+  test('a T3 thread that another thread started asks for its tasks at its first message, and at its next call when nobody answered', async ($: any, on: any) => {
+    const w = world(on)
+    w.env.T3CODE_THREAD_ID = 'mcp:launch:one'
+    on('tool.call', { tool: 'Read' }, () => ({ result: 'sample' }))
+    const asked: any[] = []
+    let answer: any = { again: true, text: '' }
+    w.fetchBy['/local/t3-tool'] = (e: any) => { asked.push(JSON.parse(e.init.body)); return { ok: true, status: 200, text: JSON.stringify({ ok: true, result: answer }) } }
+    await start($, w)
+    await $.prompt.submit({ text: 'T-43 is your task.' })
+    answer = { tasks: ['T-43'], text: 'Took T-43 in hand.' }
+    for (let i = 0; i < 2; i++) await w.call($, { tool: 'Read', file_path: 'sample.txt' })
+    await $.prompt.submit({ text: 'Go on.' })
+    expect(asked).toEqual(Array(2).fill({ op: 'started', thread: 'mcp:launch:one' }))
+    expect(w.told.filter((t: any) => t.content[0].text.includes('Took T-43')).length).toBe(1)
+    /* the next minute renews the run it now has */
+    w.verbs.length = 0
+    await w.clock.advance(60000)
+    await w.clock.settle()
+    expect(w.verbs.some((v: any) => v.name === 'renewLease')).toBe(true)
+    /* a thread the user opened asks nothing */
+    asked.length = 0
+    w.env.T3CODE_THREAD_ID = 'thread:root'
+    await start($, w)
+    await $.prompt.submit({ text: 'T-43 is your task.' })
+    expect(asked).toEqual([])
   })
 
   /* a worker's end keeps its unsettled run until the settling write, and no stop is ever held for it */

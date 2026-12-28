@@ -77,7 +77,7 @@ ask: Should the queue keep one file, or a file per question?
 topic: open-questions-store
 status: open
 blocking: false
-waits: the store design waits on this
+waits: the store design
 undo: painful later, a migration
 created: 2026-08-14
 asked: 1
@@ -88,83 +88,91 @@ pick: 4b
 
 # Q4 store shape
 
-❓ Q4 (store shape) · 🔀 Choice · the store design waits on this · painful later, a migration
+### ❓ Q4: Store shape
 
 **Should the queue keep one file, or a file per question?**
 
-**Why my pick:** two sessions can edit the queue at once, and separate files never clobber each other.
+**Why my pick:** Two sessions can edit the queue at once, and separate files never clobber each other.
 
-|type|option|✅ you get|⚠️ the catch|
-|-|-|-|-|
-|4a|One file|the simplest store|every edit touches everything|
-|4b *|A file per question|isolated edits, the folder as the index|more files to manage|
+- **4a** One file
+  - The simplest store
+  - ⚠️ Every edit touches everything
+- **4b** A file per question (my pick)
+  - Isolated edits, the folder as the index
+  - ⚠️ More files to manage
+
+What waits: the store design. To undo it: painful later, a migration.
 
 ## Answer
 (filled at close: what was chosen, and why)
 ```
 
 The other kinds keep the same frontmatter with their own `kind`, and
-their own body between the ask and the table. A look (`kind: look`, no
+their own body between the ask and the answers. A look (`kind: look`, no
 `pick`):
 
 ```markdown
-❓ Q5 (settings tab look) · 👀 Look · Nothing waits on this · Something is off reopens the work
+### ❓ Q5: Settings tab look
 
 **Does the new Settings tab look right?**
 
-📍 **Where:** the app's Settings tab, in this session.
+**Where:** The app's Settings tab, in this session.
 
-**Try these**
+**Try these:**
 
-1. **Open Settings.** The tab draws with every group folded.
-2. **Unfold Replies.** Each setting shows its one-line description.
+1. Open Settings: the tab draws with every group folded.
+2. Unfold Replies: each setting shows its one-line description.
 
-✅ **I already checked:** the tab draws whole at a narrow and a wide window.
+**I already checked:** the tab draws whole at a narrow and a wide window.
 
-🔒 **Not on screen:** a setting saved on another machine, since none is.
+**Not on screen:** a setting saved on another machine, since none is.
 
-|type|answer|what happens|
-|-|-|-|
-|5a|Looks right|Nothing more to do.|
-|5b|Something is off|Write what is off, and the work goes on with it.|
+- **5a** Looks right
+  - Nothing more to do.
+- **5b** Something is off
+  - Write what is off, and the work goes on with it.
 ```
 
 A go (`kind: go`):
 
 ```markdown
-❓ Q6 (release 1.4) · ▶️ Go-ahead · Work stops until you answer · One step cannot be taken back
+### ❓ Q6: Release 1.4
 
 **Release 1.4 is ready. Go?**
 
-**A go runs, in order**
+**A go runs, in order:**
 
 1. The release branch merges into main.
 2. The tag v1.4 is pushed. ⚠️ **Cannot be taken back.**
 
-✅ **Checked:** the full test suite passes on the release commit.
+**Checked:** the full test suite passes on the release commit.
 
-⚠️ **Not checked:** the installer on the older OS.
+**Not checked:** the installer on the older OS.
 
-|type|answer|what happens|catch|
-|-|-|-|-|
-|6a *|Go, all of it|both steps run|one-way: the tag|
-|6b|Go, but hold the tag|the merge runs; the tag waits for a second go||
-|6c|Hold|nothing runs; you say what should change first||
+- **6a** Go, all of it (my pick)
+  - Both steps run
+  - ⚠️ One-way: the tag
+- **6b** Go, but hold the tag
+  - The merge runs; the tag waits for a second go
+- **6c** Hold
+  - Nothing runs; you say what should change first
+
+Work stops until you answer.
 ```
 
 A general question (`kind: general`):
 
 ```markdown
-❓ Q7 (log retention) · 💬 Question · Nothing waits on this
+### ❓ Q7: Log retention
 
 **How long should the debug logs be kept?**
 
-**Why:** the log folder grew past a gigabyte last week. Nothing reads logs older than a day today.
+**Why:** The log folder grew past a gigabyte last week. Nothing reads logs older than a day today.
 
-|type|answer|what happens|
-|-|-|-|
-|7a *|A week|older logs are removed at start|
-|7b|A day|only today's logs stay|
+- **7a** A week (my pick)
+  - Older logs are removed at start
+- **7b** A day
+  - Only today's logs stay
 ```
 
 Field notes: `kind` is `look`, `choice`, `go` or `general`; `name` is
@@ -173,15 +181,18 @@ bare); `ask` is one short sentence a person would say, ending in a
 question mark and naming no options, since the answers carry them;
 `status` is `open`, `answered`, or `dropped`, flipped in place at close;
 `blocking: true` means work is waiting on the answer; `waits` and `undo`
-are the header's two facts (what waits on the answer, how hard it is to
+are the block's last line (what waits on the answer, how hard it is to
 undo), left out when they say nothing; `asked` counts tellings and is
-bumped each time the question is surfaced again; each answer's `type`
-cell is its ANSWER TOKEN, the question's number and the answer's letter
-(`4a`, `4b`), one token that names its question wherever it is read or
-typed; `pick` is the recommended token when there is one, starred on its
-row; a look has none. Lists in the body are numbered, never checkboxes,
-so the user can name a step by its number. A choice's why-my-pick line
-sits just above its table, and the table is always last.
+bumped each time the question is surfaced again; each answer
+opens with its ANSWER TOKEN in bold, the question's number and the
+answer's letter (`4a`, `4b`), one token that names its question wherever
+it is read or typed, with what it does and its catch (⚠️) nested under it,
+each left out when empty; `pick` is the recommended token when there is
+one, marked `(my pick)`; a look has none. Every point of the body is a
+paragraph of its own behind a bold label. Steps are numbered, never
+checkboxes, so the user can name one by its number, and other body lists
+use `*`, so they never run into the answers' own list. No tables: a phone
+scrolls them sideways.
 
 Rulings: an answered question is a ruling.
 
@@ -193,12 +204,19 @@ Rulings: an answered question is a ruling.
   paragraph verbatim, and each option it did not choose with its catch.
   The reversal's text goes in `## Reversal`.
 - A question with `revisits` is stored blocking, its ask leading with
-  Reversal of Q-n, and its block carries a bold `**Reversal of Q-n (name)**`
-  line under its header too: every reply writes the full
+  Reversal of Q-n, and its block carries a bold `**Reversal of Q-n (name, answered on its day)**`
+  line under its heading too: every reply writes the full
   copy in its footer, and on the desktop the mod hides it under the card and
   draws the footer under the last card, with one line in it that names the
   question and says it is on the card above. It may share a reply with other
   questions: its reversal line and the card's quoted ruling mark it.
+- A label is reused, so several questions may have held it. `revisits` and
+  `cites` then refuse it and name each holder with what to send instead: its
+  key, or the label with its day (`Q13@2026-03-04`). An answer, an edit, a
+  drop or a snooze takes such a label for the one question still open, and is
+  refused the same way when none or several are. `show` prints the newest and
+  names the others. The label in `gates`, `workstream` or `track` follows the
+  rule in `docs/work-system.md` (ids).
 - `cites: [Q498]`: answered questions mentioned as context only. On the
   model's path a Q-n label of an answered question in the ask, the kind's
   fields or an answer's text that is in neither list is added here.
@@ -257,11 +275,8 @@ index again and appears only past three. Paths are repo-relative
 Answers are typed: the option tokens from the first telling, each the
 question's number and the option's letter (`4b`), free words, or
 `drop Q4` to decline. Typing `q` prints the open set, each question's
-block as its file holds it, in the shape it was asked in: the header
-line, the bold ask, the kind's body, then the answer table last, the
-catch empty when there is none and "one-way" when the answer cannot be
-taken back, and the recommended token starred (`4b *`) when there is
-one. Nothing else is printed; the file is one sidebar click away via the
+block as its file holds it, in the shape it was asked in: the heading,
+the bold ask, the kind's body, the answers as a list and the last line. Nothing else is printed; the file is one sidebar click away via the
 names line.
 
 ## Modes

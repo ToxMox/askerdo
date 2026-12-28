@@ -228,7 +228,7 @@ export async function followThread({ board, selection, signal, read, readOwner, 
     const notices = (row.workers ?? []).flatMap(w => w.notice ? [{ ...w.notice, agent: w.id }] : []);
     const unsure = (row.workers ?? []).filter(w => w.waits === 'unread').map(w => w.id);
     const dispatched = (row.dispatched ?? []).map(({ dispatch, task }) => ({ dispatch, task }));
-    telling = contexts().catch(() => undefined).then(read => local({ folder: owner.cwd, provider: owner.provider, busy: !row.idle, agents, ...(away.length && { away }), notices, unsure, ...(dispatched.length && { dispatched }), ...(read && { contexts: read }), ...(depth && { context: depth }) })).catch(() => {}).finally(() => { telling = undefined; });
+    telling = contexts().catch(() => undefined).then(read => local({ folder: owner.cwd, provider: owner.provider, busy: !row.idle, agents, ...(away.length && { away }), notices, unsure, ...(row.said && { said: row.said }), ...(dispatched.length && { dispatched }), ...(read && { contexts: read }), ...(depth && { context: depth }) })).catch(() => {}).finally(() => { telling = undefined; });
   };
   const heard = Object.assign(async (...args) => { const row = await readOwner(...args); tell(row); return row; }, readOwner,
     readOwner.reset && { reset: async (...args) => { const row = await readOwner.reset(...args); depth = row?.depth; return row; } });

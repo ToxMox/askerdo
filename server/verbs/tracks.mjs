@@ -4,19 +4,19 @@
    stored: only park, finish and drop are written (folded stays on old tracks). */
 import { tx } from '../db.mjs';
 import { KEY_ORDERS, actorOf, addNote, clockOf, dayOf, getMeta, isKey, kebab, labelOf, logVerb, mintKey, pcOfCall, putHandoff, putRecord, sessionWords, unguardHeadings } from '../records.mjs';
-import { namedLabel, pickLabel, refsFor, resolveRecord, strList } from './labels.mjs';
+import { namedLabel, pickLabel, refsFor, resolveRecord, strList, theQuestion, theRecord } from './labels.mjs';
 import { sharesProject, shownByKey, standingAnswer, wakeLinked, wakeNext } from './questions.mjs';
 import { trackPlacement } from '../track-action.mjs';
 import { createRecord, editRecord } from './work.mjs';
 import { CLI, RUN_BY_HINT, offerLines, runByOf, stepAt } from '../handoff-text.mjs';
 import { feedRows, holderWords } from '../web/feed.mjs';
-import { foundSummary, foundThisLeg, heldOffers, inboxOffers, isReview, offerOf, withOffers, wordsOf } from './found.mjs';
+import { foundSummary, foundThisLeg, heldOffers, inboxOffers, isNextRelease, isReview, offerOf, withOffers, wordsOf } from './found.mjs';
 import { finishGate, reviewHead, startedOpen, trackReview } from './coverage.mjs';
 import { countsText, holdOn } from '../web/draw.mjs';
 import { BY as UPKEEP, enteredInbox, isNextSession, namesTrackEnd, nextSessionWake, settleWakeAsk, thirdWake, unparkWhenOf, unparkWords, wakeFired, wakeOf, wakeOrDefault, wakeState, wakeWords, whenText } from './upkeep.mjs';
 import {
   ENDED_TASK, TASK_KEYS, TrackRefusal, addEdge, bumpVersion, checkVersion, headOf, keyOf,
-  loadRecord, logLine, needText, pathBetween, readTx, recordOf, trackGraph, writeFront,
+  loadRecord, logLine, needText, pathBetween, readOf, readTx, recordOf, trackGraph, writeFront,
 } from './graph.mjs';
 import { endTask, runsHolding } from './ending.mjs';
 import { endSessionRuns, heldWords, openRunSql, ownerTaskRuns, renewRuns } from './runs.mjs';
@@ -120,7 +120,7 @@ export function nothingElseOpen(db, trackKey, skip = new Set()) {
 export function realBefore(db, heldRec, before) {
   const open = openOn(db, heldRec.key);
   const closing = closingKeys(db, open);
-  const ids = new Set([].concat(before ?? []).map((s) => String(s).trim()));
+  const ids = new Set([].concat(before ?? []).map((s) => listedAs(db, String(s).trim())));
   return open.some((r) => ids.has(r.id) && !closing.has(r.key));
 }
 /* `here` checked as a real place on the held track (an end only when nothing else is open there);
@@ -153,20 +153,19 @@ export function askFiling(db, f, c, item, from, skip = new Set()) {
   const lacks = placementLacks(asked, heldRec.fields.id, item.task ? null : item.draft || {});
   if (lacks) throw new TrackRefusal(lacks + '. Nothing was filed.');
   const here = hereOf(db, f.here, heldRec, skip);
-  /* a last on the held track names the tasks it will wait on, read now */
-  const moved = item.task ? resolveRecord(db, String(item.task).trim(), { kinds: ['task'] }) : null;
-  const lastAt = isGiven(asked.last) && asked.track === heldRec.fields.id && !isNextSession(asked.wake) ? lastPlace(db, heldRec.key, moved ? moved.key : null) : null;
-  const lastWords = lastAt ? { after: lastAt.ends.map((e) => e.id), ...(lastAt.tail ? { before: lastAt.tail.id } : {}) } : null;
+  const moved = item.task ? theRecord(db, String(item.task).trim(), { kinds: ['task'] }) : null;
+  const last = isGiven(asked.last) && asked.track === heldRec.fields.id && !isNextSession(asked.wake);
   /* a last also offers ready now, unless its here press is ready now already */
-  const ready = lastAt && !(here && here.ready) ? readyBefore(db, heldRec.fields.id, moved ? moved.label : null) : null;
+  const ready = last && !(here && here.ready) ? readyBefore(db, heldRec.fields.id, moved ? moved.label : null) : null;
   return { ...askPlacement(db, { track: heldRec.fields.id, ...(item.task ? { task: item.task } : { draft: draftOf(item.draft) }), here, asked, from,
-    ...(lastWords ? { lastAt: lastWords } : {}), ...(ready ? { ready } : {}) }, c), path: GO_PATH };
+    ...(ready ? { ready } : {}) }, c), path: GO_PATH };
 }
 /* The talk filing: a filing naming a placement question settled in talk, with the user's words, is let
    through once; null when none is named. Refused for any other question. */
 export function talkOf(db, question, words, c) {
   if (question === undefined || question === null || question === '') return null;
-  const q = resolveRecord(db, String(question).trim(), { kinds: ['question'] });
+  /* the talk was just had, so an old ruling under the same number never stands in its way */
+  const q = theQuestion(db, question, { justEnded: true });
   if (!q) throw new TrackRefusal('question names ' + question + ', and no such question exists');
   const p = q.front.placement;
   if (!(q.front.labels || []).includes(PLACEMENT_LABEL) || !p) throw new TrackRefusal(q.label + ' is not a placement question, so it lets no filing through');
@@ -191,10 +190,10 @@ export function talkOf(db, question, words, c) {
   return { key: q.key, id: q.label, words: words.trim() };
 }
 /* After the talk filing lands: created set on its question, and the task's journal names both. */
-export function settleTalk(db, talk, taskKey, c) {
+export function settleTalk(db, talk, taskKey, c, made = false) {
   const q = loadRecord(db, talk.key);
   const task = loadRecord(db, taskKey);
-  writeFront(db, q, { placement: { ...q.fields.placement, created: task.fields.id } }, KEY_ORDERS.question);
+  writeFront(db, q, { placement: { ...q.fields.placement, created: task.fields.id, ...(made ? { undo: { how: 'new', task: taskKey } } : {}) } }, KEY_ORDERS.question);
   joinWaiters(db, q.fields.placement.waiters, task.fields.id, c.by);
   addNote(db, taskKey, { at: c.at, actor: c.by, body: 'Filed as settled in talk on ' + talk.id + ': "' + talk.words + '"' });
 }
@@ -645,17 +644,20 @@ export const UNTIL_WAKE = 'filed with no reason given, until its wake';
 export function ladderPlace(db, f, c, at = {}) {
   const lad = ladderRung(db, f, c, at);
   const heldRec = lad ? policedHeld(db, c) : null;
-  if (!lad || !heldRec) return lad;
-  const id = heldRec.fields.id;
   const line = saidLine(f.whyElsewhere);
   const free = Boolean(f[APPROVED]) || Boolean(at.free);
+  /* the asker may have handed its track on by the time of the answer, which files as asked all the same */
+  if (lad && !heldRec && free) return { ...lad, approved: true, ...(line ? { off: true, ...(lad.tier === 2 ? {} : { whyElsewhere: line }) } : {}) };
+  if (!lad || !heldRec) return lad;
+  const id = heldRec.fields.id;
   const onHeld = lad.track && lad.track.key === heldRec.key;
   /* a move inside the held track is no filing */
   if (onHeld && !lad.nextSession && at.task) {
-    const e = resolveRecord(db, String(at.task).trim(), { kinds: ['task'] });
+    const e = theRecord(db, String(at.task).trim(), { kinds: ['task'] });
     if (e && db.stmt('SELECT 1 FROM track_items WHERE track = ? AND task = ?').get(heldRec.key, e.key)) return lad;
   }
-  if (free) return { ...lad, approved: true, ...(line && !onHeld ? { whyElsewhere: line } : {}) };
+  /* off: asked past the track the asker held, which it may hold by the time of the answer */
+  if (free) return { ...lad, approved: true, ...(line ? { off: true } : {}), ...(line && !onHeld ? { whyElsewhere: line } : {}) };
   if (onHeld && !lad.nextSession) {
     const real = realBefore(db, heldRec, lad.before) || Boolean(at.laterReal);
     /* with no real before and no last it files at once, first among the track's ready work; a last stays its ask */
@@ -673,7 +675,8 @@ export function ladderPlace(db, f, c, at = {}) {
 
 /* The before and after that name a real task: before an open one on the held track, after any task; the rest by name. */
 function heldEdges(db, heldRec, f) {
-  const open = new Set(openOn(db, heldRec.key).map((r) => r.id));
+  const labels = new Set(openOn(db, heldRec.key).map((r) => r.id));
+  const open = { has: (id) => labels.has(listedAs(db, id)) };
   const ids = (v) => [].concat(v ?? []).filter((x) => typeof x === 'string').map((s) => s.trim()).filter(Boolean);
   const isTask = (id) => TASK_ID.test(id) && Boolean(resolveRecord(db, id, { kinds: ['task'] }));
   const before = ids(f.before).filter((id) => open.has(id));
@@ -693,7 +696,7 @@ function ladderRung(db, f, c, at = {}) {
   const heldRec = lease ? lastHeld(loadRecord(db, lease.track), lease) : null;
   const own = heldRec ? heldRec.fields.workstream : null;
   const T = isGiven(f.track) ? openTrack(db, String(f.track).trim()) : null;
-  const wsRef = isGiven(f.workstream) ? resolveRecord(db, String(f.workstream).trim(), { kinds: ['workstream'] }) : null;
+  const wsRef = isGiven(f.workstream) ? theRecord(db, String(f.workstream).trim(), { kinds: ['workstream'] }) : null;
   if (isGiven(f.workstream) && !wsRef) throw new TrackRefusal('no workstream ' + f.workstream);
   /* the held track's own workstream names no place past it */
   const W = wsRef && wsRef.key !== own ? wsRef : null;
@@ -813,7 +816,7 @@ function lastLine(db, trackKey, ask, actor) {
 
 /* The default before (tier 2's answer is at least the closing review): the closing review (closingOf),
    or once it has started or the step waits on it, the first open step after it. A wave's
-   review holds it up like any step. None for a step an open task already waits on; `end` when nothing is left.
+   review holds it up like any step, and off the held track the next release goes first (releaseAhead). None for a step an open task already waits on; `end` when nothing is left.
    `ask`: last (its line) and nextSession, which lastLine reads; a last goes behind the chain's ends (fileLast). */
 export function defaultBefore(db, trackKey, taskKey, actor, ask = {}) {
   const task = loadRecord(db, taskKey);
@@ -823,12 +826,26 @@ export function defaultBefore(db, trackKey, taskKey, actor, ask = {}) {
   if (said && !ask.nextSession) return fileLast(db, trackKey, task, said, actor);
   const lastOf = said ? { last: said } : {};
   const { open, closing, stations, waits } = closingOf(db, trackKey, taskKey);
+  const release = ask.off ? releaseAhead({ open, closing, waits }, taskKey) : null;
+  if (release) {
+    addEdge(db, { task: release.id, on: task.fields.id, reason: 'the default before: the next release' }, actor);
+    if (closing && !closing.running && !waits(taskKey, closing.key) && !waits(closing.key, release.key)) addEdge(db, { task: closing.id, on: task.fields.id, reason: 'the default before: the closing review' }, actor);
+    return { before: release.id, ...(closing ? { closing: closing.id } : {}), stations, ...lastOf };
+  }
   if (!closing) return { end: true, ...lastOf };
   const target = closing.running || waits(taskKey, closing.key)
     ? open.find((o) => o !== closing && waits(o.key, closing.key) && !waits(o.key, taskKey) && !waits(taskKey, o.key)) : closing;
   if (!target) return { end: true, closing: closing.id, stations, ...lastOf };
   addEdge(db, { task: target.id, on: task.fields.id, reason: (said ? 'filed last (' + said + '): ' : 'the default before: ') + (target === closing ? 'the closing review' : 'the first step after the closing review ' + closing.id) }, actor);
   return { before: target.id, closing: closing.id, stations, ...lastOf };
+}
+
+/* Work filed onto another track goes before its next release, so that never ships without it. Null when none is
+   left to go before, or when it waits on the closing review, which the work then goes before. */
+function releaseAhead({ open, closing, waits }, taskKey) {
+  const all = open.filter((o) => isNextRelease(o.f) && !isReview(o.f) && !o.running && !waits(taskKey, o.key));
+  const next = all.find((r) => !all.some((o) => o !== r && waits(r.key, o.key)));
+  return next && !(closing && !closing.running && waits(next.key, closing.key) && !waits(taskKey, closing.key)) ? next : null;
 }
 
 /* The open tasks on a track but `taskKey`, its closing review (closingKeys; when work follows every review, the one no
@@ -921,7 +938,7 @@ export function settlePlace(db, taskKey, lad, actor, opts = {}) {
   const task = loadRecord(db, taskKey);
   const row = db.stmt('SELECT track FROM track_items WHERE task = ?').get(taskKey);
   const tr = row ? loadRecord(db, row.track) : null;
-  const d = !tr ? null : opts.defaulted !== undefined ? opts.defaulted : !isGiven(lad.before) && (lad.named || c.session) ? defaultBefore(db, tr.key, taskKey, actor, lad) : null;
+  const d = !tr ? null : opts.defaulted !== undefined ? opts.defaulted : !isGiven(lad.before) && (lad.named || c.session) ? defaultBefore(db, tr.key, taskKey, actor, { ...lad, off: lad.off || lad.tell }) : null;
   const filled = [...(lad.filled || []), ...(d && d.after ? ['after'] : []), ...(d && d.before ? ['before'] : [])];
   /* ready-now work goes first among the track's ready work; a batch (`opts.later`) moves its own block in order */
   const first = Boolean(lad.first && tr && lad.track && lad.track.key === tr.key && !(d && d.last));
@@ -1149,7 +1166,7 @@ export function capture(db, input, actor) {
       const r = captureOn(db, lad.track || null, { ...input, workstream: home || input.workstream }, actor, c);
       const placed = landPlace(db, r.key, lad, actor);
       if (placed && placed.asked) return { ...r, ...placed };
-      if (talk) settleTalk(db, talk, r.key, c);
+      if (talk) settleTalk(db, talk, r.key, c, !had);
       return { ...r, ...placed, track: placed.track || r.track, ...settlePlace(db, r.key, lad, actor) };
     }
     const track = input.track ? openTrack(db, input.track) : null;
@@ -1166,7 +1183,9 @@ export function capture(db, input, actor) {
 /* a line of work's steps, in its words; the PC's check (lib/handoff-payload.mjs
    stepProblems) runs first, so these refusals only meet a caller that skipped it. */
 const STEP_KEYS = ['name', 'task', 'after', 'before', 'last', 'description', 'priority', 'runBy', 'reviewScope', 'here', 'whyElsewhere'];
-const TASK_ID = /^T-\d+$/;
+const TASK_ID = /^(?:T-\d+(?:@\d{4}-\d{2}-\d{2})?|[0-9a-hjkmnp-tv-z]{8})$/;
+/* a task named by its key or by a label with its day, as the label an open one is listed by */
+const listedAs = (db, id) => (/^T-\d+$/.test(id) ? id : resolveRecord(db, id, { kinds: ['task'] })?.label ?? id);
 const sameName = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 function checkSteps(steps) {
@@ -1494,7 +1513,7 @@ export function unparkOf(db, rec, state, summaryWorkstream) {
 /* The band's track row and the kickoff's head, from the tables in one read: now (its open runs,
    each with its word), the running, unconfirmed and ready counts and the critical path's length. */
 function summarize(db, input, opts) {
-  const rec = trackRec(db, input && input.track);
+  const rec = readOf(db, input && input.track, 'track');
   const state = stateOf(db, rec);
   const g = trackGraph(db, rec.key, nowMsOf(opts));
   const count = (w) => g.now.filter((n) => n.word.is === w).length;

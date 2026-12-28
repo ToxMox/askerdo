@@ -7,7 +7,7 @@ import {
   KEY_ORDERS, QUIET_LISTS, actorOf, addNote, changesOf, clockOf, guardHeadings, isKey, kebab, labelOf, logRow, mintKey, pcOfCall, putRecord, sessionWords, unguardHeadings,
 } from '../records.mjs';
 import {
-  UsageError, LABEL_KINDS, endingStamps, historyItem, loadEntry, pickLabel, refsFor, relabelIfArchived, resolveRecord, shownFront, strList,
+  UsageError, LABEL_KINDS, alsoNamed, endingStamps, historyItem, labelNamed, loadEntry, pickLabel, refsFor, relabelIfArchived, resolveRecord, shownFront, strList, theQuestion, theRecord,
 } from './labels.mjs';
 import { knowledgeInProject, knowledgeInWs, reopenQuestion, wakeLinked } from './questions.mjs';
 import { APPROVED } from './placement-seam.mjs';
@@ -196,7 +196,7 @@ function checkVersion(e, input) {
 function target(db, id, kinds, day, verb) {
   const raw = String(id ?? '').trim();
   if (!raw) throw new UsageError(verb + ' needs a record id');
-  const e = resolveRecord(db, raw, { day });
+  const e = theRecord(db, raw, { day });
   if (!e || e.kind === 'profile' || e.kind === 'handoff') throw new UsageError('unknown record id: ' + raw);
   if (!kinds.includes(e.kind)) throw new UsageError(refusal[e.kind] || ('a ' + e.kind + ' takes no ' + verb));
   return e;
@@ -204,8 +204,15 @@ function target(db, id, kinds, day, verb) {
 
 /* A reference that must exist and be of `kind`; stored as its key. */
 function refTo(db, token, kind, day) {
-  const e = resolveRecord(db, token, { day });
+  const e = theRecord(db, token, { day });
   if (!e || e.kind !== kind) throw new UsageError('unknown ' + kind + ' id: ' + token);
+  return e.key;
+}
+
+/* The question a ruling answers, as its key. */
+function answeredBy(db, token) {
+  const e = theQuestion(db, token);
+  if (!e) throw new UsageError('unknown question id: ' + token);
   return e.key;
 }
 
@@ -456,15 +463,15 @@ export function fileRecord(db, input = {}, actor) {
       const r = createRecord(db, lad.track ? { ...base, track: lad.track.fields.id, before, after }
         : { ...base, workstream: labelOf(db, ws), ...(lad.inbox ? { unplaced: lad.inbox.unplaced || UNTIL_WAKE, wake: lad.inbox.wake } : {}) }, actor);
       const parked = lad.park ? landPlace(db, r.key, lad, actor) : null;
-      if (talk) settleTalk(db, talk, r.key, c);
+      if (talk) settleTalk(db, talk, r.key, c, true);
       return { ...r, ...(parked ? { track: parked.track, parked: true, ...(parked.unpark ? { unpark: parked.unpark } : {}) } : {}), ...settlePlace(db, r.key, lad, actor) };
     }
-    const ws = said(input.workstream) ? resolveRecord(db, input.workstream.trim(), { day: c.day }) : null;
+    const ws = said(input.workstream) ? theRecord(db, input.workstream.trim(), { day: c.day }) : null;
     const hint = suggestTrack(db, { ...input, workstream: ws && ws.kind === 'workstream' ? ws.key : null }, c.session);
     /* every inbox task has its wake, a default one when its filing names none */
     const inbox = said(input.track) || ended ? {} : { unplaced: said(input.unplaced) ? input.unplaced : UNTIL_WAKE, wake: wakeOrDefault(db, ws && ws.key, input.wake, c.day) };
     const r = createRecord(db, { ...rest, ...inbox }, actor);
-    if (talk) settleTalk(db, talk, r.key, c);
+    if (talk) settleTalk(db, talk, r.key, c, true);
     const out = hint && hint.track !== r.track ? { ...r, suggested: hint } : r;
     return ended ? out : { ...out, ...settlePlace(db, r.key, { tier: landedTier(db, r.key, c.session), approved: Boolean(input[APPROVED] || talk) }, actor) };
   });
@@ -633,9 +640,11 @@ export function editRecord(db, raw = {}, actor) {
   return tx(db, () => {
     const noted = question !== undefined ? talkOf(db, question, words, actorOf(actor)) : null;
     if (noted && noted.settled) return fileAtSettled(db, noted, input, (at) => editRecord(db, at, actor), actor);
-    const out = fieldNamed(rest) ? editFields(db, rest, actor) : null;
     const c = actorOf(actor);
-    const e = target(db, rest.id, ['task'], c.day, 'edit');
+    /* its key from here on: a reopen may give the task a new label */
+    rest.id = target(db, rest.id, ['task'], c.day, 'edit').key;
+    const out = fieldNamed(rest) ? editFields(db, rest, actor) : null;
+    const e = loadEntry(db, rest.id);
     /* a wake (with or without its reason) on a task on no track wakes it again, no filing */
     const inbox = !db.stmt('SELECT 1 FROM track_items WHERE task = ?').get(e.key);
     const again = inbox && wake !== undefined && [track, tier, newTrack, unparkWhen, rest.workstream].every((v) => v === undefined);
@@ -825,7 +834,7 @@ function editFields(db, input, actor) {
    refusal part way through leaves nothing written. An agent's run opens at its dispatch. */
 export function taskUpdate(db, raw = {}, actor) {
   const input = begun(raw, actor);
-  const { id, reason, status, note, name, priority, addLabel, removeLabel, leftovers, description, intent, wake } = input || {};
+  const { reason, status, note, name, priority, addLabel, removeLabel, leftovers, description, intent, wake } = input || {};
   if (status !== undefined) statusWord('task', status, '--status');
   /* new text rides the note as its why; with no note it is an edit in place */
   const texts = note === undefined ? { ...(description !== undefined ? { description } : {}), ...(intent !== undefined ? { intent } : {}) } : {};
@@ -840,6 +849,8 @@ export function taskUpdate(db, raw = {}, actor) {
   if (!editing && note === undefined && checks === undefined && moves === undefined) throw new UsageError('task update needs --status, --priority, --name, --in-hand, --let-go, --wake, a label, a check, a step to move or --note');
   return tx(db, () => {
     const out = {};
+    /* named once: the parts below keep to this task whatever they do to its label */
+    const id = target(db, input.id, ['task'], actorOf(actor).day, 'edit').key;
     const woke = wake === undefined ? null : wakeTarget(db, id, wake, actor);
     if (checks !== undefined) out.checks = settleChecks(db, id, checks, actor);
     if (moves !== undefined) Object.assign(out, moveSteps(db, id, moves, actor));
@@ -866,7 +877,7 @@ export function taskUpdate(db, raw = {}, actor) {
       if (ds.length) out.decisions = ds;
     }
     /* a take hands the worker what the task holds now, not its name alone */
-    if (edit.inHand) out.block = blockOf(db, resolveRecord(db, String(id).trim(), { kinds: ['task'], day: actorOf(actor).day }).key, { now: clockOf(actor).getTime(), reader: actorOf(actor).session || null }).text;
+    if (edit.inHand) out.block = blockOf(db, id, { now: clockOf(actor).getTime(), reader: actorOf(actor).session || null }).text;
     return out;
   });
 }
@@ -950,14 +961,14 @@ function moveSteps(db, id, moves, actor) {
       throw new UsageError(where + 'a move ' + (onto !== undefined ? 'onto a task' : 'to a question') + ' takes no ' + Object.keys(place).join(', '));
     }
     if (onto !== undefined) {
-      const t = resolveRecord(db, String(onto).trim(), { kinds: ['task'], day: c.day });
+      const t = theRecord(db, String(onto).trim(), { kinds: ['task'], day: c.day });
       if (!t) throw new UsageError(where + 'onto names a task: no task ' + onto);
       if (t.key === e.key) throw new UsageError(where + 'onto names ' + e.front.id + ' itself');
       if (TERMINAL.task.includes(t.front.status)) throw new UsageError(where + t.label + ' is ' + t.front.status + ': a step moves onto an open task');
       return { n, step, onto: t, here, whyElsewhere };
     }
     if (question !== undefined) {
-      const q = resolveRecord(db, String(question).trim(), { kinds: ['question'], day: c.day });
+      const q = theQuestion(db, question);
       if (!q) throw new UsageError(where + 'question names a question: no question ' + question + ' (ask it first through your own tool)');
       if (q.front.status !== 'open') throw new UsageError(where + q.label + ' is ' + q.front.status + ': a step moves to an open question');
       return { n, step, question: q };
@@ -999,7 +1010,7 @@ function moveSteps(db, id, moves, actor) {
     return { check: p.n, to: t.id, ...(t.track ? { track: t.track } : {}), ...(t.inbox ? { inbox: true } : {}) };
   });
   const why = (o, p) => (o.asked ? 'asked as ' + o.asked.id : p.question ? 'asked as ' + o.to : 'moved to ' + o.to + (o.step ? ' step ' + o.step : ''));
-  const checks = settleChecks(db, e.front.id, { strike: out.map((o, i) => ({ step: o.check, why: why(o, plan[i]) })) }, actor);
+  const checks = settleChecks(db, e.key, { strike: out.map((o, i) => ({ step: o.check, why: why(o, plan[i]) })) }, actor);
   return { moves: out, steps: out.map((o) => (o.asked ? { step: o.check, asked: o.asked } : { step: o.check, id: o.to })), checks };
 }
 
@@ -1018,7 +1029,7 @@ export function closeRecord(db, input = {}, actor) {
   if (outcome !== undefined && (typeof outcome !== 'string' || !outcome.trim())) throw new UsageError('--outcome needs text');
   if (input.kind !== undefined && input.kind !== 'workstream') throw new UsageError(closeRefusal(input.kind) || refusal[input.kind] || 'unknown record kind: ' + input.kind);
   return tx(db, () => {
-    const hit = resolveRecord(db, String(input.id ?? '').trim(), { day: ctx.day });
+    const hit = theRecord(db, String(input.id ?? '').trim(), { day: ctx.day });
     if (hit && closeRefusal(hit.kind)) throw new UsageError(closeRefusal(hit.kind));
     const e = target(db, input.id, ['workstream'], ctx.day, 'close');
     checkVersion(e, input);
@@ -1045,8 +1056,8 @@ export function closeRecord(db, input = {}, actor) {
 export function reopenRecord(db, input = {}, actor, opts) {
   const ctx = actorOf(actor);
   return tx(db, () => {
-    const hit = resolveRecord(db, String(input.id ?? '').trim(), { day: ctx.day });
-    if (hit && hit.kind === 'question') return reopenQuestion(db, input, actor, opts);
+    const hit = theRecord(db, String(input.id ?? '').trim(), { day: ctx.day, justEnded: true });
+    if (hit && hit.kind === 'question') return reopenQuestion(db, { ...input, id: hit.key }, actor, opts);
     if (['until', 'trigger', 'wakeOn', 'asWords'].some((k) => input[k] !== undefined && input[k] !== false)) throw new UsageError('--until, --trigger and --wake-on snooze a reopened question, not a ' + ((hit && hit.kind) || 'record'));
     if (hit && hit.kind === 'task') throw new UsageError('a task reopens through task edit --status, not the reopen verb');
     if (hit && hit.kind === 'knowledge') throw new UsageError('a knowledge record has no reopen verb: a retired one comes back by knowledge reinstate ' + hit.label + ' --reason; a superseded or withdrawn one stays ended');
@@ -1086,17 +1097,17 @@ export function noteRecord(db, input = {}, actor, opts) {
   }
   return tx(db, () => {
     const raw = String(input.id ?? '').trim();
-    const asked = resolveRecord(db, raw, { day: ctx.day });
+    const asked = theRecord(db, raw, { day: ctx.day });
     /* a question's notes rows hold its answer text, so a remark on one goes to the decision that answers it, else the task it gates */
     const e = asked && asked.kind === 'question' ? homeOfQuestion(db, asked) : asked;
     if (!e && asked) throw new UsageError(raw + ' is a question no decision answers and no task waits on, and its notes hold its answer: put the remark on the task or track it is about');
     if (!e || e.kind === 'profile' || e.kind === 'handoff') throw new UsageError('unknown record id: ' + raw);
-    const named = Object.keys(rewrite);
+    const texts = Object.keys(rewrite);
     const fits = (TEXT_FIELDS[e.kind] || []).map(([f]) => f).concat(e.kind === 'task' ? ['name'] : []);
-    const stray = named.filter((f) => !fits.includes(f));
+    const stray = texts.filter((f) => !fits.includes(f));
     if (stray.length) throw new UsageError('a note rewrites a task\'s title, description and intent, or a track\'s goal; ' + raw + ' takes no ' + stray.join(', '));
     const text = guardHeadings((e === asked ? '' : 'On ' + asked.label + ': ') + body);
-    const { fields, moved } = journalWrite(db, e, text, body, rewrite, named, ctx);
+    const { fields, moved } = journalWrite(db, e, text, body, rewrite, texts, ctx);
     const routed = opts?.reviewed === true ? {} : routeNote(db, fields.id, text, ctx);
     const out = { id: fields.id, kind: e.kind, name: fields.name, note: ctx.at + ': ' + text, at: ctx.at, ...routed };
     if (moved.length) return { ...out, amended: moved.map((m) => m.field) };
@@ -1155,7 +1166,8 @@ function routeNote(db, from, text, ctx) {
   for (const { ids, sentence } of routedTo(text)) {
     for (const id of ids) {
       if (id === from || copied.includes(id) || notCopied.some((n) => n.id === id)) continue;
-      const e = resolveRecord(db, id, { day: ctx.day, kinds: ['task'] });
+      const { entry: e, doubled } = labelNamed(db, id, { day: ctx.day, kinds: ['task'] });
+      if (doubled) { notCopied.push({ id, why: doubled }); continue; }
       if (!e) { notCopied.push({ id, why: 'no such task' }); continue; }
       if (TERMINAL.task.includes(e.front.status)) { notCopied.push({ id, why: id + ' is ' + e.front.status + ', so nothing brings the work back from there' }); continue; }
       const copy = guardHeadings(copiedFrom(from, sentence));
@@ -1282,7 +1294,7 @@ function knowledgeSaid(db, p, ctx) {
     name: p.title, type: p.type, status: 'active', scope: p.scope, projectRepos: p.projectRepos,
     labels: p.labels, refs: refsFor(db, p.refs, ctx.day),
     workstreams: links(p.workstreams, 'workstream'), tracks: links(p.tracks, 'track'), tasks: links(p.tasks, 'task'),
-    question: p.question ? refTo(db, p.question, 'question', ctx.day) : undefined, words: p.words,
+    question: p.question ? answeredBy(db, p.question) : undefined, words: p.words,
     files: p.files && p.files.length ? p.files : undefined, commands: p.commands && p.commands.length ? p.commands : undefined,
     legacy: p.legacy, source: p.source,
   };
@@ -1329,13 +1341,13 @@ export function supersedeKnowledge(db, input = {}, actor) {
   const ctx = actorOf(actor);
   const { id: oldId, version, by: byRaw, ...payload } = input || {};
   const raw = String(oldId ?? '').trim();
-  if (!isKey(raw) && !/^k-\d+$/i.test(raw)) throw new UsageError('expected a knowledge id (K-n): ' + oldId);
+  if (!isKey(raw) && !/^k-\d+(@\d{4}-\d{2}-\d{2})?$/i.test(raw)) throw new UsageError('expected a knowledge id (K-n): ' + oldId);
   if (byRaw !== undefined) {
     const rest = Object.keys(payload).filter((k) => k !== 'session' && payload[k] !== undefined);
     if (rest.length) throw new UsageError('--by links an existing record; it takes no ' + rest.join(', '));
   }
   return tx(db, () => {
-    const old = resolveRecord(db, raw, { kinds: ['knowledge'], day: ctx.day });
+    const old = theRecord(db, raw, { kinds: ['knowledge'], day: ctx.day });
     if (!old) throw new UsageError('unknown knowledge id: ' + raw);
     checkVersion(old, { version });
     const front = normalize(WORK_KINDS.knowledge, { ...old.front });
@@ -1347,7 +1359,7 @@ export function supersedeKnowledge(db, input = {}, actor) {
     let byKey;
     let byLabel;
     if (byRaw !== undefined) {
-      const linked = resolveRecord(db, String(byRaw).trim(), { kinds: ['knowledge'], day: ctx.day });
+      const linked = theRecord(db, String(byRaw).trim(), { kinds: ['knowledge'], day: ctx.day });
       if (!linked) throw new UsageError('unknown knowledge id: ' + String(byRaw).trim());
       if (linked.key === old.key) throw new UsageError(front.id + ' cannot supersede itself');
       byKey = linked.key;
@@ -1389,7 +1401,7 @@ export function markSuperseded(db, old, byKey, ctx) {
 function knowledgeTarget(db, id, day, verb) {
   const raw = String(id ?? '').trim();
   if (!raw) throw new UsageError('knowledge ' + verb + ' needs a K-n id');
-  const e = resolveRecord(db, raw, { kinds: ['knowledge'], day });
+  const e = theRecord(db, raw, { kinds: ['knowledge'], day });
   if (!e) throw new UsageError('unknown knowledge id: ' + raw);
   return e;
 }
@@ -1555,6 +1567,8 @@ export function readRecord(db, input, actor) {
     out.intent = sections.Intent ?? '';
     out.checklist = itemsOf(db, e.key);
   }
+  const also = alsoNamed(db, raw, e.key);
+  if (also.length) out.alsoNamed = also;
   return out;
 }
 

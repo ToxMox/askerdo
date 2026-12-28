@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { inHandHistory, maskSecrets, rightNowModel } from '../../lib/mod-core.mjs';
-import { goWords, lookAnswers } from '../../server/ask-shape.mjs';
+import { goWords, lookAnswers, pointsOf } from '../../server/ask-shape.mjs';
 import { isKey } from '../../lib/record-ids.mjs';
 import { placementChoice } from './ui/transcript.ts';
 
@@ -243,6 +243,7 @@ function preview(row, hidden) {
   } else {
     if (!fields(shape, [...common, 'why', 'steps']) || !line(shape.why) || !lines(shape.steps, 10)) return;
     detail.why = shape.why;
+    if (pointsOf(shape.why).length) detail.points = pointsOf(shape.why);
     detail.steps = (shape.steps ?? []).map(text => ({ text }));
   }
   const unverified = kind === 'look' ? shape.offscreen : shape.unchecked;

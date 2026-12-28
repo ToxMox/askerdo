@@ -10,9 +10,9 @@ describe('session start', () => {
   test('registers the typed tools in the prompt and the one command, which the typeahead offers', COLD_START, async ($: any, on: any) => {
     const w = world(on)
     await start($, w)
-    expect(w.tools.map((t: any) => t.name)).toEqual(['ask', 'override_request', 'note', 'answer', 'decide', 'fact', 'undo', 'task_update', 'place', 'handoff_write', 'handoff_update', 'review_covers', 'coverage', 'depth', 'drawn'])
+    expect(w.tools.map((t: any) => t.name)).toEqual(['ask', 'override_request', 'note', 'answer', 'take_back', 'decide', 'fact', 'undo', 'task_update', 'place', 'handoff_write', 'handoff_update', 'review_covers', 'coverage', 'depth', 'drawn'])
     /* the rarely called ones load through ToolSearch on first use */
-    expect(w.tools.filter((t: any) => t.isDeferred === true).map((t: any) => t.name).sort()).toEqual(['coverage', 'drawn', 'handoff_update', 'handoff_write', 'override_request', 'review_covers', 'undo'])
+    expect(w.tools.filter((t: any) => t.isDeferred === true).map((t: any) => t.name).sort()).toEqual(['coverage', 'drawn', 'handoff_update', 'handoff_write', 'override_request', 'review_covers', 'take_back', 'undo'])
     expect(w.tools.filter((t: any) => t.isDeferred !== true).every((t: any) => t.isDeferred === false)).toBe(true)
     expect(w.commands).toEqual(['askerdo'])
     expect(w.markers()).toEqual(['sess-1'])
@@ -61,6 +61,16 @@ describe('typed tools', () => {
     await start($, w)
     const noted = (await $.tool.call({ tool: TOOL('note'), id: 'T-13', body: 'half done' })).result
     expect([noted.startsWith('Noted on T-13.'), noted.includes('TR-5 (band rows)'), /raise your hand/i.test(noted)]).toEqual([true, true, true])
+    /* nobody knows whether that session runs, so both are named; a T3 thread's state is known */
+    expect([/next step/.test(noted), /next message/.test(noted)]).toEqual([true, true])
+    w.tracks.at(-1).session = 't3-thread:two'
+    w.change()
+    await w.clock.settle()
+    for (const busy of [true, false]) {
+      w.fetchBy['/t3-tool'] = { status: 200, ok: true, headers: {}, text: JSON.stringify({ ok: true, result: { busy } }) }
+      const said = (await $.tool.call({ tool: TOOL('note'), id: 'T-13', body: 'half done' })).result
+      expect([/next step/.test(said), /next message/.test(said), /raise your hand/i.test(said)]).toEqual([busy, !busy, !busy])
+    }
     expect(w.last('note').args).toEqual(['note', 'T-13', '--session', 'sess-1', '--json'])
     expect(w.last('note').stdin).toBe('half done')
     /* T-41 sits on TR-3, which this session holds: no reminder */

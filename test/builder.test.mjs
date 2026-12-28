@@ -122,7 +122,7 @@ test('the mod section carries the ask tool in hub mode only, and names its check
   /* every surface writes the whole question; on the desktop the mod hides it under the card */
   const side = (s) => buildSurfaceSection(modCases['queue-hub'], s, true);
   assert.ok(!hub.includes('the decision table'));
-  assert.ok(side('desktop').includes('the mod hides it under the card') && side('desktop').includes('the answer table last'));
+  assert.ok(side('desktop').includes('the mod hides it under the card') && side('desktop').includes('the answers with their tokens'));
   /* the ask tool takes a kind and names that kind's fields, never the free gist or crux */
   const asking = hub.match(/\*\*Asking\.\*\*[^\n]*/)[0];
   assert.deepEqual(toolsFor('the user').find((t) => t.name === 'ask').inputSchema.properties.kind.enum, ['look', 'choice', 'go', 'general']);

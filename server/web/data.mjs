@@ -228,7 +228,7 @@ function trackQuestions(db, trackKey, taskKeys) {
   }
   for (const r of db.stmt("SELECT key FROM records WHERE kind = 'question' AND (track = ? OR json_extract(fields, '$.track') = ?)").all(trackKey, trackKey)) keys.add(r.key);
   return [...keys].map((k) => loadEntry(db, k)).filter(Boolean)
-    .map((e) => ({ id: e.label, key: e.key, name: e.front.name, status: e.front.status, chosen: chosenOf(db, e), created: e.front.created,
+    .map((e) => ({ id: e.label, key: e.key, name: e.front.name, status: e.front.status === 'dropped' && e.front.takenBack ? 'taken back' : e.front.status, chosen: chosenOf(db, e), created: e.front.created,
       gates: gatedBy(db, e.key) }))
     .sort((a, b) => (b.status === 'open') - (a.status === 'open') || String(b.created).localeCompare(String(a.created)));
 }

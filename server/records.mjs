@@ -228,7 +228,7 @@ export function labelText(db, s, memo) {
 export const KEY_ORDERS = Object.freeze({
   question: ['id', 'key', 'name', 'ask', 'topic', 'status', 'blocking', 'created', 'updated', 'asked', 'pick', 'crux', 'kind', 'shape',
     'project', 'projectDir', 'projectRepo', 'workstream', 'track', 'gates', 'revisits', 'cites', 'labels', 'refs', 'mission', 'session',
-    'pc', 'placement', 'goOption', 'subscribers', 'snooze', 'wokeBy', 'legacy', 'evidence', 'answered', 'legacyId', 'labelHistory'],
+    'pc', 'placement', 'goOption', 'subscribers', 'snooze', 'wokeBy', 'legacy', 'evidence', 'answered', 'takenBack', 'legacyId', 'labelHistory'],
   workstream: ['id', 'key', 'name', 'status', 'outcome', 'projects', 'projectRepos', 'created', 'updated', 'closed', 'labels', 'refs',
     'profiles', 'profileDrops', 'outcomes', 'handoff', 'subscribers', 'legacyId', 'labelHistory'],
   /* plans, threads and a task's plan and ordinal: the raw import reads them until the track merge */

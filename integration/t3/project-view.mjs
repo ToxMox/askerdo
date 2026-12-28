@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { LOOK_ANSWERS, goWords, lookAnswers } from '../../server/ask-shape.mjs';
+import { LOOK_ANSWERS, goWords, lookAnswers, pointsOf, titled } from '../../server/ask-shape.mjs';
 import { WEB } from '../../server/paths.mjs';
 import { NAME_DEFAULT, fillName, legAfter } from '../../server/session-name.mjs';
 import { isKey } from '../../lib/record-ids.mjs';
@@ -36,7 +36,8 @@ function detailOf(kind, ask, shape) {
   const checked = lines(shape.checked, 6), unverified = lines(kind === 'look' ? shape.offscreen : shape.unchecked, 6);
   const facts = Object.entries({ waits: shape.waits, undo: shape.undo, where: kind === 'look' && shape.where, why: kind === 'general' && shape.why })
     .flatMap(([key, value]) => typeof value === 'string' && value.trim() ? [[key, words(value)]] : []);
-  return { ask, ...Object.fromEntries(facts), steps: steps.filter(s => s.text).map(({ note, ...s }) => ({ ...s, ...(note && { note }) })),
+  const points = kind === 'general' ? pointsOf(words(shape.why)) : [];
+  return { ask, ...Object.fromEntries(facts), ...(points.length && { points }), steps: steps.filter(s => s.text).map(({ note, ...s }) => ({ ...s, ...(note && { note }) })),
     ...(checked.length && { checked }), ...(unverified.length && { unverified }) };
 }
 
@@ -59,7 +60,8 @@ export function describe(row, filed) {
   const placing = !!row.placement || list(row.labels).includes('placement');
   const rulings = list(row.reverses).slice(0, 8).filter(r => label(r?.id) && words(r.quote))
     .map(r => ({ id: r.id, name: oneLine(r.name) || r.id, quote: words(r.quote), declined: lines(r.declined, 6) }));
-  return { ask, because: words(shape.because) || detail.why || (kind === 'look' ? LOOK_BECAUSE : ''),
+  const title = titled(row.name);
+  return { ask, ...(title && title !== oneLine(row.name) && { title }), because: words(shape.because) || detail.why || (kind === 'look' ? LOOK_BECAUSE : ''),
     pick: seen.has(row.pick) ? row.pick : null, options,
     ...((kind !== 'choice' || detail.waits || detail.undo) && { detail }),
     ...(row.reversal && { prior: { why: words(row.reversal), rulings } }),
@@ -321,7 +323,8 @@ export function createProjectView({ call, project, projectRepo, session, native,
       return stands === id.slice(1) + pick ? told(event, 'already', name) : told(event, 'taken', { ...name, ...(stands && { stands }) });
     };
     if (q.status === 'answered') return settled(q);
-    if (!['open', 'snoozed'].includes(q.status)) return told(event, 'missing', name);
+    // One the thread took back meanwhile still takes the user's answer.
+    if (!['open', 'snoozed'].includes(q.status) && !(q.status === 'dropped' && q.takenBack)) return told(event, 'missing', name);
     if (unclear) return told(event, 'unclear', { ...name, why: unclear });
     // The board keeps whole seconds, so an edit in the same second counts as later.
     if (stamp(q.created) > at || stamp(q.reworded?.at) + 999 >= at) return told(event, 'changed', name);

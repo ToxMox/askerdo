@@ -14,11 +14,13 @@ function untagged(text) {
   }
   return out + text.slice(from);
 }
+// Without what the user only passes on: pasted cards, quoted lines, code blocks and a question's own lines.
+const unquoted = text => untagged(text)
+  .replace(/^[ \t]*(```+|~~~+)[^\n]*(?:\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S])))?/gm, blank)
+  .replace(/^(?:Test board|Board|AskerDo)\b[^\n]*\n(?:I answered|I changed my answer to) [^\n]*/gm, blank)
+  .replace(/^[ \t]*(?:>|\||(?:#{1,6}[ \t]+)?❓|\*\*|[-*+][ \t]+\*\*Q?\d+[a-z]\*\*).*$/gm, blank);
 function own(text) {
-  return untagged(text)
-    .replace(/^[ \t]*(```+|~~~+)[^\n]*(?:\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S])))?/gm, blank)
-    .replace(/^(?:Test board|Board|AskerDo)\b[^\n]*\n(?:I answered|I changed my answer to) [^\n]*/gm, blank)
-    .replace(/^[ \t]*(?:>|\||❓|\*\*).*$/gm, blank)
+  return unquoted(text)
     .replace(/^(?: {4}|\t).*$/gm, blank)
     .replace(/(`+)[^`][\s\S]*?\1/g, blank)
     .replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, blank)
@@ -36,6 +38,22 @@ const tidy = text => {
   const note = text.replace(/\r\n?/g, '\n').replace(/^[\s,;:.)\]-]+|[\s,;(\[]+$/g, '').trim();
   return FILLER.test(note) || !/[\p{L}\p{N}]/u.test(note) ? '' : note;
 };
+
+// Whether T3 recorded a message as the user's own, sent from one of its windows.
+export const byTheUser = m => m.createdBy === 'user' && (m.creationSource === 'web' || m.creationSource === 'mobile') &&
+  m.streaming === false && m.senderThreadId == null && m.linkedSender == null && m.scheduledTaskId == null &&
+  m.workflowScript == null && m.notification == null && m.delegatedCompletion == null;
+
+// T3 gives a typed message a plain id. One the panel posts has the panel's own, and can tell an agent's end.
+const TYPED_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+export const isTyped = m => byTheUser(m) && TYPED_ID.test(m.id);
+
+// What a message says once T3 put its own parts around it for the provider: picture marks, file notes and context.
+export const typedText = text => String(text ?? '').split(/\n\n(?:\[Attached |<t3_context\b)/)[0]
+  .replace(/!\[[^\]\n]*\]\(t3-context:[^)\s]*\)|\[[A-Z][\w ]*: [^\]\n]*; ref=[^\]\n]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// The user's own words in a message, where a line they quote or forward is somebody else's.
+export const ownWords = text => typedText(unquoted(String(text ?? '')));
 
 // The answers typed in one message of the user's. `loose` is a bare token in
 // running text, which counts only for a question this chat knows. `unclear`

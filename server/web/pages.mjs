@@ -4,7 +4,7 @@
 import { HOLD_WORDS, asleepWake, doneWords, esc, farText, leftWords, mark, openSteps, parkedWords, readyWords, shortDate, stepsWords, waitingCount, wakeText } from './draw.mjs';
 import { shortTitle } from './data.mjs';
 import { runnerWords } from './feed.mjs';
-import { KIND_WORDS } from '../ask-shape.mjs';
+import { KIND_WORDS, pointsOf } from '../ask-shape.mjs';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FACE_WORDS = {
@@ -528,7 +528,8 @@ function shapeSections(s, at, keys) {
       + (r.oneWay ? ' <span class="amber">cannot be taken back</span>' : ''))))
       + panel('Checked', lines(b.checked)) + panel('Not checked', lines(b.unchecked));
   } else if (s.kind === 'choice') out = panel('Why my pick', b.because ? '<p class="sp">' + text(b.because) + '</p>' : '');
-  else out = panel('Why', b.why.length ? '<p class="sp">' + b.why.map(text).join(' ') + '</p>' : '') + panel('Steps', list('ol', b.steps.map(text)));
+  else out = pointsOf(b.why.join(' ')).map((p) => panel(p.label, '<p class="sp">' + text(p.text) + '</p>')).join('')
+    + (pointsOf(b.why.join(' ')).length || !b.why.length ? '' : panel('Why', '<p class="sp">' + b.why.map(text).join(' ') + '</p>')) + panel('Steps', list('ol', b.steps.map(text)));
   return out + (b.board.length ? '<section class="panel">' + md(b.board.join('\n\n'), { at, keys }) + '</section>' : '');
 }
 
@@ -556,7 +557,7 @@ const placeHtml = (d) => (d.track === 'the inbox' ? ' <span class="dim">in ' + (
   : d.track ? ' <span class="dim">on ' + linkLabels(esc(d.track)) + (d.ws ? ' in ' + linkLabels(esc(d.ws)) : '') + '</span>' : '');
 
 /* a task's chip says its word, any other record its status */
-const chipOf = (m) => (m.kind === 'task' && m.front && m.front.word ? m.front.word.is : m.status);
+const chipOf = (m) => (m.kind === 'task' && m.front && m.front.word ? m.front.word.is : m.kind === 'question' && m.status === 'dropped' && m.front && m.front.takenBack ? 'taken back' : m.status);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 /* who a run's word names: its agent's job, else the session */
 /* a ready task's next: to start, to continue after the run that handed on, or to settle what it finished */

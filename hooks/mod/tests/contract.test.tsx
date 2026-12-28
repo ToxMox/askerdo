@@ -61,9 +61,8 @@ describe('the first telling', () => {
     /* the desktop keys a block by its API message id, which no hook is handed;
        the row's text finds the turn's last reply, and only that one */
     const desk = await mountReply($, 'desktop', 'msg_01Ab-t0', ' And one more thing. ', { columns: 98, rows: 40 })
-    /* a desktop reply's 98 columns are code-font cells, the pane's card at 88 of its own, wide enough for a
-       choice's answers side by side; the foot line names the session that asked, where the board link follows */
-    expect(await desk.find({ key: 'qsides-Q512' })).toBeDefined()
+    /* a choice's answers stand one under another however wide the reply is; the foot line names the session that asked, where the board link follows */
+    expect(await desk.find({ key: 'qtiles-Q512' })).toBeDefined()
     expect((await desk.find({ key: 'qmeta-Q512' }))?.text).toContain('asked by this session')
     await desk.unmount()
     const deskEarly = await mountReply($, 'desktop', 'msg_01Cd-t0')
@@ -218,7 +217,7 @@ describe('the first telling', () => {
       expect([desk.text.includes('Body before.'), desk.text.includes('Needs you'), desk.text.includes('512a'), desk.text.includes('Crux'), desk.text.includes('Stakes')]).toEqual([true, false, false, false, false])
       expect([desk.footer.includes('Needs you'), /\bQ512\b/.test(desk.footer), desk.footer.includes('512a')]).toEqual([true, true, false])
     }
-    expect(JSON.stringify(w.appends)).toContain('|512b *|many files|')
+    expect(JSON.stringify(w.appends)).toMatch(/512b.{1,4} many files/)
     expect((await drawn('terminal', 'msg-9', full)).text).toBe(full)
     /* a reply whose block is not found: the card beside the text, whole */
     await $.turn.start({ text: 'work', turnId: 't10' })
@@ -394,6 +393,32 @@ describe('the mod section', () => {
     expect(await ids()).toEqual(['intro', PLUGIN + ':band', PLUGIN + ':rules'])
   })
 
+  /* the session's own act, which the card says and a press turns round */
+  test('a question the session takes back says so on its card and in the pane, and a press brings it back', async ($: any, on: any) => {
+    const w = checked(on)
+    engineReply(on)
+    w.tracks[0].session = undefined
+    await start($, w)
+    await $.turn.start({ text: 'work', turnId: 't1' })
+    await w.call($, { tool: ASK, tool_use_id: 'tu-1', ...choice() })
+    await replyRow($, 'msg-1', 'L1 waits for you.')
+    await $.turn.complete({ answer: 'L1 waits for you.', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    const back = { tool: 'mcp__askerdo__take_back', id: 'L1', reason: 'asked twice' }
+    expect(/refused/.test(String((await w.call($, { ...back, reason: '' })).deny))).toBe(true)
+    expect(String((await w.call($, back)).result)).toContain('L1')
+    for (const surface of SURFACES) {
+      const ui = await mountReply($, surface, 'msg-1', 'L1 waits for you.')
+      expect((await ui.find({ key: 'qdone-L1' }))?.text).toContain('asked twice')
+      if (surface === 'desktop') await ui.press({ key: 'qbackpress-L1' })
+      await ui.unmount()
+    }
+    await w.clock.settle()
+    const ui = await mountReply($, 'desktop', 'msg-1', 'L1 waits for you.')
+    expect([await ui.find({ key: 'qdone-L1' }), await ui.find({ key: 'qbackpress-L1' })]).toEqual([undefined, undefined])
+    await ui.unmount()
+    expect(w.last('take-back')).toBeUndefined()
+  })
+
   /* a plain session keeps its questions until the user engages it */
   test('a plain session keeps its question as L1, answered from the band or, typed, by the session through the answer tool with no CLI call; /askerdo files both with their answers and the next prompt tells the labels', async ($: any, on: any) => {
     const w = world(on)
@@ -452,5 +477,24 @@ describe('the mod section', () => {
     await $.command.run({ command: 'askerdo', args: 'board' })
     await w.clock.settle()
     expect(w.last('answer').args).toEqual(['answer', 'Q512', '--pick', 'a', '--user', 'sess-1', '--json'])
+  })
+
+  /* T3 hands the user's message and an agent's over alike, so its record of who wrote it decides */
+  test('in T3 the user\'s typed token lets the answer tool save, and an agent\'s message naming it does not', async ($: any, on: any) => {
+    const w = world(on)
+    w.env.T3CODE_THREAD_ID = 'thread:root'
+    w.questions = [{ ...w.questions[0], id: 'Q600', status: 'open', labels: ['placement'], options: OPTIONS }]
+    const typed = '600b but keep the old title'
+    w.fetchBy['/t3-tool'] = (e: any) => {
+      const body = JSON.parse(e.init.body)
+      return { status: 200, ok: true, headers: {}, text: JSON.stringify({ ok: true, result: body.op === 'typed' ? { typed: body.text === typed } : { jobs: [] } }) }
+    }
+    await start($, w)
+    const answer = async () => w.call($, { tool: 'mcp__askerdo__answer', id: 'Q600', pick: 'b' })
+    for (const text of ['600b', '/askerdo 600b']) await $.prompt.submit({ text, origin: { kind: 'sdk' } })
+    await $.prompt.submit({ text: typed, origin: { kind: 'task-notification' } })
+    expect([(await answer()).deny.includes('refused'), w.last('answer')]).toEqual([true, undefined])
+    await $.prompt.submit({ text: typed, origin: { kind: 'sdk' } })
+    expect([(await answer()).deny, w.last('answer').args.includes('--user')]).toEqual([undefined, true])
   })
 })

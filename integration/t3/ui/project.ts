@@ -13,11 +13,14 @@ export type AgentContexts = { chat?: string; rows: { agent: string; used: number
 export type ProjectOption = { type: string; option: string; then: string; catch?: string };
 export type ProjectDetail = {
   ask: string; waits?: string; undo?: string; where?: string; why?: string;
+  // The why in its labelled parts, when the board worded it.
+  points?: Array<{ label: string; text: string }>;
   steps: Array<{ text: string; note?: string; oneWay?: true }>;
   checked?: string[]; unverified?: string[];
 };
 export type ProjectQuestion = {
-  id: string; version: number; name: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean;
+  // title: the name as a card heads it, when that is shorter.
+  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean;
   askedAt?: number;
   from: { track?: string; trackName?: string; pc?: string; project?: string; thisChat: boolean };
   // Tasks that wait on the answer.

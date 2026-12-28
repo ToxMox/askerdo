@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { handleT3Project, projectState, setLeftOut } from '../lib/t3-project.mjs';
 import { landedHandoff, t3Tool } from '../lib/t3-tools.mjs';
 import { ownerOf } from '../lib/t3-owner.mjs';
+import { quotedIn } from '../lib/mod-core.mjs';
 
 test('MCP tools run from a verified private copy with read-only access to its own assets', t => {
   const root = tempDir('askerdo-t3-', t);
@@ -128,10 +129,26 @@ test('a thread\'s tool call saves under its own name, a chat it started updates 
   }
   assert.equal((await call('answer', { id: 'Q7', pick: 'a' }, 'thread-1')).isError, true);
   // The thread's reader saved the token the user typed, so the agent hears that it stands and writes nothing.
-  typed = { status: 'answered', answer: 'Q7a, on this track' };
-  assert.equal((await call('answer', { id: 'Q7', pick: 'a' }, 'thread-1')).isError, undefined);
+  typed = { status: 'answered', answer: 'Q7a, on this track', answered: '2026-12-28T17:02:24Z' };
+  const stands = await call('answer', { id: 'Q7', pick: 'a' }, 'thread-1');
+  assert.deepEqual([stands.isError, /saved/.test(stands.text), stands.text.includes('on this track'), stands.text.includes('2026-12-28 17:02')], [undefined, true, true, true]);
   assert.equal((await call('answer', { id: 'Q7', pick: 'b' }, 'thread-1')).isError, true);
   assert.deepEqual(ran.slice(1).map(c => c.argv[0]), ['show', 'show', 'show']);
+
+  // Plain words count only when T3 recorded them as the user's, and never for a question that carries a go.
+  const heard = 'It belongs with the scanner faults, so put it in the field bugs track please';
+  const plain = (words, q = {}) => { typed = { created: '2026-12-28T17:00:00Z', ...q };
+    return t3Tool({ op: 'call', name: 'answer', input: { id: 'Q7', words }, thread: 'thread-1', cwd: tempDir('askerdo-t3-') }, { run, version: '1.0.0', typed: async (thread, words) => thread === 'thread-1' && quotedIn(heard, words) }); };
+  const answers = () => ran.filter(c => c.argv[0] === 'answer');
+  assert.deepEqual([(await plain('put it on the next track')).isError, (await plain('field bugs track', { goOption: 'a' })).isError, answers().length], [true, true, 0]);
+  assert.equal((await plain('"belongs with the  Scanner Faults"')).isError, undefined);
+  assert.ok(answers()[0].argv.includes('--user') && answers()[0].argv.includes('--words'));
+
+  // Taking back is the thread's own act, never the user's.
+  assert.equal((await call('take_back', { id: 'Q7' }, 'thread-1')).isError, true);
+  assert.equal((await call('take_back', { id: 'Q7', reason: 'asked twice', stands: 'Q8' }, 'thread-1')).isError, undefined);
+  const { argv } = ran.at(-1);
+  assert.deepEqual([argv[0], argv.includes('--user'), argv[argv.indexOf('--session') + 1]], ['take-back', false, ownerOf('thread-1')]);
 
   // A handoff that waited for agents lands and its reply is lost. The next try names the track, which the thread no longer holds.
   let landed = false;

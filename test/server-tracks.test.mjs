@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { freshBoard } from './helpers/board-db.mjs';
 import { foldWork } from '../server/placement-work.mjs';
+import { placedRelay } from '../lib/mod-core.mjs';
 import { pressTable } from '../server/verbs/placement-seam.mjs';
 
 const { putRecord } = await import('../server/records.mjs');
@@ -28,6 +29,7 @@ function board() {
   putRecord(db, { key: 'ws000001', kind: 'workstream', fields: { id: 'WS-1', key: 'ws000001', name: 'Board', status: 'open', labelHistory: ['WS-1 2026-10-25'] }, body: '' });
   return db;
 }
+const letterOf = (q, press) => Object.entries(pressTable(q.placement)).find(([, o]) => o === press)[0];
 const rowOf = (q, press) => q.options.find((o) => pressTable(q.placement)[o.type] === press);
 const task = (db, track, name) => t.capture(db, { track, name }, 'cli');
 const complete = (db, key) => db.prepare("UPDATE records SET fields = json_set(fields, '$.status', 'done') WHERE key = ?").run(key);
@@ -336,13 +338,13 @@ test('a filing lands where its tier says, before the closing review, and a tier 
     const look = mk('The look', { after: [live.id] });
     w.taskUpdate(db, { id: station.id, inHand: true }, S5);
     const asked = runVerb(db, 'createRecord', { name: 'Tidy later', description: 'd', tier: 2, last, here: { before: [fix.id] } }, S5).asked;
-    assert.ok(q.show(db, asked.id, null).options.find((o) => o.type === 'b').getsYou.includes(look.id), 'the row names the end it waits on');
+    assert.ok(q.show(db, asked.id, null).options.find((o) => o.type === 'a').getsYou.includes(look.id), 'the row names the end it waits on');
     /* the card's head is the work's name whole, the ask names only the rows, and the why says what the work is, past where it was found */
     const long = 'Tidy the band rows so a long name wraps whole instead of ending in dots on a narrow pane, and the hover card shows it';
     const card = q.show(db, runVerb(db, 'createRecord', { name: long, tier: 2, last, here: { before: [fix.id] },
       description: 'Field bug from Sample (TR-9, 2026-12-01). The band cuts long names to dots. Fix: wrap them.' }, S5).asked.id, null);
     assert.deepEqual([card.name, card.ask.includes('Tidy the band'), card.gist.includes('Sample'), card.gist.includes('cuts long names')], [long, false, false, true], JSON.stringify(card));
-    const made = q.answer(db, { id: asked.id, pick: 'b' }, { user: 's5' }).placement.created;
+    const made = q.answer(db, { id: asked.id, pick: 'a' }, { user: 's5' }).placement.created;
     assert.deepEqual([made.after, made.before], [[look.id], []]);
   }
   /* a step whose after chain reaches the held track's last open work is its end, filed at once on every path;
@@ -421,16 +423,16 @@ test('a filing lands where its tier says, before the closing review, and a tier 
     /* with no here nothing on the held track waits, so the question offers the place asked, ready now, talk and drop, no do-it-here press */
     const bare = q.show(db, go({ last }).asked.id, null);
     assert.deepEqual([bare.options.map((o) => o.type).join(''), bare.pick, bare.placement.here, bare.options.some((o) => /this track/i.test(o.option))], ['abcd', 'a', null, false], via);
-    /* asked as a general question, its why the work and the reason, each row with what happens */
-    assert.ok(bare.kind === 'general' && bare.shape.why && bare.options.every((o) => o.getsYou), via + ' ' + JSON.stringify(bare.shape));
+    /* asked as a general question, its why the work and the reason, each row but the talk with what happens */
+    assert.ok(bare.kind === 'general' && bare.shape.why && bare.options.every((o) => o.getsYou || rowOf(bare, 'talk') === o), via + ' ' + JSON.stringify(bare.shape));
     if (via === 'create') assert.throws(() => q.answer(db, { id: bare.id, pick: 'e' }, { user: 's1' }), (e) => /no option e/.test(e.message), 'a letter the question lacks is refused, never read as talk');
     if (via === 'create') assert.equal(q.answer(db, { id: bare.id, pick: 'a' }, { user: 's1' }).placement.created.track, line.id, 'its a creates it where asked');
     if (via === 'create') {
       const first = () => t.trackView(db, { track: line.id }).readySet[0].id;
       /* a here naming no waiting task is ready now: its press files first, and the last's own ready row goes, being the same place */
       const nowQ = q.show(db, go({ last, here: {} }).asked.id, null);
-      assert.deepEqual([nowQ.options.map((o) => o.type).join(''), rowOf(nowQ, 'here') === nowQ.options[0], nowQ.placement.ready], ['abcd', true, undefined], JSON.stringify(nowQ.options));
-      assert.equal(q.answer(db, { id: nowQ.id, pick: 'a' }, { user: 's1' }).placement.created.id, first());
+      assert.deepEqual([nowQ.options.map((o) => o.type).join(''), rowOf(nowQ, 'here') === nowQ.options[1], nowQ.placement.ready], ['abcd', true, undefined], JSON.stringify(nowQ.options));
+      assert.equal(q.answer(db, { id: nowQ.id, pick: 'b' }, { user: 's1' }).placement.created.id, first());
       /* a question asked before the ruling for a before naming only the closing review (worded ready now) files first when pressed */
       const oldQ = q.show(db, go({ last }).asked.id, null);
       db.prepare("UPDATE records SET fields = json_set(json_remove(fields, '$.placement.asked.last', '$.placement.ready'), '$.placement.asked.before', json_array(?)) WHERE label = ?").run(review.id, oldQ.id);
@@ -457,23 +459,36 @@ test('a filing lands where its tier says, before the closing review, and a tier 
   const tasksNow = db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'task'").get().n;
   const offAsk = file({ tier: 3, track: other.id, whyElsewhere: why, here: { before: [two.id] } }).asked;
   assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind = 'task'").get().n, tasksNow);
-  /* asked for another project's track, the asked row names it by id, name and project, and the why names the held track */
+  /* asked for another project's track, the ask names it by id, name and project, and the held track */
   const awayQ = q.show(db, file({ tier: 4, track: away.id, whyElsewhere: 'this track ships the pane', here: { before: [two.id] } }).asked.id, null);
-  const awayRow = awayQ.options.find((o) => o.type === awayQ.pick).getsYou;
-  assert.ok([away.id, 'Away line', 'farside'].every((s) => awayRow.includes(s)) && !awayRow.includes('example.test') && awayQ.shape.why.includes('Held line'),JSON.stringify([awayRow, awayQ.shape.why]));
+  assert.ok([away.id, 'Away line', 'farside', line.id, 'Held line'].every((s) => awayQ.ask.includes(s)) && !awayQ.ask.includes('example.test') && ['Away line', 'farside'].every((s) => rowOf(awayQ, 'asked').option.includes(s)) && rowOf(awayQ, 'here').option.includes('Held line'), JSON.stringify(awayQ));
   /* the card says what the work is, what each answer does to it and what stays broken */
   const told = foldWork({ problem: 'The pane shows no code', change: 'show it', ifDropped: 'no second phone pairs', tier: 3, track: other.id, whyElsewhere: why, here: { before: [two.id] } });
   const workQ = q.show(db, file(told).asked.id, null), answerOf = (press) => JSON.stringify(rowOf(workQ, press));
-  assert.ok(['The pane shows no code', 'show it', why].every((s) => workQ.shape.why.includes(s)) && !workQ.shape.why.includes('no second phone'), workQ.shape.why);
-  assert.ok(answerOf('here').includes(two.id) && answerOf('asked').includes(other.id) && answerOf('drop').includes('no second phone pairs'), JSON.stringify(workQ.options));
+  assert.ok(['The pane shows no code', why.slice(1)].every((s) => workQ.shape.why.includes(s)) && !workQ.shape.why.includes('no second phone'), workQ.shape.why);
+  assert.ok(answerOf('here').includes(two.id) && answerOf('asked').includes(other.id) && /no second phone pairs/i.test(answerOf('drop')), JSON.stringify(workQ.options));
+  /* work filed onto another track goes before its next release, its answer names the tasks on both sides, and the
+     press lands it at that spot in the track's order; the relay's line names the same */
+  {
+    const [ahead, release] = [['Fix the scroll', {}], ['Next Sample release with the fixes', {}]].map(([name, p]) => runVerb(db, 'createRecord', { name, description: 'd', track: other.id, ...p }, 'cli'));
+    g.addEdge(db, { task: release.id, on: ahead.id, reason: 'in order' }, 'cli');
+    const loose = runVerb(db, 'createRecord', { name: 'Loose work', description: 'd', track: other.id }, 'cli');
+    const spotQ = q.show(db, file(told).asked.id, null), said = rowOf(spotQ, 'asked').getsYou;
+    assert.ok(said.indexOf(ahead.id) > 0 && said.indexOf(release.id) > said.indexOf(ahead.id) && !said.includes(loose.id), said);
+    const made = q.answer(db, { id: spotQ.id, pick: rowOf(spotQ, 'asked').type }, { user: 's1' }).placement.created;
+    const order = t.openOn(db, other.key).map((o) => o.id);
+    assert.deepEqual([made.before, order.indexOf(made.id)], [[release.id], order.indexOf(ahead.id) + 1], order.join(' '));
+    assert.ok([other.id, ahead.id, release.id].every((id) => placedRelay({ raw: { id: spotQ.id, created: made } }).includes(id)), JSON.stringify(made));
+    for (const x of [ahead, release, loose, made]) w.taskUpdate(db, { id: x.id, status: 'dropped' }, 'cli');
+  }
   /* only the user's own act settles it: a session's answer, drop or ruling writes nothing */
   assert.throws(() => q.answer(db, { id: offAsk.id, pick: 'b' }, S), (e) => e.message.includes('only the user answers it'));
   assert.throws(() => q.drop(db, { id: offAsk.id }, S), (e) => e.message.includes('only the user answers it'));
   const ruled = decide(db, { title: 'Put it where asked', words: offAsk.id + 'b', question: offAsk.id, global: true }, S);
   assert.ok(!ruled.answered && ruled.warning.includes(offAsk.id), JSON.stringify(ruled));
   assert.equal(q.show(db, offAsk.id, null).status, 'open');
-  /* the answer a creates it at here, on the held track, as the session that asked */
-  const atHere = q.answer(db, { id: offAsk.id, pick: 'a' }, { user: 's1' }).placement.created;
+  /* the no creates it at here, on the held track, as the session that asked */
+  const atHere = q.answer(db, { id: offAsk.id, pick: letterOf(q.show(db, offAsk.id, null), 'here') }, { user: 's1' }).placement.created;
   assert.deepEqual([atHere.track, atHere.before], [line.id, [two.id]]);
   /* the user's own command is never asked */
   assert.equal(runVerb(db, 'createRecord', { name: 'User put', description: 'd', tier: 3, track: other.id }, { session: 's1', user: 's1' }).track, other.id);
@@ -482,13 +497,18 @@ test('a filing lands where its tier says, before the closing review, and a tier 
   assert.ok(db.prepare('SELECT body FROM notes WHERE record = ?').all(other.key).some((n) => n.body.includes(three.id)), 'the note tells the track');
   /* the talk filing passes for the session that asked (or the track's holder) alone; another session is refused */
   const talked = file({ tier: 3, track: other.id, whyElsewhere: why, here: { before: [two.id] } }).asked.id;
-  q.answer(db, { id: talked, pick: 'c' }, { user: 's1' });
+  q.answer(db, { id: talked, pick: letterOf(q.show(db, talked, null), 'talk') }, { user: 's1' });
   const talk = { name: 'Settled', description: 'd', tier: 3, track: other.id, question: talked, words: 'put it on the other line' };
   assert.throws(() => runVerb(db, 'createRecord', talk, { session: 's7' }), (e) => e.message.includes(talked));
+  /* an old answered question that held the same number is not the one just talked through */
+  const older = q.register(db, { name: 'older', kind: 'general', ask: 'Go?', why: 'w', blocking: false, session: 's1', projectDir: 'C:/repos/my-app' }, null, { now: new Date('2026-01-01T12:00:00') });
+  q.answer(db, { id: older.key, note: 'yes' }, { user: 's1' }, { now: new Date('2026-01-02T12:00:00') });
+  const was = JSON.parse(db.prepare('SELECT fields FROM records WHERE key = ?').get(older.key).fields);
+  db.prepare('UPDATE records SET fields = ? WHERE key = ?').run(JSON.stringify({ ...was, id: talked, labelHistory: [talked + ' 2026-01-01'] }), older.key);
   assert.equal(runVerb(db, 'createRecord', talk, S).track, other.id);
   /* work a press's note names files once at the place that press settled, whatever place the filing names */
   const noted = file({ tier: 3, track: other.id, whyElsewhere: why, here: { before: [two.id] } }).asked.id;
-  q.answer(db, { id: noted, pick: 'b', note: 'also file one for the scroll stutter there' }, { user: 's1' });
+  q.answer(db, { id: noted, pick: letterOf(q.show(db, noted, null), 'asked'), note: 'also file one for the scroll stutter there' }, { user: 's1' });
   const second = { name: 'Scroll stutter', description: 'd', tier: 2, track: line.id, before: [two.id], question: noted, words: 'the scroll stutter' };
   assert.equal(runVerb(db, 'createRecord', second, S).track, other.id);
   assert.throws(() => runVerb(db, 'createRecord', second, S), (e) => /move or drop those tasks/.test(e.message));
@@ -593,10 +613,10 @@ test('closing a task files its leftovers at a real place and asks the rest of th
   assert.deepEqual(close.steps.map((x) => [x.step, Boolean(x.id), Boolean(x.asked)]), [[1, true, false], [2, false, true], [3, true, false], [4, false, true]]);
   assert.deepEqual([tasks(), questions()], [had + 2, 2]);
   assert.ok(JSON.stringify(runVerb(db, 'readRecord', work.id, null).journal).includes(docs.asked.id), 'the close note names the question');
-  /* the answer b files each where it was asked, as the session that left it */
+  /* the answer a files each where it was asked, as the session that left it */
   const user = { user: 's1' };
-  const docsMade = q.answer(db, { id: docs.asked.id, pick: 'b' }, user).placement.created;
-  const trayed = q.answer(db, { id: tray2.asked.id, pick: 'b' }, user).placement.created;
+  const docsMade = q.answer(db, { id: docs.asked.id, pick: 'a' }, user).placement.created;
+  const trayed = q.answer(db, { id: tray2.asked.id, pick: 'a' }, user).placement.created;
   assert.equal(runVerb(db, 'readRecord', trayed.id, null).whyElsewhere, 'the tray, not this line');
   assert.equal(runVerb(db, 'readRecord', guide.id, null).name, 'write the guide page');
   const struck = runVerb(db, 'taskBlock', { id: work.id }, null);

@@ -12,7 +12,7 @@ import { letTrackGo, mayLetGo } from "./letGo";
 import { usePanel, type PanelData } from "./panelContext";
 import { foldScope } from "./paneContext";
 import { gatesOf } from "./questionDesk";
-import { RecordLink, RecordNumber, taskWords } from "./RecordLink";
+import { RecordLink, RecordNumber, taskWords, WithNumbers } from "./RecordLink";
 import { Meter, StepBar } from "./SharedParts";
 import { stateColors } from "./stateColors";
 import { StationMark, type MarkKind } from "./StationRow";
@@ -211,7 +211,7 @@ export function ThisTrack({ board, openMap }: { board: Board; openMap: (target?:
               return <TaskLine key={task.id} id={task.id} name={task.name} review={rows.get(task.id)?.review} steps={stepsOf(track, task.id)}
                 mark={asks ? "asks" : task.unconfirmed ? "unconfirmed" : "running"} open={() => openMap({ record: task.id })}
                 note={asks ? <span className={stateColors.needsYou.ink}>Waits for your answer</span> : task.unconfirmed ? <span className={stateColors.needsYou.ink}>{taskWords.unconfirmed[0]}</span> :
-                  by || step ? <>{by && <bdi className="text-muted-foreground">{by}{step && ". "}</bdi>}{step && <span className={stateColors.running.ink}>{step}</span>}</> : undefined} />;
+                  by || step ? <>{by && <bdi className="text-muted-foreground">{by}{step && ". "}</bdi>}{step && <span className={stateColors.running.ink}><WithNumbers within tabIndex={-1} look="text-xs">{step}</WithNumbers></span>}</> : undefined} />;
             })}</ul> : <p className={"px-1.5 " + muted}>{track.inHand ? "Nothing is being worked on right now." : "This board does not say which tasks are being worked on."}</p>}
             {work.length > 4 && <button type="button" className={more} onClick={() => openMap({ section: "map" })}>{work.length - 4} more on the map</button>}
           </section>

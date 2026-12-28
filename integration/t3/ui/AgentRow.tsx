@@ -178,7 +178,7 @@ export function AgentRow({ agent, actions, readings, layout = "two", task, held,
   const footer = any ? <div className="flex flex-wrap gap-1.5 border-t border-foreground/10 px-3.5 py-2.5">{buttons(boxed)}</div> : null;
   const card = <Details agent={agent} reading={reading} measured={measured} task={task} held={held} now={now} footer={footer} />;
   return <div role="listitem" data-askerdo-agent={agent.state} style={{ paddingInlineStart: 8 + indent }}
-    className={"group/agent relative rounded-lg py-1.5 pe-2 text-xs tabular-nums " + (top ? "" : waits ? "bg-amber-500/10" : "hover:bg-foreground/5 focus-within:bg-foreground/5")}>
+    className={"group/agent relative rounded-lg py-1.5 pe-2 text-xs tabular-nums " + (top ? "" : waits ? "bg-amber-500/10" : "hover:bg-foreground/5 has-focus-visible:bg-foreground/5")}>
     <div className={"flex min-w-0 gap-2.5 " + (narrow || top ? "items-start" : "items-center")}>
       <AgentHead logo={agent.logo} {...headOf(agent, reading, measured, now)} size={one ? 24 : 30} />
       <div className="min-w-0 flex-1">{top}<HoverCard pin label={agent.name + " details"} card={card}>
@@ -222,7 +222,7 @@ export function AgentRow({ agent, actions, readings, layout = "two", task, held,
         <button type="button" className={amberButton + (one ? " -ms-0.5 w-[4.75rem]" : narrow ? " self-center" : "")} aria-label={"Open " + agent.name} onClick={() => actions.open!(agent)}>Open</button></Tooltip>}
     </div>
     {any && !waits && !writing && <span data-askerdo-agent-actions="" className={"absolute end-1.5 flex gap-0.5 rounded-lg border border-foreground/10 bg-popover p-0.5 text-popover-foreground shadow-sm pointer-coarse:hidden " + (one ? "top-1 " : top ? "bottom-1 " : "top-0 ") +
-      (stop.state === "ready" ? "pointer-events-none opacity-0 group-focus-within/agent:pointer-events-auto group-focus-within/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100" : "")}>
+      (stop.state === "ready" ? "pointer-events-none opacity-0 group-has-focus-visible/agent:pointer-events-auto group-has-focus-visible/agent:opacity-100 group-hover/agent:pointer-events-auto group-hover/agent:opacity-100" : "")}>
       {buttons(action)}</span>}
     {writing && agent.writable && actions?.message && <MessageBox agent={agent} send={actions.message} onClose={() => setWriting(false)} />}
     {stop.error && <p role="alert" className={"ps-10 pt-1 " + stateColors.failed.ink}>{stop.error}</p>}

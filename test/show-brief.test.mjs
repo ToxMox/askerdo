@@ -50,6 +50,11 @@ test('on a board show prints a task block or the brief form by default and names
   for (const out of [brief.out, full.out, (await show('--section', 'checklist')).out]) {
     assert.ok(/1 \[x\] draft the levels/.test(out) && /2 \[ \] cut the journal/.test(out), out);
   }
+  /* an update names only the steps it touched, by number, and the count; printed or as JSON */
+  const ticked = await cli('task', 'update', t.id, '--check-done', '2: a word', '--check-add', 'name the cut');
+  assert.ok(/2 of 3/.test(ticked.stdout) && /2\. \[x\] cut the journal/.test(ticked.stdout) && /3\. \[ \] name the cut/.test(ticked.stdout) && !ticked.stdout.includes('draft the levels'), ticked.stdout + ticked.stderr);
+  const struck = JSON.parse((await cli('check', 'strike', t.id, '3', '--why', 'not needed', '--json')).stdout);
+  assert.deepEqual([struck.progress, struck.items.map((i) => i.n)], ['2 of 2', [3]]);
   /* task block reads several tasks in one call, a block each */
   const t2 = await boardCall('createRecord', { kind: 'task', name: 'Second read', workstream: ws.id, description: 'Two.', wake: '2099-01-01' }, { env });
   const two = await cli('task', 'block', t.id, t2.id, '--json');

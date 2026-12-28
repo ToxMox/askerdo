@@ -346,7 +346,7 @@ export function TrackMap({ track, textQuestions = [], decisions = [], target, an
   function stop(task: Row, station?: Station, wide = 1) {
     const { words, tone } = stateOf(task), mark = markOf(task), on = task.id === row?.id, frees = dependents(task.id).length;
     const step = track.work?.find(work => work.id === task.id)?.checks.find(check => check.state === "current")?.text;
-    const doing = task.state === "running" && step ? step : <WithNumbers within tabIndex={-1} look="text-xs">{words}</WithNumbers>;
+    const doing = <WithNumbers within tabIndex={-1} look="text-xs">{task.state === "running" && step ? step : words}</WithNumbers>;
     return <StationRow key={task.id} id={task.id} station={station} width={wide} lit={lit} dim={!!related && !related.has(task.id)}
       data-askerdo-state={mark} mark={<StationMark kind={mark} review={task.review} look={task.look} />}
       details={on && !side ? pane(task) : undefined}>

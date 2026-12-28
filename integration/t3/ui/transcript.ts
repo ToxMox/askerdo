@@ -18,8 +18,8 @@ export function localNumber(item: Record<string, unknown>) {
 export type TranscriptAnswer = {
   id: string; name: string; ask: string; pick: string; choice: string; note: string;
   amended?: boolean;
-  // filed: the task a placement question's answer made or moved, and its track.
-  board?: { test: boolean; track: string; requestId?: string | undefined; filed?: { task: string; track: string } | undefined } | undefined;
+  // filed: the task a placement question's answer made or moved, its track, and its spot there in words that open with the track.
+  board?: { test: boolean; track: string; requestId?: string | undefined; filed?: { task: string; track: string; where?: string | undefined } | undefined } | undefined;
 };
 
 // A model-supplied question, choice or name stays quoted data. A note is
@@ -58,7 +58,7 @@ export function transcriptText({ id, name, ask, pick, choice, note, board, amend
       (board.requestId !== undefined && (typeof board.requestId !== "string" || !reference.test(board.requestId))) ||
       (!pick && (board.test || board.requestId !== undefined)) :
       !localLabel(id)) return "";
-  const filed = board?.filed;
+  const filed = board?.filed, spot = filed?.where && filed.track && line(filed.where) && filed.where.startsWith(filed.track + " ") ? filed.where : filed?.track;
   if (filed && (board.test || !taskId.test(filed.task) || !(filed.track === "" || trackId.test(filed.track)))) return "";
   const validText = board ? boardText : line;
   if (!line(name) || !validText(ask) || typeof note !== "string" || (board ? !boardNote(note) : note.length > 512) ||
@@ -68,7 +68,7 @@ export function transcriptText({ id, name, ask, pick, choice, note, board, amend
   const label = id + " (" + quote(name) + ")";
   const token = pick && id.replace(/^Q/, "") + pick;
   const said = answerLine(label, token, choice && quote(choice), note && quote(note), amended);
-  return said ? heading + " · " + quote(ask) + "\n" + said + (filed ? "\nThe work is on the board as " + filed.task + (filed.track && " on " + filed.track) + "." : "") : "";
+  return said ? heading + " · " + quote(ask) + "\n" + said + (filed ? "\nThe work is on the board as " + filed.task + (spot && " on " + spot) + "." : "") : "";
 }
 
 const literal = String.raw`"(?:[^"\\]|\\.)*"`;
@@ -76,7 +76,7 @@ const first = new RegExp("^(?:AskerDo|(Test board|Board)(?: (TR-[1-9]\\d{0,8}))?
 const second = new RegExp("^I answered ([LQ][1-9]\\d{0,9}(?:\\.\\d{1,6})?) \\((" + literal +
   ")\\): (?:(L?\\d{1,10}(?:\\.\\d{1,6})?[a-z]), (" + literal + ")\\.(?: My note: (" + literal + "))?|(" + literal + "))$");
 
-const third = /^The work is on the board as (T-[1-9]\d{0,8})(?: on (TR-[1-9]\d{0,8}))?\.$/;
+const third = /^The work is on the board as (T-[1-9]\d{0,8})(?: on ((TR-[1-9]\d{0,8})(?: [^\n]+)?))?\.$/;
 
 // Parse only our own complete lines. Reformatting checks the repeated
 // number, canonical quoting and the distinction between a note and a pick.
@@ -96,7 +96,7 @@ export function readTranscript(text: string): TranscriptAnswer | undefined {
       id: body[1], name: JSON.parse(body[2]), ask: JSON.parse(head[4]),
       pick: body[3]?.slice(-1) ?? "", choice: body[4] ? JSON.parse(body[4]) : "",
       note: JSON.parse(body[5] ?? body[6] ?? '""'),
-      ...(head[1] && { board: { test: head[1] === "Test board", track: head[2] ?? "", requestId: head[3], ...(filed && { filed: { task: filed[1]!, track: filed[2] ?? "" } }) } }),
+      ...(head[1] && { board: { test: head[1] === "Test board", track: head[2] ?? "", requestId: head[3], ...(filed && { filed: { task: filed[1]!, track: filed[3] ?? "", ...(filed[2] !== filed[3] && { where: filed[2] }) } }) } }),
     };
     if (transcriptText(value) === text) return value;
   } catch { return; }

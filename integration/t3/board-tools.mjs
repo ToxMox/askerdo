@@ -9,7 +9,7 @@ const sys = wordsFor(process.platform);
 
 const SHELL = 'node "$HOME/.claude/askerdo/cli.mjs"';
 // The same work from the chat's shell, which knows the chat where its tool process does not.
-const SAME = { ask: 'register', answer: 'answer Qn --pick a', decide: 'decide', note: 'note T-n', fact: 'knowledge new --type gotcha --title "..."', undo: 'undo K-n', task_update: 'task update T-n',
+const SAME = { ask: 'register', answer: 'answer Qn --pick a', take_back: 'take-back Qn --reason "..."', decide: 'decide', note: 'note T-n', fact: 'knowledge new --type gotcha --title "..."', undo: 'undo K-n', task_update: 'task update T-n',
   place: 'task create --tier 2', handoff_write: 'handoff write TR-n', handoff_update: 'handoff update TR-n', override_request: 'override request', review_covers: 'review covers', coverage: 'coverage TR-n',
   task_brief: 'task brief T-n --role <role>' };
 const reply = (text, isError) => ({ content: [{ type: 'text', text }], ...(isError ? { isError } : {}) });

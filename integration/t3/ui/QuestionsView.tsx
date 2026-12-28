@@ -1,4 +1,4 @@
-import { ChevronRight, CircleCheck, MessageCircleQuestion, Moon } from "lucide-react";
+import { ChevronRight, CircleCheck, MessageCircleQuestion, Moon, Undo2 } from "lucide-react";
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ProjectIcon } from "./t3Parts";
 import { savedKey } from "./asked";
@@ -42,7 +42,7 @@ function DeskQuestions({ desk, history, readAnswers }: { desk: Desk; history?: R
   const state = useDeskState(desk);
   const root = useRef<HTMLDivElement>(null);
   const [folds, fold] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [all, showAll] = useState(false);
+  const [all, showAll] = useState(false), [allBack, showBack] = useState(false);
   const wanted = target?.view === "Questions" ? target.record : undefined;
   const open = (id: string, otherwise = false) => folds.get(id) ?? (otherwise || wanted === id);
   const toggle = (id: string, now: boolean) => () => fold(new Map(folds).set(id, !now));
@@ -66,6 +66,8 @@ function DeskQuestions({ desk, history, readAnswers }: { desk: Desk; history?: R
   const answered = desk.answered.filter(row => !done.has(row.id) && !cut.includes(row));
   const saved = desk.asked ?? [], savedOpen = open("saved");
   const asleep = desk.asleep.filter(row => !waiting.has(row.id));
+  const back = desk.dropped.filter(row => row.takenBack).sort((a, b) => (b.takenBack!.at ?? 0) - (a.takenBack!.at ?? 0));
+  const backShown = allBack || back.findIndex(row => row.id === wanted) > 2 ? back : back.slice(0, 3);
   const shown = all || (wanted && others.some(card => card.id === wanted)) ? others : others.slice(0, 8);
   const favicon = (card: AskCard) => t3Project && (!card.project || card.project === project?.page?.project) ?
     <ProjectIcon project={t3Project} className="size-3.5 shrink-0" /> : undefined;
@@ -104,6 +106,12 @@ function DeskQuestions({ desk, history, readAnswers }: { desk: Desk; history?: R
       <SectionHeading title="Asleep" note={<span className={"text-[0.75rem] " + muted}>{many(asleep.length, "question")}</span>} />
       <ul className={list}>{asleep.map(row => <Row key={row.id} desk={desk} id={row.id} name={row.name} open={open(row.id)} toggle={toggle(row.id, open(row.id))}
         lead={<Moon aria-hidden="true" className={"size-3.5 shrink-0 " + muted} />} sub={<bdi className="truncate">{row.wakes}</bdi>} />)}</ul>
+    </section>}
+    {back.length > 0 && <section aria-label="Taken back" className="space-y-2">
+      <SectionHeading title="Taken back" note={<span className={"text-[0.75rem] " + muted}>{many(back.length, "question")}</span>} />
+      <ul className={list}>{backShown.map(row => <Row key={row.id} desk={desk} id={row.id} name={row.name} open={open(row.id)} toggle={toggle(row.id, open(row.id))}
+        lead={<Undo2 aria-hidden="true" className={"size-3.5 shrink-0 " + muted} />} note={<QuestionAge at={row.takenBack!.at} />} sub={<bdi className="truncate">{row.takenBack!.reason}</bdi>} />)}</ul>
+      {backShown.length < back.length && <button type="button" className={pressable + " px-2 py-1 font-medium"} onClick={() => showBack(true)}>Show {back.length - backShown.length} more</button>}
     </section>}
     {(answered.length > 0 || !!history) && <section aria-label="Answered" className="space-y-2">
       <h3><button type="button" data-askerdo-target="answered" aria-expanded={answersOpen} onClick={toggle("answered", answersOpen)}

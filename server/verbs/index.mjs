@@ -18,7 +18,7 @@ import {
   reinstateKnowledge, retireKnowledge, taskUpdate, waitsOn,
 } from './work.mjs';
 import {
-  answer, drop, editQuestion, list, namesLine, peekOpenQuestions, peekSessionScope, register, show, snooze, subscribe, surface, wake,
+  answer, drop, editQuestion, list, namesLine, peekOpenQuestions, peekSessionScope, register, show, snooze, subscribe, surface, takeBack, wake,
 } from './questions.mjs';
 import { answerTold } from './answer-told.mjs';
 import { search } from './search.mjs';
@@ -50,7 +50,7 @@ const resolveLegacy = (db, input) => {
 };
 
 const GROUPS = [
-  { register, answer, drop, snooze, wake, surface, subscribe, show, list, peekOpenQuestions, peekSessionScope, namesLine, editQuestion, answerTold },
+  { register, answer, drop, takeBack, snooze, wake, surface, subscribe, show, list, peekOpenQuestions, peekSessionScope, namesLine, editQuestion, answerTold },
   /* a session's task names its place (work.mjs fileRecord); the board's own callers use createRecord */
   { createRecord: fileRecord, editRecord, taskUpdate, closeRecord, reopenRecord, noteRecord, createKnowledge, supersedeKnowledge, readRecord, listWork, waitsOn, heldTask },
   { addEdge, removeEdge, addItem, checkItem, moveItem, strikeItem },

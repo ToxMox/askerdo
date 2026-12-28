@@ -11,7 +11,7 @@ const two = (n) => String(n).padStart(2, '0');
 /* the console's past tense for a verb (tray/src/console_view.rs), with the store's other verbs */
 const VERB_WORDS = {
   create: 'created', update: 'updated', edit: 'edited', answer: 'answered', amend: 'amended', close: 'closed',
-  reopen: 'reopened', note: 'noted', drop: 'dropped', snooze: 'snoozed', wake: 'woke', surface: 'surfaced',
+  reopen: 'reopened', note: 'noted', drop: 'dropped', 'take-back': 'taken back', snooze: 'snoozed', wake: 'woke', surface: 'surfaced',
   subscribe: 'subscribed', link: 'linked', unlink: 'unlinked', delete: 'deleted', bind: 'bound', handoff: 'handed off', join: 'joined', bypass: 'switched',
   /* a profile line's kind is profile, so its verb words only the act */
   'profile-define': 'defined', 'profile-edit': 'edited', 'profile-add': 'added', 'profile-remove': 'removed',
@@ -165,7 +165,7 @@ export function feedEntry(l, wsNames = {}) {
   const word = hand || (l.verb === 'run' && agentWord(l.changes)) || (l.kind === 'override' && l.verb === 'override' ? overrideWord(l.changes) : verbWord(l.verb));
   const project = lastPart(String(l.project || '').replace(/\\/g, '/'));
   const ws = l.ws ? (wsNames && wsNames[l.ws]) || l.ws : '';
-  const said = status && l.verb !== 'create' && !word.includes(status) && status !== HAND_STATUS[hand];
+  const said = status && !['create', 'take-back'].includes(l.verb) && !word.includes(status) && status !== HAND_STATUS[hand];
   const act = l.kind + ' ' + word + (said ? ', now ' + status : '');
   /* a name that only repeats the id (a profile's) draws once */
   const name = flat(l.name) === String(l.id) ? '' : flat(l.name);

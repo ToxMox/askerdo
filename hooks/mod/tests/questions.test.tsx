@@ -521,6 +521,14 @@ describe('the ask tool\'s decision fields', () => {
     await $.prompt.submit({ text: 'Q600 a' })
     const named = await w.call($, { tool: 'mcp__askerdo__answer', id: 'Q600', pick: 'a' })
     expect([String(early.deny).includes('press its card'), String(named.result).includes('600a'), w.last('answer').args.includes('--user')]).toEqual([true, true, true])
+    /* where found work goes also takes the user's plain words, once they really typed them */
+    w.questions.push({ id: 'Q601', name: 'the color fix', labels: ['placement'], created: new Date(Date.now() - 1000).toISOString(), options, placed: { outcome: 'talk' } })
+    const plain = { tool: 'mcp__askerdo__answer', id: 'Q601', pick: 'b', words: 'put it in the field bugs track' }
+    const unsaid = await w.call($, plain)
+    await $.prompt.submit({ text: 'It belongs with the scanner faults. So put it in the Field Bugs track, please.' })
+    const said = await w.call($, plain)
+    expect([/refused/.test(String(unsaid.deny)), said.deny, String(said.result).includes('undo Q601')]).toEqual([true, undefined, true])
+    expect(w.last('answer').args.includes('--words')).toBe(true)
   })
 
   test('a subagent\'s ask registers nothing and goes to the session that dispatched it', async ($: any, on: any) => {

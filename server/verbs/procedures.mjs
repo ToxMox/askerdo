@@ -4,7 +4,7 @@
    lint and git stay in lib/procedures.mjs) and hands the result in here. */
 import { tx } from '../db.mjs';
 import { actorOf, addNote, changesOf, guardHeadings, kebab, labelOf, logRow, mintKey, orderFields, putRecord } from '../records.mjs';
-import { UsageError, endingStamps, loadEntry as recordByKey, lookupFor, pickLabel, resolveRecord } from './labels.mjs';
+import { UsageError, endingStamps, loadEntry as recordByKey, lookupFor, pickLabel, resolveRecord, theRecord } from './labels.mjs';
 import {
   PROC_DIR, SCRIPT_AFTER, cardForFile, cardView, cardsOfProject, fileTriggerText, findCardIn, foreign, isAbsolute,
   normPath, ofRepo, sameDir,
@@ -245,7 +245,7 @@ function outcomeOf(db, result, { fixed, oneOff, filed }) {
     return { kind, ref: v.toLowerCase() };
   }
   if (kind === 'one-off') return { kind, ref: v };
-  const rec = resolveRecord(db, v, { kinds: ['task'] });
+  const rec = theRecord(db, v, { kinds: ['task'] });
   if (!rec) throw new UsageError('--filed names the task you filed: no task ' + v);
   const id = rec.fields.id;
   if (ENDED.includes(rec.fields.status)) throw new UsageError(id + ' is ' + rec.fields.status + ': --filed names open work');

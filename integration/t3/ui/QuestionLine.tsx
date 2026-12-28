@@ -21,7 +21,7 @@ import { HoverCard, Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, violet } from "./palette";
 import type { ProjectData } from "./panelContext";
 import type { ProjectDetail, ProjectOption, ProjectQuestion } from "./project";
-import { RecordNumber } from "./RecordLink";
+import { RecordNumber, WithNumbers } from "./RecordLink";
 import { focusRing, muted, rule } from "./styles";
 
 export type LineSource =
@@ -140,11 +140,12 @@ function Details({ facts, reason }: { facts: Facts; reason: string | undefined }
       <bdi className="block text-[0.8125rem] font-semibold leading-snug">{name}</bdi>
       {ask && ask !== name && <bdi className="mt-0.5 line-clamp-6 whitespace-pre-line">{ask}</bdi>}
     </div>
-    {why && <bdi className={"line-clamp-4 " + muted}>{why}</bdi>}
+    {detail?.points ? detail.points.map(({ label, text }) => <p key={label} className="line-clamp-4"><span className="font-semibold">{label}:</span> <bdi className={muted}>{text}</bdi></p>) :
+      why && <bdi className={"line-clamp-4 " + muted}>{why}</bdi>}
     {detail?.where && <p><span className={muted}>Where{" "}</span><bdi>{detail.where}</bdi></p>}
     {steps.length > 0 && <div className={rule}>
       <p className={muted}>{facts.kind === "go" ? "What would run" : facts.kind === "look" ? "What to try" : "Before you answer"}</p>
-      <ol className="list-decimal space-y-0.5 ps-4">{steps.slice(0, 5).map((step, i) => <li key={i}><bdi>{step.text}</bdi>
+      <ol className="list-decimal space-y-0.5 ps-4">{steps.slice(0, 5).map((step, i) => <li key={i}><bdi><WithNumbers look="">{step.text}</WithNumbers></bdi>
         {step.oneWay && <span className={"ms-1 font-medium " + amber}>can't be undone</span>}</li>)}</ol>
       {steps.length > 5 && <p className={muted}>and {steps.length - 5} more</p>}
     </div>}
@@ -168,7 +169,7 @@ function OptionCard({ option, facts, note, sends }: { option: ProjectOption; fac
       {facts.id && <span className={"font-mono text-[0.75rem] " + muted}>{letter(facts.id, option.type)}</span>}
     </div>
     {facts.pick === option.type && <p className={"flex items-center gap-1.5 font-medium " + sky.ink}>
-      <Star aria-hidden="true" className="size-3.5 fill-current" />Recommended</p>}
+      <Star aria-hidden="true" className="size-3.5 fill-current" />My pick</p>}
     {option.then && <bdi className="block">{option.then}</bdi>}
     {option.catch && <p className={amber}>The catch: <bdi>{option.catch}</bdi></p>}
     {note && <p className={"border-t border-foreground/10 pt-1.5 text-[0.75rem] " + muted}>{note}</p>}

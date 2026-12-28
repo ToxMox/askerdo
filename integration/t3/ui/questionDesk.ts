@@ -7,12 +7,12 @@ import type { Choice, Panel } from "./desktop";
 import type { AnsweredQuestion, ProjectClient, ProjectDetail, ProjectOption, ProjectQuestion, ProjectSaved, Seen, SetAside, TypedAnswer } from "./project";
 import { keepDrafts, readDrafts, type Draft, type Drafts } from "./drafts.ts";
 import { beat, standingOf, type Standing } from "./standing.ts";
-import { alreadySaid, postText, type AnswerPost, type Post, type SavedRow } from "./thread.ts";
+import { alreadySaid, postText, type AnswerPost, type DroppedRow, type Post, type SavedRow } from "./thread.ts";
 import { cleanNote } from "./transcript.ts";
 
 export type Kind = ProjectQuestion["kind"];
 export type AskCard = {
-  id: string; name: string; kind: Kind; blocking: boolean; ask: string; because: string; pick: string | null;
+  id: string; name: string; title?: string | undefined; kind: Kind; blocking: boolean; ask: string; because: string; pick: string | null;
   options: ProjectOption[]; detail?: ProjectDetail | undefined;
   waiting: { id: string; name?: string }[];
   prior?: { why: string; rulings: { id: string; name: string; quote: string; declined: string[] }[] } | undefined;
@@ -134,8 +134,8 @@ export function deskStore(chat: string) {
 
 export function cardOf(question: ProjectQuestion, client: ProjectClient): AskCard | undefined {
   if (question.readOnly !== undefined) return;
-  const { id, name, kind, blocking, ask, because, pick, options, detail, prior, grants, placement, files, back, askedAt, from, waiting = [] } = question;
-  return { id, name, kind, blocking, ask, because, pick, options, detail, prior, grants, files, back, askedAt, waiting,
+  const { id, name, title, kind, blocking, ask, because, pick, options, detail, prior, grants, placement, files, back, askedAt, from, waiting = [] } = question;
+  return { id, name, title, kind, blocking, ask, because, pick, options, detail, prior, grants, files, back, askedAt, waiting,
     ...(placement && { placement }), track: from.track, trackName: from.trackName, project: from.project, pc: from.pc, mine: from.thisChat,
     receipt: question.receipt ?? JSON.stringify([id, name, ask, options]), via: { question, client } };
 }
@@ -244,7 +244,7 @@ async function save(host: DeskHost, card: AskCard, draft: Draft, change: boolean
     return;
   }
   const { to, already, post } = result, filed = post?.filed;
-  const more = filed ? " " + (card.files?.name ?? "The task") + " is now " + filed.task + (filed.track ? " on " + filed.track : "") + "." :
+  const more = filed ? " " + (card.files?.name ?? "The task") + " is now " + filed.task + (filed.track ? " on " + (filed.where || filed.track) : "") + "." :
     result.notFiled ? " The task was not filed: " + result.notFiled : "";
   const settle: Told["settle"] = (detail, extra = {}) => store.settle({ ...base, state: "saved", detail: detail + more, ...extra });
   if (post) { settle("Saved. Telling the thread."); return { post, settle }; }
@@ -412,7 +412,7 @@ export type Desk = {
   answered: readonly (AnsweredQuestion & { untold?: true })[]; client?: ProjectClient | undefined;
   // wake: empty once it is awake, else why not.
   asleep: readonly ({ id: string; name: string; wakes: string; wake: () => Promise<string> } & Shape)[];
-  dropped: readonly (Seen & { name: string } & Shape)[];
+  dropped: readonly (Seen & { name: string; takenBack?: DroppedRow["takenBack"] } & Shape)[];
   typed: readonly TypedAnswer[];
   // What the thread saved by itself, and the reply each belongs under.
   asked?: readonly SavedRow[] | undefined; askedAt?: AskedPlaces | undefined;

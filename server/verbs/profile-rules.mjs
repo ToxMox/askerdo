@@ -248,7 +248,7 @@ function contractFamily() {
     'contract.decision': {
       kind: 'bool', def: true, label: 'Question shapes', takes: 'reply',
       line: 'A question comes in the shape of its kind, with a token to answer.',
-      changes: 'A look, a choice, a go-ahead and a general question each have their own layout, ending in a table where each answer has what happens, its catch and a short token you answer with. Off, a question the session writes itself gives its options in prose.',
+      changes: 'A look, a choice, a go-ahead and a general question each have their own layout, with the answers as a list: each has a short token you answer with, what happens and its catch. Off, a question the session writes itself gives its options in prose.',
       example: { kind: 'pair', a: ['Off', 'Either put the tab first, near Home, or last, keeping the order.'], b: ['On', 'Choice: where should the tab go?\na  first  near Home\nb  last  keeps the order\nAnswer with a or b.'] },
     },
     'contract.diff': {
@@ -591,7 +591,7 @@ export function parseRecordWith(lookup, raw) {
   if (!s) throw new UsageError('a record is default, a WS-n, T-n or TR-n id, or a project directory');
   if (s.toLowerCase() === 'default') return { level: 'default', key: 'default' };
   if (/^k-\d+$/i.test(s)) throw new UsageError(s.toUpperCase() + ' is a knowledge record; profiles go on default, a project, WS-n, T-n or TR-n');
-  const label = /^(ws|p|t|th|tr)-\d+$/i.test(s) ? s.toUpperCase() : null;
+  const label = /^(ws|p|t|th|tr)-\d+(@\d{4}-\d{2}-\d{2})?$/i.test(s) ? s.toUpperCase() : null;
   if (label || isKey(s)) {
     const row = lookup(s);
     if (row && KIND_LEVEL[row.kind]) return { level: KIND_LEVEL[row.kind], key: row.label, ref: row.key, row };

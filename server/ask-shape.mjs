@@ -6,8 +6,7 @@ export const KIND_WORDS = Object.freeze({ look: 'Look', choice: 'Choice', go: 'G
 export const KIND_EMOJI = Object.freeze({
   look: String.fromCodePoint(0x1F440), choice: String.fromCodePoint(0x1F500), go: String.fromCodePoint(0x25B6, 0xFE0F), general: String.fromCodePoint(0x1F4AC),
 });
-const PIN = String.fromCodePoint(0x1F4CD), DONE = String.fromCodePoint(0x2705), LOCK = String.fromCodePoint(0x1F512), WARN = String.fromCodePoint(0x26A0, 0xFE0F);
-const MID = ' · ';
+const WARN = String.fromCodePoint(0x26A0, 0xFE0F);
 
 /* a look asks for the user's own judgment, so the board supplies its two verdicts and no pick */
 export const LOOK_ANSWERS = Object.freeze([
@@ -195,10 +194,10 @@ export function catchOf(costs, undo) {
 /* an older answer's folded slots, in their fixed order; the headline has no label of its own */
 export const SLOTS = Object.freeze([['headline', ''], ['whyPick', 'Why pick it'], ['whyNot', 'Why not'], ['undo', 'Undo']]);
 
-/* the top line's two facts, derived where the session left them out */
-const gatesWait = (gates) => (gates.length === 1 ? gates[0] + ' waits on this'
-  : gates.length === 2 ? gates[0] + ' and ' + gates[1] + ' wait on this'
-    : gates[0] + ', ' + gates[1] + ' and ' + (gates.length - 2) + ' more wait on this');
+/* what waits and how hard it is to undo, derived where the session left them out */
+const gatesWait = (gates) => (gates.length === 1 ? gates[0] + ' waits for your answer'
+  : gates.length === 2 ? gates[0] + ' and ' + gates[1] + ' wait for your answer'
+    : gates[0] + ', ' + gates[1] + ' and ' + (gates.length - 2) + ' more wait for your answer');
 export function factsOf(q) {
   const src = q || {};
   const f = fieldOf(src);
@@ -245,11 +244,34 @@ export function shapeOf(q) {
   return { kind: kind || 'general', legacy, ask: flat(src.ask), name: flat(src.name), blocking: src.blocking === true, facts: factsOf(src), body, answers, pick };
 }
 
+/* A name short enough to read in a line: its first clause when that says enough, else cut between words. */
+const SMALL_END = /[\s,;:(-]+(?:a|an|the|of|with|after|before|is|are|in|on|to|for|and|or|by|from|that|its|at|as)?$/i;
+export function shortLine(text, max = 48) {
+  const s = flat(text).replace(/^field-bug:\s*/i, '');
+  if (s.length <= max) return s;
+  const lead = s.split(/[:;(]\s*|\.\s/)[0].trim();
+  if (lead.length >= 12 && lead.length <= max) return lead;
+  let cut = s.slice(0, max);
+  cut = /\s/.test(s[max]) ? cut : cut.replace(/\s+\S*$/, '');
+  for (let was = ''; was !== cut;) { was = cut; cut = cut.replace(SMALL_END, ''); }
+  return cut + '…';
+}
+
+/* The labelled points a board-worded why holds ("What's wrong: ... Why there: ..."), each to stand on its own
+   line; none for a why in plain sentences. */
+const POINT = /(?:^|\s+)(What's wrong|The idea|Why there|Why last|Why it waits):\s+/;
+export function pointsOf(why) {
+  const parts = flat(why).split(POINT);
+  if (parts.length < 3 || parts[0]) return [];
+  return parts.slice(1).reduce((out, x, i) => (i % 2 ? (out.at(-1).text = x, out) : [...out, { label: x, text: '' }]), []);
+}
+
 /* the answers' letters, a look's two included */
 export const answerLetters = (q) => shapeOf(q).answers.map((a) => a.type);
 
 const numbered = (list) => list.map((x, i) => (i + 1) + '. ' + x).join('\n');
-const labelled = (lead, label, ls) => (!ls.length ? '' : ls.length === 1 ? lead + '**' + label + ':** ' + ls[0] : lead + '**' + label + ':**\n' + ls.map((l) => '- ' + l).join('\n'));
+const labelled = (label, ls) => (!ls.length ? '' : ls.length === 1 ? '**' + label + ':** ' + ls[0] : '**' + label + ':**\n\n' + bullets(ls));
+const steps = (label, ls) => (ls.length ? '**' + label + ':**\n\n' + numbered(ls) : '');
 const runLine = (r) => r.step + (r.note ? ': ' + r.note : '');
 /* a try item on one line: its action, its own stop dropped before the colon, then what to expect */
 export const tryLine = (t) => { const d = flat(t && t.do), e = flat(t && t.expect); return e ? d.replace(/[.!?;:,]+$/, '') + ': ' + e : d; };
@@ -273,7 +295,9 @@ export function gistOf(shape, kind) {
     if (linesOf(s.checked).length) out.push('**Checked:** ' + linesOf(s.checked).join('; '));
     if (linesOf(s.unchecked).length) out.push('**Not checked:** ' + linesOf(s.unchecked).join('; '));
   } else {
-    if (flat(s.why)) out.push(flat(s.why));
+    const points = pointsOf(s.why);
+    if (points.length) out.push(...points.map((x) => '**' + x.label + ':** ' + x.text));
+    else if (flat(s.why)) out.push(flat(s.why));
     if (linesOf(s.steps).length) out.push('**Steps:**', numbered(linesOf(s.steps)));
   }
   out.push(...linesOf(s.board));
@@ -293,70 +317,70 @@ export function legacyOf(p) {
   };
 }
 
-/* the header that opens the block, labels it on the phone and is where the desktop cuts from */
-export const tellMarker = (id, name) => '❓ ' + id + (flat(name) ? ' (' + flat(name) + ')' : '');
+/* the heading that opens the block, labels it on the phone and is where the desktop cuts from */
+const NAME_CHARS = 60;
+export const titled = (name) => { const n = shortLine(name, NAME_CHARS); return n && n[0].toUpperCase() + n.slice(1); };
+export const tellMarker = (id, name) => '### ❓ ' + id + (flat(name) ? ': ' + titled(name) : '');
 const token = (id, letter) => String(id).replace(/^Q/, '') + letter;
-const cell = (s) => String(s == null ? '' : s).replace(/\s*\r?\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
 /* an older ask names its options by letter; the told line names them by token */
 export const tellAsk = (q, letters) => String((q && q.ask) || '').replace(/\((\s*)([a-z])(?=\s*[,)])/g, (m, sp, l) => (letters.includes(l) ? '(' + sp + token(q.id, l) : m));
 const LIST_MARK = /^(?:[-*+]\s|\d+[.)]\s)/;
-const bullets = (ls) => ls.map((l) => (LIST_MARK.test(l) ? l : '- ' + l)).join('\n');
+/* a star, since dashes right above the answers' own would read as one list with them */
+const bullets = (ls) => ls.map((l) => (/^\d/.test(l) && LIST_MARK.test(l) ? l : '* ' + l.replace(LIST_MARK, ''))).join('\n');
+/* a line of its own opens with a capital, unless it opens with a command or a path */
+const COMMAND = /^(?:adb|askerdo|cargo|claude|gh|git|node|npm|npx|pnpm|python)\b/;
+const capital = (s) => (/^[a-z][a-z']*(?:[\s,.!]|$)/.test(s) && !COMMAND.test(s) ? s[0].toUpperCase() + s.slice(1) : s);
 
-/* an older question's table as it always read: its slots in the cells, a catch column only when one is filled */
-function legacyTable(q) {
-  const opts = (Array.isArray(q.options) ? q.options : []).filter((o) => o && o.option);
-  if (!opts.length) return '';
-  const said = (o, ids) => SLOTS.filter(([f]) => ids.includes(f) && flat(o[f])).map(([f, label]) => (label ? label + ': ' : '') + flat(o[f]));
-  const gets = (o) => [flat(o.getsYou), ...said(o, ['headline', 'whyPick', 'whyNot'])].filter(Boolean).join('; ');
-  const catches = (o) => [catchOf(o.costsYou, o.undo), ...(oneWayUndo(o.undo) ? [] : said(o, ['undo']))].filter(Boolean).join('; ');
-  const four = opts.some((o) => catches(o));
-  const pick = letterOf(q.pick);
-  const row = (o) => '|' + (LETTER.test(o.type || '') ? token(q.id, o.type) : cell(o.type)) + (o.type && pick === o.type ? ' *' : '')
-    + '|' + cell(o.option) + '|' + cell(gets(o)) + '|' + (four ? cell(catches(o)) + '|' : '');
-  return [four ? '|type|option|what happens|catch|' : '|type|option|what happens|', four ? '|-|-|-|-|' : '|-|-|-|', ...opts.map(row)].join('\n');
+/* An answer with its token first, then what it does and what it costs, each on a line of its own. */
+function answerItem(id, a, pick) {
+  const lines = a.slots ? [a.then, ...a.slots.filter((x) => x.id !== 'undo' || !oneWayUndo(x.text)).map((x) => (x.label ? x.label + ': ' : '') + x.text)] : [a.then];
+  return ['- **' + token(id, a.type) + '** ' + a.option + (pick === a.type ? ' (my pick)' : ''),
+    ...lines.filter(Boolean).map((l) => '  - ' + capital(l)), ...(a.catch ? ['  - ' + WARN + ' ' + capital(a.catch)] : [])].join('\n');
 }
 
-/* The block a reply pastes: the header with the kind and its facts, the reversal line, the
-   ask in bold, the kind's body in numbered lists, the board's lines, and the answer table last. */
+/* The block's last line: what waits on the answer and how hard it is to undo, when the question says either.
+   It opens one of these ways, so a reader without the question's record still finds it (integration/t3/ui/toldBlock.ts). */
+export const LAST_LINE = /^(?:Work stops until you answer|What waits: |To undo it: |It cannot be taken back|T-\d+\b.* waits? for your answer)/;
+const stopped = (s) => s + (/[.!?]$/.test(s) ? '' : '.');
+function lastLine(q, s) {
+  const f = fieldOf(q), own = (k) => (s.legacy ? '' : flat(f(k)));
+  const waits = own('waits').replace(/\s+waits?\s+(?:on|for)\s+(?:this|it|your answer)\.?$/i, ''), undo = own('undo');
+  const held = s.blocking || (Array.isArray(q.gates) && q.gates.length);
+  return [waits ? 'What waits: ' + waits : held ? s.facts.waits : '', /^one-way\.?$/i.test(undo) ? 'It cannot be taken back' : undo && 'To undo it: ' + undo].filter(Boolean).map(stopped).join(' ');
+}
+
+/* The block a reply pastes, laid out for a phone: a heading with the number and the name, the reversal
+   line, the ask in bold, a labelled paragraph per point, the board's lines, the answers as a list, and last
+   what waits or how hard it is to undo. */
 export function shapeBlock(q, letters) {
   const s = shapeOf(q);
   const b = s.body;
   const L = Array.isArray(letters) && letters.length ? letters : s.answers.map((a) => a.type);
-  const parts = [[tellMarker(q.id, q.name), KIND_EMOJI[s.kind] + ' ' + KIND_WORDS[s.kind], s.facts.waits, s.facts.undo].filter(Boolean).join(MID)];
+  const parts = [tellMarker(q.id, q.name)];
+  const rulings = (Array.isArray(q.reverses) ? q.reverses : []).filter((x) => x && x.id);
   const revisits = Array.isArray(q.revisits) ? q.revisits.filter(Boolean) : [];
-  /* the register result's `reverses` names each ruling; without it the bare id */
-  const named = (r) => { const v = (Array.isArray(q.reverses) ? q.reverses : []).find((x) => x && x.id === r); return v && flat(v.name) ? r + ' (' + flat(v.name) + ')' : r; };
-  if (revisits.length) parts.push('**Reversal of ' + revisits.map(named).join(', ') + '**');
+  /* the register result's `reverses` names each ruling with its day, whatever the call sent for it; without it the bare id */
+  const named = rulings.length ? rulings.map((x) => (flat(x.name) ? x.id + ' (' + flat(x.name) + ')' : x.id)) : revisits;
+  if (revisits.length) parts.push('**Reversal of ' + named.join(', ') + '**');
   const ask = flat(s.legacy ? tellAsk(q, L) : s.ask);
   if (ask) parts.push('**' + ask + '**');
   if (s.legacy) {
     if (b.decides) parts.push(b.decides);
-    if (b.why.length) parts.push('**Why**\n' + bullets(b.why));
-    if (b.stakes.length) parts.push('**Stakes**\n' + bullets(b.stakes));
+    if (b.why.length) parts.push('**Why:**\n\n' + bullets(b.why));
+    if (b.stakes.length) parts.push('**Stakes:**\n\n' + bullets(b.stakes));
   } else if (s.kind === 'look') {
-    if (b.where) parts.push(PIN + ' **Where:** ' + b.where);
-    if (b.try.length) parts.push('**Try these**\n' + numbered(b.try.map((t) => '**' + t.do + '**' + (t.expect ? ' ' + t.expect : ''))));
-    parts.push(labelled(DONE + ' ', 'I already checked', b.checked), labelled(LOCK + ' ', 'Not on screen', b.offscreen));
+    if (b.where) parts.push('**Where:** ' + capital(b.where));
+    parts.push(steps('Try these', b.try.map(tryLine)), labelled('I already checked', b.checked), labelled('Not on screen', b.offscreen));
   } else if (s.kind === 'go') {
-    if (b.runs.length) parts.push('**A go runs, in order**\n' + numbered(b.runs.map((r) => runLine(r) + (r.oneWay ? ' ' + WARN + ' **Cannot be taken back.**' : ''))));
-    parts.push(labelled(DONE + ' ', 'Checked', b.checked), labelled(WARN + ' ', 'Not checked', b.unchecked));
+    parts.push(steps('A go runs, in order', b.runs.map((r) => runLine(r) + (r.oneWay ? ' ' + WARN + ' **Cannot be taken back.**' : ''))),
+      labelled('Checked', b.checked), labelled('Not checked', b.unchecked));
   } else if (s.kind === 'general') {
-    if (b.why.length) parts.push('**Why:** ' + b.why.join(' '));
-    if (b.steps.length) parts.push('**Steps**\n' + numbered(b.steps));
-  } else if (s.kind === 'choice' && b.because) parts.push('**Why my pick:** ' + b.because);
-  parts.push(...b.board);
-  if (s.legacy) parts.push(legacyTable(q));
-  else if (s.answers.length) {
-    const tok = (a) => token(q.id, a.type) + (s.pick === a.type ? ' *' : '');
-    if (s.kind === 'choice') {
-      parts.push(['|type|option|' + DONE + ' you get|' + WARN + ' the catch|', '|-|-|-|-|',
-        ...s.answers.map((a) => '|' + tok(a) + '|' + cell(a.option) + '|' + cell(a.then) + '|' + cell(a.catch) + '|')].join('\n'));
-    } else {
-      const four = s.answers.some((a) => a.catch);
-      parts.push([four ? '|type|answer|what happens|catch|' : '|type|answer|what happens|', four ? '|-|-|-|-|' : '|-|-|-|',
-        ...s.answers.map((a) => '|' + tok(a) + '|' + cell(a.option) + '|' + cell(a.then) + '|' + (four ? cell(a.catch) + '|' : ''))].join('\n'));
-    }
-  }
+    const points = pointsOf(b.why.join(' '));
+    if (points.length) parts.push(...points.map((x) => '**' + x.label + ':** ' + x.text));
+    else if (b.why.length) parts.push('**Why:** ' + b.why.join(' '));
+    parts.push(steps('Steps', b.steps));
+  } else if (b.because) parts.push('**Why my pick:** ' + capital(b.because));
+  parts.push(...b.board, s.answers.map((a) => answerItem(q.id, a, s.pick)).join('\n'), lastLine(q, s));
   return parts.filter(Boolean).join('\n\n');
 }
 // Generated by the board. A client replacing this line with an interactive

@@ -707,6 +707,15 @@ test('an answer reaches the session holding the question\'s track, and gates add
     const relayed = inbox(dir, 'h5').find((l) => l.id === task.id && l.kind === 'task-note');
     const onPc = (l, here) => / on test\b/.test(lineFor(l, here));
     assert.deepEqual([onPc(relayed, 'other-pc'), onPc(relayed, 'test'), onPc({ ...relayed, pc: undefined }, 'other-pc')], [true, false, false]);
+    /* work the user's words put on a held track, then an undo: its holder hears it come and go */
+    const other = await post('newTrack', { workstream: ws.id, name: 'the asking line', session: 'h6' }, { session: 'h6' });
+    const asked = (await post('capture', { name: 'stray', description: 'd', track: tr.id, whyElsewhere: 'it belongs there' }, { session: 'h6' })).asked;
+    await post('answer', { id: asked.id, pick: 'a' }, { user: 'h6' });
+    await post('undoSaved', { id: asked.id, session: 'h6' }, { session: 'h6' });
+    await caught(lb, b);
+    const stray = inbox(dir, 'h1').filter((l) => l.name === 'stray' && l.kind === 'task-note').map((l) => l.detail);
+    assert.equal(stray.length, 2, JSON.stringify([other.id, stray]));
+    assert.match(stray[1], /took back/);
     /* an amend to a ruling on the task tells its holder the clause it adds, never its author */
     const d = await post('decide', { title: 'Routes first', tasks: [task.id], global: true }, { session: 'h4' });
     await post('amendKnowledge', { id: d.id, body: 'Only the v2 routes.' }, { session: 'h4' });

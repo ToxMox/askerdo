@@ -55,6 +55,11 @@ local (`L1`) until it engages.
   words nothing wakes by itself (`wake Q106` when it comes). A trigger
   worded `task-completes T-n`, `track-ends TR-n` or `question-answered
   Q-n` is a linked wake: any ending of that record wakes it.
+- **Take back your own:** a question you asked twice, asked by mistake or
+  no longer need: `take-back Q106 --reason "asked twice" --stands Q107
+  --session <own-id>` (the mod's `take_back` tool). Say it in the reply;
+  the user can bring it back. What waits on it moves to `--stands`, and
+  without one the call is refused: reword the question instead.
 - **Fix one, never re-register:** `question edit Q106` (`--workstream`,
   `--track`, `--pick`, `--add-gate`, or the whole reworded payload on
   stdin, which wakes a snoozed question and says what it waited on); `surface Q106 --session <own-id>` before telling one you did
@@ -136,7 +141,7 @@ One session holds one track (`TR-n`); its handoffs (`TR-n.m`) are
 checkpoints. Where the mod runs, `/askerdo resume`, `/askerdo park`,
 `/askerdo handoff` and its `handoff_write` tool drive it. The mod's
 board tools (`handoff_write`, `handoff_update`, `override_request`,
-`review_covers`, `coverage`, `undo`) are deferred: load each first
+`review_covers`, `coverage`, `take_back`, `undo`) are deferred: load each first
 with ToolSearch, query `select:mcp__askerdo__<name>`. So is `drawn`, which
 reads what this session's pane, band and status row last drew, as text,
 before the user is asked to look at them (`docs/procedures/look-check.md`).

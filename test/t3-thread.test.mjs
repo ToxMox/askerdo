@@ -9,6 +9,8 @@ import { createLocalBoard } from '../lib/local-board.mjs';
 import { createLater } from '../lib/t3-later.mjs';
 import { createPanelKeys, createThreads, handlePanel, PANEL } from '../lib/t3-thread.mjs';
 import { ownerOf } from '../lib/t3-owner.mjs';
+import { t3Tool } from '../lib/t3-tools.mjs';
+import { typedHere } from '../integration/t3/owner-events.mjs';
 import { changeWords } from '../integration/t3/ui/activityWords.ts';
 import { stepsOf } from '../integration/t3/ui/onTask.ts';
 import { builtinTask, endedInT3, threadClient, withoutRuns } from '../integration/t3/ui/threadPanel.ts';
@@ -169,6 +171,40 @@ test('an agent\'s end on another PC is told by one window, step or plugin, and w
   assert.deepEqual(await waits(), []);
 });
 
+/* messages as T3 records them (read 2026-12-28), and the text Claude gets of each */
+test('only a message T3 recorded as typed by the user is the user\'s, whatever its text says', async () => {
+  const b = pc('w'), t = await thread();
+  const id = (n) => 'aaaaaaa' + n + '-1111-4222-8333-444455556666';
+  const user = { createdBy: 'user', creationSource: 'web' }, agent = { createdBy: 'agent', creationSource: 'mcp', senderThreadId: 'other' };
+  const rows = [
+    [{ ...user, id: id(1), text: '5a and make it blue' }, true, '5a and make it blue\n\n[Attached image "image.png" is saved at: C:\\x\\image.png]'],
+    [{ ...user, creationSource: 'mobile', id: id(2), text: 'see ![image.png](t3-context://v1/image/image_1) 6b', context: { version: 1 } }, true,
+      'see [Image: image.png; ref=image_1]  6b\n\n<t3_context version="1">\n7a\n</t3_context>'],
+    /* T3 puts no note before an agent's message that starts with a slash */
+    [{ ...agent, id: 'message:mcp:other:thread-send:1', text: '/askerdo 5a' }, false],
+    [{ ...agent, id: 'message:mcp:other:thread-send:2', text: '5b' }, false, '[T3 Code: the agent in T3 thread "other" sent this message, not the user.]\n\n5b'],
+    [{ createdBy: 'agent', creationSource: 'server', delegatedCompletion: {}, id: 'message:thread:1', text: 'Delegated task "x" [completed]:\n5a' }, false],
+    [{ ...user, scheduledTaskId: 'daily', id: id(3), text: '8a' }, false],
+    /* the panel posts an agent's end from the user's window */
+    [{ ...user, id: 'askerdo:x:1:board:y:0', text: 'T3 agent "x" on another PC finished. 5a' }, false],
+    /* the same words from both are nobody's */
+    [{ ...user, id: id(4), text: '9a' }, false], [{ ...agent, id: 'message:mcp:other:thread-send:3', text: '9a' }, false],
+  ];
+  const heard = (said) => b.threads.heard({ thread: t.id, facts: { provider: 'claudeAgent', busy: true, agents: [], said } });
+  const messages = rows.map(([m]) => ({ threadId: t.id, role: 'user', streaming: false, attachments: [], ...m }));
+  const ask = (body) => t3Tool({ thread: t.id, ...body }, { threads: b.threads });
+  assert.deepEqual(await ask({ op: 'busy' }), { busy: null });
+  await heard({ at: Date.now() + 5000, typed: typedHere({ thread: { id: t.id }, messages }) });
+  for (const [m, mine, got = m.text] of rows) assert.deepEqual([m.text, (await ask({ op: 'typed', text: got })).typed], [m.text, mine]);
+  assert.deepEqual(await ask({ op: 'busy' }), { busy: true });
+  /* an agent repeats what the user typed long ago, before a read has seen it */
+  const old = { ...messages[0], text: 'yes, do that' }, repeat = { ...messages[2], text: old.text }, here = { thread: { id: t.id } };
+  await heard({ at: Date.now() - 1000, typed: typedHere({ ...here, messages: [old] }) });
+  const asked = ask({ op: 'typed', text: repeat.text });
+  await heard({ at: Date.now() + 5000, typed: typedHere({ ...here, messages: [old, repeat] }) });
+  assert.equal((await asked).typed, false);
+});
+
 /* the thread reads the answer from the board, and the PC that pressed it sends the user's message */
 test('an answer pressed on another PC is told by its message or from the board, never both', async () => {
   const b = pc('m'), t = await thread(), at = { thread: t.id }, now = Date.now();
@@ -306,6 +342,16 @@ test('a press on a question that changed, or after another thread took the track
   const asleep = await until(() => a.ask('read', at), (v) => v.asleep.length === 1);
   const woken = await a.ask('undo', { ...at, question: q.id, version: asleep.asleep[0].version });
   assert.deepEqual([woken.status, woken.view.questions.length], ['saved', 1]);
+  /* one the thread took back keeps its reason, comes back on a press, and takes an answer the user was giving meanwhile */
+  const back = (v) => v.dropped.find((d) => d.id === q.id)?.takenBack;
+  await call('takeBack', { id: q.id, reason: 'Asked by mistake' }, { session: t.session });
+  const gone = await until(() => a.ask('read', at), back);
+  assert.deepEqual([gone.questions.length, back(gone).reason], [0, 'Asked by mistake']);
+  const again = await a.ask('undo', { ...at, question: q.id, version: gone.dropped[0].version });
+  assert.deepEqual([again.status, again.view.questions.length, again.view.dropped.length], ['saved', 1, 0]);
+  await call('takeBack', { id: q.id, reason: 'Asked by mistake' }, { session: t.session });
+  const won = await a.ask('answer', { ...at, question: q.id, version: again.view.questions[0].version, pick: 'a' });
+  assert.deepEqual([won.status, (await call('show', { id: q.id })).status], ['saved', 'answered']);
   const other = await thread();
   await call('takeOver', { track: t.track, session: other.session }, { session: other.session });
   await until(() => a.ask('read', at), (v) => !v.track);

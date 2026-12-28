@@ -2,7 +2,7 @@
    A dry run counts by kind; the delete runs only on yes, and its text leaves the file as a scrub's does. */
 import { readTx, tx } from '../db.mjs';
 import { actorOf, addDays, logVerb, putRecord } from '../records.mjs';
-import { ARCHIVE_DAYS, UsageError, archiveDay, entryOf, loadEntry, resolveRecord } from './labels.mjs';
+import { ARCHIVE_DAYS, UsageError, archiveDay, entryOf, loadEntry, questionNamed, theRecord } from './labels.mjs';
 import { wipe } from './override.mjs';
 import { usedBy, writerOf } from './history.mjs';
 import { loadProfiles } from './profiles.mjs';
@@ -47,7 +47,9 @@ function heldWhy(db, e, keys, byRuling) {
 
 /* The user's cut a purge by ruling rests on: an answered question, or a confirmed decision in force. */
 function rulingOf(db, token, day) {
-  const e = resolveRecord(db, token, { kinds: ['knowledge', 'question'], day });
+  const { entry, doubled } = questionNamed(db, token, { ruling: true });
+  if (doubled) throw new UsageError('--ruling: ' + doubled);
+  const e = entry || theRecord(db, token, { kinds: ['knowledge', 'question'], day });
   if (!e) throw new UsageError('--ruling names an answered Q-n or a confirmed decision K-n: ' + token);
   if (e.kind === 'question' && e.front.status !== 'answered') throw new UsageError(e.label + ' is ' + e.front.status + ', not a ruling yet');
   if (e.kind === 'knowledge' && (e.front.type !== 'decision' || e.front.status !== 'active' || e.front.confirmed !== true)) {
@@ -71,7 +73,7 @@ function planOf(db, o, day) {
   if (ruling) {
     picked = [];
     for (const id of ids) {
-      const e = resolveRecord(db, id, { day });
+      const e = theRecord(db, id, { day });
       if (!e) gone.push(id);
       else if (e.kind !== 'knowledge') foreign.push({ id: e.label || id, kind: e.kind, why: 'is not a decision or knowledge record, the only kinds a purge by ruling takes' });
       else if (e.key === ruling.key) foreign.push({ id: e.label || id, kind: kindWord(e), why: 'is the ruling this purge rests on' });
@@ -80,7 +82,7 @@ function planOf(db, o, day) {
   } else if (ids.length) {
     picked = [];
     for (const id of ids) {
-      const e = resolveRecord(db, id, { day });
+      const e = theRecord(db, id, { day });
       if (!e) gone.push(id);
       else if (e.kind === 'handoff' || !isTheImports(e, label)) foreign.push({ id: e.label || id, kind: e.kind, why: 'is not a record of ' + label });
       else picked.push(e);
@@ -149,7 +151,7 @@ export function deleteKnowledge(db, input = {}, actor) {
   if (!ids.length) throw new UsageError('knowledge delete needs the K-n ids to delete');
   const out = tx(db, () => {
     const picked = ids.map((id) => {
-      const e = resolveRecord(db, id, { kinds: ['knowledge'], day: ctx.day });
+      const e = theRecord(db, id, { kinds: ['knowledge'], day: ctx.day });
       if (!e) throw new UsageError('no knowledge or decision record ' + id + ' on the board');
       return e;
     });

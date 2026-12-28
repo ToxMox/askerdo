@@ -11,7 +11,7 @@ export function trackWorkerId(track, session, dispatch) {
 const word = maxLength => ({ type: 'string', minLength: 1, maxLength });
 const ref = { ...word(65), pattern: '^(T-[1-9][0-9]{0,8}|@[a-zA-Z0-9_-]{1,64})$' };
 const list = items => ({ type: 'array', minItems: 1, maxItems: 64, uniqueItems: true, items });
-export const questionRefs = { ...list({ type: 'string', pattern: '^Q[1-9][0-9]{0,8}$' }), maxItems: 8 };
+export const questionRefs = { ...list({ type: 'string', pattern: '^(Q[1-9][0-9]{0,8}(@[0-9]{4}-[0-9]{2}-[0-9]{2})?|[0-9a-z]{8})$' }), maxItems: 8 };
 const questionId = new RegExp(questionRefs.items.pattern);
 
 // A mention leaves the decision standing. Reopening one requires a fresh

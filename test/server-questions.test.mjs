@@ -15,7 +15,8 @@ const verbs = await import('../server/verbs/index.mjs');
 const seam = await import('../server/verbs/placement-seam.mjs');
 const { asleepQuestions } = await import('../server/verbs/waiting.mjs');
 const { asleepWake } = await import('../server/web/draw.mjs');
-const { wokeWords } = await import('../lib/mod-core.mjs');
+const { tellBlock, wokeWords } = await import('../lib/mod-core.mjs');
+const { decide } = await import('../server/verbs/decisions.mjs');
 
 /* a clock at a local time, `more` for register's strict path */
 const at = (stamp, more = {}) => ({ now: () => new Date(stamp), ...more });
@@ -77,6 +78,57 @@ test('a ruling is cited or revisited with a reversal, a reversal is stored block
   const [quoted] = rev.reverses;
   assert.deepEqual([quoted.id, quoted.quote, quoted.declined.length], ['Q1', ruling.answer, 1]);
   assert.match(quoted.declined[0], /1a.*every edit touches everything/);
+});
+
+/* the board reuses a label once its question rests, so two rulings may hold it */
+test('a label two questions held is never settled in silence: a ruling, an amend or a decision is refused with what to send, show names the other, and a typed answer goes to the one open', () => {
+  const db = freshBoard();
+  const old = q.register(db, payload({ name: 'poster paper' }), null, at('2026-03-04T12:00:00'));
+  q.answer(db, { id: 'Q1', pick: 'b' }, null, at('2026-03-05T12:00:00'));
+  const late = q.register(db, payload({ name: 'proof prints' }), null, at('2026-12-10T12:00:00'));
+  assert.equal(late.id, 'Q1', 'the label is held twice');
+  const now = (extra) => at('2026-12-11T12:00:00', { strict: true, ...extra });
+
+  /* one is open, so what the user typed is that one's; the ruling it could also mean is still asked for */
+  const both = (e) => e instanceof q.UsageError && [old.key, 'Q1@2026-03-05', 'poster paper', late.key, 'proof prints'].every((x) => e.message.includes(x));
+  const reversal = 'The merges now cost a day.';
+  assert.throws(() => q.register(db, payload({ revisits: ['Q1'], reversal }), null, now()), both);
+  assert.equal(q.answer(db, { id: 'Q1', pick: 'a' }, null, now()).key, late.key);
+
+  /* none is open now: each write is refused, and an ask whose text alone names it is told so and links neither */
+  assert.throws(() => q.register(db, payload({ cites: ['Q1'] }), null, now()), both);
+  assert.throws(() => q.answer(db, { id: 'Q1', pick: 'b', amend: true }, null, now()), both);
+  assert.throws(() => decide(db, { title: 'Merge at the end', words: 'at the end', question: 'Q1', global: true }, 'cli'), both);
+  assert.equal(q.answer(db, { id: 'Q1', pick: 'a' }, null, now()).already, true, 'the same answer again still stands');
+  const told = q.register(db, payload({ gist: 'Q1 settled the order.' }), null, now());
+  assert.equal(told.cites, undefined);
+  assert.ok(told.warnings.some((x) => x.includes(old.key)), told.warnings.join('\n'));
+
+  /* the key and the label with its day both name the older one, and the block says which it was and when */
+  for (const named of [old.key, 'Q1@2026-03-05']) {
+    const rev = q.register(db, payload({ name: 'merge again ' + named, revisits: [named], reversal }), null, now());
+    assert.deepEqual([q.show(db, rev.id, null, now()).revisits, rev.reverses.length], [['Q1'], 1]);
+    assert.match(tellBlock({ ...payload({ revisits: [named] }), ...rev }), /Reversal of Q1 \(poster paper, answered 2026-03-05\)/);
+  }
+  const cited = q.register(db, payload({ name: 'a mention', cites: ['Q1@2026-03-05'] }), null, now());
+  assert.deepEqual(q.show(db, cited.id, null, now()).cited.map((c) => [c.key, /2026-03-05/.test(c.day)]), [[old.key, true]]);
+
+  const shown = q.show(db, 'Q1', null, now());
+  assert.deepEqual([shown.key, shown.alsoNamed.map((x) => x.key)], [late.key, [old.key]]);
+  assert.equal(q.show(db, old.key, null, now()).alsoNamed, undefined, 'a key names one');
+
+  /* one just taken back is what its number means, to bring it back and to the answer typed for it */
+  const other = freshBoard(), day = (extra) => ({ now: new Date('2026-12-11T12:00:00'), ...extra });
+  q.register(other, payload(), null, at('2026-03-04T12:00:00'));
+  q.answer(other, { id: 'Q1', pick: 'b' }, null, at('2026-03-05T12:00:00'));
+  const newest = q.register(other, payload(), null, at('2026-12-10T12:00:00'));
+  const takeBack = () => q.takeBack(other, { id: 'Q1', reason: 'asked twice' }, { session: 's-a' }, now());
+  takeBack();
+  assert.equal(verbs.VERBS.undoSaved(other, { id: 'Q1' }, day({ session: 's-a' })).key, newest.key);
+  takeBack();
+  assert.equal(w.reopenRecord(other, { id: 'Q1' }, day({ by: 'user:s-a' }), now()).status, 'open');
+  takeBack();
+  assert.equal(q.answer(other, { id: 'Q1', pick: 'a' }, { by: 'user:s-a' }, now()).key, newest.key);
 });
 
 /* --amend replaces the pick and the note and keeps the first answer beneath; an
@@ -375,4 +427,64 @@ test('a placement question\'s answer creates the task at the place pressed, once
   seq = top();
   assert.equal(q.answer(db, { id: qf, pick: 'b', amend: true }, phone, on('10:04')).placement.outcome, 'asked');
   assert.deepEqual(from(seq), [['session:s-f', 'laptop'], ['user:s-u', 'phone']]);
+
+  /* the user takes an answer back: what it filed goes with it and the question is open again, unless work on it has begun */
+  const undo = (id, hm) => verbs.VERBS.undoSaved(db, { id }, { by: 'user:s-f', now: new Date('2026-11-16T' + hm + ':00') });
+  const state = (id) => db.prepare('SELECT status FROM records WHERE label = ?').get(id).status;
+  const lineOf = (id) => db.prepare('SELECT t.label FROM track_items ti JOIN records t ON t.key = ti.track JOIN records r ON r.key = ti.task WHERE r.label = ?').get(id).label;
+  undo(qb, '10:10');
+  assert.deepEqual([state(qb), state(rb.created.id), state(rb.created.track)], ['open', 'dropped', 'dropped']);
+  /* what was linked to the moved task since the press is not the press's, so it stays */
+  const later = w.createRecord(db, { name: 'needs it', description: 'd', track: 'TR-2' }, as('10:10')).id;
+  verbs.VERBS.addEdge(db, { task: later, on: 'T-3' }, as('10:10'));
+  undo(qc, '10:11');
+  assert.equal(db.prepare('SELECT o.label FROM depends d JOIN records t ON t.key = d.task JOIN records o ON o.key = d."on" WHERE t.label = ?').get(later).label, 'T-3');
+  assert.deepEqual([state(qc), state('T-3'), lineOf('T-3')], ['open', 'open', 'TR-1']);
+  verbs.VERBS.openRun(db, { tasks: [made.id], worker: 'session' }, as('10:12'));
+  assert.throws(() => undo(qa, '10:13'), refused(new RegExp(made.id)));
+  assert.equal(state(qa), 'answered');
+  /* the user's own words ride the answer and the task it files */
+  const again = q.answer(db, { id: qb, pick: 'b', words: 'put it after the export' }, user, on('10:14')).placement.created;
+  assert.ok(String(w.readRecord(db, again.id).journal).includes('put it after the export'));
+});
+
+/* its own act, never the user's answer, and nothing that waited on the question goes on because of it */
+test('a session takes back its own open question: what waited on it waits on the one that stands, and bringing it back or an answer restores it', () => {
+  const db = freshBoard();
+  const on = (hm) => at('2026-12-28T' + hm + ':00');
+  const me = { session: 's-a' }, user = { by: 'user:s-a' };
+  for (const name of ['workstream', 'task']) w.createRecord(db, { kind: name, name: 'the ' + name, description: 'd', ...(name === 'task' && { workstream: 'WS-1' }) }, me);
+  tracks.newTrack(db, { name: 'later', workstream: 'WS-1' }, 'cli');
+  const ask = (over) => q.register(db, payload(over), me, on('09:00')).id;
+  const first = ask({ gates: ['T-1'] }), twin = ask({ name: 'the twin' }), other = ask({ name: 'theirs', session: 's-b' }), go = ask({ name: 'a go', gates: ['T-1'], options: OPTIONS.map((o) => ({ ...o, go: o.type === 'a' })) });
+  q.drop(db, { id: go }, user, on('09:01'));
+  tracks.parkTrack(db, { track: 'TR-1', reason: 'waits', unparkWhen: 'question-answered ' + first }, 'cli');
+  const waits = (id) => [db.prepare('SELECT count(*) AS n FROM links l JOIN records r ON r.key = l."from" WHERE l.type = \'gates\' AND r.label = ?').get(id).n,
+    db.prepare("SELECT count(*) AS n FROM records t JOIN records r ON r.key = json_extract(t.fields, '$.unparkWhen.on') WHERE t.kind = 'track' AND t.status = 'parked' AND r.label = ?").get(id).n];
+  const holding = () => JSON.stringify(w.waitsOn(db, 'T-1')).match(/Q\d+/g);
+  assert.deepEqual(holding(), [first]);
+  const take = (input, who = me) => q.takeBack(db, { reason: 'asked twice', ...input }, who, on('09:10'));
+
+  assert.throws(() => take({ id: other }), refused(/another session/));
+  assert.throws(() => take({ id: first }, user), refused(/drops/));
+  assert.throws(() => take({ id: twin, reason: ' ' }), refused(/reason/));
+  assert.throws(() => take({ id: first }), refused(/T-1.*TR-1|TR-1.*T-1/s));
+  assert.throws(() => take({ id: first, stands: other }), refused(/another session/));
+  assert.equal(q.show(db, first, null, on('09:11')).status, 'open');
+
+  const back = take({ id: first, stands: twin });
+  assert.deepEqual([back.takenBack.stands.id, waits(twin)], [twin, [1, 1]]);
+  assert.deepEqual(holding(), [twin]);
+  assert.ok(!lines(db).some((l) => l.id === first && ['drop', 'answer'].includes(l.verb)));
+  assert.throws(() => take({ id: first }), refused(/taken back/));
+
+  w.reopenRecord(db, { id: first }, user, on('09:20'));
+  const now = q.show(db, first, null, on('09:21'));
+  assert.deepEqual([now.status, now.takenBack, waits(first), waits(twin)], ['open', undefined, [1, 1], [0, 0]]);
+
+  /* the user pressed an answer as the thread took the question back: the answer stands */
+  take({ id: first, stands: twin });
+  q.answer(db, { id: first, pick: 'a' }, user, on('09:30'));
+  assert.deepEqual([q.show(db, first, null, on('09:31')).status, waits(twin)], ['answered', [0, 0]]);
+  assert.throws(() => take({ id: first }), refused(/answered/));
 });

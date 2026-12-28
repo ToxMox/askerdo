@@ -41,9 +41,9 @@ export function linkedSends(file) {
         let one = sends.get(key);
         if (did === 'read' || did === 'wait') seen.set(key, Math.max(at, seen.get(key) ?? 0));
         else if (did === 'launch') {
-          // `from`: it is this thread's agent, so its later runs are too. `notify`: T3 was asked to bring the first.
+          // `own`: a thread of its own, which has its tasks in its own hand there (lib/t3-started.mjs). `from`: it is this thread's agent, so its later runs are too. `notify`: T3 was asked to bring the first.
           const from = !!input.truncated || input.delegatedFrom?.threadId === thread.id, notify = !!input.truncated || input.notifyOnCompletion === true;
-          if (!one && (from || notify)) sends.set(key, { environmentId, threadId, at, launch:true, from, notify, sent:[],
+          if (!one && (from || notify)) sends.set(key, { environmentId, threadId, at, launch:true, from, notify, own:!input.delegatedFrom, sent:[],
             title:text(input.title, 300), prompt:text(input.message, 300), driver:text(input.modelSelection?.instanceId, 40) });
         } else if (valid(output?.messageId)) {
           const row = list(subagents).findLast(row => there(row, key));

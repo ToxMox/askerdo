@@ -4,7 +4,7 @@
 // lost, 'unread' for lost with a board that cannot be read either, 'cut' for saved with neither reply nor read, or 'refused'.
 export const standInBoard = String.raw`  function boardOf(scene, seen) {
     const row = ({ from, ticket: _, receipt: __, path, ...q }) => ({ ...q, path, version: q.version ?? 1, track: from?.track, ...(from?.pc && { pc: from.pc }) });
-    let view = { v: 1, thread: 't', live: true, now, at: { board: now }, board: 'ready', host: { here: true }, post: [], agents: [], handoffs: [], working: [], dropped: [],
+    let view = { v: 1, thread: 't', live: true, now, at: { board: now }, board: 'ready', host: { here: true }, post: [], agents: [], handoffs: [], working: [], dropped: scene.takenBack ?? [],
       track: scene.alone ? null : { id: 'TR-19', name: 'Panel rebuild', version: 1 }, saved: scene.saved ?? [], typed: scene.typed ?? [],
       questions: (scene.mine ?? []).map(row), asleep: scene.asleep ? [{ id: 'Q150', version: 1, name: 'Dark mode names', kind: 'look', ask: 'Do the names read well in dark mode?', wakes: 'When Plan the Mac build finishes' }] : [],
       answers: (scene.answered ?? []).map(({ pick, ...q }) => ({ ...row(q), chosen: pick })) };
@@ -31,10 +31,10 @@ export const standInBoard = String.raw`  function boardOf(scene, seen) {
         const option = had.options.find(o => o.type === body.pick)?.option, version = had.version + 1, { chosen: _, ...rest } = had;
         next({ ...without(id), answers: [{ ...rest, version, chosen: body.pick ?? null, note: body.note, at: Date.now(), how: 'pressed', ...(route === 'change' && { amended: true }) }, ...view.answers.filter(q => q.id !== id)] });
         return { status: 'saved', posts: true, view, post: { id: id + '-' + version, at: Date.now(), question: { id, name: had.name, ask: had.ask }, pick: body.pick, option, note: body.note, ...(route === 'change' && { amended: true }),
-          ...(had.placement && { filed: { task: 'T-801', track: 'Panel rebuild' } }) } };
+          ...(had.placement && { filed: { task: 'T-801', track: 'TR-21', where: 'TR-21 (Mixer layout), after T-88 (Meter colors), before T-90 (next release)' } }) } };
       }
       if (route === 'undo' && body.record) { next({ saved: view.saved.flatMap(r => r.id !== body.record ? [r] : [{ ...r, state: 'undone' }]) }); return { status: 'saved', record: body.record, view }; }
-      if (route === 'undo') { const q = kept.get(id) ?? { id, name: view.asleep.find(q => q.id === id)?.name ?? id, kind: 'general', blocking: false, ask: 'Which names?', because: '', pick: null, options: [], askedAt: now, track: 'TR-19' }; next({ ...without(id), questions: [{ ...q, version: 3 }, ...view.questions] }); return { status: 'saved', view }; }
+      if (route === 'undo') { const q = kept.get(id) ?? { id, name: [...view.asleep, ...view.dropped].find(q => q.id === id)?.name ?? id, kind: 'general', blocking: false, ask: 'Which names?', because: '', pick: null, options: [], askedAt: now, track: 'TR-19' }; next({ ...without(id), questions: [{ ...q, version: 3 }, ...view.questions] }); return { status: 'saved', view }; }
       kept.set(id, had);
       next({ ...without(id), ...(route === 'drop' ? { dropped: [{ id, version: 2, name: had.name, kind: had.kind, ask: had.ask }] } : { asleep: [{ id, version: 2, name: had.name, kind: had.kind, ask: had.ask, wakes: 'When it is time' }] }) });
       return { status: 'saved', version: 2, view };

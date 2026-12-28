@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
-import { agentChecks, mainDepthNote, marksCrossed, marksFor, missedTaskIds, runEndHow, tasksOfDispatch } from '../../lib/mod-core.mjs';
+import { agentChecks, leading, mainDepthNote, marksCrossed, marksFor, missedTaskIds, runEndHow, tasksOfDispatch } from '../../lib/mod-core.mjs';
 import { linkedNextStep, noLinkedReply, reportHandedOn } from './linked-return.mjs';
 import { linkedCommits, localCommits } from './ui/linkedCommits.ts';
 import { linkedDispatch, remoteEndPending } from './ui/linkedDispatch.ts';
 import { observeGuidedBoard } from './host.mjs';
-import { typedAnswers } from './typed-answers.mjs';
+import { byTheUser, isTyped, typedAnswers, typedText } from './typed-answers.mjs';
 import { linkedKey } from './worker-waits.mjs';
 import { RULES_HEAD } from '../../server/rules-block.mjs';
 import { wordsFor } from './system-words.mjs';
@@ -22,6 +22,14 @@ export function ownerEvents(projection) {
 export function panelReplies({ thread, runs, messages }) {
   const ids = [...messages.filter(m => m.threadId === thread.id && m.role === 'user').map(m => m.id), ...runs.map(r => r.userMessageId)];
   return [...new Set(ids.flatMap(id => /^askerdo:.*:board:([a-f0-9]{64}):\d+$/.exec(id ?? '')?.[1] ?? []))].slice(-100);
+}
+
+// What the user typed in this thread, as digests alone. Words another sender used too are nobody's.
+export function typedHere({ thread, messages }) {
+  const mine = new Set(), others = new Set();
+  for (const m of messages.filter(m => m.threadId === thread.id && m.role === 'user').slice(-200))
+    (isTyped(m) ? mine : others).add(createHash('sha256').update(typedText(m.text)).digest('hex'));
+  return [...mine].filter(d => !others.has(d)).slice(-40);
 }
 
 // Only a hint to refresh the roster. The full owner read still has to find
@@ -61,9 +69,7 @@ function ownerActivity({ thread, runs, messages, turnItems, nodes, providerThrea
   // A delivered answer needs no model, so a turn that fails or is stopped before the next read keeps it.
   const ended = run => run.status === 'failed' || run.status === 'interrupted';
   const sent = new Map(messages.filter(m => m.threadId === thread.id && m.role === 'user' &&
-    m.createdBy === 'user' && (m.creationSource === 'web' || m.creationSource === 'mobile') && m.streaming === false &&
-    m.senderThreadId == null && m.scheduledTaskId == null && m.workflowScript == null && m.notification == null &&
-    m.delegatedCompletion == null && m.context == null)
+    byTheUser(m) && m.context == null)
     .map(m => [m.id, m]));
   const events = [], delivered = new Set();
   for (const item of turnItems) {
@@ -198,7 +204,6 @@ function earlierReturns(row, at, threadId, subagents) {
 // non-general dispatch, and T3 copies the earlier dispatch's title into a
 // follow-up, so a follow-up's own labels are its prompt's.
 function dispatchTasks(row, subagents) {
-  const leading = text => typeof text === 'string' && /^\s*(?:#+\s*)?T-[1-9]\d*\b/.test(text) ? text : '';
   const raw = !row.promptOmitted && typeof row.prompt === 'string' ? row.prompt : '';
   const prefix = /^Act as the (test|implementation|research|review|design) sub-agent for this task\.\r?\n\r?\n/.exec(raw);
   const prompt = prefix ? raw.slice(prefix[0].length) : raw;
@@ -256,9 +261,10 @@ export const sentWorkers = (thread, rows, waits) => rows.map(row => {
   // A message with no label goes on with the task the agent was first sent on.
   const { tasks: own, prompt } = dispatchTasks(row, []), served = own.length ? own : dispatchTasks({ ...row, prompt:row.first }, []).tasks;
   const tasks = missedTaskIds({ description:row.title, prompt }, own).every(task => served.includes(task)) ? served : own;
+  // Those of a thread of its own have its own run on the board, so none opens here.
   const wait = row.unread ? 'unread' : waits.get(linkedKey(row));
   const name = title.replace(/[\s"]+/g, ' ').slice(0, 80);
-  return { id:dispatchId(JSON.stringify([thread, environmentId, threadId, run])), at, title, tasks, how:row.ended ? runEndHow(row.ended, true) : 'running', driver, away:true, machine:environmentId,
+  return { id:dispatchId(JSON.stringify([thread, environmentId, threadId, run])), at, title, tasks:row.own ? [] : tasks, how:row.ended ? runEndHow(row.ended, true) : 'running', driver, away:true, machine:environmentId,
     // T3 may list none of these, so the panel draws them from here.
     shown:{ thread:threadId, status:row.ended === 'stopped' ? 'interrupted' : row.ended ?? 'running', ...(row.ended && { ended:row.since }) },
     ...(wait && !row.ended && { waits:wait }),

@@ -1,7 +1,7 @@
 /* The activity log as a read: the board's rows newest first in
    today's line shape, `at` the row's sequence (the mod's change marker and the
    next page's cursor), with `places` each row's workstream and project. */
-import { UsageError, loadEntry, resolveRecord } from './labels.mjs';
+import { UsageError, alsoNamed, loadEntry, resolveRecord } from './labels.mjs';
 import { isKey } from '../records.mjs';
 
 const DEFAULT_LIMIT = 50;
@@ -62,8 +62,10 @@ export function activity(db, input = {}) {
   }
   if (month !== undefined) { where.push('substr(at, 1, 7) = ?'); args.push(String(month)); }
   if (kind !== undefined) { where.push('kind = ?'); args.push(String(kind)); }
+  let also = [];
   if (id !== undefined) {
     const e = resolveRecord(db, String(id));
+    if (e) also = alsoNamed(db, String(id).trim(), e.key);
     /* by key, so a recycled label's old lines stay out; a keyless line by its label */
     if (e) { where.push('(record = ? OR (record IS NULL AND lower(label) = lower(?)))'); args.push(e.key, String(id).trim()); }
     else { where.push('lower(label) = lower(?)'); args.push(String(id).trim()); }
@@ -110,5 +112,5 @@ export function activity(db, input = {}) {
     }
     if (more || page.length < PAGE) break;
   }
-  return { lines, nextBefore: more ? String(lines[lines.length - 1].seq) : null, ...(places ? { wsNames } : {}) };
+  return { lines, nextBefore: more ? String(lines[lines.length - 1].seq) : null, ...(places ? { wsNames } : {}), ...(also.length ? { alsoNamed: also } : {}) };
 }

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-28
+
+- **Open and Stop on an agent's row go away with the pointer.** After a press they stayed over the row's time until the pointer passed over them. The keyboard still brings them.
+- **A number inside a step's text is a press too,** on a task's card, on the track's map and in its hover cards.
+- **A question about where work goes can be decided at a glance.** It asks for one OK and names the track, the project and the tasks right before and after the spot. Every answer names its spot the same way. Work sent to another track lands before that track's next release or closing review.
+- **Every question reads well on a phone.** It has one heading, a labelled line per point, and the answers as a list instead of a table. The card in T3 follows the same order.
+- **Your own words answer a question about where work goes,** such as "put it with the field bugs". The thread says what it saved, and undo takes the answer off again with what it filed.
+- **A thread can take back a question it asked twice, by mistake or no longer needs.** The card says Taken back with the reason, and Bring it back reopens it. It never counts as your answer.
+- **A question number used twice no longer picks the wrong question.** An answer goes to the one still open. Otherwise AskerDo names each question with its day and what to send instead. `show` names the others, and a reversal carries its ruling's day.
+- **The same holds for a task, track, workstream or knowledge number used twice.** A change goes to the open record, or to the one that ended under 14 days ago. Otherwise it is refused with each record's name, day and key. Reads name the others.
+- **A task update answers in a few lines.** It names only the steps the call touched, with their numbers and the count. `show` keeps the full list.
+- **Typed answers count in T3.** A message you type in T3 counts as yours, and an agent's never does. An answer that is already saved is reported with its time.
+- **A note's result says when the other session gets it:** at its next step while it runs, with its next message when it is idle.
+- **A T3 thread that another thread starts for a task shows on that task.** When its title or first message begins with the task's number, the thread has the task in hand from the start, here or on a linked PC, until you archive, settle or delete it. A task someone else works on stays with them. The T3 rules also say what a thread is and what an agent is, so asking for threads gets threads ([guide](docs/guide/t3.md)).
+- **A thread is told when a question was answered before its call.** The reply read like a fresh answer, though nothing was saved again.
+- **Starting a new track in a project with several workstreams says what is missing.** The refusal names the option `--in`, which takes the workstream.
+- **Undoing an answer about where work goes reaches the thread it went to.** That thread heard the work arrive and never that it was taken back.
+- **The answers on a question's card stand one under another, each as wide as the card,** for every kind of question, in T3 and in the Claude app. What was checked and what was not stand the same way, and what an answer does lines up under its words.
+
 ## 0.10.2 - 2026-12-27
 
 - **A procedure card can name a repo by its place beside its own,** `../example-site` in `repos`, so the card's checks and triggers work on every PC, wherever it keeps its repos. A command after a `cd` into such a repo is checked there, and a card that watches files of another repo reaches Codex and Antigravity threads in T3. An absolute root still works ([The steps file](docs/procedures/README.md)).

@@ -30,6 +30,7 @@ export type Decision = {
     waits?: string;
     undo?: string;
     where?: string;
+    points?: Array<{ label: string; text: string }>;
     why?: string;
     steps: Array<{ text: string; note?: string; oneWay?: true }>;
     checked?: string[];

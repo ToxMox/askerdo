@@ -21,7 +21,8 @@ const u = await import('../server/verbs/upkeep.mjs');
 const tr = await import('../server/verbs/tracks.mjs');
 const { resumeTrack } = await import('../server/verbs/handoffs.mjs');
 const qv = await import('../server/verbs/questions.mjs');
-const { addItem } = await import('../server/verbs/graph.mjs');
+const { addEdge, addItem } = await import('../server/verbs/graph.mjs');
+const { commitLink } = await import('../server/verbs/coverage.mjs');
 const { taskBlock } = await import('../server/verbs/task-block.mjs');
 const pf = await import('../server/verbs/profiles.mjs');
 const pv = await import('../server/verbs/procedures.mjs');
@@ -67,6 +68,7 @@ test('labels rest and are reused by date, a reopen after archive relabels, and e
   const r = L.resolveLabel(db, 'WS-1', { today: '2026-03-01' });
   assert.equal(r.live.key, d.key);
   assert.deepEqual(r.earlier.map((x) => [x.key, x.from, x.to, x.now]), [[a.key, '2026-01-01', '2026-01-16', 'WS-4']]);
+  assert.equal(w.noteRecord(db, { id: 'WS-1', text: 'Both are open.' }, on('2026-03-01')).name, 'D', 'the one reopened under a new label left this one');
   assert.equal(L.resolveLabel(db, 'WS-1', { at: '2026-01-10' }).record.key, a.key);
   assert.equal(L.resolveLabel(db, 'WS-1', { at: '2026-02-01' }).record, null);
   assert.equal(L.resolveLabel(db, 'WS-1', { at: '2026-02-20T09:00:00-05:00' }).record.key, d.key);
@@ -81,6 +83,44 @@ test('labels rest and are reused by date, a reopen after archive relabels, and e
   add.run('tidewatch:G-0001', k.key, null, null, null, 'brain', 0, JSON.stringify({ to: k.key }));
   assert.equal(L.resolveLegacy(db, 'G-0001').entry.label, k.id);
   assert.equal(L.resolveRecord(db, 'k-1').key, k.key, 'a typed label in any case');
+});
+
+/* a number can have been used before, and an ended holder never stands in the way of the one in use */
+test('a task number two tasks held means the open one, then the one just closed; past that every write is refused with what to send, and a read names the other', () => {
+  const db = freshBoard();
+  const task = (name, day) => w.createRecord(db, { name, description: 'd' }, on(day));
+  const old = task('Fix the export', '2026-01-01');
+  w.editRecord(db, { id: 'T-1', status: 'done' }, on('2026-01-02'));
+  const next = task('Draw the header', '2026-02-15');
+  assert.equal(next.id, 'T-1', 'the number is held twice');
+  const other = task('Ship it', '2026-02-15');
+
+  assert.equal(addEdge(db, { task: other.id, on: 'T-1' }, on('2026-02-16')).added, true);
+  assert.deepEqual(db.prepare('SELECT "on" FROM depends').all().map((r) => r.on), [next.key]);
+  assert.equal(w.taskUpdate(db, { id: 'T-1', checks: { add: ['Ink'] }, note: 'Started.' }, on('2026-02-16')).note.name, 'Draw the header');
+  w.taskUpdate(db, { id: 'T-1', checks: { done: [1] }, status: 'done' }, on('2026-02-20'));
+  assert.equal(w.noteRecord(db, { id: 'T-1', text: 'A word after the close.' }, on('2026-02-21')).name, 'Draw the header');
+
+  /* both ended long ago */
+  const now = on('2026-04-01');
+  const both = (e) => [old.key, 'T-1@2026-01-02', 'Fix the export', next.key, 'T-1@2026-02-20', 'Draw the header'].every((x) => e.message.includes(x));
+  const writes = {
+    note: () => w.noteRecord(db, { id: 'T-1', text: 'Whose?' }, now),
+    reopen: () => w.editRecord(db, { id: 'T-1', status: 'open' }, now),
+    step: () => addItem(db, { task: 'T-1', text: 'Whose?' }, now),
+    edge: () => addEdge(db, { task: other.id, on: 'T-1' }, now),
+    gate: () => qv.register(db, { name: 'n', kind: 'general', ask: 'Go?', why: 'w', blocking: false, session: 's1', projectDir: 'C:/repos/my-app', gates: ['T-1'] }, null, now),
+    ruling: () => decide(db, { title: 'Ink it black', words: 'black', global: true, tasks: ['T-1'] }, now),
+  };
+  for (const [what, write] of Object.entries(writes)) assert.throws(write, both, what);
+  assert.equal(w.noteRecord(db, { id: 'T-1@2026-01-02', text: 'The first one.' }, now).name, 'Fix the export');
+  assert.equal(w.taskUpdate(db, { id: old.key, status: 'open', note: 'Back again.' }, now).note.name, 'Fix the export', 'a reopen gives it a new number, and the note stays with it');
+  const link = commitLink(db, { repo: 'app', sha: 'abcdef1', at: '2026-01-02T12:00:00-05:00', task: 'T-1', via: 'message' }, now);
+  assert.equal(db.prepare('SELECT task FROM commits').get().task, old.key, 'a commit means the task that held the number the day it was made: ' + link.task);
+
+  const read = w.readRecord(db, 'T-1');
+  assert.deepEqual([read.key, read.alsoNamed.map((x) => x.key)], [next.key, [old.key]]);
+  assert.equal(w.readRecord(db, next.key).alsoNamed, undefined, 'a key names one');
 });
 
 /* a knowledge record carries no workstream, so both workstream filters dropped every one */

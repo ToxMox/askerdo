@@ -9,7 +9,7 @@ import type { Register } from 'claude-code'
 import { delegateGuard, readDelegateBrief } from '../../lib/delegate-guard.mjs'
 import { linkedChat } from '../../lib/linked-chat.mjs'
 import { RULES_CHANGED, linesOf, sayRules, withoutChanges } from '../../server/rules-block.mjs'
-import { isDelegate, ownerOf } from '../../lib/t3-owner.mjs'
+import { isDelegate, isStarted, ownerOf, threadOf } from '../../lib/t3-owner.mjs'
 import { DEFERRED_TOOLS, GO_ASKS, asksWhat, createBoardTools, isPlacement, notNamed, t3Pickup, toolsFor, usersAlone, withLegacy } from '../../lib/board-tools.mjs'
 import {
   bandSection, COMMAND, COMMAND_DESCRIPTION, COMMAND_HINT, NEEDS_TRACK, OLD_PANE_IDS, PANE_ID, POLL_MS,
@@ -35,7 +35,7 @@ import { legAfter, resumeTitle } from '../../lib/mod-core.mjs'
 import { receiptRow, receiptsOf } from '../../lib/mod-core.mjs'
 import { changedStub, longAsk, rewordResult, rewordedSince } from '../../lib/mod-core.mjs'
 import { agentsBlockFor, briefPaths, dispatchRoles, withRules } from '../../lib/mod-core.mjs'
-import { dispatchMissed, handedOn, laneNote, latestLane, tasksOfDispatch } from '../../lib/mod-core.mjs'
+import { dispatchMissed, handedOn, laneNote, latestLane, startedTasks, tasksOfDispatch } from '../../lib/mod-core.mjs'
 import { commandSuggestions } from '../../lib/mod-core.mjs'
 import { pairRefused, refusedLeft } from '../../lib/mod-core.mjs'
 import { cardHref, recordHref, settingsMapHref, signedRoot } from '../../lib/mod-core.mjs'
@@ -46,6 +46,7 @@ import { noBandHere, noBandSection, surfacePick } from '../../lib/mod-core.mjs'
 import { forT3 } from '../../lib/t3-text.mjs'
 import { saidMarks, withoutSaid } from '../../lib/told-answers.mjs'
 import { commentAdvice, commentsIn } from '../../integration/t3/answer-comments.mjs'
+import { ownWords, typedText } from '../../integration/t3/typed-answers.mjs'
 import { carriesTold, tellBlock, tellingParts } from '../../lib/mod-core.mjs'
 import { capFirst, keepWhole, nameOf } from '../../lib/mod-core.mjs'
 import { carryBlock, offlineLine, withOffline } from '../../lib/mod-core.mjs'
@@ -58,6 +59,7 @@ import type { SettingsPlace } from './settings.tsx'
 import type { Where } from './home.tsx'
 import type { PaneTab } from './home.tsx'
 import type { FlightCut } from './home.tsx'
+import { quotedIn, wordedAt, undoneQuestion } from '../../lib/mod-core.mjs'
 import { DRAW_CEILING, DRAW_NEAR, countsUnder, pageCounts } from '../../lib/mod-core.mjs'
 import { overrideTellingTree, underReply } from './questions.tsx'
 import { heldTrack, heldViews, homeGraph, localUrl, mineOf, statusModel, versionWords } from '../../lib/mod-core.mjs'
@@ -113,6 +115,27 @@ let delegateLaunch: { cwd: string } | undefined
 let t3Parent: { thread: string, cwd: string, parent: true, dispatched?: { sid: string, yes: boolean } } | undefined
 
 const inT3 = () => !!(t3Parent || delegated)
+/* a thread another one started asks once, at its first message, for the tasks that gives it; asks: how often, so a
+   board that is away costs a few calls */
+const STARTS_THREADS = ['mcp__t3-code__t3_thread_launch', 'mcp__t3-code__create_threads']
+const startedAsk = { owed: false, asks: 0 }
+async function startedWork($: any): Promise<string> {
+  if (!startedAsk.owed || !t3Parent) return ''
+  startedAsk.owed = false
+  const base = await localBase($).catch(() => '')
+  const r = base ? await routeFetch($, base, 't3-tool', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'started', thread: t3Parent.thread }) }) : null
+  let said: any = null
+  try { said = r && !lost(r) ? JSON.parse(r.text) : null } catch {}
+  if (!said?.ok || said.result?.again) { startedAsk.owed = ++startedAsk.asks < 5; return '' }
+  if (said.result?.tasks?.length) { runTick.quiet = false; runTick.mayOwn = true; mem.engaged = true; kick($) }
+  return String(said.result?.text || '')
+}
+/* A thread started for a task another session's run holds stops the call before anything starts */
+async function startsHeld($: any, input: any): Promise<string> {
+  const threads = Array.isArray(input.threads) ? input.threads : [input]
+  const tasks = [...new Set(threads.flatMap((t: any) => startedTasks({ title: t?.title, message: t?.message ?? t?.prompt })))] as string[]
+  return (await spawnHeld($, { tasks, job: '', stateNote: '', place: {} })).taken
+}
 /* a chat another PC's chat sent here is a worker from its first prompt on, a restart of its engine included */
 const LINKED_KEY = 'linkedChats'
 async function linkedWorker($: any, text: any) {
@@ -2230,7 +2253,7 @@ async function deliverOnce($: any): Promise<void> {
 /* an answer pressed in T3 while this chat works is owed a turn as one pressed here is; one typed in the
    running prompt is already told */
 const pressedInT3 = (e: any): boolean => !!(e.raw && e.raw.kind === 'answer' && e.raw.by === 'user:' + mem.id
-  && !userWords.some((w) => namesQuestion(w.text, e.raw.id, e.raw.id, [e.raw.pick])))
+  && !userWords.some((w) => w.theirs === true && namesQuestion(w.text, e.raw.id, e.raw.id, [e.raw.pick])))
 
 /* an agent on another PC ended and T3 did not start the chat's turn, so this does */
 const agentEnded = (e: any): boolean => !!(e.raw && e.raw.kind === 'agent')
@@ -2810,10 +2833,15 @@ function nameFacts(): any {
   const h = hs[held.id]
   return { project: nameProject(), track: held.id, leg: legAfter(h && h.id), trackName: held.name, workstream: held.workstream, workstreamName: held.workstreamName }
 }
-/* a prompt the user typed (no command, not the mod's own) ends the first prompt's window */
-function nameTyped(e: any): boolean {
+/* whether a prompt is the user's own words, the one test for it. Typed or from the bridge it is. T3 hands every
+   message over as the SDK host's own, and some an agent or T3 itself wrote carry no mark in their text, so there only
+   T3's record of who wrote it counts, asked of the local server. Not known is no. */
+function fromUser($: any, e: any, text = e.text): boolean | Promise<boolean> {
   const kind = e.origin && e.origin.kind
-  return !e.command && !e.isMeta && !(e.origin && e.origin.asUser === true) && (!kind || kind === 'composer' || kind === 'bridge')
+  if (e.isMeta || (e.origin && e.origin.asUser === true)) return false
+  if (!kind || kind === 'composer' || kind === 'bridge') return true
+  if (kind !== 'sdk' || !t3Parent) return false
+  return t3Ask($, { op: 'typed', thread: t3Parent.thread, text: typedText(text) }).then((r) => !!r && r.typed === true, () => false)
 }
 
 /* `inCommand`: typed as /askerdo resume, whose turn the command holds until it answers;
@@ -2930,6 +2958,7 @@ async function startedResume($: any, e: any): Promise<string> {
   const kind = e.origin && e.origin.kind
   debugLine($, 'AskerDo origin: the first prompt of ' + sid + ' came from ' + (kind || 'no origin') + (e.command ? ' as /' + e.command : '')
     + ' (app row ' + ((await hostId($)) || 'none') + ')')
+  /* not whose words these are, but whether the engine ran the line already: a composer's it did */
   if (e.command || !kind || kind === 'composer') return ''
   const args = resumeLine(e.text)
   if (!args) return ''
@@ -2946,8 +2975,8 @@ async function sentCommand($: any, e: any): Promise<string> {
   const args = commandLine(kind === 'peer' ? (typeof e.origin.body === 'string' ? e.origin.body : peerBody(e.text)) : e.text)
   if (args === null) return ''
   const line = '/askerdo' + (args ? ' ' + args : '')
-  /* a prompt the user did not type (a start card's, a peer's) never carries their mark; the bridge is their own words */
-  if (kind !== 'bridge' && userMarked(args)) {
+  /* a prompt the user did not type (a start card's, a peer's) never carries their mark */
+  if (userMarked(args) && !(await fromUser($, e))) {
     debugLine($, 'AskerDo origin: a prompt of ' + (await sessionId($)) + ' came from ' + kind + ' and its line ' + line + ' was not run')
     return 'AskerDo did not run this prompt\'s line ' + line + ': it is ' + nameOf() + '\'s own command and carries their mark, so it runs only when they type it themselves. '
       + 'Ask them to type it, or to press the card; a token they type in a message goes through the answer tool.'
@@ -3169,7 +3198,7 @@ async function runAskerdo($: any, given: any, inPrompt = false): Promise<{ text:
   const kind = e.origin && e.origin.kind
   /* a live session read which origin a typed command carries, so USER_KINDS rests on a measure */
   if (userMarked(e.args)) debugLine($, 'AskerDo origin: /askerdo ' + String(e.args).trim().split(/\s+/)[0] + ' ran from ' + (kind || 'no origin'))
-  if (kind && !USER_KINDS.includes(kind) && userMarked(e.args)) return { text: commandLead(e.args, modelCommand(e.args)) }
+  if (kind && !USER_KINDS.includes(kind) && userMarked(e.args) && !(await fromUser($, e, '/' + (e.command || COMMAND) + ' ' + e.args))) return { text: commandLead(e.args, modelCommand(e.args)) }
   const p = parseAskerdo(e.args || '')
   const a = p.verb === 'answer' ? parseAnswer(p.args) : null
   if (a && !a.error && [a, ...(a.more || [])].every((x: any) => isLocalId(x.id))) return { text: commandLead(e.args, await answerCmd($, p.args)) }
@@ -3181,7 +3210,7 @@ async function runAskerdo($: any, given: any, inPrompt = false): Promise<{ text:
 }
 
 /* the origins of a run the user started: Enter, the Remote Control bridge, a follow-up to their own press; never the
-   SDK host's own turn (a start card's prompt, a `claude -p` a session's shell runs), which userSaid does not count either */
+   SDK host's own turn (a start card's prompt, a `claude -p` a session's shell runs) but one fromUser vouches for */
 const USER_KINDS = ['composer', 'bridge', 'auto-continuation']
 const commandFailed = () => ({ text: PLUGIN + ': /' + COMMAND + ' failed before it answered.' })
 
@@ -4318,6 +4347,7 @@ function tabsModels($: any, now: number): { qm: any; tm: any } {
   const key = [slices.board, slices.queue, slices.cards, mem.id].join('.')
   if (tabsKept.key === key && now < tabsKept.until) return tabsKept as { qm: any; tm: any }
   const qm = questionsModel({ questions: questionCards(), more: band.more, sid: mem.id, now, local: band.local, here: hereNow(), asleep: band.asleep })
+  qm.back = tookBackRows()
   const near = band.near || {}
   /* the tab's model from the band's reads */
   const tm = tracksView({ mine: band.mine, graph: band.graph, shelfRows: band.shelf, handoffs: near.handoffs, asks: near.asks, now,
@@ -6485,6 +6515,7 @@ function cardActions($: any, pick: QuestionsActions['pick'], end: QuestionsActio
     note: (id: string, value: string) => { qpane.notes[id] = value; void snapSave($) },
     expand: (id: string) => { qpane.expanded = id; qpaneRedraw($, sites(id)); void fullCard($, id).catch(() => {}) },
     noteFocus: (id: string) => { void Promise.resolve($.ui.focus({ requestId: PANE_ID, key: drawnKey('qnote-' + id) })).catch(() => {}) },
+    bringBack: (id: string) => { void bringBack($, id).then((r) => { toast($, r.text, 'press'); qpaneRedraw($, sites(id)) }).catch(() => {}) },
     /* a press on an answered card says what stands rather than drawing nothing */
     stands: (id, s) => toast($, s.ended || answeredWords(id, s.name, s.answered || ''), 'press'),
   }
@@ -6696,12 +6727,45 @@ const boardTools = ($: any): any => createBoardTools({
     if (!isLocalId(a.id)) return undefined
     /* a kept go files with the user's mark, so the session records only what their message named */
     const kept = (await localRead($, await sessionId($))).qs.find((x) => x.label === a.id)
-    if (kept && keptGo(kept) && !userNamed(localCard(kept, ''), a.id)) return { done: { deny: notNamed(a.id, a.id, GO_ASKS) } }
+    if (kept && keptGo(kept) && !(await userNamed(localCard(kept, ''), a.id))) return { done: { deny: notNamed(a.id, a.id, GO_ASKS) } }
     const r = await localAnswer($, a.id, a.letter, a.note, null, a.drop, true)
     if (!r.filed) return { done: r.ok ? { result: r.text } : { deny: 'answer refused: ' + r.text } }
     return { id: r.filed.key || r.filed.id, shown: r.filed.id }
   },
   userNamed,
+  /* the user's words quoted for a placement answer, looked for in what they typed since it was asked */
+  userSaid: async (q: any, words: string) => {
+    const since = wordedAt(q)
+    const holding = userWords.filter((w) => w.at >= since - 1000 && quotedIn(w.own, words))
+    return (await Promise.all(holding.map((w) => w.theirs))).includes(true)
+  },
+  /* a kept question goes back in this session's store; one filed since goes by its board id */
+  keptBack: async (a: any) => {
+    if (!isLocalId(a.id) && !isLocalId(a.stands)) return undefined
+    const sid = await sessionId($)
+    return localQueued(async () => {
+      const e = await localRead($, sid)
+      const at = (id: any) => (isLocalId(id) && e.filed[id] ? e.filed[id].id : id)
+      const [id, stands] = [at(a.id), at(a.stands)]
+      if (!isLocalId(id)) return isLocalId(stands) ? { deny: stands + ' is kept in this session and ' + id + ' is on the board, so it cannot take over what waits on it. Nothing was taken back.' } : { id, stands }
+      const q = e.qs.find((x) => x.label === id)
+      const s = stands ? isLocalId(stands) ? e.qs.find((x) => x.label === stands && x.status === 'open') : { payload: { name: '' } } : undefined
+      if (!q || q.status !== 'open') return { deny: id + (q ? ' is already ' + (q.back ? 'taken back' : q.status) : ' is not a question this session keeps') + '. Nothing was taken back.' }
+      if (stands && (!s || stands === id)) return { deny: 'stands names no other open question of this session. Nothing was taken back.' }
+      q.status = 'dropped'
+      q.back = a.reason
+      q.note = a.reason
+      await localSave($, sid, e)
+      return { json: { id, name: q.payload.name, takenBack: { reason: a.reason, ...(stands ? { stands: { id: stands } } : {}) } } }
+    })
+  },
+  keptBroughtBack: async (id: string) => {
+    if (!isLocalId(id)) return undefined
+    const r = await localBroughtBack($, id)
+    return r.filed ? { id: r.filed } : { done: r.ok ? { result: r.text } : { deny: 'undo refused: ' + r.text } }
+  },
+  tookBack: async (j: any) => { await tookBackCards($, j, (j.takenBack && j.takenBack.reason) || '') },
+  broughtBack: async (j: any) => { await tookBackCards($, j, null) },
   answeredAlone: (x: any) => { toolTold.push(x); if (toolTold.length > 20) toolTold.shift() },
   turnCommands: () => turnCommands(current.steps.map((s) => s.call)),
   decided: (j: any) => {
@@ -6821,7 +6885,10 @@ async function noteHeld($: any, id: string, shown: Promise<Run> | null): Promise
     const r = await cli($, ['track', 'show', id, '--json'])
     tracks = r.ok && r.json && r.json.holder ? [{ id, holder: r.json.holder }] : []
   }
-  return noteWaits(noteHolder(id, task, tracks, own), nameOf())
+  const holder = noteHolder(id, task, tracks, own)
+  const thread = holder && threadOf(holder.session)
+  const state = thread ? await t3Ask($, { op: 'busy', thread }) : null
+  return noteWaits(holder, nameOf(), state ? state.busy : null)
 }
 
 /* a close, or a closed task's note, naming something left with no leftover filed gets one
@@ -6859,21 +6926,24 @@ async function withLeft($: any, e: any, r: any, waits?: boolean): Promise<any> {
 /* an answer the user typed, recorded by the session: a kept label in the mod's store, a
    board question (or a label filed since) on the board with this session's id, kept out of its telling */
 /* the user's own messages (typed or from the bridge), kept for the placement answer check */
-const userWords: { at: number; text: string }[] = []
+const userWords: { at: number; text: string; own: string; theirs: boolean | Promise<boolean> }[] = []
 /* the person's typed prompts so far, which name the wait a turn's end leaves them */
 let typedSeq = 0
-function userSaid(e: any): void {
-  const kind = e.origin && e.origin.kind
-  if (e.isMeta || (e.origin && e.origin.asUser === true) || !(!kind || kind === 'composer' || kind === 'bridge')) return
-  userWords.push({ at: Date.now(), text: String(e.text || '').slice(0, 4000) })
-  typedSeq++
+/* `theirs`: fromUser's word on it. A message still asked about waits here and counts only once it is known to be theirs */
+function userSaid(e: any, theirs: boolean | Promise<boolean>): void {
+  if (!theirs) return
+  const w = { at: Date.now(), text: (theirs === true ? String(e.text || '') : typedText(e.text)).slice(0, 4000), own: ownWords(String(e.text || '').slice(0, 20000)), theirs }
+  userWords.push(w)
+  if (theirs === true) typedSeq++
+  else w.theirs = theirs.then((yes) => { w.theirs = yes; if (yes) typedSeq++; return yes })
   if (userWords.length > 40) userWords.shift()
 }
 const keptGo = (q: any) => Array.isArray(q.payload && q.payload.options) && q.payload.options.some((o: any) => o && o.go === true)
-const userNamed = (q: any, label: string) => {
+const userNamed = async (q: any, label: string): Promise<boolean> => {
   const since = Date.parse(String(q.created || '')) || 0
   const letters = (Array.isArray(q.options) ? q.options : []).map((o: any) => o && o.type)
-  return userWords.some((w) => w.at >= since - 1000 && namesQuestion(w.text, q.id, label, letters))
+  const naming = userWords.filter((w) => w.at >= since - 1000 && namesQuestion(w.text, q.id, label, letters))
+  return (await Promise.all(naming.map((w) => w.theirs))).includes(true)
 }
 /* a shell answer or drop of a placement question, read from the board; one it cannot read (down, unknown) passes to the board */
 async function shellPlacementAnswer($: any, cmd: string): Promise<string> {
@@ -7926,17 +7996,22 @@ async function handoffWaits($: any): Promise<{ list: any[]; checked: boolean }> 
   }
   return { list, checked: Array.isArray(listed) || list.length > 0 }
 }
-/* The engine never lists an agent sent through T3, so the local server says which still work, as it does for a
-   Codex thread. Null: nobody answered. */
-async function t3Working($: any, thread: string): Promise<any[] | null> {
+/* what the local server knows of a T3 thread (lib/t3-tools.mjs); null: nobody answered */
+async function t3Ask($: any, body: any): Promise<any> {
   const base = await localBase($).catch(() => '')
-  const r = base && await routeFetch($, base, 't3-tool', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'working', thread }) })
+  const r = base && await routeFetch($, base, 't3-tool', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   if (!r || lost(r)) return null
   try {
     const { ok, result } = JSON.parse(r.text)
-    if (!ok || !result || result.jobs === undefined) return null
-    return (result.jobs || ['an agent T3 has not named yet']).map((job: any) => ({ kind: 'agent', job: String(job) }))
+    return (ok && result) || null
   } catch { return null }
+}
+/* The engine never lists an agent sent through T3, so the local server says which still work, as it does for a
+   Codex thread. Null: nobody answered. */
+async function t3Working($: any, thread: string): Promise<any[] | null> {
+  const result = await t3Ask($, { op: 'working', thread })
+  if (!result || result.jobs === undefined) return null
+  return (result.jobs || ['an agent T3 has not named yet']).map((job: any) => ({ kind: 'agent', job: String(job) }))
 }
 /* the session's work running now, from the module alone (a reply's end, a note) */
 const runningHere = (): string => runningNames(runningWork(flightList(), bgList(), null, undefined, flightEnded))
@@ -8916,7 +8991,7 @@ function cardModel(useId: string, q: any, sid: string | undefined, now: number):
   const c = firstTellingCard(q, sid, now, band.local)
   if (!c) return null
   const stub = changedStub(q)
-  return { id, c, view: cardView(q.id), opts: { answered: q.answered, note: noteFor(useId, q), ended: q.ended, changed: stub ? stub.line : undefined, here: hereNow() } }
+  return { id, c, view: cardView(q.id), opts: { answered: q.answered, note: noteFor(useId, q), ended: q.ended, ...(q.takenBack ? { back: true } : {}), changed: stub ? stub.line : undefined, here: hereNow() } }
 }
 const only = (m: any, id: string): any => (m && id in m ? { [id]: m[id] } : {})
 /* the pane's view as one card reads it: its question's entries only, the whole queue under an open strip
@@ -9155,9 +9230,10 @@ function toldNow(q: any, s: any): boolean {
   if (!changedStub(q) && rewordedSince(q, s)) { q.reworded = { version: s.reworded.version }; return true }
   const st = s && s.status
   if (st === 'open') {
-    if (!q.snoozed) return false
+    if (!q.snoozed && !q.takenBack) return false
     delete q.ended
     delete q.snoozed
+    delete q.takenBack
     return true
   }
   if (st === 'snoozed') {
@@ -9173,9 +9249,19 @@ function toldNow(q: any, s: any): boolean {
     q.answered = answerStands(q, s).answered
     delete q.ended
     delete q.snoozed
+    delete q.takenBack
     return true
   }
   if (st !== 'dropped') return false
+  /* the thread's own act, which the user can turn round from the card */
+  if (s.takenBack) {
+    if (q.takenBack) return false
+    const t = s.takenBack
+    q.ended = 'Taken back: ' + String(t.reason || '').replace(/[.\s]+$/, '') + '.'
+    q.takenBack = true
+    delete q.snoozed
+    return true
+  }
   const said = String(s.answer || '').split(/\r?\n\s*\r?\n/)[0].replace(/\s+/g, ' ').trim()
   const why = said.replace(/^Dropped\.\s*/, '')
   q.ended = 'Dropped ' + q.id + (why ? ': ' + why : '') + '.'
@@ -9190,7 +9276,7 @@ async function followTold($: any): Promise<boolean> {
   const answered: string[] = []
   for (const useId of [...follow.drawn]) {
     const q = told.get(useId)
-    if (!q || (q.ended && !q.snoozed) || changedStub(q)) { follow.drawn.delete(useId); continue }
+    if (!q || (q.ended && !q.snoozed && !q.takenBack) || changedStub(q)) { follow.drawn.delete(useId); continue }
     /* a kept question's card follows the mod's own store until it is filed */
     if (q.local) continue
     /* a correction changes an answered card's letter or note, so it is read again */
@@ -9226,7 +9312,7 @@ function followRun($: any): Promise<boolean> {
 /* Per session in the store's `local`: n, the last label; at, the last touch (pruned after a
    week); qs, the kept questions; said, answers not yet told; renamed, the board labels to
    tell at the next prompt; filed, label -> the board's id and key once filed */
-type LocalQ = { label: string; payload: any; created: string; status: 'open' | 'answered' | 'dropped'; pick?: string | null; note?: string; use?: string; version?: number }
+type LocalQ = { label: string; payload: any; created: string; status: 'open' | 'answered' | 'dropped'; pick?: string | null; note?: string; back?: string; use?: string; version?: number }
 type LocalEntry = { n: number; at: number; qs: LocalQ[]; said: any[]; renamed: string[]; filed: Record<string, { id: string; key?: string }> }
 const local: { sid?: string; entry?: LocalEntry; chain: Promise<unknown>; filing?: Promise<void>; failed: Set<string> } = { chain: Promise.resolve(), failed: new Set() }
 
@@ -9338,6 +9424,59 @@ async function localReword($: any, sid: string, raw: any, useId?: string, notes:
   return { result: rewordResult({ id: q.label, name: payload.name, reworded: out.changed, ...(long ? { warnings: [long] } : {}) }, { letters, pick: payload.pick, notes, block: tellBlock({ ...payload, id: q.label }, letters) }) }
 }
 
+/* The cards that told a question say it was taken back, or stand open again (reason null). */
+async function tookBackCards($: any, j: any, reason: string | null): Promise<void> {
+  await loadTold($)
+  for (const [u, q] of [...told]) {
+    if (!q || !(j.key && q.key ? q.key === j.key : q.id === j.id) || changedStub(q)) continue
+    toldNow(q, reason === null ? { status: 'open' } : { status: 'dropped', takenBack: { reason } })
+    /* the Questions tab lists what this session took back, newest first */
+    if (reason !== null) q.takenBack = { sid: mem.id, at: Date.now(), reason }
+    await keepTold($, u, q)
+  }
+  touch('board')
+  laterRedraw($)
+}
+
+async function localBroughtBack($: any, label: string): Promise<{ ok: boolean; text: string; filed?: string }> {
+  const sid = await sessionId($)
+  const out: any = await localQueued(async () => {
+    const e = await localRead($, sid)
+    const q = e.qs.find((x) => x.label === label)
+    if (!q) return e.filed[label] ? { ok: false, text: '', filed: e.filed[label].id } : { ok: false, text: label + ' is not a question this session keeps.' }
+    if (!q.back) return { ok: false, text: label + ' was not taken back.' }
+    q.status = 'open'
+    delete q.back
+    delete q.note
+    await localSave($, sid, e)
+    return { ok: true, text: undoneQuestion({ id: label, name: q.payload.name, kind: 'question' }) }
+  })
+  if (out.ok) await tookBackCards($, { id: label }, null)
+  return out
+}
+
+/* what this session took back, for the Questions tab */
+function tookBackRows(): any[] {
+  const rows = [...told.values()].filter((q: any) => q && q.takenBack && q.takenBack.sid && q.takenBack.sid === mem.id && !changedStub(q))
+  return [...new Map(rows.map((q: any) => [q.id, { id: q.id, name: String(q.name || ''), reason: String(q.takenBack.reason || ''), at: q.takenBack.at }])).values()]
+    .sort((a: any, b: any) => b.at - a.at).slice(0, 5)
+}
+
+/* The user's press on a question its session took back: open again as it was, or the line saying why not. */
+async function bringBack($: any, id: string): Promise<{ ok: boolean; text: string }> {
+  let ref = id
+  if (isLocalId(id)) {
+    const r = await localBroughtBack($, id)
+    if (!r.filed) return r
+    ref = r.filed
+  }
+  const r = await cli($, ['reopen', ref, '--user', await sessionId($), '--json'])
+  if (!r.ok) return { ok: false, text: failed('Bringing back ' + id, r) }
+  await tookBackCards($, r.json || { id }, null)
+  kick($, true)
+  return { ok: true, text: undoneQuestion({ id: (r.json && r.json.id) || id, name: r.json && r.json.name }) }
+}
+
 /* An answer (or a drop) of the user's to a kept question, recorded in the store and told as
    their board answers are; one already filed is answered on the board under its new label.
    `own`: the session records what it read in chat, so nothing is told back to it. */
@@ -9408,10 +9547,10 @@ async function fileAll($: any): Promise<void> {
     const id = r.json.id
     let lost = ''
     if (q.status !== 'open') {
-      const how = q.status === 'dropped' ? ['drop', id] : ['answer', id, ...(q.pick ? ['--pick', q.pick] : [])]
+      const how = q.back ? ['take-back', id, '--reason', q.back] : q.status === 'dropped' ? ['drop', id] : ['answer', id, ...(q.pick ? ['--pick', q.pick] : [])]
       /* a kept go's answer is the user's (a press, or a message answerTool checked) */
       const users = q.status === 'answered' && keptGo(q)
-      const a = await cli($, [...how, ...(q.note ? ['--note', q.note] : []), users ? '--user' : '--session', sid, '--json'])
+      const a = await cli($, [...how, ...(q.note && !q.back ? ['--note', q.note] : []), users ? '--user' : '--session', sid, '--json'])
       if (!a.ok) lost = ', though its ' + (q.status === 'dropped' ? 'drop' : 'answer') + ' did not reach the board (' + a.err + ')'
       /* told already as the kept label, so its inbox line is not told again */
       else if (users) { toolTold.push({ id, kind: 'answer' }); if (toolTold.length > 20) toolTold.shift() }
@@ -9427,7 +9566,8 @@ async function fileAll($: any): Promise<void> {
         const { local: _l, answered: _a, ended: _e, ...rest } = t
         const now: any = { ...rest, id, key: r.json.key, name: r.json.name || t.name, ask: r.json.ask || t.ask, boardUrl: r.json.boardUrl, workstream: r.json.workstream || t.workstream, was: q.label }
         if (q.status === 'answered' && !lost) now.answered = q.pick ? token(id, q.pick) : String(q.note || '').slice(0, 80)
-        if (q.status === 'dropped' && !lost) now.ended = 'Dropped ' + id + (q.note ? ': ' + q.note : '') + '.'
+        if (q.back) { if (!lost) now.ended = t.ended; else delete now.takenBack }
+        else if (q.status === 'dropped' && !lost) now.ended = 'Dropped ' + id + (q.note ? ': ' + q.note : '') + '.'
         await keepTold($, q.use, now)
       }
     }
@@ -10712,7 +10852,7 @@ async function replySite($: any, e: any, next: any): Promise<any> {
     if (m.opts.changed && uses.some((u) => { const o = told.get(u); return o && o !== q && (q.key ? o.key === q.key : o.id === q.id) && !changedStub(o) })) { keep(null); continue }
     /* a card drawn live is followed from the band's reads, never read here; an answered one
        too, whose note a reload has yet to read */
-    if ((!settled || (q.answered && !q.ended && !m.opts.changed)) && !follow.drawn.has(useId)) { follow.drawn.add(useId); fresh = true }
+    if ((!settled || q.takenBack || (q.answered && !q.ended && !m.opts.changed)) && !follow.drawn.has(useId)) { follow.drawn.add(useId); fresh = true }
     const act = cardActions($, (id: string, letter: string) => { void tellingPick($, useId, q, letter).catch(() => {}) },
       (verb) => { void tellingEnd($, useId, q, verb).catch(() => {}) },
       { site: 'card', useId, key: q.key, local: !!q.local, version: q.local ? undefined : q.version || 1 })
@@ -10832,6 +10972,7 @@ export const register: Register = (on: any) => {
       if (thread && !delegated && ((await $.store.get(LINKED_KEY).catch(() => null)) || []).includes(thread)) delegated = delegateGuard(thread, true)
       else if (delegated) delegateLaunch = { cwd: e.cwd || await $.session.cwd().catch(() => '') }
       if (thread && !delegated) t3Parent = { thread, cwd: e.cwd || await $.session.cwd(), parent: true }
+      Object.assign(startedAsk, { owed: !!t3Parent && isStarted(thread), asks: 0 })
     } catch {}
     await bootCount($).catch(() => {})
     /* a managed install skips classic hooks: the drains still go quiet here */
@@ -11054,6 +11195,13 @@ export const register: Register = (on: any) => {
       /* a read or a search points only at a record's globs marked for it */
       else if (READ_TOOLS.includes(e.tool) || SEARCH_TOOLS.includes(e.tool)) bound.push(...await decisionWatch($, e).catch(() => [] as string[]))
     } catch {}
+    if (e.agentId === undefined && t3Parent) {
+      if (STARTS_THREADS.includes(e.tool)) {
+        const held = await startsHeld($, toolInput(e)).catch(() => '')
+        if (held) return withNotes({ deny: held }, bound, e.agentId)
+      }
+      if (startedAsk.owed) bound.push(await startedWork($).catch(() => ''))
+    }
     /* a board write may take a task or a track, so the next run tick writes whatever the last answered */
     if (hub || String(e.tool || '').startsWith('mcp__askerdo__')) {
       runTick.quiet = false
@@ -11240,14 +11388,19 @@ export const register: Register = (on: any) => {
     /* the user's own prompt (not a command, not a plugin's) lifts the freeze */
     const kind = e.origin && e.origin.kind
     if (!e.command && !e.isMeta && kind !== 'task-notification' && kind !== 'peer') { await linkedWorker($, e.text); delegated?.brief(e.text) }
-    userSaid(e)
+    const theirs = fromUser($, e)
+    userSaid(e, theirs)
     /* a background task's end delivered into a running turn draws no notification row until later */
     /* its arrival stands in for the end until the notification row brings the engine's run length */
     if (kind === 'task-notification') for (const t of taskEnds(e.text)) if (bgTasks.has(t.id)) bgEnd($, t.id, t.status, undefined, true, 'prompt')
     /* a started session's first prompt (not typed) runs its whole /askerdo resume line */
     const started = (await startedResume($, e).catch(() => '')) || (await sentCommand($, e).catch(() => ''))
-    if (!started && nameTyped(e)) await nameClose($, 'typed').catch(() => {})
-    if (!e.command && !e.isMeta && (!kind || kind === 'composer' || kind === 'bridge')) await liftFreeze($, await sessionId($)).catch(() => {})
+    const own = async () => {
+      if (!started) await nameClose($, 'typed').catch(() => {})
+      await liftFreeze($, await sessionId($)).catch(() => {})
+    }
+    /* T3's word on it can take a read of the thread, so the prompt never waits for it */
+    if (!e.command && theirs) { if (theirs === true) await own(); else void theirs.then((yes) => (yes ? own() : undefined)).catch(() => {}) }
     if (namesBoardId(e.text)) engage($)
     /* a typed /askerdo:onboard runs the skill with no Skill call */
     if (e.command && ONBOARD.test(String(e.command))) onboarding.add(await sessionId($))
@@ -11287,8 +11440,9 @@ export const register: Register = (on: any) => {
     afterPrime($)
     const resumed = (await resumeBlocks($).catch(() => '')) || (typed ? await offBlocks($).catch(() => '') : '')
     const changed = await carryNote($).catch(() => '')
+    const given = typed ? await startedWork($).catch(() => '') : ''
     /* the engine keeps a hidden prompt's text as it came (a peer's message), so its note rides as context */
-    const extra = [...(note && e.isMeta ? [note] : []), waits, ...xs.map((x) => x.text), changed, resumed].filter(Boolean)
+    const extra = [...(note && e.isMeta ? [note] : []), waits, ...xs.map((x) => x.text), changed, resumed, given].filter(Boolean)
     const told = note && !e.isMeta ? { text: note + '\n\n' + e.text } : {}
     if (!extra.length && !told.text) return next(e)
     let r: any
@@ -11377,6 +11531,12 @@ export const register: Register = (on: any) => {
     await settle($).catch(() => {})
     return boardTools($).answer(toolInput(e))
   }).catch(toolFailed)
+  on('tool.call', { tool: 'mcp__askerdo__take_back' }, async ($: any, e: any) => {
+    if (e.agentId !== undefined) return { deny: 'refused: only the session that asked a question takes it back. Name it in your report.' }
+    await settle($).catch(() => {})
+    if (!isLocalId(toolInput(e).id)) mem.engaged = true
+    return boardTools($).take_back(toolInput(e))
+  }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__decide' }, async ($: any, e: any) => {
     /* a ruling quotes the user's words, which an agent never sees; its session records what the report names */
     if (e.agentId !== undefined) return passTool($, e, 'decide')
@@ -11394,7 +11554,7 @@ export const register: Register = (on: any) => {
   on('tool.call', { tool: 'mcp__askerdo__undo' }, async ($: any, e: any) => {
     if (e.agentId !== undefined) return { deny: 'refused: only the session that saved it takes it back, when ' + nameOf() + ' says so. Name it in your report.' }
     await settle($).catch(() => {})
-    mem.engaged = true
+    if (!isLocalId(toolInput(e).id)) mem.engaged = true
     return boardTools($).undo(toolInput(e))
   }).catch(toolFailed)
   on('tool.call', { tool: 'mcp__askerdo__task_update' }, async ($: any, e: any) => {

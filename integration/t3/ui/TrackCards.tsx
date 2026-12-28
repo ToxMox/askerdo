@@ -116,7 +116,7 @@ export function TrackCard({ panel }: { panel: Panel }) {
       </>}
     </div>
     {hand?.length === 1 && (step || !!f?.waits.length || f?.note) && <div className={rule}>
-      {step && <p className="line-clamp-2"><span className={muted}>{step.state === "current" ? "Now" : "Next"}{" "}</span><bdi>{step.text}</bdi></p>}
+      {step && <p className="line-clamp-2"><span className={muted}>{step.state === "current" ? "Now" : "Next"}{" "}</span><bdi><WithNumbers look="text-xs">{step.text}</WithNumbers></bdi></p>}
       {!!f?.waits.length && <p className={"line-clamp-2 " + amber}>Waits for <bdi><WithNumbers look="text-xs">{f.waits.map(line => line.replace(/^after /, "")).join(", ")}</WithNumbers></bdi></p>}
       {f?.note && <><p className={"text-xs " + muted}>Latest note{written && ", " + written + " ago"}</p>
         <bdi className="line-clamp-3">{f.note.text}</bdi></>}

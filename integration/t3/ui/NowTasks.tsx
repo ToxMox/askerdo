@@ -42,7 +42,7 @@ function Checklist({ work }: { work: Work }) {
         state === "done" ? <Check aria-hidden="true" className={"mt-px size-3.5 shrink-0 " + stateColors.done.ink} /> :
         state === "struck" ? <Minus aria-hidden="true" className={"mt-px size-3.5 shrink-0 " + muted} /> :
         <Circle aria-hidden="true" className={"mt-px size-3.5 shrink-0 opacity-50 " + muted} />}
-      <bdi className={"min-w-0 flex-1 wrap-anywhere " + (state === "current" ? "font-medium" : muted) + (state === "struck" ? " line-through" : "")}>{text}</bdi>
+      <bdi className={"min-w-0 flex-1 wrap-anywhere " + (state === "current" ? "font-medium" : muted) + (state === "struck" ? " line-through" : "")}><WithNumbers look="text-xs">{text}</WithNumbers></bdi>
     </li>)}
     {later > 0 && <li className={"ps-5.5 " + muted}>{later} more after these</li>}
   </ol>;
@@ -96,7 +96,7 @@ export function TaskCard({ task, track, scope, gates, crew, others, sole, rows, 
   </div> : task.unconfirmed ? <p className={stateColors.needsYou.ink}>No recent report. It may have stopped.</p> :
     focus?.waits.length ? <p className={"line-clamp-2 " + stateColors.needsYou.ink}><bdi><WithNumbers within>{"Waits " + focus.waits.join(", ")}</WithNumbers></bdi></p> : null;
   const more = gates.length > 1 && <p className={"pt-0.5 " + muted}>and {gates.length - 1} more {gates.length === 2 ? "question" : "questions"}</p>;
-  const step = !open && now ? <><span className={muted}>Step {(work?.start ?? 0) + liveSteps(work!).indexOf(now) + 1}: </span><bdi>{now.text}</bdi></> : undefined;
+  const step = !open && now ? <><span className={muted}>Step {(work?.start ?? 0) + liveSteps(work!).indexOf(now) + 1}: </span><bdi><WithNumbers within tabIndex={-1} look="text-xs">{now.text}</WithNumbers></bdi></> : undefined;
   const state = step ?? (open ? null : total > 0 && done === total ? <span className={stateColors.done.ink}>Every step is done.</span> :
     !total && !work?.checks.length && !crew.length ? <span className={muted}>No steps listed.</span> : null);
   const alone = self ? selfRan ? "This thread, " + selfRan : "This thread" : undefined;

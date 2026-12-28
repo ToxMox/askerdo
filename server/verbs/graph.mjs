@@ -3,7 +3,7 @@
    derived is computed from the tables when read and never stored. */
 import { readTx, tx } from '../db.mjs';
 import { KEY_ORDERS, actorOf, dayOf, isKey, labelOf, logVerb, putRecord } from '../records.mjs';
-import { labelGates, resolveRecord } from './labels.mjs';
+import { labelGates, labelNamed, resolveRecord } from './labels.mjs';
 import { shortName } from '../web/graph.mjs';
 import { byNumber } from '../web/picture-model.mjs';
 import { HEARD_MS, leadRun, workersOf } from './runs.mjs';
@@ -87,10 +87,13 @@ export function checkVersion(rec, version) {
   }
 }
 
-/* A key, or a label resolved (labels.mjs) to the record holding it now. */
-export function keyOf(db, ref, kind) {
+/* A key, or a label a write names: one it cannot settle is refused with every holder (labels.mjs labelNamed).
+   With `read` the reader's pick stands, never refused. */
+export function keyOf(db, ref, kind, { read = false } = {}) {
   const s = String(ref ?? '').trim();
-  const e = s ? resolveRecord(db, s, kind ? { kinds: [kind] } : {}) : null;
+  const opts = kind ? { kinds: [kind] } : {};
+  const { entry: e, doubled } = !s ? {} : read ? { entry: resolveRecord(db, s, opts) } : labelNamed(db, s, opts);
+  if (doubled) throw new TrackRefusal(doubled);
   if (e && e.kind !== 'handoff') return e.key;
   throw new TrackRefusal('no ' + (kind || 'record') + ' ' + (s || '(none given)'));
 }
@@ -98,6 +101,7 @@ export function keyOf(db, ref, kind) {
 export function recordOf(db, ref, kind) {
   return loadRecord(db, keyOf(db, ref, kind));
 }
+export const readOf = (db, ref, kind) => loadRecord(db, keyOf(db, ref, kind, { read: true }));
 
 export { readTx };
 

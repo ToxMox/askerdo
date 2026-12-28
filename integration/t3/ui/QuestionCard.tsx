@@ -1,4 +1,4 @@
-import { AlarmClock, Check, ChevronRight, CircleCheck, CornerUpLeft, Eye, FilePlus2, History, Hourglass, Layers, MapPin, MessageCircleQuestion,
+import { AlarmClock, Check, ChevronRight, CircleCheck, CornerUpLeft, Eye, History, Hourglass, Layers, MessageCircleQuestion,
   MessagesSquare, Moon, PencilLine, Play, RefreshCw, Send, ShieldAlert, Split, Star, Trash2, TriangleAlert, Undo2, X, type LucideIcon } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DeskAway, useAway, WriteButton } from "./Away";
@@ -33,26 +33,30 @@ const lead = "size-3.5 @max-[18.25rem]/ask:hidden";
 const quiet = pressable + " inline-flex h-7 items-center gap-1.5 px-2 text-[length:var(--ask-small,0.75rem)] font-medium text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:pointer-events-none aria-expanded:bg-foreground/5 aria-pressed:bg-foreground/10 aria-pressed:text-foreground";
 const strong = "inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-3 text-[length:var(--ask-small,0.75rem)] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 " + primary;
 
-// Text from the board as it was written, with its web links open to a press.
+// Text from the board as it was written: its web links open to a press, and a board number never breaks at its hyphen.
 export function Words({ children }: { children: string }) {
-  if (!/https?:\/\//.test(children)) return <bdi>{children}</bdi>;
-  return <bdi>{children.split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]])/).map((part, i) => i % 2 ?
-    <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={"underline underline-offset-2 " + violet}>{part}</a> : part)}</bdi>;
+  return <bdi>{children.split(/(https?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?)\]]|\b(?:T|TR|WS|K)-\d+)/).map((part, i) => i % 2 === 0 ? part : part.startsWith("http") ?
+    <a key={i} href={part} target="_blank" rel="noopener noreferrer" className={"underline underline-offset-2 " + violet}>{part}</a> : <span key={i} className="whitespace-nowrap">{part}</span>)}</bdi>;
 }
 
 function Line({ icon: Icon, tone = muted, children }: { icon: LucideIcon; tone?: string; children: ReactNode }) {
   return <div className={line}><Icon aria-hidden="true" className={glyph + tone} /><div className="min-w-0 flex-1">{children}</div></div>;
 }
 
+// One point of the question behind its bold name, on a line of its own, as the reply's text has it.
+function Point({ label, children }: { label: string; children: string }) {
+  return <p className="whitespace-pre-wrap wrap-anywhere"><span className="font-semibold">{label}:</span> <Words>{children}</Words></p>;
+}
+
 // bare: the row this card opened from shows its name already.
-function Header({ id, name, kind, place, blocking, children, close, bare }: Pick<AskCard, "id" | "name" | "kind"> & { place: Place; blocking?: boolean; children?: ReactNode; close?: ReactNode; bare?: boolean | undefined }) {
+function Header({ id, name, title, kind, place, blocking, children, close, bare }: Pick<AskCard, "id" | "name" | "title" | "kind"> & { place: Place; blocking?: boolean; children?: ReactNode; close?: ReactNode; bare?: boolean | undefined }) {
   const { name: label, icon: Icon, hint } = kinds[kind];
   return <header className="space-y-0.5">
-    <div className="flex min-w-0 items-center gap-2 text-[length:var(--ask-small,0.75rem)]">
+    <div className="flex min-w-0 items-start gap-2 text-[length:var(--ask-small,0.75rem)] leading-5">
       <Tooltip text={label + ". " + hint}><span tabIndex={0} role="img" aria-label={label} className={"grid size-5 shrink-0 place-items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring " +
         (blocking ? "bg-amber-500/15 " + amber : "bg-[#8122ff]/10 " + violet)}><Icon aria-hidden="true" className="size-3" /></span></Tooltip>
       {bare ? <span className={"flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 " + muted}>{label}{children && <><span aria-hidden="true">·</span>{children}</>}</span> :
-        <bdi className="min-w-0 flex-1 truncate font-semibold">{name}</bdi>}
+        <bdi className="min-w-0 flex-1 font-semibold wrap-anywhere">{title ?? name}</bdi>}
       <Tooltip text={"Its number on your board. Type " + id.slice(1) + " and a letter in any message to answer from there."}>
         <RecordNumber id={id} page={place === "panel"} tabIndex={0} look={number} /></Tooltip>
       {close}
@@ -63,7 +67,7 @@ function Header({ id, name, kind, place, blocking, children, close, bare }: Pick
 
 function Steps({ card, ticks, tick }: { card: AskCard; ticks: readonly number[]; tick: (step: number) => void }) {
   const { detail, kind } = card, { steps } = detail!;
-  if (kind === "look") return <ul aria-label="Things to try" className="divide-y divide-foreground/10 rounded-lg border border-foreground/12">
+  if (kind === "look") return <ul aria-label="Try these" className="divide-y divide-foreground/10 rounded-lg border border-foreground/12">
     {steps.map((step, i) => { const done = ticks.includes(i); return <li key={i}>
       <label className="flex cursor-pointer items-start gap-2.5 px-2.5 py-2 hover:bg-foreground/5 has-focus-visible:outline-2 has-focus-visible:outline-ring">
         <input type="checkbox" checked={done} onChange={() => tick(i)} className="peer sr-only" />
@@ -73,7 +77,7 @@ function Steps({ card, ticks, tick }: { card: AskCard; ticks: readonly number[];
           {step.note && <span className={"block " + small + muted}><Words>{step.note}</Words></span>}</span>
       </label></li>; })}
   </ul>;
-  return <ol aria-label={kind === "go" ? "What runs, in order" : "First"} className="space-y-1.5">
+  return <ol aria-label={kind === "go" ? "A go runs, in order" : "Steps"} className="space-y-1.5">
     {steps.map((step, i) => <li key={i} className={"flex items-start gap-2.5 rounded-lg px-2.5 py-1.5 " + (step.oneWay ? "bg-amber-500/10" : "bg-foreground/4")}>
       <span aria-hidden="true" className={"mt-0.5 w-4 shrink-0 text-center font-mono text-[length:var(--ask-note,0.75rem)] leading-4 " + (step.oneWay ? amber : muted)}>{i + 1}</span>
       <span className="min-w-0 flex-1"><span className="flex flex-wrap items-start gap-x-2 gap-y-0.5"><span className="min-w-0 grow font-medium"><Words>{step.text}</Words></span>
@@ -83,21 +87,21 @@ function Steps({ card, ticks, tick }: { card: AskCard; ticks: readonly number[];
   </ol>;
 }
 
-function Evidence({ checked = [], unverified = [] }: { checked?: string[] | undefined; unverified?: string[] | undefined }) {
+function Evidence({ look, checked = [], unverified = [] }: { look: boolean; checked?: string[] | undefined; unverified?: string[] | undefined }) {
   const list = (rows: string[], title: string, Icon: LucideIcon, tone: string) => rows.length > 0 && <div className="min-w-0 space-y-1">
-    <p className={"text-[length:var(--ask-note,0.75rem)] font-semibold " + muted}>{title}</p>
+    <p className="font-semibold">{title}:</p>
     {rows.map((row, i) => <Line key={i} icon={Icon} tone={tone}><Words>{row}</Words></Line>)}
   </div>;
   if (!checked.length && !unverified.length) return null;
-  return <div className="grid gap-x-4 gap-y-2 @min-[32rem]/ask:grid-cols-2">
-    {list(checked, "Checked", Check, success)}{list(unverified, "Not checked", TriangleAlert, amber)}</div>;
+  return <div className="grid gap-y-2">
+    {list(checked, look ? "I already checked" : "Checked", Check, success)}{list(unverified, look ? "Not on screen" : "Not checked", TriangleAlert, amber)}</div>;
 }
 
-// One answer. A press selects it, its letter does the same, and the text says all it does.
+// One answer, a row as wide as the card. A press selects it, its letter does the same, and the text says all it does.
 function Tile({ card, option, on, change, disabled, press }: { card: AskCard; option: AskCard["options"][number]; on: boolean; change: boolean; disabled: boolean; press: () => void }) {
   const mine = !change && card.pick === option.type;
   return <button type="button" data-askerdo-option={option.type} aria-pressed={on} disabled={disabled} onClick={press}
-    aria-label={token(card.id, option.type) + " " + option.option + (mine ? ", recommended" : "")}
+    aria-label={token(card.id, option.type) + " " + option.option + (mine ? ", my pick" : "")}
     aria-description={[option.then, option.catch].filter(Boolean).join(" ") || undefined}
     onKeyDown={event => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
     className={"group/tile flex min-w-0 flex-col items-stretch gap-1 rounded-lg border px-2.5 py-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-70 " +
@@ -106,12 +110,13 @@ function Tile({ card, option, on, change, disabled, press }: { card: AskCard; op
       <kbd aria-hidden="true" className={"mt-px grid size-[18px] shrink-0 place-items-center rounded font-mono text-[length:var(--ask-note,0.75rem)] font-semibold " +
         (on ? "bg-[#7521e4] text-white" : "bg-foreground/8 " + muted)}>{option.type}</kbd>
       {/* The badge drops under a name it does not fit beside, so it never squeezes the name. */}
-      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2"><bdi className="min-w-0 grow font-semibold">{wholeFlags(option.option)}</bdi>
+      <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-2"><span className="min-w-0 grow font-semibold"><Words>{wholeFlags(option.option)}</Words></span>
       {mine && <span className={"mt-0.5 inline-flex shrink-0 items-center gap-1 text-[length:var(--ask-note,0.75rem)] leading-4 font-medium " + sky.ink}>
-        <Star aria-hidden="true" className="size-3 fill-current" />Recommended</span>}</span>
+        <Star aria-hidden="true" className="size-3 fill-current" />My pick</span>}</span>
     </span>
-    {option.then && <span className={small + muted}><Words>{option.then}</Words></span>}
-    {option.catch && <span className={small + "flex items-start gap-1.5 " + amber}>
+    {/* 26px: under the answer's words, past its letter */}
+    {option.then && <span className={small + "ps-[26px] " + muted}><Words>{option.then}</Words></span>}
+    {option.catch && <span className={small + "flex items-start gap-1.5 ps-[26px] " + amber}>
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" /><span className="min-w-0"><Words>{option.catch}</Words></span></span>}
   </button>;
 }
@@ -183,7 +188,9 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
   const earlier = !change && earlierNote(state, card);
   const group = held ? state.held.flatMap(receipt => desk.cards.find(row => row.receipt === receipt) ?? []) : [];
   const where = route(card, host);
-  const { detail, prior, grants, files, waiting } = card;
+  const { detail, prior, grants, waiting } = card;
+  const steps = { look: "Try these", go: "A go runs, in order", general: "Steps", choice: "Steps" }[card.kind];
+  const points = detail?.points ?? (detail?.why ? [{ label: "Why", text: detail.why }] : []);
   const asked = !!draft.pick && !note.trim();
   const permits = grants && grants.pick === pick;
   // A press alone is enough only where nothing else on the card has to be read first.
@@ -235,8 +242,6 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
       </Header>
       <h3 id={uid} tabIndex={-1} data-askerdo-target={card.back !== undefined ? "woken" : undefined}
         className="text-[length:var(--ask-title,0.9375rem)] leading-snug font-semibold text-balance whitespace-pre-wrap outline-none"><Words>{card.ask}</Words></h3>
-      {(detail?.why || card.because) && <p className={"whitespace-pre-wrap " + muted}><Words>{detail?.why ?? card.because}</Words></p>}
-      {detail?.where && <Line icon={MapPin}><Words>{detail.where}</Words></Line>}
       {prior && <section data-askerdo-prior="" aria-label="What you decided before" className="space-y-2 rounded-lg bg-amber-500/8 px-3 py-2.5 text-[length:var(--ask-small,0.75rem)]">
         <Line icon={History} tone={amber}><p className={"font-semibold " + amber}>You decided this before</p>
           <p className="whitespace-pre-wrap"><Words>{prior.why}</Words></p></Line>
@@ -246,19 +251,21 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
           {row.declined.map((text, i) => <p key={i} className={muted}>Turned down: <Words>{text}</Words></p>)}
         </div>)}
       </section>}
-      {!!detail?.steps.length && <Steps card={card} ticks={ticks} tick={step => store.edit(card, { ticks: ticks.includes(step) ? ticks.filter((n: number) => n !== step) : [...ticks, step] })} />}
-      <Evidence checked={detail?.checked} unverified={detail?.unverified} />
-      {files && <Line icon={FilePlus2} tone={violet}><p>Adds the task <bdi className="font-semibold">{files.name}</bdi></p>
-        {files.about && <p className={"line-clamp-4 whitespace-pre-wrap " + muted}><Words>{files.about}</Words></p>}</Line>}
-      {(waiting.length > 0 || detail?.waits) && <Line icon={Hourglass}>
-        {waiting.length > 0 ? <>Waiting on this: {waiting.slice(0, every ? undefined : 3).map((task, i) => <span key={task.id}>{i > 0 && ", "}{task.name && <><bdi className="font-medium">{task.name}</bdi>{" "}</>}
-          <RecordNumber id={task.id} look={number} /></span>)}
-          {waiting.length > 3 && !every && <button type="button" className="ms-1 rounded font-medium underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => showEvery(true)}>and {waiting.length - 3} more</button>}</> : <Words>{detail!.waits!}</Words>}
-      </Line>}
-      {detail?.undo && <Line icon={Undo2}><Words>{detail.undo}</Words></Line>}
-      {card.options.length > 0 && <div role="group" aria-label="Answers" className="grid gap-2 grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))]">
+      {points.map(({ label, text }) => <Point key={label} label={label}>{text}</Point>)}
+      {!points.length && card.because && (card.kind === "choice" && card.pick ? <Point label="Why my pick">{card.because}</Point> : <p className={"whitespace-pre-wrap " + muted}><Words>{card.because}</Words></p>)}
+      {detail?.where && <Point label="Where">{detail.where}</Point>}
+      {!!detail?.steps.length && <div className="space-y-1.5"><p className="font-semibold">{steps}:</p><Steps card={card} ticks={ticks} tick={step => store.edit(card, { ticks: ticks.includes(step) ? ticks.filter((n: number) => n !== step) : [...ticks, step] })} /></div>}
+      <Evidence look={card.kind === "look"} checked={detail?.checked} unverified={detail?.unverified} />
+      {card.options.length > 0 && <div role="group" aria-label="Answers" className="grid gap-1.5">
         {card.options.map(option => <Tile key={option.type} card={card} option={option} on={draft.pick === option.type} change={!!change} disabled={saving} press={() => press(option.type)} />)}
       </div>}
+      {(waiting.length > 0 || detail?.waits) && <Line icon={Hourglass}>
+        {waiting.length > 0 ? <>{waiting.slice(0, every ? undefined : 3).map((task, i) => <span key={task.id}>{i > 0 && ", "}{task.name && <><bdi className="font-medium">{task.name}</bdi>{" "}</>}
+          <RecordNumber id={task.id} look={number} /></span>)}
+          {waiting.length > 3 && !every && <button type="button" className="ms-1 rounded font-medium underline decoration-dotted underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring" onClick={() => showEvery(true)}>and {waiting.length - 3} more</button>}
+          {waiting.length > 1 ? " wait" : " waits"} for your answer</> : <Words>{"What waits: " + detail!.waits!}</Words>}
+      </Line>}
+      {detail?.undo && <Line icon={Undo2}><Words>{"To undo it: " + detail.undo}</Words></Line>}
       {grants && <Line icon={ShieldAlert} tone={permits ? amber : muted}>
         <p className={permits ? "font-medium " + amber : muted}>Answer {grants.pick} also lets the thread that asked {grants.effects.length ? "" : "place work across tracks without asking again."}</p>
         {grants.effects.map((text, i) => <p key={i} className={permits ? "" : muted}><Words>{text}</Words></p>)}</Line>}
@@ -365,6 +372,9 @@ export function QuestionSlot({ desk, id, place, close, sent, mark, fold, bare, c
     }
     if (slot!.at === "asleep") { const { row } = slot!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Moon} title="Asleep" detail={status || row.wakes}
       actions={<WriteButton className={quiet} onClick={() => void wake(desk, row).then(say)}><AlarmClock aria-hidden="true" className="size-3.5" />Wake it now</WriteButton>} />; }
+    if (slot!.at === "dropped" && slot!.row.takenBack) { const { row, client } = slot!, { reason, stands } = row.takenBack!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Undo2} title="Taken back" note={reason}
+      detail={status || (stands ? stands.id + (stands.name ? " (" + stands.name + ")" : "") + " stands in its place." : "The thread that asked it needs no answer.")}
+      actions={<WriteButton className={quiet} onClick={() => void reopenDropped(desk, client, row).then(say)}><CornerUpLeft aria-hidden="true" className="size-3.5" />Bring it back</WriteButton>} />; }
     if (slot!.at === "dropped") { const { row, client } = slot!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Trash2} title="Dropped" detail={status || "It is closed with no answer."}
       actions={<WriteButton className={quiet} onClick={() => void reopenDropped(desk, client, row).then(say)}><Undo2 aria-hidden="true" className="size-3.5" />Undo</WriteButton>} />; }
     if (slot!.at === "answered") {

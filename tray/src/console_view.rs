@@ -221,6 +221,7 @@ fn verb_word(verb: &str) -> &str {
         "reopen" => "reopened",
         "note" => "noted",
         "drop" => "dropped",
+        "take-back" => "taken back",
         "snooze" => "snoozed",
         "wake" => "woke",
         "surface" => "surfaced",
@@ -245,7 +246,7 @@ fn act(e: &Entry) -> String {
     let word = [e.hand.as_str(), e.word.as_str()].into_iter().find(|w| !w.is_empty()).unwrap_or(verb_word(&e.verb));
     let mut out = format!("{} {}", e.kind, word);
     let status = e.status.replace('_', " ");
-    if !status.is_empty() && e.verb != "create" && !word.contains(status.as_str()) && status != hand_status(&e.hand) {
+    if !status.is_empty() && !matches!(e.verb.as_str(), "create" | "take-back") && !word.contains(status.as_str()) && status != hand_status(&e.hand) {
         out.push_str(", now ");
         out.push_str(&status);
     }

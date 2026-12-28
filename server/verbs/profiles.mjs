@@ -6,7 +6,7 @@
 import { tx } from '../db.mjs';
 import { actorOf, getMeta, logRow, orderFields, setMeta, putRecord } from '../records.mjs';
 import { profileKey } from '../import.mjs';
-import { UsageError, loadEntry as recordByKey, lookupFor, resolveRecord } from './labels.mjs';
+import { UsageError, loadEntry as recordByKey, lookupFor, questionNamed, resolveRecord, theRecord } from './labels.mjs';
 import { addHistory, historyRef, timeOf } from './history.mjs';
 import { openRunSql } from './runs.mjs';
 
@@ -74,9 +74,9 @@ function saveProfile(db, name, profile) {
 // Only the in-process map can pass this selector. Form and verb inputs stay strings.
 const remoteKey = Symbol('project remote');
 export const sharedProjectRecord = (repo) => ({ [remoteKey]: repo });
-function recordWord(db, word, repo, repos) {
+function recordWord(db, word, repo, repos, find) {
   if (repo && word?.[remoteKey] === repo) return { level: 'project', key: repo, repo };
-  const rec = parseRecordWith(lookupFor(db), word);
+  const rec = parseRecordWith(lookupFor(db, find), word);
   if (rec.level === 'project') rec.repo = repo || remoteOf(repos, rec.key);
   return rec;
 }
@@ -254,7 +254,7 @@ export function profileList(db) {
 export function profileAdd(db, { record, name, repo, repos } = {}, actor) {
   const n = checkName(name);
   return tx(db, () => {
-    const rec = recordWord(db, record, repo, repos);
+    const rec = recordWord(db, record, repo, repos, theRecord);
     const data = loadProfiles(db);
     if (!profileOf(data, n)) throw new UsageError('no profile named ' + n + ' (profile list shows them; profile define makes one)');
     const h = holdingFor(db, data, rec);
@@ -280,7 +280,7 @@ export function profileAdd(db, { record, name, repo, repos } = {}, actor) {
 export function profileRemove(db, { record, name, project, repo, repos } = {}, actor) {
   const n = checkName(name);
   return tx(db, () => {
-    const rec = recordWord(db, record, repo, repos);
+    const rec = recordWord(db, record, repo, repos, theRecord);
     const data = loadProfiles(db);
     const h = holdingFor(db, data, rec);
     const sub = { add: [...h.sub.add], drop: [...h.sub.drop] };
@@ -356,7 +356,9 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /* A ruling a rule line comes from: a decision K-n or an answered Q-n, with when it was made. */
 function rulingOf(db, token, day, flag) {
   const t = String(token ?? '').trim();
-  const e = t ? resolveRecord(db, t, { kinds: ['knowledge', 'question'], day }) : null;
+  const { entry, doubled } = questionNamed(db, t, { ruling: true });
+  if (doubled) throw new UsageError(flag + ': ' + doubled);
+  const e = entry || (t ? theRecord(db, t, { kinds: ['knowledge', 'question'], day }) : null);
   if (!e) throw new UsageError(flag + ' names a ruling, a decision K-n or an answered Q-n: ' + token);
   if (e.kind === 'knowledge' && e.front.type !== 'decision') throw new UsageError(e.label + ' is a ' + e.front.type + ', not a ruling');
   if (e.kind === 'question' && e.front.status !== 'answered') throw new UsageError(e.label + ' is ' + e.front.status + ', not a ruling yet');
@@ -576,7 +578,7 @@ export function settingsSet(db, { key, value, at, record, profile, project, repo
     if (at) {
       const word = at === 'default' ? 'default' : record;
       if (!word) throw new UsageError('--at ' + at + ' needs the record: ' + (at === 'project' ? 'a project directory' : 'its id'));
-      const rec = recordWord(db, word, repo, repos);
+      const rec = recordWord(db, word, repo, repos, theRecord);
       if (rec.level !== at) throw new UsageError(word + ' is ' + (rec.level === 'default' ? 'default' : 'a ' + rec.level) + ', not a ' + at);
       const h = holdingFor(db, data, rec);
       const preset = k === 'agent.on' && !name && h.sub.add.find(guardPreset);
@@ -659,7 +661,7 @@ export function settingsUnset(db, { key, at, record, project, repo, repos } = {}
   if (!word) throw new UsageError('--at ' + at + ' needs the record: ' + (at === 'project' ? 'a project directory' : 'its id'));
   return tx(db, () => {
     const data = loadProfiles(db);
-    const rec = recordWord(db, word, repo, repos);
+    const rec = recordWord(db, word, repo, repos, theRecord);
     const chainOf = () => chainOver(lookupFor(db), recordWord(db, word, repo, repos), { project: at || spec.defaultOnly ? undefined : project, repo, repos });
     let name;
     let where;

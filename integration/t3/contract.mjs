@@ -45,7 +45,7 @@ function pairedIntro(options) {
     'Use judgment. Skip ceremony in ordinary talk. Lead with the outcome. Be concise and keep essential detail. Describe the final state plainly. Use noun-led bullets for parallel items and prose for a single argument. Close with all questions, what happens next or a clear statement that the work is done.',
     options.ids && 'Give each ID a short name.',
     options.visual && 'Diagram comparisons when clearer.',
-    options.decision && 'Show options, reply tokens and consequences in a table.',
+    options.decision && 'Show options as a list, each with its reply token first and its consequences under it, never in a table.',
     options.emdash && 'Avoid em and en dashes.',
   ].filter(Boolean).join(' ');
 }

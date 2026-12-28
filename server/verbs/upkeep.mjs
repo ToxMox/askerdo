@@ -5,9 +5,10 @@ import { tx } from '../db.mjs';
 import { WEB } from '../paths.mjs';
 import { DAY_RE, KEY_ORDERS, actorOf, addDays, addNote, clockOf, getMeta, isKey, labelOf, setMeta, logVerb } from '../records.mjs';
 import { ENDED_TASK, TrackRefusal, headOf, loadRecord, logLine, readTx, recordOf, writeFront } from './graph.mjs';
-import { UsageError, lineName, namedLabel, resolveRecord } from './labels.mjs';
+import { UsageError, lineName, namedLabel, resolveRecord, theRecord } from './labels.mjs';
 import { drop as dropQuestion, register as askQuestion } from './questions.mjs';
 import { NEWEST_FIRST } from './tracks.mjs';
+import { shortLine } from '../ask-shape.mjs';
 import { sentence, workOf } from '../placement-work.mjs';
 import { shownSectionsOf } from './work.mjs';
 import { CLI, WAKE_DAYS, waitingOf } from '../handoff-text.mjs';
@@ -63,7 +64,7 @@ export function closeOf(db, raw, self, day) {
   /* a plan step ("P-10 s5") names the one task the import made from it */
   const step = /^(P-\d+)[ /](s\d+)$/.exec(String(ref ?? '').trim());
   const hits = step ? db.stmt(`SELECT key FROM records WHERE kind = 'task' AND json_extract(fields, '$.fromStep') = ?`).all(step[1] + '/' + step[2]) : [];
-  const e = step ? (hits.length === 1 ? resolveRecord(db, hits[0].key) : null) : ref ? resolveRecord(db, String(ref).trim(), { day }) : null;
+  const e = step ? (hits.length === 1 ? resolveRecord(db, hits[0].key) : null) : ref ? theRecord(db, String(ref).trim(), { day }) : null;
   if (!e || e.kind !== 'task') throw new UsageError('--close with names a task: no task ' + (ref || '(none given)') + (hits.length > 1 ? ' (' + hits.length + ' tasks claim that step)' : ''));
   if (e.key === self) throw new UsageError('a task cannot close with itself');
   const st = e.front.status;
@@ -116,7 +117,7 @@ export function unparkWhenOf(db, raw, flag = '--unpark-when', also = '') {
   }
   const want = UNPARK[kind];
   if (!want) throw new TrackRefusal(flag + ' takes "track-ends TR-m", "task-completes T-m" or "question-answered Q-m"' + also);
-  const e = ref ? resolveRecord(db, String(ref).trim(), { kinds: [want] }) : null;
+  const e = ref ? theRecord(db, ref, { kinds: [want] }) : null;
   if (!e) throw new TrackRefusal(flag + ' ' + kind + ' names a ' + want + ': no ' + want + ' ' + (ref || '(none given)'));
   if (ENDS[want].includes(e.front.status)) throw new TrackRefusal(e.label + ' is already ' + e.front.status + ': there is nothing left to wait for');
   return { kind, on: e.key };
@@ -130,7 +131,7 @@ function eventOf(raw, day) {
   const m = /^\s*(track-ends|task-completes|question-answered)\s+(\S+)\s*$/i.exec(String(raw ?? ''));
   return m ? [m[1].toLowerCase(), m[2]] : [];
 }
-const eventRecord = (db, kind, ref) => (UNPARK[kind] && ref ? resolveRecord(db, String(ref).trim(), { kinds: [UNPARK[kind]] }) : null);
+const eventRecord = (db, kind, ref) => (UNPARK[kind] && ref ? theRecord(db, ref, { kinds: [UNPARK[kind]] }) : null);
 
 /* What it waits for has already happened: a day come, or a record already ended. */
 export function wakeFired(db, raw, day) {
@@ -253,12 +254,12 @@ export function thirdWake(db, task, c, why, bypass = false) {
   const repo = ws ? ([].concat(ws.fields.projectRepos || [])[0] || [].concat(ws.fields.projects || [])[0] || ws.fields.name) : 'askerdo';
   const name = String(task.fields.name || '').replace(/\s+/g, ' ').trim();
   const work = workOf(shownSectionsOf(task.body || ''), name);
-  /* a general question; its why is the task and why it waits, and the answers name the ways out */
+  /* a general question; its why holds the labelled points pointsOf reads back, and the answers name the ways out */
   const { warnings: _notes, ...q } = askQuestion(db, {
     kind: 'general', name: 'A home for ' + id, blocking: false, pick: null, session: c.session || c.by, projectRepo: repo, workstream: ws ? ws.fields.id : undefined, gates: [id], labels: [WAKE_ASK],
-    ask: 'Where should ' + id + ' go, now it has been woken twice in the inbox?',
-    why: [work.problem || work.said, work.change && 'What will be done: ' + work.change, id + ' (' + name.slice(0, 160) + ') was woken twice in one inbox stay, and a session set a third wake, which the board did not store',
-      'Why it waits: ' + (why || task.fields.unplaced || 'no reason was given')].filter(Boolean).map(sentence).join(' '),
+    ask: 'Where should ' + id + ' (' + shortLine(name) + ') go, now it has been woken twice in the inbox?',
+    why: [(work.problem || work.said) && (work.problem ? "What's wrong: " : 'The idea: ') + sentence(work.problem || work.said),
+      'Why it waits: ' + sentence(why || task.fields.unplaced || 'no reason was given')].filter(Boolean).join(' '),
     options: [
       { type: 'a', option: 'Put it on a track', then: 'a session places it, on a new parked track when the work starts later' },
       { type: 'b', option: 'Keep it in the inbox', then: 'a session files it again with a reason and a new wake, and the count starts over' },

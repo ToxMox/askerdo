@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { boardCall, startBoard } from '../lib/board-call.mjs';
 import { runScript } from '../lib/mod-scripts.mjs';
 import { createThreadRules } from '../lib/t3-rules.mjs';
+import { createStarted } from '../lib/t3-started.mjs';
+import { t3Tool } from '../lib/t3-tools.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
 /* The board is the real one. T3's record holds only what is read of it, in T3's own columns. */
@@ -50,7 +52,8 @@ test('a T3 agent gets its task\'s track rules and a thread its own, a change alo
   said(agent, 'Act as the review sub-agent for this task.\n\n' + task.id + ' is your task.');
 
   let out = false, look = 'Plain replies.';
-  const make = () => createThreadRules({ file, quiet: () => out, style: () => look, dir: join(home, 'told'), call, place: async (dir) => ({ where: { cwd: dir, repos: {} } }), wait: 0 });
+  let work = '';
+  const make = () => createThreadRules({ file, started: async (thread) => (thread === 'main' && work ? { text: work, done() { work = ''; } } : { text: '' }), quiet: () => out, style: () => look, dir: join(home, 'told'), call, place: async (dir) => ({ where: { cwd: dir, repos: {} } }), wait: 0 });
   mkdirSync(join(home, 'told'));
   let rules = make();
   const ask = async (native, event = 'prompt', sent = true) => {
@@ -67,6 +70,9 @@ test('a T3 agent gets its task\'s track rules and a thread its own, a change alo
   assert.doesNotMatch(await ask('n-typed'), new RegExp(own.source + '|' + assigned.source));
   look = 'Short replies.';
   assert.match(await ask('n-main', 'step'), /Short replies/);
+  assert.equal(await ask('n-main'), '');
+  work = 'Tasks given.';
+  assert.match(await ask('n-main', 'step', false) && await ask('n-main', 'step'), /Tasks given/, 'told again when the hook never took it');
   assert.equal(await ask('n-main'), '');
   await ask('n-agent', 'prompt', false);
   const first = await ask('n-agent');
@@ -169,4 +175,74 @@ test('a Codex and an Antigravity thread hear of a record once when a call touche
     await assert.rejects(sub(null), { status: 400 });
   }
   assert.ok(reads <= 4, 'the board is asked again only when it moved, not at each call');
+});
+
+/* the board is the real one, T3's record is in its own columns. */
+test('a thread another thread started has the tasks its first message leads with in its own hand, once, until it is put away', async (t) => {
+  const home = tempDir('askerdo-t3-', t), record = join(home, 'statev2.sqlite'), file = join(home, 't3-started.json');
+  const board = await startBoard();
+  t.after(async () => { await board.close(); board.db.close(); });
+  const env = { ASKERDO_BOARD_URL: board.url, ASKERDO_BOARD_TOKEN: board.token };
+  const call = (verb, input, session = 't3-main') => boardCall(verb, input, { session, env, direct: true });
+  const ws = await call('createRecord', { kind: 'workstream', name: 'Shop', description: 'x' });
+  const [one, two, three] = await Promise.all(['Count', 'Sort', 'Label'].map((name) => call('createRecord', { kind: 'task', name, workstream: ws.id, description: 'x', intent: 'y' }).then((r) => r.id)));
+  const db = new DatabaseSync(record);
+  t.after(() => db.close());
+  db.exec(`CREATE TABLE orchestration_v2_projection_threads (thread_id, title, archived_at, deleted_at, payload_json);
+    CREATE TABLE orchestration_v2_projection_messages (message_id, thread_id, role, payload_json, created_at);
+    CREATE TABLE orchestration_v2_projection_runs (thread_id, status)`);
+  let n = 0;
+  const say = (thread, text, more = { createdBy: 'agent', creationSource: 'mcp', senderThreadId: 'main' }) => db.prepare('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?)').run('m' + ++n, thread, 'user', JSON.stringify({ text, ...more }), String(n));
+  const start = (thread, text, more = {}, title = 'Work') => {
+    db.prepare('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, NULL, NULL, ?)').run(thread, title, JSON.stringify(more));
+    db.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?)').run(thread, 'running');
+    if (text) say(thread, text);
+  };
+  const open = async (task) => (await call('taskRuns', { task })).runs.filter((r) => !r.ended).map((r) => [r.worker, r.session]);
+  let clock = Date.now();
+  const make = () => createStarted({ file, record, call, now: () => clock });
+  let started = make();
+  /* as a Claude thread's plugin asks, through the local server's tool route */
+  const ask = (thread) => t3Tool({ op: 'started', thread }, { started });
+
+  /* the starter had one in hand and gives it away; create_threads' ids and a linked PC's sender read the same */
+  await call('openRun', { tasks: [one], worker: 'session' });
+  start('mcp:launch:a');
+  assert.equal((await ask('mcp:launch:a')).again, true, 'its message is not there yet');
+  assert.deepEqual(await open(one), [['session', 't3-main']], 'a thread that never starts takes nothing');
+  say('mcp:launch:a', one + ' is your task: count the shelves.\n\n' + three + ' comes after it.', { createdBy: 'agent', creationSource: 'mcp', linkedSender: { threadId: 'main', environmentId: 'other-pc' } });
+  const told = await ask('mcp:launch:a');
+  assert.deepEqual([told.tasks, await open(one), await open(three)], [[one], [['session', 't3-mcp:launch:a']], []]);
+  assert.match(told.text, /in hand for this thread/);
+  await call('taskUpdate', { id: one, inHand: true }, 't3-mcp:launch:a');
+  assert.equal((await open(one)).length, 1, 'taking it as well opens no second run');
+  started = make();
+  assert.deepEqual([await ask('mcp:launch:a'), (await open(one)).length], [{ text: '' }, 1], 'a restart says and takes nothing again');
+
+  /* a second thread on it is refused, and told who has it */
+  start('thread:mcp:b:0', 'Go on.', {}, one + ' and ' + two + ' Shelves');
+  const second = await ask('thread:mcp:b:0');
+  assert.deepEqual([second.tasks, await open(one), await open(two)], [[two], [['session', 't3-mcp:launch:a']], [['session', 't3-thread:mcp:b:0']]]);
+  assert.match(second.text, new RegExp(one + ' has another session'));
+
+  /* no work given: an agent another PC sent, a thread with more said in it, one the user began */
+  start('mcp:launch:agent', three + ': go.', { delegatedFrom: { threadId: 'main', environmentId: 'other-pc' } });
+  start('mcp:launch:later', 'Hello.');
+  say('mcp:launch:later', three + ' is done.');
+  start('mcp:launch:typed');
+  say('mcp:launch:typed', three + ': go.', { createdBy: 'user', creationSource: 'web' });
+  for (const thread of ['mcp:launch:agent', 'mcp:launch:later', 'mcp:launch:typed', 'main']) assert.deepEqual(await ask(thread), { text: '' });
+  assert.deepEqual(await open(three), []);
+
+  /* put away, each way T3 has, its tasks are free again; one that still works or only rests keeps them */
+  const idle = (thread) => db.prepare('UPDATE orchestration_v2_projection_runs SET status = ? WHERE thread_id = ?').run('completed', thread);
+  db.prepare('UPDATE orchestration_v2_projection_threads SET archived_at = ? WHERE thread_id = ?').run('x', 'mcp:launch:a');
+  idle('thread:mcp:b:0');
+  await started.look();
+  assert.deepEqual([(await open(one)).length, (await open(two)).length], [1, 1]);
+  idle('mcp:launch:a');
+  db.prepare('UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?').run('{"settledOverride":"settled"}', 'thread:mcp:b:0');
+  await started.look();
+  assert.deepEqual([await open(one), await open(two)], [[], []]);
+  assert.equal((await call('taskRuns', { task: one })).runs[0].how, 'handed_on');
 });

@@ -8,17 +8,19 @@ import { WEB } from '../paths.mjs';
 import { trackPlacement } from '../track-action.mjs';
 import {
   DAY_RE, KEY_ORDERS, addNote, byOf, changesOf, clockOf, dayOf, getMeta, guardHeadings, isFullStamp, isKey, kebab, labelOf, logVerb,
-  mintKey, pcOfCall, putNotes, putRecord, setMeta, snoozeFlat, stampNow, unguardHeadings,
+  mintKey, pcOfCall, putNotes, putRecord, setMeta, snoozeFlat, stampDay, stampNow, unguardHeadings,
 } from '../records.mjs';
 import { longAsk } from '../ask-text.mjs';
 import { LOOK_ANSWERS, checkShape, gistOf, goWords, storedShape } from '../ask-shape.mjs';
-import { ENDED, UsageError, canonLabel, pickLabel, refsFor, resolveRecord, shownFront, strList } from './labels.mjs';
+import {
+  ENDED, UsageError, alsoNamed, canonLabel, datedLabel, heldOn, isAwaiting, pickLabel, questionNamed, recordDay, refsFor, resolveRecord, shownFront, strList, theQuestion, theRecord,
+} from './labels.mjs';
 import { noteRead } from './history.mjs';
 import { onEnding, unparkWhenOf } from './upkeep.mjs';
 import { spelledWake } from '../web/draw.mjs';
 import { isRelease, releaseLine } from './found.mjs';
 import { endSessionRuns, openRunSql } from './runs.mjs';
-import { isPlacement, placementAnswered } from './placement-answer.mjs';
+import { isPlacement, placementAnswered, undoPlaced } from './placement-answer.mjs';
 import { BOARD_ASKS, PLACEMENT_LABEL } from './placement-seam.mjs';
 
 export { UsageError, byOf, canonLabel, snoozeFlat };
@@ -292,10 +294,11 @@ function refTokenOf(value, key, prefix) {
   const want = key + ' must be a ' + prefixes[0] + '-n id';
   if (typeof value !== 'string') throw new UsageError(want);
   if (isKey(value.trim())) return value.trim();
+  const dated = datedLabel(value);
   let t;
-  try { t = parseWorkToken(value); } catch { throw new UsageError(want + ': ' + value); }
+  try { t = parseWorkToken(dated ? dated.label : value); } catch { throw new UsageError(want + ': ' + value); }
   if (!prefixes.includes(t.prefix)) throw new UsageError(want + ': ' + value);
-  return t.id;
+  return dated ? value.trim() : t.id;
 }
 
 /* A track, or an old plan or thread id, which resolves to the track it became. */
@@ -309,7 +312,7 @@ export const resolve = (db, token, kinds, d = dayOf()) => resolveRecord(db, toke
 /* A scoping reference to the key it stores; one no record holds is refused by name. */
 function refFor(db, token, kind, d) {
   const raw = String(token).trim();
-  const e = resolve(db, raw, [kind], d);
+  const e = theRecord(db, raw, { kinds: [kind], day: d });
   if (e) return e.key;
   throw new UsageError(isKey(raw) ? 'unknown record key: ' + raw : 'unknown ' + kind + ' id: ' + raw);
 }
@@ -348,13 +351,16 @@ function saveQ(db, q, answer) {
   }
 }
 
-function loadQuestion(db, id, d) {
+/* The question a reader named; `pick` settles a doubled label another way (questionNamed). */
+function loadQuestion(db, id, d, pick = (t) => resolve(db, t, ['question'], d)) {
   const t = String(id ?? '').trim();
-  const label = isKey(t) ? t : 'Q' + idNum(t);
-  const e = resolve(db, t, ['question'], d);
+  const label = isKey(t) || datedLabel(t) ? t : 'Q' + idNum(t);
+  const e = pick(t);
   if (!e) throw new UsageError('unknown question id: ' + label);
   return withSections(db, readRec(db, e.key));
 }
+/* The question a write changes: a doubled label means the one still open, else it is refused. */
+const writeQuestion = (db, id, d) => loadQuestion(db, id, d, (t) => theQuestion(db, t));
 
 export const answerRows = (db, key) => db.stmt(`SELECT seq, at, verb, json_extract(line, '$.note') AS note FROM activity
   WHERE record = ? AND kind = 'question' AND verb IN ('answer', 'amend') ORDER BY seq`).all(key);
@@ -409,6 +415,12 @@ function reversalFields(f, sections) {
   };
 }
 
+/* Each question it cites with its day and key, since a label alone may name another one later. */
+const citedOf = (db, front) => listOf(front, 'cites').flatMap((k) => {
+  const r = isKey(k) ? readRec(db, k) : null;
+  return r ? [{ id: r.fields.id, key: k, name: r.fields.name, day: recordDay('question', r.fields) }] : [];
+});
+
 function payloadOf(db, q) {
   const f = shownFront(db, q.front);
   const holderSubscriber = holderOnly(db, q.front);
@@ -417,6 +429,7 @@ function payloadOf(db, q) {
     subscribers: subscribersOf(db, q.front),
     ...(holderSubscriber ? { holderSubscriber } : {}),
     ...reversalFields(f, q.sections),
+    ...(listOf(q.front, 'cites').length ? { cited: citedOf(db, q.front) } : {}),
     gist: q.gist,
     options: parseOptions(q.sections['Options']),
     stakes: q.sections['Stakes'] ?? '',
@@ -468,9 +481,9 @@ function gateList(v, key) {
 
 function questionList(v, key) {
   if (v === undefined || v === null) return [];
-  const bad = (x) => typeof x !== 'string' || !(isQuestionToken(x) || isKey(x.trim()));
-  if (!Array.isArray(v) || v.some(bad)) throw new UsageError(key + ' must be a list of question labels, like ["Q512"]');
-  return [...new Set(v.map((x) => (isKey(x.trim()) ? x.trim() : canonLabel(x))))];
+  const bad = (x) => typeof x !== 'string' || !(isQuestionToken(x) || isKey(x.trim()) || datedLabel(x)?.label.startsWith('Q'));
+  if (!Array.isArray(v) || v.some(bad)) throw new UsageError(key + ' must be a list of question labels, like ["Q512"], each a label, a key or a label with its day (Q512@2026-03-04)');
+  return [...new Set(v.map((x) => canonLabel(x) || x.trim()))];
 }
 
 
@@ -697,7 +710,8 @@ function reversesBlock(q) {
   const options = parseOptions(q.sections['Options']);
   const answer = String(q.sections['Answer'] || '').trim();
   const chose = answeredPick({ id: q.front.id, answer, options });
-  const lines = [q.front.id + ' (' + oneLineOf(q.front.name) + '):', ''];
+  /* the day tells it from another question that held the label */
+  const lines = [q.front.id + ' (' + oneLineOf(q.front.name) + ', ' + recordDay('question', q.front) + '):', ''];
   lines.push(...(answer.split(/\n\s*\n/)[0] || '').split('\n').map((l) => '> ' + l), '');
   const declined = options.filter((o) => !chose || o.type.trim().toLowerCase() !== chose);
   if (declined.length) lines.push('Turned down:', '');
@@ -714,8 +728,8 @@ function inPath(text, at, len) {
   return /[\\/.]/.test(text[at - 1] || '') || /^(-[a-z]|\.[A-Za-z0-9])/.test(text.slice(at + len, at + len + 2));
 }
 
-/* The first answered question a strict payload names by label and does not list. */
-function unlistedRulings(db, p, d) {
+/* The answered questions a strict payload names by label and does not list; a doubled label is told in `doubled`, never linked. */
+function unlistedRulings(db, p, d, doubled) {
   const listed = new Set([...p.revisits, ...p.cites]);
   const texts = [p.ask, p.crux, p.gist, p.stakes];
   for (const o of p.options) texts.push(o.option, o.getsYou, o.costsYou, ...OPTION_SLOTS.map(([k]) => o[k]));
@@ -726,7 +740,12 @@ function unlistedRulings(db, p, d) {
     for (const m of text.matchAll(/\bQ\d+\b/g)) {
       if (seen.has(m[0]) || inPath(text, m.index, m[0].length)) continue;
       seen.add(m[0]);
-      const e = resolve(db, m[0], ['question'], d);
+      const named = questionNamed(db, m[0]);
+      if (named.doubled) {
+        if (![named.entry, ...alsoNamed(db, m[0], named.entry.key)].some((x) => listed.has(x.key))) doubled.push('the text names ' + m[0] + ', which is linked to no question; list the one you mean in cites. ' + named.doubled);
+        continue;
+      }
+      const e = named.entry;
       if (e && e.front.status === 'answered' && !listed.has(e.key)) out.push(e);
     }
   }
@@ -736,7 +755,8 @@ function unlistedRulings(db, p, d) {
 /* Revisits must name rulings (answered questions); both lists store keys. */
 function rulingChecks(db, p, strict, d) {
   const entry = (token, key) => {
-    const e = resolve(db, token, ['question'], d);
+    const { entry: e, doubled } = questionNamed(db, token, { ruling: true });
+    if (doubled) throw new UsageError(key + ': ' + doubled);
     if (!e) throw new UsageError(key + ' names ' + token + ', and no question holds it');
     return e;
   };
@@ -748,9 +768,10 @@ function rulingChecks(db, p, strict, d) {
   p.revisits = [...new Set(rulings.map((q) => q.key))];
   p.cites = [...new Set(p.cites.map((c) => entry(c, 'cites').key))];
   /* an answered question the text names is linked as a mention, whether or not it was listed */
-  const named = strict ? unlistedRulings(db, p, d).map((e) => { p.cites.push(e.key); return e.label; }) : [];
-  const linked = [...named, ...(p.mentions || [])];
-  return { rulings, linked: linked.length ? linked.join(', ') + ' linked as a mention: that ruling stands, and a question that reopens one names it in revisits with a reversal saying what changed' : '' };
+  const doubled = [];
+  const named = strict ? unlistedRulings(db, p, d, doubled).map((e) => { p.cites.push(e.key); return e.label; }) : [];
+  const linked = [...named, ...(p.mentions || []).map((m) => labelOf(db, m))];
+  return { rulings, linked: [...(linked.length ? [linked.join(', ') + ' linked as a mention: that ruling stands, and a question that reopens one names it in revisits with a reversal saying what changed'] : []), ...doubled] };
 }
 
 /* ---- inherited scope ---- */
@@ -895,7 +916,7 @@ export function register(db, payload, actor, opts = {}) {
     const looks = p.gates.filter(isLook(db));
     if (looks.length) endSessionRuns(db, { session: p.session, tasks: looks, note: 'the look asked the user ' + id + ', which gates it' }, { ...(typeof who === 'object' ? who : { by: who }), now: clockNow(opts) });
     const warnings = inherited.map((t) => id + ' filed under ' + t);
-    if (linked) warnings.push(linked);
+    warnings.push(...linked);
     if (forced) warnings.push(id + ' reverses a ruling, so it is stored blocking');
     /* a look that gates no look task ends no run, so the session is told */
     if (p.kind === 'look' && !looks.length) warnings.push(id + ' is a look and gates no task labelled look, so registering it ended no run: a look question gates its look task');
@@ -965,7 +986,8 @@ function recordedPick(qid, answerText, options) {
 /* a journal paragraph on each task an ended question gates. */
 function noteGated(db, front, words, at, actor, d) {
   for (const g of listOf(front, 'gates')) {
-    const e = resolve(db, g, ['task'], d);
+    /* a gate written before keys is a label: the task that held it when the question was made */
+    const e = resolve(db, isKey(g) ? g : heldOn(db, g, stampDay(front.created)), ['task'], d);
     if (!e) continue;
     const rec = readRec(db, e.key);
     if (Object.hasOwn(rec.fields, 'updated')) rec.fields.updated = at;
@@ -1022,7 +1044,20 @@ export function answer(db, input = {}, actor, opts = {}) {
   const read = input.version ?? input.shown;
   return tx(db, () => {
     const d = today(opts);
-    const q = loadQuestion(db, id, d);
+    let doubled = '';
+    let q = loadQuestion(db, id, d, (t) => {
+      const n = questionNamed(db, t);
+      /* one just taken back is still the one its number was typed for */
+      const back = n.doubled ? questionNamed(db, t, { day: d, justEnded: true }) : n;
+      if (!back.doubled && back.entry && back.entry.front.takenBack) return back.entry;
+      doubled = n.doubled;
+      return n.entry;
+    });
+    /* the user's answer wins over its own thread taking the question back a moment before */
+    if (q.front.takenBack && q.front.status === 'dropped') {
+      reopenQuestion(db, { id: q.key }, who, opts);
+      q = loadQuestion(db, q.key, d);
+    }
     if (q.front.goOption && /^session:/.test(byOf(who))) throw new UsageError(goAnswersIt(q.front.id) + '; nothing was written');
     const owner = ownerReport(db, q.front);
     if (q.front.status !== 'dropped' && beforeReword(q, read)) {
@@ -1031,6 +1066,8 @@ export function answer(db, input = {}, actor, opts = {}) {
     }
     const options = parseOptions(q.sections['Options']);
     const amend = input.amend || (movedSince(q, input.version) && q.front.status === 'answered');
+    /* an older client's card sends the label with the version it showed, which its newest holder has; typed alone it names no one */
+    if (doubled && ((amend && read === undefined) || isAwaiting(q.front))) throw new UsageError(doubled);
     if (amend) {
       if (q.front.status !== 'answered') {
         throw new UsageError(q.front.status === 'dropped'
@@ -1049,7 +1086,7 @@ export function answer(db, input = {}, actor, opts = {}) {
       const was = snapFront(q.front);
       const wasChosen = recordedPick(q.front.id, current, options);
       q.front.updated = at;
-      const placed = placementAnswered(db, q, { pick: chosen, note, line, amend: true }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
+      const placed = placementAnswered(db, q, { pick: chosen, note, line, words: input.words, amend: true }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
       saveQ(db, q, (current ? [line, earlierAnswer(gaveAt, at, current), ...kept] : [line, ...kept]).join('\n\n'));
       const changes = { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) };
       if (wasChosen || chosen) changes.chosen = [wasChosen, chosen || null];
@@ -1065,7 +1102,7 @@ export function answer(db, input = {}, actor, opts = {}) {
         && (!note || answerParas(answerLine(q.front.id, chosen, note, options)).join(' ').trim() === current);
       if (same) return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', pick: answerToken(q.front.id, chosen), already: true, owner };
     }
-    if (q.front.status !== 'open' && q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is already ' + q.front.status);
+    if (!isAwaiting(q.front)) throw new UsageError(q.front.id + ' is already ' + q.front.status + (doubled ? '. ' + doubled : ''));
     const chosen = resolvePick(q.front.id, pick, options);
     const at = stamp(opts);
     const was = snapFront(q.front);
@@ -1075,7 +1112,7 @@ export function answer(db, input = {}, actor, opts = {}) {
     delete q.front.wokeBy;
     const line = answerLine(q.front.id, chosen, note, options);
     /* a placement question's press creates the task before the answer's row, which says so */
-    const placed = placementAnswered(db, q, { pick: chosen, note, line }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
+    const placed = placementAnswered(db, q, { pick: chosen, note, line, words: input.words }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
     saveQ(db, q, line);
     const changes = { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) };
     if (chosen) changes.chosen = [null, chosen];
@@ -1096,8 +1133,8 @@ export function drop(db, input = {}, actor, opts = {}) {
   const who = actingAs(actor, input);
   return tx(db, () => {
     const d = today(opts);
-    const q = loadQuestion(db, id, d);
-    if (q.front.status !== 'open' && q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is already ' + q.front.status);
+    const q = writeQuestion(db, id, d);
+    if (!isAwaiting(q.front)) throw new UsageError(q.front.id + ' is already ' + endedWord(q.front));
     const at = stamp(opts);
     const was = snapFront(q.front);
     q.front.status = 'dropped';
@@ -1110,6 +1147,135 @@ export function drop(db, input = {}, actor, opts = {}) {
     wakeLinked(db, q.front, 'dropped', { at, by: byOf(who), pc: who && who.pc });
     noteGated(db, q.front, q.front.id + ' (' + q.front.name + ') was dropped' + (note ? ': ' + note : '.'), at, who, d);
     return { id: q.front.id, name: q.front.name, status: 'dropped', owner: ownerReport(db, q.front) };
+  });
+}
+
+/* ---- taken back by the thread that asked it ---- */
+
+const endedWord = (front) => (front.takenBack && front.status === 'dropped' ? 'taken back' : front.status);
+
+/* What only this question's end lets go: `gates` the open tasks no other open question holds, and `on` the parked
+   tracks, inbox tasks and snoozed questions waiting for it. */
+const WAITS_FOR = { track: ['unparkWhen', 'on'], task: ['wake', 'on'], question: ['snooze', 'wakeOn'] };
+function heldBy(db, q) {
+  const gates = listOf(q.front, 'gates').filter((g) => db.stmt("SELECT 1 FROM records WHERE key = ? AND coalesce(status, '') NOT IN ('done', 'dropped')").get(g));
+  const alone = gates.filter((g) => !db.stmt(`SELECT 1 FROM links l JOIN records o ON o.key = l."from" AND o.kind = 'question'
+    WHERE l.type = 'gates' AND l."to" = ? AND o.key != ? AND o.status IN ('open', 'snoozed')`).get(g, q.key));
+  const on = db.stmt(`SELECT key FROM records WHERE (kind = 'track' AND status = 'parked' AND json_extract(fields, '$.unparkWhen.on') = ?1)
+    OR (kind = 'task' AND coalesce(status, '') NOT IN ('done', 'dropped') AND json_extract(fields, '$.wake.on') = ?1)
+    OR (kind = 'question' AND status = 'snoozed' AND json_extract(fields, '$.snooze.wakeOn') = ?1)`).all(q.key).map((r) => r.key);
+  return { gates, alone, on };
+}
+
+/* The records waiting for one question wait for another; answers with those moved. */
+function waitFor(db, keys, from, to, { at, actor, note }) {
+  return keys.filter((key) => {
+    const rec = readRec(db, key);
+    const [field, prop] = WAITS_FOR[rec.kind];
+    if (!rec.fields[field] || rec.fields[field][prop] !== from) return false;
+    rec.fields[field] = { ...rec.fields[field], [prop]: to };
+    putRecord(db, rec);
+    log(db, actor, { at, verb: 'edit', kind: rec.kind, front: rec.fields, changes: { [field]: [labelOf(db, from), labelOf(db, to)] }, note });
+    return true;
+  });
+}
+
+function setGates(db, q, gates, { at, actor, note }) {
+  const was = snapFront(q.front);
+  if (gates.length) q.front.gates = gates; else delete q.front.gates;
+  q.front.updated = at;
+  saveQ(db, q);
+  log(db, actor, { at, verb: 'edit', front: q.front, changes: changesOf(was, q.front), note });
+}
+
+/* takeBack(db, { id, reason, stands? }, actor): the asking session's own act on its own unanswered question, never the
+   user's answer. What waits on the question goes on waiting: `stands`, another open question of that session, takes it. */
+export function takeBack(db, input = {}, actor, opts = {}) {
+  const who = actingAs(actor, input);
+  const session = sessionOfBy(byOf(who));
+  const reason = String(input.reason ?? '').replace(/\s+/g, ' ').trim();
+  return tx(db, () => {
+    const d = today(opts);
+    const q = writeQuestion(db, input.id, d);
+    const id = q.front.id;
+    if (!session || session !== q.front.session) {
+      throw new UsageError(id + (session ? ' was asked by another session, and only the one that asked it takes it back' : ' is taken back by the session that asked it; the user drops a question') + '. Nothing was written');
+    }
+    if (!isAwaiting(q.front)) throw new UsageError(id + ' is already ' + endedWord(q.front) + (q.front.status === 'answered' ? ': the user\'s answer stands' : '') + '. Nothing was written');
+    if (!reason) throw new UsageError('taking back ' + id + ' needs one line saying why (--reason): the user reads it. Nothing was written');
+    if (reason.length > 300) throw new UsageError('the reason is one line of 300 characters or fewer. Nothing was written');
+    const { gates, alone, on } = heldBy(db, q);
+    const held = [...alone, ...on].map((k) => labelOf(db, k));
+    let s = String(input.stands ?? '').trim() ? writeQuestion(db, input.stands, d) : null;
+    if (!s && held.length) {
+      throw new UsageError(held.join(', ') + (held.length > 1 ? ' wait' : ' waits') + ' on ' + id + ', so taking it back would let ' + (held.length > 1 ? 'them' : 'it')
+        + ' go on without the user. Reword ' + id + ' instead (edits), or name your open question that stands in its place (stands). Nothing was written');
+    }
+    const at = stamp(opts);
+    const moved = { gates: [], on: [] };
+    if (s) {
+      if (s.key === q.key) throw new UsageError('stands names ' + id + ' itself: name the question that stays open. Nothing was written');
+      if (s.front.session !== session || !isAwaiting(s.front)) {
+        throw new UsageError(s.front.id + (s.front.session !== session ? ' was asked by another session' : ' is ' + endedWord(s.front)) + ': stands names an open question of your own. Nothing was written');
+      }
+      /* one put off until this question ends would sleep for good */
+      if (on.includes(s.key)) {
+        wokenBy(db, s.key, id + ' taken back', who, at);
+        s = loadQuestion(db, s.key, d);
+      }
+      const mine = listOf(s.front, 'gates');
+      moved.gates = gates.filter((g) => !mine.includes(g));
+      const why = id + ' was taken back, ' + s.front.id + ' stands';
+      /* the user's yes to a go covers the tasks it was told with, and the board words a placement question */
+      if (moved.gates.length && (s.front.goOption || isPlacement(s.front))) {
+        throw new UsageError(s.front.id + (s.front.goOption ? ' carries a go, which covers only the tasks it was told with' : ' asks where found work goes, and no task waits on that')
+          + ', so it cannot take over ' + moved.gates.map((k) => labelOf(db, k)).join(', ') + '. Reword ' + id + ' instead (edits). Nothing was written');
+      }
+      if (moved.gates.length) setGates(db, s, [...mine, ...moved.gates], { at, actor: who, note: why });
+      moved.on = waitFor(db, on.filter((k) => k !== s.key), q.key, s.key, { at, actor: who, note: why });
+    }
+    const was = { status: q.front.status, ...(q.front.snooze ? { snooze: q.front.snooze } : {}) };
+    q.front.status = 'dropped';
+    q.front.answered = at;
+    delete q.front.snooze;
+    delete q.front.wokeBy;
+    q.front.takenBack = { by: session, at, reason, ...(s ? { stands: s.key } : {}), was, moved };
+    saveQ(db, q, 'Taken back: ' + reason + (s ? ' (' + s.front.id + ' stands)' : ''));
+    log(db, who, { at, verb: 'take-back', front: q.front, changes: { status: [was.status, 'dropped'], takenBack: [null, reason], ...(s ? { stands: [null, s.key] } : {}) }, note: reason });
+    return { id, key: q.key, name: q.front.name, status: 'dropped', takenBack: { reason, ...(s ? { stands: { id: s.front.id, name: s.front.name } } : {}) },
+      ...(moved.gates.length || moved.on.length ? { moved: [...moved.gates, ...moved.on].map((k) => labelOf(db, k)) } : {}), owner: ownerReport(db, q.front) };
+  });
+}
+
+/* A question taken back is as it was: what the standing one took over waits on it again. */
+function takeOverBack(db, q, t, ctx) {
+  const s = t.stands ? withSections(db, readRec(db, t.stands)) : null;
+  if (!s || !isAwaiting(s.front)) return;
+  const note = q.front.id + ' was brought back';
+  const moved = t.moved || {};
+  if ((moved.gates || []).length) setGates(db, s, listOf(s.front, 'gates').filter((g) => !moved.gates.includes(g)), { ...ctx, note });
+  waitFor(db, moved.on || [], s.key, q.key, { ...ctx, note });
+}
+
+/* The user takes back an answer: the question is open again as it was asked, and what a placement's answer filed goes with it. */
+export function undoAnswer(db, key, session, actor, opts = {}) {
+  return tx(db, () => {
+    const q = loadQuestion(db, key, today(opts));
+    const last = db.stmt("SELECT actor FROM activity WHERE record = ? AND verb IN ('answer', 'amend') ORDER BY seq DESC LIMIT 1").get(q.key);
+    if (session !== q.front.session && String((last || {}).actor || '').replace(/^[a-z]+:/, '') !== session) throw new UsageError(q.front.id + ' was not asked or answered in this session; the user can correct it on the board');
+    if (!isPlacement(q.front)) throw new UsageError(q.front.id + ' is answered: record the corrected answer with the answer tool instead');
+    const at = stamp(opts);
+    const undone = undoPlaced(db, q, { at, actor, pc: actor && actor.pc, now: clockNow(opts) });
+    const was = snapFront(q.front);
+    q.front.status = 'open';
+    delete q.front.answered;
+    delete q.front.updated;
+    const { outcome, created, undo, words, settled, note, ...rest } = q.front.placement;
+    q.front.placement = rest;
+    saveQ(db, q);
+    putNotes(db, q.key, []);
+    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { status: [was.status, 'open'], undone: [created || outcome || null, null] }, note: 'the user undid the answer' });
+    return { id: q.front.id, key: q.key, kind: 'answer', name: q.front.name, state: 'undone', ...(undone ? { undone } : {}) };
   });
 }
 
@@ -1130,15 +1296,17 @@ function parseWakeOn(value) {
   const refText = cut < 0 ? raw : raw.slice(0, cut).trim();
   const statusText = cut < 0 ? '' : raw.slice(cut + 1).trim();
   if (cut >= 0 && !statusText) throw new UsageError('--wake-on names no status after the colon: ' + raw);
-  if (isKey(refText)) return { wakeOn: refText, ...(statusText ? { wakeStatus: statusText } : {}) };
+  if (isKey(refText) || datedLabel(refText)) return { wakeOn: refText, ...(statusText ? { wakeStatus: statusText } : {}) };
   const work = isQuestionToken(refText) ? null : parseWorkToken(refText);
   const kind = work ? work.kind : 'question';
   wakeStatusFits(kind, statusText);
   return { wakeOn: work ? work.id : 'Q' + idNum(refText), ...(statusText ? { wakeStatus: statusText } : {}) };
 }
 
+const wakeRecord = (db, link, d) => theRecord(db, link.wakeOn, { day: d });
+
 function endingOf(db, link, d) {
-  const e = resolve(db, link.wakeOn, isQuestionToken(link.wakeOn) ? ['question'] : null, d);
+  const e = wakeRecord(db, link, d);
   if (!e) throw new UsageError('--wake-on names ' + link.wakeOn + ', which no record holds');
   wakeStatusFits(e.kind, link.wakeStatus);
   const status = String(e.front.status || '');
@@ -1167,7 +1335,7 @@ function spelledLink(db, trigger) {
 function snoozeOf(db, q, w, d) {
   const spelled = w.asWords ? null : spelledLink(db, w.trigger);
   /* the put-back of a reword names both, the link and the words that spelled it */
-  if (spelled && w.link && resolve(db, w.link.wakeOn, isQuestionToken(w.link.wakeOn) ? ['question'] : null, d)?.key !== spelled.on) {
+  if (spelled && w.link && wakeRecord(db, w.link, d)?.key !== spelled.on) {
     throw new UsageError('--trigger "' + String(w.trigger).trim() + '" spells a wake and --wake-on names another; give one of them');
   }
   const link = w.link ? { ...w.link } : spelled ? { wakeOn: spelled.on } : null;
@@ -1189,8 +1357,8 @@ export function snooze(db, input = {}, actor, opts = {}) {
   const who = actor || (input.user ? { user: input.user } : {});
   return tx(db, () => {
     const d = today(opts);
-    const q = loadQuestion(db, input.id, d);
-    if (q.front.status !== 'open' && q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is ' + q.front.status + '; only open questions snooze');
+    const q = writeQuestion(db, input.id, d);
+    if (!isAwaiting(q.front)) throw new UsageError(q.front.id + ' is ' + q.front.status + '; only open questions snooze');
     const snoozed = snoozeOf(db, q, w, d);
     if (input.next && q.front.track) snoozed.next = db.stmt('SELECT session FROM leases WHERE track = ?').get(q.front.track)?.session ?? '';
     const was = snapFront(q.front);
@@ -1205,7 +1373,7 @@ export function snooze(db, input = {}, actor, opts = {}) {
 
 export function wake(db, input = {}, actor, opts = {}) {
   return tx(db, () => {
-    const q = loadQuestion(db, input.id, today(opts));
+    const q = writeQuestion(db, input.id, today(opts));
     if (q.front.status !== 'snoozed') throw new UsageError(q.front.id + ' is ' + q.front.status + ', not snoozed');
     wakeOne(db, q, actor, stamp(opts));
     return { id: q.front.id, status: 'open' };
@@ -1229,22 +1397,27 @@ export function reopenQuestion(db, input = {}, actor, opts = {}) {
   const w = wakeInput(input);
   return tx(db, () => {
     const d = today(opts);
-    const q = loadQuestion(db, input.id, d);
+    const q = writeQuestion(db, input.id, d);
     if (q.front.status !== 'dropped') throw new UsageError(q.front.id + ' is ' + q.front.status + ', not dropped; only a dropped question reopens');
-    const snoozed = w ? snoozeOf(db, q, w, d) : null;
-    const stands = dropStands(db, q);
+    const back = q.front.takenBack;
+    const at = stamp(opts);
+    const slept = back && !w && (back.was || {}).snooze;
+    const snoozed = w ? snoozeOf(db, q, w, d) : slept && !(slept.wakeOn && endingOf(db, slept, d).ending) ? slept : null;
+    const stands = back ? null : dropStands(db, q);
+    if (back) takeOverBack(db, q, back, { at, actor });
     const was = snapFront(q.front);
     q.front.status = snoozed ? 'snoozed' : 'open';
     if (snoozed) q.front.snooze = snoozed;
     delete q.front.answered;
+    delete q.front.takenBack;
     if (isPlacement(q.front) && q.front.placement.outcome) {
       const { outcome, ...rest } = q.front.placement;
       q.front.placement = rest;
     }
     saveQ(db, q);
     putNotes(db, q.key, []);
-    log(db, actor, { at: stamp(opts), verb: 'reopen', front: q.front, changes: changesOf(was, q.front) });
-    return { id: q.front.id, status: q.front.status, ...(snoozed ? { snooze: shownFront(db, q.front).snooze } : {}), ...(stands ? { stands } : {}) };
+    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { ...changesOf(was, q.front), ...(back ? { takenBack: [back.reason, null] } : {}) } });
+    return { id: q.front.id, status: q.front.status, ...(back ? { broughtBack: true } : {}), ...(snoozed ? { snooze: shownFront(db, q.front).snooze } : {}), ...(stands ? { stands } : {}) };
   });
 }
 
@@ -1296,7 +1469,7 @@ export function surface(db, input = {}, actor, opts = {}) {
   if (!session) throw new UsageError('surface needs --session');
   wakeDue(db, actor, opts);
   return tx(db, () => {
-    const q = loadQuestion(db, input.id, today(opts));
+    const q = writeQuestion(db, input.id, today(opts));
     const was = snapFront(q.front);
     q.front.asked = (typeof q.front.asked === 'number' ? q.front.asked : 0) + 1;
     /* a count, not an edit: the version stays, so a pick the user makes from a card read before it still lands */
@@ -1312,7 +1485,7 @@ export function subscribe(db, input = {}, actor, opts = {}) {
   const session = typeof input.session === 'string' ? input.session.trim() : '';
   if (!session) throw new UsageError('subscribe needs --session <own-id>');
   return tx(db, () => {
-    const q = loadQuestion(db, input.id, today(opts));
+    const q = writeQuestion(db, input.id, today(opts));
     const out = { id: q.front.id, kind: 'question', name: q.front.name, session };
     if (subscribersOf(db, q.front).includes(session)) return { ...out, added: false };
     log(db, { ...(actor || {}), user: undefined, session }, { at: stamp(opts), verb: 'subscribe', front: q.front, changes: {} });
@@ -1322,11 +1495,13 @@ export function subscribe(db, input = {}, actor, opts = {}) {
 
 export function show(db, input = {}, actor, opts = {}) {
   wakeDue(db, actor, opts);
-  const q = loadQuestion(db, typeof input === 'string' ? input : input.id, today(opts));
+  const id = typeof input === 'string' ? input : input.id;
+  const q = loadQuestion(db, id, today(opts));
   /* a session's read, logged outside the activity feed */
   const reader = (input && typeof input === 'object' && typeof input.session === 'string' && input.session.trim()) || (actor && actor.session);
   if (reader) noteRead(db, q, reader, 'show', stamp(opts));
-  return payloadOf(db, q);
+  const also = alsoNamed(db, id, q.key);
+  return { ...payloadOf(db, q), ...(also.length ? { alsoNamed: also } : {}) };
 }
 
 /* show's payload with no wake, for a reader that just woke the set (the working set) */
@@ -1556,7 +1731,7 @@ function reword(db, q, raw, at, d, warnings) {
   if (p.goOption && p.kind) boardLine(p, goWords(p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g))));
   else if (p.goOption) p.gist = withGoLine(p.gist, p.goOption, listOf(f, 'gates').map((g) => labelOf(db, g)));
   const { rulings, linked } = rulingChecks(db, p, true, d);
-  if (linked) warnings.push(linked);
+  warnings.push(...linked);
   if (rulings.length && !p.blocking) warnings.push(f.id + ' reverses a ruling, so it is stored blocking');
   if (rulings.length) p.blocking = true;
   /* a ruling's quote is frozen at registration: the same rulings keep it */
@@ -1616,13 +1791,13 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
     if (c.track) c.track = refFor(db, c.track, 'track', d);
     const addRefs = addGate.map((g) => refFor(db, g, 'task', d));
     const removeRefs = removeGate.map((g) => filterRef(db, g, d));
-    let q = loadQuestion(db, c.id, d);
+    let q = writeQuestion(db, c.id, d);
     if (movedSince(q, c.version)) throw new UsageError(q.front.id + ' moved since version ' + c.version + ' (now ' + q.version + '); read it again');
     /* the board words a placement question and its track stops the finish, so no edit changes either */
     if (isPlacement(q.front)) throw new UsageError(q.front.id + ' is a placement question the board asked; it changes only by its answer or drop');
     /* a reword tells the question again, so a sleeper wakes first, by the wake verb's own write */
     const woke = rewording && q.front.status === 'snoozed' ? wakeOne(db, q, who, at) : null;
-    if (woke) q = loadQuestion(db, c.id, d);
+    if (woke) q = loadQuestion(db, q.key, d);
     const before = snapFront(q.front);
     const warnings = [];
     const worded = rewording ? reword(db, q, c.payload, at, d, warnings) : { parts: [] };

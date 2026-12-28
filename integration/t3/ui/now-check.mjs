@@ -105,6 +105,18 @@ try {
     assert.equal(await page.locator('[data-askerdo-agent]:visible').count(), count);
     await page.locator('[data-askerdo-task="T-672"]').getByRole('button', { name: /^Answer/ }).waitFor();
     await page.getByRole('button', { name: 'Task', exact: true }).click();
+    // A number in a step's text is a press too.
+    await card.locator('ol [data-askerdo-number="K-31"]').waitFor();
+    // A mouse press leaves no buttons on an agent once the pointer is gone. The keyboard still brings them.
+    const alone = await open('oneagent'), agent = alone.page.locator('[data-askerdo-task] [data-askerdo-agent]:visible').first();
+    const shown = () => agent.locator('[data-askerdo-agent-actions]').evaluate(el => getComputedStyle(el).opacity);
+    await alone.page.locator('[data-askerdo-task-toggle]:visible').first().click();
+    assert.equal(await shown(), '1');
+    await alone.page.mouse.move(1, 1);
+    assert.equal(await shown(), '0', 'the buttons stay after a press');
+    await alone.page.keyboard.press('Tab');
+    assert.equal(await shown(), '1', 'the keyboard brings no buttons');
+    await alone.page.close();
     // A struck step is counted nowhere, and stands in its own list crossed out.
     const struck = page.locator('[data-askerdo-task="T-660"]'), toggle = struck.locator('[data-askerdo-task-toggle]');
     assert.match(await struck.innerText(), /\b1 of 3\b/);

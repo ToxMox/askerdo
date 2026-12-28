@@ -4,7 +4,7 @@
 import { tx, readTx } from '../db.mjs';
 import { actorOf, getMeta, labelOf, sessionWords } from '../records.mjs';
 import { READS_SINCE } from '../render.mjs';
-import { UsageError, loadEntry, resolveRecord } from './labels.mjs';
+import { UsageError, alsoNamed, loadEntry, resolveRecord } from './labels.mjs';
 import { profileKey } from '../import.mjs';
 
 export const READ_SITES = Object.freeze(['kickoff', 'show', 'toast', 'brief']);
@@ -99,6 +99,7 @@ export function recordHistory(db, input = {}) {
     if (!e || e.kind === 'handoff') throw new UsageError('unknown record id: ' + raw);
     const rows = db.stmt('SELECT id, at, actor, field, old, new, why FROM history WHERE record = ? ORDER BY id').all(e.key)
       .map((r) => ({ id: r.id, at: r.at, by: r.actor, field: r.field, old: r.old, new: r.new, ...(r.why ? { why: r.why } : {}) }));
-    return { id: e.label || (e.kind === 'profile' ? e.front.name : e.key), key: e.key, kind: e.kind, rows };
+    const also = alsoNamed(db, raw, e.key);
+    return { id: e.label || (e.kind === 'profile' ? e.front.name : e.key), key: e.key, kind: e.kind, rows, ...(also.length ? { alsoNamed: also } : {}) };
   });
 }

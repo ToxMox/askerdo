@@ -6,6 +6,7 @@ import type { WorkState } from "./stateColors";
 export type Change = { text: string; tone: WorkState; weight: number };
 const said: Record<string, Change> = {
   done: { text: "Finished", tone: "done", weight: 9 }, completed: { text: "Finished", tone: "done", weight: 9 },
+  "taken back": { text: "Taken back", tone: "waiting", weight: 9 },
   dropped: { text: "Dropped", tone: "waiting", weight: 8 }, answered: { text: "Answered", tone: "done", weight: 8 },
   blocked: { text: "Blocked", tone: "needsYou", weight: 8 }, parked: { text: "Parked", tone: "waiting", weight: 7 },
   snoozed: { text: "Put to sleep", tone: "waiting", weight: 7 }, "handed off": { text: "Handed off", tone: "waiting", weight: 7 },

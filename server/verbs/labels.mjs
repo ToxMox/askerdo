@@ -120,11 +120,24 @@ function handoffHolder(db, label, day) {
   return parent || /^TR-/.test(label) ? null : all[0];
 }
 
-/* THE ONE RESOLVER: a key, a label or a legacy id to the record it names, or
-   null. A label names its live holder on `day`, else the record that last held it. */
+/* A label, an @ and its day in one token: { label, day }, or null. */
+export function datedLabel(token) {
+  const m = /^([^\s@]+)@(\d{4}-\d{2}-\d{2})$/.exec(String(token ?? '').trim());
+  const label = m && canonLabel(m[1]);
+  return label ? { label, day: m[2] } : null;
+}
+
+/* THE ONE RESOLVER: a key, a label, a label with its day or a legacy id to the record it names, or
+   null, the reader's pick. A label names its live holder on `day`, an open one first, else the record that last
+   held it; a question's label names its newest holder. A write or a stored link takes theRecord instead. */
 export function resolveRecord(db, token, { kinds, day } = {}) {
   const t = String(token ?? '').trim();
   const ok = (e) => Boolean(e) && (!kinds || kinds.includes(e.kind));
+  const dated = datedLabel(t);
+  if (dated) {
+    const hit = resolveLabel(db, dated.label, { at: dated.day }).record;
+    return hit ? resolveRecord(db, hit.key, { kinds }) : null;
+  }
   if (isKey(t)) {
     const e = loadEntry(db, t);
     if (e) return ok(e) ? e : null;
@@ -138,9 +151,13 @@ export function resolveRecord(db, token, { kinds, day } = {}) {
     const h = handoffHolder(db, label, now);
     return ok(h) ? h : null;
   }
+  if (label.startsWith('Q')) {
+    const newest = holdersOf(db, label)[0];
+    if (newest) return ok(newest) ? newest : null;
+  }
   const holders = db.stmt(ROW + ' WHERE label = ?').all(label).map(entryOf).filter(ok);
   const live = holders.filter((e) => !isArchived(e.kind, e.front, now));
-  if (live.length) return earliest(live);
+  if (live.length) { const open = live.filter(isOpen); return earliest(open.length ? open : live); }
   if (holders.length) return latest(holders);
   const legacy = db.stmt(ROW + " WHERE json_extract(fields, '$.legacyId') = ? ORDER BY id").all(label).map(entryOf).filter(ok);
   if (legacy.length) return legacy[0];
@@ -148,6 +165,78 @@ export function resolveRecord(db, token, { kinds, day } = {}) {
     .map(entryOf).filter(ok);
   return earlier.length ? latest(earlier) : null;
 }
+
+/* ---- a label several records held ---- */
+
+const NOUNS = { question: 'questions', workstream: 'workstreams', task: 'tasks', knowledge: 'knowledge records', procedure: 'procedures', track: 'tracks' };
+/* The kind a label's prefix names; null for a handoff's and the old plan and thread ids, which each name one record. */
+const kindOfLabel = (label) => Object.keys(NOUNS).find((k) => LABEL_KINDS[k].prefix === (/^[A-Z]+(?=-?\d+$)/.exec(label) || [])[0]) || null;
+
+/* Every record of its kind that held a label, the newest hold first. */
+function holdersOf(db, label) {
+  const kind = kindOfLabel(label);
+  if (!kind) return [];
+  const from = (e) => heldSpans(kind, e.front).filter((s) => s.label === label).pop()?.from || '';
+  return db.stmt(ROW + ` WHERE kind = ?2 AND key IN (SELECT key FROM records WHERE label = ?1
+    UNION SELECT key FROM labels WHERE label = ?1 AND origin = 'history')`).all(label, kind).map(entryOf)
+    .map((e) => ({ e, at: from(e) + ' ' + String(e.front.created || '') })).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).map((x) => x.e);
+}
+
+export const isAwaiting = (f) => ['open', 'snoozed'].includes(f.status);
+const isOpen = (e) => (e.kind === 'question' ? isAwaiting(e.front) : !(ENDED[e.kind] || []).includes(e.front.status));
+
+/* A record's status with its day, the way every message tells two holders apart. */
+export function recordDay(kind, f) {
+  const ended = closedDay(kind, f);
+  return (ended ? f.status : kind === 'question' ? 'asked' : 'made') + ' ' + (ended || stampDay(f.created) || 'on no day');
+}
+const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/* The other records that held a label a reader typed, for a reading verb to name; [] when it was held once. */
+export function alsoNamed(db, token, key) {
+  const label = isKey(token) ? null : canonLabel(token);
+  if (!label) return [];
+  return holdersOf(db, label).filter((e) => e.key !== key).map((e) => ({ key: e.key, name: oneLine(e.front.name), day: recordDay(e.kind, e.front) }));
+}
+
+/* alsoNamed in one line, for a text the board writes itself. */
+export const alsoText = (token, also) => String(token).trim().toUpperCase() + ' was also: ' + also.map((a) => a.name + ', ' + a.day + ' (key ' + a.key + ')').join('; ') + '.';
+
+/* What a caller sends in place of a doubled label: each holder's key, and the label with a day where that day names it alone. */
+function sendInstead(db, label, held) {
+  return label + ' names ' + held.length + ' ' + NOUNS[held[0].kind] + ', so send the key of the one you mean, or its label with its day: ' + held.map((e) => {
+    const days = [closedDay(e.kind, e.front), stampDay(e.front.created)].filter(Boolean);
+    const day = days.find((d) => resolveLabel(db, label, { at: d }).record?.key === e.key);
+    return e.key + (day ? ' or ' + label + '@' + day : '') + ' for "' + oneLine(e.front.name) + '", ' + recordDay(e.kind, e.front);
+  }).join('; ');
+}
+
+/* THE RULE for a label several records held: it means the one still open, when exactly one is. With none open, any kind but a
+   question means the one that ended under ARCHIVE_DAYS ago, whose label it still is, so a note on work just closed lands
+   (`justEnded` asks the same of a question). Else `doubled` says what to send and `entry` is only the likeliest. With `ruling` the label must be an ended question's. */
+export function labelNamed(db, token, { kinds, day, ruling = false, justEnded = false } = {}) {
+  const t = String(token ?? '').trim();
+  const label = isKey(t) ? null : canonLabel(t);
+  const held = label ? holdersOf(db, label) : [];
+  if (held.length < 2 || (kinds && !kinds.includes(held[0].kind))) return { entry: resolveRecord(db, t, { kinds, day }), doubled: '' };
+  const question = held[0].kind === 'question';
+  /* a record that took a new label at a reopen left this one to the others */
+  const now = question && !justEnded ? held : held.filter((e) => e.label === label);
+  const open = ruling ? [] : now.filter(isOpen);
+  const today = day || dayOf(new Date());
+  const means = open.length || (question && !justEnded) ? open : now.filter((e) => !isArchived(e.kind, e.front, today));
+  if (means.length === 1) return { entry: means[0], doubled: '' };
+  return { entry: means[0] || held[0], doubled: sendInstead(db, label, held) };
+}
+export const questionNamed = (db, token, opts) => labelNamed(db, token, { ...opts, kinds: ['question'] });
+
+/* The record a write or a stored link means, or null; a label it cannot settle is refused with every holder named. */
+export function theRecord(db, token, opts) {
+  const { entry, doubled } = labelNamed(db, token, opts);
+  if (doubled) throw new UsageError(doubled);
+  return entry;
+}
+export const theQuestion = (db, token, opts) => theRecord(db, token, { ...opts, kinds: ['question'] });
 
 /* Gate links written before keys hold a label: each counts only for the record that held it on the day
    its question was made (a gate link keeps no date of its own), so a reused label brings no other gate.
@@ -167,7 +256,7 @@ export function labelGates(db, taskKeys) {
 }
 
 /* The key of the record a label named on `day`, as resolve --at reads it; with no holder that day, the resolver's own pick. */
-function heldOn(db, label, day) {
+export function heldOn(db, label, day) {
   let hit = null;
   try { hit = day ? resolveLabel(db, label, { at: day }).record : null; } catch { hit = null; }
   if (hit) return hit.key;
@@ -175,13 +264,13 @@ function heldOn(db, label, day) {
   return e ? e.key : null;
 }
 
-/* Every item of a refs list that names a record stored as its key. */
+/* Every item of a refs list that names a record stored as its key; a doubled label stays as typed. */
 export function refsFor(db, list, day) {
   return (list || []).map((v) => {
     const s = String(v).trim();
-    if (!canonLabel(s) || /^\d+$/.test(s)) return v;
-    const e = resolveRecord(db, s, { day });
-    return e ? e.key : v;
+    if (!(canonLabel(s) || datedLabel(s)) || /^\d+$/.test(s)) return v;
+    const { entry, doubled } = labelNamed(db, s, { day });
+    return entry && !doubled ? entry.key : v;
   });
 }
 
@@ -224,6 +313,10 @@ export function shownFront(db, front, memo = new Map()) {
   if (out.snooze && typeof out.snooze === 'object' && typeof out.snooze.wakeOn === 'string') {
     out.snooze = { ...out.snooze, wakeOn: lab(out.snooze.wakeOn) };
   }
+  if (out.takenBack && typeof out.takenBack === 'object') {
+    const { at, reason, stands } = out.takenBack;
+    out.takenBack = { at, reason, ...(stands ? { stands: lab(stands) } : {}) };
+  }
   const ended = out.status === 'snoozed' && !(out.snooze || {}).wakeOn ? wordsEnded(db, out.snooze) : '';
   if (ended) out.snooze = { ...out.snooze, ended };
   return out;
@@ -256,6 +349,8 @@ export function resolveLabel(db, token, opts = {}) {
   const at = named ? token.at ?? undefined : opts.at;
   const today = named ? undefined : opts.today;
   if (named) token = token.label;
+  const dated = datedLabel(token);
+  if (dated && at === undefined) return resolveLabel(db, dated.label, { at: dated.day, today });
   const label = canonLabel(token);
   if (!label) throw new UsageError('resolve takes a label such as Q12, T-5 or TH-3.2: ' + token);
   const today0 = today || dayOf(new Date());
@@ -394,8 +489,8 @@ export function endingStamps(db, kind, front, before, ctx) {
 
 /* The rules chain's lookup: a key or a label to its record row, or null; a
    task carries the track it sits on (`onTrack`), which lives in track_items. */
-export const lookupFor = (db) => (ref) => {
-  const e = String(ref ?? '').trim() ? resolveRecord(db, ref) : null;
+export const lookupFor = (db, find = resolveRecord) => (ref) => {
+  const e = String(ref ?? '').trim() ? find(db, ref) : null;
   if (e && e.kind === 'task') {
     const t = db.stmt('SELECT track FROM track_items WHERE task = ?').get(e.key);
     if (t) e.onTrack = t.track;

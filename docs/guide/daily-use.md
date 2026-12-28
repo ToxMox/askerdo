@@ -90,7 +90,7 @@ The board's changes in this project, newest first, grouped by day, each id and n
 
 ### Questions
 
-![The pane on Questions, under the drawn header with Questions filled in its tab row: 1 open question, 1 blocking, and 2 from elsewhere; Q617 pinned as a full card: Choice, work stops until you answer, the ask, its three options side by side with what you get and the catch, the pick starred as My pick and framed, Why my pick and the note field; Q618 on this PC and Q619 on TR-31 from the laptop under Also waiting](img/pane-questions.png)
+![The pane on Questions, under the drawn header with Questions filled in its tab row: 1 open question, 1 blocking, and 2 from elsewhere; Q617 pinned as a full card: Choice, work stops until you answer, the ask, its three options one under another with what you get and the catch, the pick starred and framed, Why my pick and the note field; Q618 on this PC and Q619 on TR-31 from the laptop under Also waiting](img/pane-questions.png)
 
 The header counts this session's open questions and its blocking ones, as the band does, then the ones from elsewhere. One is pinned as a full card (below): the one you pressed open, else one from the track this session holds or from this session itself, blocking ones first. **Also waiting** lists the rest grouped by track and PC, with chips naming each; "this PC" and the track this session holds are drawn in sky blue so your own stand out. Each row has its option badges and age: press a badge to answer, or the name to pin its card.
 
@@ -130,7 +130,7 @@ When a reply asks you something, the card for that question appears right under 
 
 A card takes the shape of its question's kind: a look at finished work, a choice between options, a go-ahead for a run of steps, or any other question. Here is Q620, a choice:
 
-![A choice card: Choice, what waits on the answer (amber, as it is blocking) and how hard it is to undo, the ask, two options side by side each with what you get and the catch, the pick starred as My pick and framed, Why my pick, the note field with ask about an option, drop and snooze, and the question's line with its track, this PC, its age and the link to its board page](../img/readme/question-card.png)
+![A choice card: Choice, what waits on the answer (amber, as it is blocking) and how hard it is to undo, the ask, two options one under another, each with what you get and the catch, the pick starred and framed, Why my pick, the note field with ask about an option, drop and snooze, and the question's line with its track, this PC, its age and the link to its board page](../img/readme/question-card.png)
 
 Every card is one framed box, from the top:
 
@@ -142,17 +142,17 @@ Every card is one framed box, from the top:
 
 Each kind's body:
 
-- **A look** says **Where:** to look, then **Try these** with a count (`2 of 5`): press a row to tick it off as you go, and the count turns green once all are ticked. Ticks stay on this PC, off the board, and a question reworded since starts them over. Then **I already checked**, in green, beside **Not on screen**, dim: what the session checked and what it could not show you. Its two answers are always the same, with no pick: **Looks right**, which closes the look, and **Something is off**, whose note reopens the work.
-- **A choice** sets its options as tiles: two or three side by side on a card wide enough, else one under another. Each tile has its letter, the option and its token (`620a`), a check before what you get and a warning sign before the catch. The session's pick reads **★ My pick** over its title (a star before the title when the tiles stack) and is framed in sky blue. **Why my pick:** follows the tiles.
-- **A go-ahead** lists **A go runs, in order**: the numbered steps, each with its note, a one-way step marked `cannot be taken back` with a lock in amber. Then **Checked**, in green, beside **Not checked**, in amber, and the answers, often go, a partial go and hold, each with what happens and the catch under its title, the pick starred and framed.
+- **A look** says **Where:** to look, then **Try these** with a count (`2 of 5`): press a row to tick it off as you go, and the count turns green once all are ticked. Ticks stay on this PC, off the board, and a question reworded since starts them over. Then **I already checked**, in green, then **Not on screen**, dim: what the session checked and what it could not show you. Its two answers are always the same, with no pick: **Looks right**, which closes the look, and **Something is off**, whose note reopens the work.
+- **A choice** sets its options as tiles, one under another, each as wide as the card. Each tile has its letter, the option and its token (`620a`), a check before what you get and a warning sign before the catch. The session's pick has a star before its title and is framed in sky blue. **Why my pick:** follows the tiles.
+- **A go-ahead** lists **A go runs, in order**: the numbered steps, each with its note, a one-way step marked `cannot be taken back` with a lock in amber. Then **Checked**, in green, then **Not checked**, in amber, and the answers, often go, a partial go and hold, each with what happens and the catch under its title, the pick starred and framed.
 - **A question** of any other kind puts its answers right under the ask, then why it came up, then **Steps** to tick off as a look's are. A question with no answers makes the note field the answer: type it and press **Answer** or Enter.
 - **A question from before the kinds** reads as a Question: its answers first, then **Decides:** with the one fact that settles it, its why and **Stakes**. A ring on a tile unfolds why to pick that option, why not, and how hard it is to undo.
 
-Lines the board adds itself, such as what a go answer lets the session do, draw dim under the body. A side by side layout stacks on a narrow card, and when the Questions tab holds a lot, the pinned card folds its lists' second parts and long words and says that its `↗` link has them whole.
+Lines the board adds itself, such as what a go answer lets the session do, draw dim under the body. When the Questions tab holds a lot, the pinned card folds its lists' second parts and long words and says that its `↗` link has them whole.
 
 Pressing an option tile opens a strip right under it, the option lit: the note field, **Answer now**, **Queue answer** and **Cancel**. Pressing another option moves the strip there. With the **Answer presses** setting at `once` ([Settings and rules](settings-and-rules.md#this-pc)), a tile press records at once and no strip opens. On the pane's pinned card, each option's letter presses its tile, `n` moves to the note field, and the strip's presses take `1` to `5`.
 
-Once answered, the card's frame and head turn green and read `Answered 106a`: the chosen tile is framed green, the others read dim, and the star stays on the session's pick, so you see whether your answer matched it. Pressing an answered card records nothing and says what stands. A dropped or snoozed card says so in a dim line at its foot. A card reworded after its reply was drawn shows one line under that reply; press it to open the current card in the pane.
+Once answered, the card's frame and head turn green and read `Answered 106a`: the chosen tile is framed green, the others read dim, and the star stays on the session's pick, so you see whether your answer matched it. Pressing an answered card records nothing and says what stands. A dropped or snoozed card says so in a dim line at its foot. A question the session took back itself (asked twice, asked by mistake, no longer needed) says **Taken back** with the reason there and under the Questions tab's list, and **Bring it back** opens it again as it was. A card reworded after its reply was drawn shows one line under that reply; press it to open the current card in the pane.
 
 | Press | What happens |
 |-|-|

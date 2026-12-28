@@ -39,7 +39,7 @@ AskerDo adds a panel beside the thread, a strip on the message box and question 
 <td valign="top"><b>The map:</b> each task and what it waits for.</td>
 </tr>
 <tr>
-<td valign="top" width="33%"><img src="docs/guide/img/t3-questions.png" alt="The panel on Questions: a choice that holds up work, asked 6 minutes ago, with the task that waits on it, three answers each with what you get and the catch, the first marked Recommended, a note field, Discuss, Snooze, Drop question, Queue answer and Send a; and under Elsewhere a question from the track Storm warnings"></td>
+<td valign="top" width="33%"><img src="docs/guide/img/t3-questions.png" alt="The panel on Questions: a choice that holds up work, asked 6 minutes ago, with the task that waits on it, three answers each with what you get and the catch, the first marked My pick, a note field, Discuss, Snooze, Drop question, Queue answer and Send a; and under Elsewhere a question from the track Storm warnings"></td>
 <td valign="top" width="33%"><img src="docs/guide/img/t3-tracks.png" alt="The panel on Tracks: this thread's track Units and the table with 4 of 12 done, the question that work waits for, three tasks in hand, and Hand off, Park and Finish; then Moon phase column under Ready to pick up with its Pick up button, Storm warnings running on Laptop with one question, and one parked track"></td>
 <td valign="top" width="33%"><img src="docs/guide/img/t3-map.png" alt="The track's map: 4 of 12 done, filters for running, waiting and review tasks, a search field, and eight linked tasks joined by lines, three running, one waiting for your answer, three waiting for other tasks and the review at the end"></td>
 </tr>
@@ -63,7 +63,7 @@ In the Claude desktop app, AskerDo is a mod as well as a plugin: it draws a pane
 </tr>
 <tr>
 <td valign="top" width="40%"><img src="docs/guide/img/pane-home.png" alt="The AskerDo pane on Home: its drawn header with the mark, the project tidewatch and its folder, the held track TR-29, the task T-577, the track's station rail (2 reviewed, 2 to review, 1 in hand, 7 to go), the context and weekly rings, the agent guard and the board link, over a dock of six tabs with Home open; then two agents running each with its stop button, and Where we stand on In hand: the line Overview, WS-16 Tidewatch, TR-29 Units and the table, the held track's tasks as a grid of small squares with its count line under them (4 of 12 done in bold, then 2 to review, 1 in hand, 6 to go and 1 review to go) and this session's card, led by the name of its task, with T-577 and the start of its description under it"></td>
-<td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options side by side, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
+<td valign="top"><img src="docs/img/readme/reply-card.png" alt="A reply in the AskerDo style in the Claude desktop app: three anchor emoji and a bold bottom line, under it the choice card for Q617 with its three options one under another, the pick starred and framed, why the pick and the note, ask, drop and snooze presses, then the Needs you footer, and the band below with Q617 and its answer chips over the status line"></td>
 </tr>
 </table>
 

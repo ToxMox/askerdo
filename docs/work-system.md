@@ -35,7 +35,12 @@ trying again. The rules that bind every session, without exception:
   `TR-1.3` (a handoff on it), `K-1`, `Q1` hold while the record is live
   (open, or closed under 14 days); then the label rests 30 days and may
   be reused. A cited id resolves with `resolve <id> --at <day>`. Never
-  mint one yourself.
+  mint one yourself. Where several records have held a label, a write
+  takes the one still open, or with none open the one that ended under
+  14 days ago; past that it is refused with each holder's name, day and
+  key, and takes the key or the label with its day (`T-5@2026-03-04`).
+  A read names the other holders. A question's label follows the same
+  rule, except that an ended question is never picked for a write.
 - **A record's key never changes.** A rename touches its name only, so
   every link ever handed out keeps resolving.
 - **Journals are note-only.** `note <id>` is the ONLY way anything is
@@ -1368,7 +1373,7 @@ percent window, and before anything else past 40. Elsewhere:
   patched in, keeping its id: `handoff update TR-4 --session <own-id>
   --json < ops.json` (the mod's `handoff_update`;
   load it first with ToolSearch, query `select:mcp__askerdo__handoff_update`); once another session
-  holds the track, `note TR-4 --body "..."` reaches it at its next prompt.
+  holds the track, `note TR-4 --body "..."` reaches it at its next step while it runs, else at its next prompt.
 - **End:** `track park TR-4 --reason "..."` (`--unpark-when
   "task-completes T-13"`, `"track-ends TR-5"` or `"question-answered
   Q60"` unparks it then), `track finish TR-4 --outcome "..."`. A finish

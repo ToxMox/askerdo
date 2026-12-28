@@ -56,7 +56,7 @@ function Agents() {
     {crew.map(a => <AgentRow key={a.id()} agent={a} actions={actions} readings={readings} layout={layout} measured={links.measured(a)} />)}</div>)}</div>;
 }
 
-const words = ['Read the brief', 'Write the reconnect step', 'Cover a restart of the helper', 'Handle a chat that moved', 'Reconnect after a restart', 'Take over a held track', 'Settings button in the header'];
+const words = ['Read the brief', 'Write the reconnect step', 'Cover a restart of the helper', 'Handle a chat that moved', 'Reconnect after a restart (K-31)', 'Take over a held track', 'Settings button in the header'];
 const checks = (at, total = words.length) => words.slice(0, total).map((text, i) => ({ n: i + 1, text, state: i < at ? 'done' : i === at ? 'current' : 'open' }));
 const work = (id, at, total, workers, commit) => ({ id, total, start: 0, workers, checks: checks(at, total), ...(commit && { commit }) });
 const question = (id, name, ask, facts = {}) => ({ id, name, kind: 'choice', ask, because: 'It decides where the build runs.', blocking: true, pick: 'a', path: '/r/' + id, askedAt: now - 9 * min, from: { track: 'TR-19' }, waiting: [],

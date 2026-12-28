@@ -91,14 +91,19 @@ Every substantive reply opens with a line of up to three icons and a bold bottom
 
 🙋 Needs you:
 
-Q106: how long should failed webhooks retry?
+### ❓ Q106: Webhook retries
 
-|type   |option             |what happens               |catch                      |
-|106a ⭐|retry for 24h      |no event is lost           |failures surface slower    |
-|106b   |drop after 3 tries |alerts fire within minutes |rare loss on long outages  |
+How long should failed webhooks be retried?
+
+- 106a Retry for 24 hours (my pick)
+  - No event is lost
+  - ⚠️ Failures surface slower
+- 106b Drop after 3 tries
+  - Alerts fire within minutes
+  - ⚠️ Rare loss on long outages
 ```
 
-The icons read left to right: what happened (done), how the work is going (minor bumps), whether you are needed (yes, now). The star marks Claude's pick.
+The icons read left to right: what happened (done), how the work is going (minor bumps), whether you are needed (yes, now). `(my pick)` marks Claude's pick.
 
 A question is asked in full once and waits on the board. The band above the prompt shows it with one chip per option: press one and the strip under it answers (**Answer now**) or queues (**Queue answer**) with no model turn; with **Answer presses** at `once`, the chip answers at once. You can also type the token, `106a`, in your message, and an answer given from another session or PC reaches the asking session at its next prompt or step. [Daily use](daily-use.md#answering) lists every way to answer.
 

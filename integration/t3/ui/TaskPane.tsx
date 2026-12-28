@@ -45,11 +45,11 @@ function Steps({ work, steps, running }: { running: boolean; work: NonNullable<P
     {work && past.length > 0 && <details className="group/past">
       <summary className={quiet + " list-none [&::-webkit-details-marker]:hidden"}><Check aria-hidden="true" className={"size-3.5 " + success} />
         {pastSteps(work)}<ChevronRight aria-hidden="true" className="size-3 group-open/past:rotate-90" /></summary>
-      <ol className={"space-y-1 ps-6 " + muted}>{past.map(c => <li key={c.n} className={"wrap-anywhere " + (c.state === "struck" ? "line-through" : "")}><bdi>{c.text}</bdi></li>)}</ol>
+      <ol className={"space-y-1 ps-6 " + muted}>{past.map(c => <li key={c.n} className={"wrap-anywhere " + (c.state === "struck" ? "line-through" : "")}><bdi><WithNumbers look="text-xs">{c.text}</WithNumbers></bdi></li>)}</ol>
     </details>}
     {next.length > 0 && <ol className="space-y-1">{next.map(c => <li key={c.n} aria-current={c.state === "current" ? "step" : undefined}
       className={"flex gap-2 wrap-anywhere px-1.5 " + (c.state === "current" ? "font-medium " + sky.ink : muted)}>
-      <span aria-hidden="true" className={"mt-[5px] size-1.5 shrink-0 rounded-full " + (c.state === "current" ? sky.fill : "bg-foreground/25")} /><bdi>{c.text}</bdi></li>)}</ol>}
+      <span aria-hidden="true" className={"mt-[5px] size-1.5 shrink-0 rounded-full " + (c.state === "current" ? sky.fill : "bg-foreground/25")} /><bdi><WithNumbers look="text-xs">{c.text}</WithNumbers></bdi></li>)}</ol>}
     {later > 0 && <p className={"px-1.5 " + muted}>{later} more after these</p>}
   </Part>;
 }

@@ -186,19 +186,23 @@ const CARDS = [
     text: [
       'Each question comes in the shape of its kind, one block per question. A **look** (👀) asks you to look at finished work: where to look, things to try each with what you should see, what Claude already checked and what is not on screen, then two fixed answers, looks right or something is off. A **choice** (🔀) sets two to six options side by side, each with what you get and the catch, and one line on why Claude picks the one it does. A **go-ahead** (▶️) lists the steps a go runs, in order, with any step that cannot be taken back flagged, what is checked and what is not, then answers such as go, a partial go and hold. A **general question** (💬) fits none of those: its answers, a why of at most three sentences and any steps to do before answering.',
       '',
-      'Every block runs in the same order: a header line with the question\'s id, name and kind, what waits on the answer and how hard it is to undo; the ask, one short spoken sentence that names no options; the kind\'s body, its lists numbered; and the answer table last, the pick starred and an answer that cannot be taken back marked one-way in its catch. A question choosing between wordings (a rule line, a message, copy) shows each option in full. The type cell is the token you answer with, the question\'s number and the answer\'s letter (106a, 106b), so it names its question wherever it is read or typed. Free-form answers stay welcome.',
+      'Every block runs in the same order, laid out to read on a phone: a heading with the question\'s number and short name; the ask, one short spoken sentence that names no options; the kind\'s body, a labelled paragraph per point; the answers as a list, each with what it does and its catch (⚠️) under it, the pick marked and an answer that cannot be taken back marked one-way; and last, when it says something, what waits for your answer or how hard it is to undo. A question choosing between wordings (a rule line, a message, copy) shows each option in full. The bold token in front of an answer is what you answer with, the question\'s number and the answer\'s letter (106a, 106b), so it names its question wherever it is read or typed. Free-form answers stay welcome.',
     ],
     example: [
-      '> ❓ Q106 (store move) · 🔀 Choice · the release waits on this',
+      '> ### ❓ Q106: Store move',
       '>',
       '> **Should the store move to the new format now?**',
       '>',
-      '> **Why my pick:** the next release reads only the new format.',
+      '> **Why my pick:** The next release reads only the new format.',
       '>',
-      '> |type|option|✅ you get|⚠️ the catch|',
-      '> |-|-|-|-|',
-      '> |`106a *`|Move it now|one migration, then done|one-way|',
-      '> |`106b`|Wait|no work now|the debt remains|',
+      '> - **106a** Move it now (my pick)',
+      '>   - One migration, then done',
+      '>   - ⚠️ One-way',
+      '> - **106b** Wait',
+      '>   - No work now',
+      '>   - ⚠️ The debt remains',
+      '>',
+      '> What waits: the release.',
     ],
   },
   {
@@ -234,7 +238,7 @@ const CARDS = [
   {
     id: 'interactive', family: 'Devices', match: /^Interactive devices\./, title: 'Interactive widgets and forms',
     text: [
-      'Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form\'s submit arrives as an ordinary message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer table. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.',
+      'Sliders and live controls serve teaching and what-if exploration; clickable forms collect structured input, and a form\'s submit arrives as an ordinary message. A decision rich enough to want icons or previews gets widget buttons, and one where a typed token is quicker keeps the plain answer list. Interaction has to earn its place, and these widgets exist only where the drawing tools do, on the desktop app.',
     ],
     example: [
       'A form widget\'s submit arrives as:',

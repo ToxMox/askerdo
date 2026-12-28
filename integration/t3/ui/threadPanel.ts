@@ -67,8 +67,8 @@ export function panelOf({ track, working, agents, settings, t3, handoffs, reader
 
 export const receiptOf = ({ id, version }: { id: string; version: number }) => id + "/" + version;
 export function questionOf(row: QuestionRow, track?: { id: string; name: string } | null): ProjectQuestion {
-  const { id, version, name, kind, blocking, path = "/" + id, waiting, back, askedAt, ask = "", because = "", pick = null, options = [], detail, prior, grants, placement, files, pc, elsewhere } = row;
-  const base = { id, version, name, kind, blocking, path, ...(waiting && { waiting }), ...(back !== undefined && { back }), ...(askedAt && { askedAt }),
+  const { id, version, name, title, kind, blocking, path = "/" + id, waiting, back, askedAt, ask = "", because = "", pick = null, options = [], detail, prior, grants, placement, files, pc, elsewhere } = row;
+  const base = { id, version, name, ...(title && { title }), kind, blocking, path, ...(waiting && { waiting }), ...(back !== undefined && { back }), ...(askedAt && { askedAt }),
     from: { ...(row.track && { track: row.track, ...(track?.id === row.track && { trackName: track.name }) }), ...(pc && { pc }), thisChat: !elsewhere } };
   return row.readOnly || !ask ? { ...base, readOnly: true } : { ...base, receipt: receiptOf(row), ask, because, pick, options,
     ...(detail && { detail }), ...(prior && { prior }), ...(grants && { grants }), ...(placement && { placement: true as const }), ...(files && { files }) };

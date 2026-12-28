@@ -6,9 +6,9 @@
 import { createHash } from 'node:crypto';
 import { tx, readTx } from '../db.mjs';
 import { actorOf, clockOf, getMeta, isFullStamp, kebab, logVerb, mintKey, pcOfCall, putHandoff, setMeta, stampDay, unguardHeadings } from '../records.mjs';
-import { TrackRefusal, addEdge, loadRecord, recordOf, trackGraph } from './graph.mjs';
+import { TrackRefusal, addEdge, keyOf, loadRecord, readOf, recordOf, trackGraph } from './graph.mjs';
 import { editRecord } from './work.mjs';
-import { resolveLabel, resolveRecord } from './labels.mjs';
+import { alsoNamed, labelNamed, resolveLabel, resolveRecord } from './labels.mjs';
 import {
   CHAIN_NO, LAID, NEWEST_FIRST, acquireLease, chainOf, holderPlain, isStalled, layOut, noHandoff, openLeaves, parkTrack, projectInbox, quietSince, releaseLease, splinter, stateOf, takeOver, unparkOf, MOVES,
 } from './tracks.mjs';
@@ -155,7 +155,7 @@ function checkPayload(raw) {
   if (input.taskNotes !== undefined && (!Array.isArray(input.taskNotes) || notes.length < input.taskNotes.length)) left.push(TASK_NOTES);
   input.taskNotes = notes;
   if (input.goal !== undefined && input.goal !== null && (!text(input.goal) || input.goal.trim().length > GOAL_MAX)) drop('goal', 'goal is what the track is doing now, text of at most ' + GOAL_MAX + ' characters');
-  if (input.nextTrack !== undefined && input.nextTrack !== null && !(text(input.nextTrack) && /^TR-\d+$/i.test(input.nextTrack.trim()))) drop('nextTrack', 'nextTrack is the TR-n id of the track the next session should take');
+  if (input.nextTrack !== undefined && input.nextTrack !== null && !(text(input.nextTrack) && /^(?:TR-\d+(?:@\d{4}-\d{2}-\d{2})?|[0-9a-hjkmnp-tv-z]{8})$/i.test(input.nextTrack.trim()))) drop('nextTrack', 'nextTrack is the TR-n id of the track the next session should take');
   if (e.length) throw new TrackRefusal('handoff write: ' + e.join('; '));
   return { input, left, status, waiting: waiting.filter((w) => typeof w === 'string').map((w) => w.trim()), drops: waiting.filter((w) => typeof w !== 'string').map((w) => w.drop.trim()) };
 }
@@ -164,7 +164,7 @@ function checkPayload(raw) {
 const TASK_NOTES = 'taskNotes is a list of { id: T-n, note, description?, intent? }';
 const NOTE_KEYS = ['id', 'note', 'description', 'intent'];
 const taskNoteOk = (t) => !!t && typeof t === 'object' && !Array.isArray(t) && Object.keys(t).every((k) => NOTE_KEYS.includes(k))
-  && typeof t.id === 'string' && /^T-\d+$/i.test(t.id.trim()) && text(t.note) && ['description', 'intent'].every((k) => t[k] === undefined || text(t[k]));
+  && typeof t.id === 'string' && /^(?:T-\d+(?:@\d{4}-\d{2}-\d{2})?|[0-9a-hjkmnp-tv-z]{8})$/i.test(t.id.trim()) && text(t.note) && ['description', 'intent'].every((k) => t[k] === undefined || text(t[k]));
 
 /* The tasks in hand with nothing written on them since `since` (the session's lease on the
    track, else each task's own time in hand): a note or a rewrite, which comes with a note. */
@@ -287,7 +287,8 @@ function knownPc(db, name, caller) {
 
 /* an open track other than the one handed off; the same one names nothing */
 function nextTrackOf(db, ref, rec) {
-  const e = resolveRecord(db, ref.trim(), { kinds: ['track'] });
+  const { entry: e, doubled } = labelNamed(db, ref, { kinds: ['track'] });
+  if (doubled) throw new TrackRefusal('nextTrack: ' + doubled);
   if (!e) throw new TrackRefusal('nextTrack names ' + ref.trim().toUpperCase() + ', which is no track');
   if (e.key === rec.key) return null;
   const t = loadRecord(db, e.key);
@@ -420,7 +421,7 @@ function writeOn(db, raw, actor) {
       AND (handoff = ? OR ended IS NULL) ORDER BY id`).all(session, key).map((r) => ({ run: r.id, worker: r.worker, job: r.job, pc: r.pc, repo: r.repo, branch: r.branch, ended: r.ended, how: r.how })) : [];
     /* a goal restated at the handoff amends the track's as a note does, the handoff its why */
     const goal = text(input.goal) ? input.goal.trim() : undefined;
-    const amended = goal ? restateGoal(db, resolveRecord(db, rec.fields.id, { kinds: ['track'] }), goal, goalNote(rec.fields.id + '.' + m), c) : null;
+    const amended = goal ? restateGoal(db, resolveRecord(db, rec.key), goal, goalNote(rec.fields.id + '.' + m), c) : null;
     /* a track born with no goal keeps its name in that section, which was never a goal to restate */
     const goalWas = rec.fields.goal ? amended : null;
     const h = {
@@ -529,6 +530,8 @@ function updateOn(db, input, actor) {
     let named = null;
     let applied;
     if (HANDOFF_ID.test(ref)) {
+      /* TR-n.m is the handoff of the track a write means by TR-n */
+      if (/^TR-/i.test(ref)) keyOf(db, ref.replace(/\.\d+$/, ''), 'track');
       const e = resolveRecord(db, ref, { kinds: ['handoff'] });
       if (!e) throw new TrackRefusal('no handoff ' + ref);
       named = e.key;
@@ -682,20 +685,21 @@ export function trackKickoff(db, input = {}, actor, opts) {
   return readTx(db, () => {
     const c = actorOf(actor, opts);
     const viewer = (text(input.session) && input.session.trim()) || c.session || null;
-    const rec = recordOf(db, input.track, 'track');
+    const rec = readOf(db, input.track, 'track');
     const live = liveOf(db, rec.key);
     const h = live ? handoffPayload(db, live) : null;
     const lease = db.stmt('SELECT session, pc, since, seen FROM leases WHERE track = ?').get(rec.key);
     const k = kickoffInput(db, rec.key, h, { ...opts, now: c.date, ...(viewer ? { viewer } : {}) });
     /* the inbox too, which the mod reads again at the end of a turn that closed this track */
-    return { track: rec.fields.id, key: rec.key, handoff: h, holder: lease || null, workstream: k.workstream, inbox: k.inbox, kickoff: kickoffText(k, { mode: 'show', holds: !!lease && lease.session === viewer }) };
+    const also = alsoNamed(db, input.track, rec.key);
+    return { track: rec.fields.id, key: rec.key, ...(also.length ? { alsoNamed: also } : {}), handoff: h, holder: lease || null, workstream: k.workstream, inbox: k.inbox, kickoff: kickoffText(k, { mode: 'show', holds: !!lease && lease.session === viewer }) };
   });
 }
 
 /* A track's handoffs, oldest first. */
 export function trackHandoffs(db, input = {}) {
   return readTx(db, () => {
-    const rec = recordOf(db, input.track, 'track');
+    const rec = readOf(db, input.track, 'track');
     return {
       track: rec.fields.id, key: rec.key,
       editSnapshots: true,

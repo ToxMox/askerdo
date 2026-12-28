@@ -2,8 +2,8 @@
    with, the reviews that read them, the due signal, and the review station as the gate:
    work after a completed review is the next review's, and a track's finish waits. */
 import { readTx, tx } from '../db.mjs';
-import { actorOf, addNote, labelOf } from '../records.mjs';
-import { UsageError, resolveRecord } from './labels.mjs';
+import { actorOf, addNote, labelOf, stampDay } from '../records.mjs';
+import { UsageError, labelNamed, resolveLabel, resolveRecord, theRecord } from './labels.mjs';
 import { TrackRefusal, headOf, loadRecord, logLine, needText } from './graph.mjs';
 import { isReview } from './found.mjs';
 import { chainOver, parseRecordWith, resolveChain } from './profile-rules.mjs';
@@ -33,7 +33,7 @@ const count = (v, what) => {
 };
 
 function taskOf(db, ref) {
-  const e = resolveRecord(db, String(ref).trim(), { kinds: ['task'] });
+  const e = theRecord(db, String(ref).trim(), { kinds: ['task'] });
   if (!e) throw new UsageError('no such task: ' + String(ref).trim());
   return loadRecord(db, e.key);
 }
@@ -71,7 +71,9 @@ export function commitLink(db, input = {}, actor) {
   const bare = input.files == null && input.added == null && input.removed == null;
   const c = actorOf(actor);
   return tx(db, () => {
-    const t = owned ? taskOf(db, owned) : null;
+    /* an old commit's subject means the task that held the label the day it was made */
+    const then = owned && labelNamed(db, owned, { kinds: ['task'] }).doubled ? resolveLabel(db, owned, { at: stampDay(input.at) }).record : null;
+    const t = owned ? taskOf(db, then ? then.key : owned) : null;
     const task = t ? t.key : '';
     /* an owned row supersedes the unowned one; an unowned link never shadows an owned commit */
     if (!t && db.stmt("SELECT 1 FROM commits WHERE repo = ? AND sha = ? AND task <> ''").get(repo, sha)) {

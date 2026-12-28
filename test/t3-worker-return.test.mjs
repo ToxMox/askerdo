@@ -284,7 +284,10 @@ test('a run on another PC is the thread\'s to hear only when no task or notice o
   const read = () => {
     far.sends.collect({ thread: { id: 'root' }, turnItems: items, runs: wakes, subagents }, 'here');
     const waits = far.read(far.sends.open().map(one => ({ ...one, key: linkedKey(one) })));
-    return sentWorkers('root', far.sends.rows(waits.picked), waits).map(row => [row.title, row.how, !!row.notice]);
+    const rows = sentWorkers('root', far.sends.rows(waits.picked), waits);
+    // A launched thread has its task in its own hand there, so only the agent's opens a run here.
+    for (const row of rows) assert.deepEqual(row.tasks, row.title === 'mine' ? ['T-1'] : [], row.title);
+    return rows.map(row => [row.title, row.how, !!row.notice]);
   };
   const settle = () => { read(); t.mock.timers.tick(31_000); return read(); };
   connect();
@@ -292,8 +295,8 @@ test('a run on another PC is the thread\'s to hear only when no task or notice o
   call('send', 'gap', { threadId: 'gap' }, { messageId: 'more' });
   call('send', 'task', { threadId: 'task' }, { messageId: 'again' });
   subagents.push({ title: 'task', remoteChild: { environmentId: 'joined', threadId: 'task', runId: 'task1' } });
-  for (const id of ['dropped', 'noticed', 'quiet']) call('launch', id, { title: id, message: 'Go.', notifyOnCompletion: id !== 'quiet' });
-  call('launch', 'mine', { title: 'mine', message: 'Go.', delegatedFrom: { threadId: 'root' } });
+  for (const id of ['dropped', 'noticed', 'quiet']) call('launch', id, { title: id, message: 'T-1: go.', notifyOnCompletion: id !== 'quiet' });
+  call('launch', 'mine', { title: 'mine', message: 'T-1: go.', delegatedFrom: { threadId: 'root' } });
   read();
   assert.deepEqual([...streams.keys()].sort(), ['dropped', 'gap', 'mine', 'noticed', 'task']);
   runs('gap', ['first', 'completed'], ['more', 'running']);

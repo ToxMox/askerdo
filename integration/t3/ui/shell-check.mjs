@@ -68,7 +68,7 @@ const fixture = `
       limits={<p>Weekly 41% used</p>} agents={crowded ? 12 : 2} active count={crowded ? 9 : name === 'normal' ? 0 : board ? 1 : 0} blocking={board && name !== 'normal' ? 1 : 0}
       timingControl={timing} onAgents={() => window.log.push('agents')} onChanges={() => window.log.push('changes')} styleNote="Lead with the answer." workRequest="Keep going."
       t3Project={{ environmentId: 'e', workspaceRoot: 'D:/x', title: 'Northwind', faviconPath: null, projectIcon: window.icon }}
-      {...ended && { pickup: { press: async track => { window.log.push(track.pickup + ' ' + track.id); } }, questions: { desk: { host: { store: deskStore('ended'), once: false, refresh: async () => {} }, tasks: [], asleep: [], answered: [],
+      {...ended && { pickup: { press: async track => { window.log.push(track.pickup + ' ' + track.id); } }, questions: { desk: { host: { store: deskStore('ended'), once: false, refresh: async () => {} }, tasks: [], asleep: [], dropped: [], answered: [],
         cards: [sampleCard({ id: 'Q9', name: 'Cover art', blocking: false, ask: 'Which cover?', because: 'It reads well small.', pick: 'a', options: [{ type: 'a', option: 'Blue', then: 'Blue it is' }] }, { id: 'TR-35', name: longName })] } } }}
       track={board && panel.track.name} />;
   }

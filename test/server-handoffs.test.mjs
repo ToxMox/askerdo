@@ -285,7 +285,7 @@ test('a handoff lays its leftovers out on the track with their edges, each namin
   for (const s of bare.laidOut) await boardCall('taskUpdate', { id: s.id, status: 'dropped' }, { actor: 'cli' });
   await resume(tr.id, 'g2');
 
-  /* a leftover for a new parked track is asked of the user and the handoff lands; the answer b makes the track,
+  /* a leftover for a new parked track is asked of the user and the handoff lands; the answer a makes the track,
      parked until the step it named by number, now named by id */
   const later = await handoff(tr.id, 'g2', { leftovers: [{ name: 'Cut the release', description: 'Done when Cut the release is done.', runBy: 'orchestrator', tier: 2, before: [fixes.id] },
     { name: 'Port the docs', description: 'Done when Port the docs is done.', runBy: 'agent:opus', tier: 3, newTrack: 'Docs port', unparkWhen: 'task-completes 1',
@@ -294,7 +294,7 @@ test('a handoff lays its leftovers out on the track with their edges, each namin
   const asked = later.steps[1].asked;
   assert.deepEqual([later.steps[0].id, later.steps[1].step, typeof asked.id, later.parkedTracks], [release.id, 2, 'string', undefined]);
   assert.ok(!(await boardCall('trackView', { track: tr.id })).tasks.some((t) => t.name === 'Port the docs'), 'nothing is created while the user decides');
-  const placed = (await boardCall('answer', { id: asked.id, pick: 'b' }, { user: 'g2' })).placement;
+  const placed = (await boardCall('answer', { id: asked.id, pick: 'a' }, { user: 'g2' })).placement;
   assert.ok(placed.created, JSON.stringify(placed));
   const docs = await boardCall('trackSummary', { track: placed.created.track });
   assert.deepEqual([placed.outcome, docs.name, docs.state], ['asked', 'Docs port', 'parked']);
@@ -313,9 +313,14 @@ test('a handoff lays its leftovers out on the track with their edges, each namin
   const tagQ = await boardCall('show', { id: tagged.steps[0].asked.id });
   const askedLine = tagQ.options.find((o) => o.type === tagQ.pick).getsYou;
   /* a leftover's work fields reach its question */
-  assert.ok(tagQ.shape.why.includes('nobody can install it by version') && JSON.stringify(tagQ.options.at(-1)).includes('installs stay on the last tag'), JSON.stringify(tagQ));
+  assert.ok(tagQ.shape.why.includes('nobody can install it by version') && tagQ.options.some((o) => /installs stay on the last tag/i.test(o.getsYou)), JSON.stringify(tagQ));
   assert.equal(askedLine.split(fixes.id).length, 2, askedLine);
   assert.ok(!(await boardCall('trackView', { track: tr.id })).tasks.some((t) => t.name === 'Tag the release'));
+  /* pressed once the handoff let the track go, a last still goes behind every open task */
+  await boardCall('createRecord', { kind: 'task', name: 'Thank the testers', description: 'Done when thanked.', track: tr.id }, { actor: 'cli' });
+  const { id: tagId } = (await boardCall('answer', { id: tagQ.id, pick: tagQ.pick }, { user: 'g4' })).placement.created;
+  assert.equal((await boardCall('trackView', { track: tr.id })).tasks.filter((t) => !['done', 'dropped'].includes(t.status)).at(-1).id, tagId);
+  assert.ok((await boardCall('readRecord', { id: tagId })).filedLast);
 
   /* a track with no handoff yet prints its newest notes and points at the rest */
   const fresh = await line('g3');

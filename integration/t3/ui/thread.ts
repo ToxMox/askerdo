@@ -10,7 +10,7 @@ export const PANEL = 1;
 export type ThreadRef = { thread: string; environment: string };
 type Who = { by: "thread" | "agent" | "other"; app?: "T3" | "Claude"; pc?: string; job?: string; agent?: string; since?: number; heard?: number };
 export type QuestionRow = {
-  id: string; version: number; name: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean; path?: string;
+  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean; path?: string;
   ask?: string; because?: string; pick?: string | null; options?: ProjectOption[]; detail?: ProjectDetail; readOnly?: true;
   prior?: { why: string; rulings: { id: string; name: string; quote: string; declined: string[] }[] };
   grants?: { pick: string; effects: string[] }; placement?: boolean; files?: { task?: string; name: string; about?: string };
@@ -24,7 +24,7 @@ export type TypedRow = { message: string; question: string; pick: string; name?:
   state: "saved" | "already" | "taken" | "changed" | "unclear" | "missing" | "missing-option" | "needs-words" | "unconfirmed" };
 // What one saved answer says to the thread. The server keeps it until a window says T3 has it.
 export type AnswerPost = { id: string; at: number; question: { id: string; name: string; ask: string }; pick?: string; option?: string; note?: string;
-  amended?: true; track?: string; filed?: { task: string; track?: string }; start?: undefined };
+  amended?: true; track?: string; filed?: { task: string; track?: string; where?: string }; start?: undefined };
 // What a thread starts from, on a track it took once its agents were done.
 export type StartPost = { id: string; at: number; start: string; track: string; question?: undefined };
 export type Post = AnswerPost | StartPost;
@@ -34,6 +34,8 @@ export type SavedRow = { id: string; kind: "decision" | "fact" | "note"; title: 
   text?: string; state: "saved" | "undone" | "replaced" };
 // A handoff, a park or a pickup that waits for these agents. failed: why one that waited could not be done.
 export type Letting = { action: "handoff" | "park" | "pickup"; track?: string; agents: string[]; failed?: string };
+// takenBack: the thread that asked it closed it itself, and why. stands: the question that takes its place.
+export type DroppedRow = { id: string; version: number; name: string; kind?: QuestionRow["kind"]; ask?: string; takenBack?: { reason: string; at?: number; stands?: { id: string; name?: string } } };
 export type Over = { reason: "taken" | "finished" | "dropped" | "handed" | "released"; track: string; name?: string; at?: number; by?: Who; parked?: boolean };
 type Track = Omit<Panel["track"], "inHand"> & { version: number; since?: number; workstream?: string; workstreamName?: string; path: string };
 export type ThreadView = {
@@ -44,7 +46,7 @@ export type ThreadView = {
   // This PC makes the window for a new T3 by itself. says: why the one for that T3 is not here.
   follows?: { t3?: string; says?: string }; letting?: Letting;
   track: Track | null; working: { id: string; name: string; state: "running" | "unconfirmed"; who: Who; elsewhere?: true }[];
-  questions: QuestionRow[]; asleep: SleepRow[]; answers: AnswerRow[]; dropped: { id: string; version: number; name: string; kind?: QuestionRow["kind"]; ask?: string }[]; typed: TypedRow[];
+  questions: QuestionRow[]; asleep: SleepRow[]; answers: AnswerRow[]; dropped: DroppedRow[]; typed: TypedRow[];
   agents: (Who & { state: string; ended?: number; tasks: { id: string; name: string }[] })[];
   handoffs: { id: string; status: string; focus: string; at?: number; path: string }[];
   repos?: string[]; settings?: Partial<Panel>; over?: Over; t3?: { folder?: string; provider?: string; busy?: boolean; contexts?: AgentContexts; away?: AwayRun[]; dispatched?: { dispatch: string; task: string }[]; at?: number };
@@ -141,7 +143,7 @@ export function postText(post: Post) {
   if (post.start !== undefined) return post.start;
   const { question: { id, name, ask }, pick = "", option = "", note = "", amended, track = "", filed } = post;
   return transcriptText({ id, name: cut(name.replace(/\s+/g, " "), 500), ask: cut(ask, 4000), pick, choice: pick ? cut(option, 4000) : "", note: note.trim(),
-    board: { test: false, track, ...(filed && { filed: { task: filed.task, track: filed.track ?? "" } }) }, ...(amended && { amended }) });
+    board: { test: false, track, ...(filed && { filed: { task: filed.task, track: filed.track ?? "", ...(filed.where && { where: filed.where }) } }) }, ...(amended && { amended }) });
 }
 type Message = { id?: unknown; role?: unknown; text?: unknown; createdAt?: unknown };
 // Whether the thread already has this message: one of ours that says it, sent since it was saved.

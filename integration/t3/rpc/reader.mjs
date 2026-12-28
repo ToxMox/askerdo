@@ -797,6 +797,7 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
       }
       const workspace = selected?.guidedBoard || selected?.review || selected?.delegates || selected?.reminder;
       const projection = workspace ? [...allowed, 'checkpointScopes'] : allowed;
+      const began = Date.now();
       const value = await project(base, token, signal, threadId, projection);
       signal.throwIfAborted();
       if ((selected?.owner || selected?.reset || selected?.review) && value.checkpointScopes?.length === 0 &&
@@ -834,7 +835,7 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
           ...(turn && {questionTurn:turn}), ...(latestCall && { latestCall }) };
       }
       if (selected?.owner) {
-        const { ownerEvents, dispatchIds, ownerWorkers, sentWorkers, dispatchedTasks, lastOwnerCompaction, panelReplies } = await import('../owner-events.mjs');
+        const { ownerEvents, dispatchIds, ownerWorkers, sentWorkers, dispatchedTasks, lastOwnerCompaction, panelReplies, typedHere } = await import('../owner-events.mjs');
         const replies = panelReplies(value);
         const settled = row => ['completed','interrupted','cancelled','failed'].includes(row.status);
         const idle = !value.thread.activeRunId && !value.thread.rollbackRequestId &&
@@ -845,7 +846,7 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
         for (const [id, agent] of dispatchIds(value)) far.ids.set(id, agent);
         const assignments = [];
         const waits = await childWaits(base, token, signal, threadId, value, far, environmentId);
-        return { ...observed, idle, events: ownerEvents(value),
+        return { ...observed, idle, events: ownerEvents(value), said: { at: began, typed: typedHere(value) },
           workers: [...ownerWorkers(value, assignments, waits), ...sentWorkers(threadId, waits.sent ?? [], waits)],
           dispatched: dispatchedTasks(value),
           ...(assignments.length && { assignments }), ...(replies.length && { replies }),

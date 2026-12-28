@@ -2,8 +2,8 @@
    it back at a resume or is dispatched on it. Built here once; the board's take, start
    and resume return its text, and the read verb (task block) prints it for any task. */
 import { readTx } from '../db.mjs';
-import { UsageError, labelGates, resolveRecord } from './labels.mjs';
-import { itemsOf, loadRecord, wordsOf } from './graph.mjs';
+import { UsageError, alsoNamed, alsoText, labelGates, resolveRecord } from './labels.mjs';
+import { ENDED_TASK, itemsOf, loadRecord, wordsOf } from './graph.mjs';
 import { decisionsFor } from './decisions.mjs';
 import { shownSectionsOf } from './work.mjs';
 import { unguardHeadings } from '../records.mjs';
@@ -75,7 +75,10 @@ export function taskBlock(db, input = {}) {
   return readTx(db, () => {
     const e = raw ? resolveRecord(db, raw, { kinds: ['task'] }) : null;
     if (!e) throw new UsageError('task block names a T-n');
-    return blockOf(db, e.key, { reader: (input && typeof input === 'object' && typeof input.session === 'string' && input.session) || null });
+    const b = blockOf(db, e.key, { reader: (input && typeof input === 'object' && typeof input.session === 'string' && input.session) || null });
+    /* an open task is the one its number means; past that the reader is told whose number it also was */
+    const also = ENDED_TASK.includes(b.status) ? alsoNamed(db, raw, e.key) : [];
+    return also.length ? { ...b, alsoNamed: also, text: b.text + '\n' + alsoText(raw, also) } : b;
   });
 }
 

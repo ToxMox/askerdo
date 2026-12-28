@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { acquireLease, finishTrack, leaseSequence, recentAnswers, reorder, takeOver, trackSummary, trackView, wokenByEvent } from './tracks.mjs';
 import { dayOf, getMeta, isKey, setMeta } from '../records.mjs';
-import { isArchived, loadEntry, resolveRecord, UsageError } from './labels.mjs';
+import { isArchived, loadEntry, resolveRecord, theQuestion, theRecord, UsageError } from './labels.mjs';
 import { createKnowledge, fileRecord, noteRecord, projectName, taskUpdate } from './work.mjs';
 import { decide } from './decisions.mjs';
 import { recordProposal } from '../record-proposal.mjs';
@@ -296,7 +296,7 @@ function changeTask(db, track, payload, actor) {
       }
       if (!isKey(target)) throw new UsageError('Use the board task label after placement');
     }
-    const task = resolveRecord(db, target, { kinds: ['task'] });
+    const task = theRecord(db, target, { kinds: ['task'] });
     if (!task) throw new UsageError('Expected a task');
     return task;
   }
@@ -711,8 +711,8 @@ function writeLeased(db, input, actor, opts) {
       const refs = trackReferences(payload);
       if (operation !== 'registerReferenced' || !refs) throw new UsageError('Invalid earlier decisions');
       for (const id of refs) {
-        const prior = resolveRecord(db, id, { kinds: ['question'] });
-        if (!prior || prior.front.track !== track || prior.front.status !== 'answered' || prior.front.id !== id)
+        const prior = theQuestion(db, id, { ruling: true });
+        if (!prior || prior.front.track !== track || prior.front.status !== 'answered' || (/^Q\d+$/.test(id) && prior.front.id !== id))
           throw new UsageError('Earlier decisions must be answered on the held track');
       }
     }
@@ -722,7 +722,7 @@ function writeLeased(db, input, actor, opts) {
         throw new UsageError('Expected waiting tasks');
       for (const id of gates) {
         if (typeof id !== 'string' || !/^T-[1-9]\d{0,8}$/.test(id)) throw new UsageError('Invalid task');
-        const task = resolveRecord(db, id, { kinds: ['task'] });
+        const task = theRecord(db, id, { kinds: ['task'] });
         if (!task || ['done','dropped'].includes(task.front.status) ||
             !db.stmt('SELECT 1 FROM track_items WHERE track = ? AND task = ?').get(track, task.key))
           throw new UsageError('Waiting tasks must be open on the held track');

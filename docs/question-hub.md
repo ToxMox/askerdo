@@ -451,6 +451,7 @@ typed or pasted.
 | `register` | issue a label and write the question; the registering session is its first subscriber | payload on stdin |
 | `answer <id>` | fill the Answer section, whose head carries the composed token, flip status, tell every subscriber but the caller | `--pick <token>` takes the composed token `106b`, the bare letter `b`, or, for a question registered before the cut, its stored type, and records the stored letter; a composed token whose number names another question is refused. `--note "why"`, `--session <own-id>`. `--user <session-id>` records the user's own chip press in that session: the actor is `user:<id>`, so no subscriber is skipped and that session hears it too. The plugin sends it on the user's press or `/askerdo` token; a session never does, and the mod refuses a session's shell call that carries it. `--amend` CORRECTS an answered question instead of refusing it (Answering, below) |
 | `drop <id>` | record the decline, flip status, the same telling | `--note`, `--session`, `--user` |
+| `take-back <id>` | the asking session takes back its own unanswered question (Taking back, below) | `--reason "why"` (required, one line), `--stands Q-n` (the duplicate that stays open), `--session <own-id>` |
 | `snooze <id>` | defer visibility with a wake condition | AT LEAST ONE of `--until YYYY-MM-DD`, `--trigger "text"` (a wake form, `task-completes T-n`, `track-ends TR-n` or `question-answered Q-n`, is stored as the linked wake it spells; other words wake nothing by themselves) and `--wake-on <ref>[:<status>]` (Snoozing, below); any two or three combine and whichever fires first wakes it. `--user` |
 | `wake <id>` | snoozed back to open | |
 | `question edit <id>` | move a question to another workstream or track, set or fix its recommended pick while it is open or snoozed, and name the tasks it gates. Its status, its name and its prose are NOT here: they have their own verbs | `--workstream WS-n`, `--clear-workstream`, `--track TR-n` (an old `P-n` or `TH-n` names the track it became), `--clear-track`, `--pick <letter>`, `--clear-pick`, `--add-gate T-n`, `--remove-gate T-n` (both repeatable), `--session <own-id>` |
@@ -664,12 +665,12 @@ anywhere reaches this session too.
 ## Typing q
 
 On "q", print what `list --project <projectDir> --blocks` prints: each
-open question's block, in the shape it was asked in (its header line, the
-bold ask, the kind's body and its answer table last, whose type cell
-carries the composed answer token, the question's number and the
-answer's letter, `106a`, `106b`, the recommended token starred,
-`106b *`), one after another, and the open-set link (the Needs you page)
-at the end. A session never builds these tables from JSON. Then
+open question's block, in the shape it was asked in (its heading, the
+bold ask, the kind's body, its answers as a list, each opening with the
+composed answer token, the question's number and the answer's letter,
+`106a`, `106b`, the recommended one marked `(my pick)`, and last what
+waits), one after another, and the open-set link (the Needs you page)
+at the end. A session never builds these blocks from JSON. Then
 ONE trailing line for what is asleep, read from `list --project
 <projectDir> --snoozed --json`: each snoozed question and what it waits
 on (a date, a trigger, or the record a linked wake names), and nothing at
@@ -742,11 +743,38 @@ An amend to another letter or the task's close
 ends it. `work-system.md` (One question for a planned set
 of moves) has the tray's bypass and the Task placement setting beside it.
 
+## Taking back
+
+A session takes back a question it asked itself while it is unanswered:
+one asked twice, asked by mistake or no longer needed. It is never the
+user's answer. The question's status is `dropped` with the front key
+`takenBack` (`by`, `at`, `reason`, `stands`, what it `was` and what it
+`moved`), its history line reads taken back, and nothing starts because
+of it. A task it gates, and a track, task or question that waits for its
+answer, would be let go, so the call is refused unless `--stands` names
+another open question of the same session, which takes them over (never a
+go or a placement question). A placement question taken back files
+nothing. An answer the user gives at the same moment wins: `answer` on a
+question taken back opens it again and records the answer.
+
+The card and the Questions tab say Taken back with the reason, and
+**Bring it back** (or `undo Q-n`) opens it as it was: its gates come back
+from the question that stood, and a snoozed one sleeps again.
+
 ## Answering
 
 One write path: every answer, wherever it happens, lands on the board
 through the `answer` verb.
 
+- Said in plain words, for a placement question: the session quotes the
+  user's words (the `answer` tool's `words`, `--words` on the CLI) with the
+  letter they mean, or with none when they name another place. The mod and
+  the local server look for the words in what the user typed since the
+  question was last worded, in T3 by T3's own record of who wrote each
+  message, and refuse words nobody typed. The words stay on the question
+  and on the task filed. `undo Q-n` takes the answer off with what it
+  filed, or says why not once work on that has begun. A go question takes
+  its token or a press alone.
 - Typed in a message: record each token at once (`101b 102a` is two
   answers), through the mod's `answer` tool where it runs (the only way
   to answer a local label), else with

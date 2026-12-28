@@ -8,7 +8,7 @@ import { Tooltip } from "./HoverCard";
 import { primary } from "./palette";
 import type { ProjectData, SessionData } from "./panelContext";
 import type { ProjectCall } from "./project";
-import { RecordLink, useBoardPage } from "./RecordLink";
+import { RecordLink, useBoardPage, WithNumbers } from "./RecordLink";
 import { PlanNotice } from "./SessionCards";
 import { Meter, SectionHeading, StateDot } from "./SharedParts";
 import { stateColors } from "./stateColors";
@@ -86,13 +86,13 @@ export function PlanSection({ session }: { session: SessionData }) {
     {signal?.unfinished && <PlanNotice signal={signal} />}
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} data-askerdo-plan="" className={"flex w-full items-start gap-1.5 rounded-md px-1 py-1 text-start hover:bg-foreground/5 pointer-coarse:min-h-11 " + focusRing}>
       <ChevronRight aria-hidden="true" className={icon + " mt-px " + muted + (open ? " rotate-90" : "")} />
-      {open ? <span className={muted}>Hide the steps</span> : now ? <span className="line-clamp-2 min-w-0"><span className={muted}>{now.status === "running" ? stopped ? "Last on: " : "Now: " : "Next: "}</span><bdi>{now.text}</bdi></span> :
+      {open ? <span className={muted}>Hide the steps</span> : now ? <span className="line-clamp-2 min-w-0"><span className={muted}>{now.status === "running" ? stopped ? "Last on: " : "Now: " : "Next: "}</span><bdi><WithNumbers within tabIndex={-1} look="text-xs">{now.text}</WithNumbers></bdi></span> :
         <span className={stateColors.done.ink}>Every step is done.</span>}</button>
     {open && <ol className="space-y-1 ps-1">{steps.map(step => <li key={step.id} aria-current={step.status === "running" ? "step" : undefined} className="flex items-start gap-2">
       {step.status === "completed" ? <Check role="img" aria-label="Done" className={icon + " mt-px " + stateColors.done.ink} /> :
         step.status === "running" ? <CircleDot role="img" aria-label={stopped ? "Last on" : "Now"} className={icon + " mt-px " + stateColors.running.ink} /> :
         <span className="grid size-3.5 shrink-0 place-items-center pt-1"><span className="size-1.5 rounded-full border border-foreground/40" /></span>}
-      <bdi className={"min-w-0 wrap-anywhere " + (step.status === "running" ? "font-medium" : step.status === "cancelled" ? muted + " line-through" : muted)}>{step.text}</bdi></li>)}</ol>}
+      <bdi className={"min-w-0 wrap-anywhere " + (step.status === "running" ? "font-medium" : step.status === "cancelled" ? muted + " line-through" : muted)}><WithNumbers look="text-xs">{step.text}</WithNumbers></bdi></li>)}</ol>}
   </Section>;
 }
 

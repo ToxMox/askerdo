@@ -332,7 +332,7 @@ export function sessionRuns(db, input = {}, actor) {
 /* Every run that served a task, newest first. */
 export function taskRuns(db, input = {}) {
   return readTx(db, () => {
-    const key = keyOf(db, input && input.task, 'task');
+    const key = keyOf(db, input && input.task, 'task', { read: true });
     const runs = db.stmt(`SELECT ${COLS} FROM runs r JOIN run_tasks rt ON rt.run = r.id WHERE rt.task = ? ORDER BY r.started DESC, r.id DESC`).all(key);
     return { task: loadRecord(db, key).fields.id, key, runs: runs.map((r) => shape(db, r)) };
   });

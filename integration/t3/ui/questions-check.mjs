@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { shapeBlock } from '../../../server/ask-shape.mjs';
 import { standInBoard } from './stand-in-board.mjs';
 
 if (!process.argv[2]) throw new Error('Expected a T3 checkout with the overlay and web build');
@@ -15,6 +16,9 @@ const { build } = await import(pathToFileURL(from.resolve('vite')));
 const css = readdirSync(resolve(root, 'dist/assets')).filter(file => file.endsWith('.css'))
   .map(file => readFileSync(resolve(root, 'dist/assets', file), 'utf8')).join('\n');
 
+// A question as the board hands it to a reply. The other told ones are in an older reply's form, a table.
+const told = shapeBlock({ id: 'Q203', kind: 'look', name: 'The new question card', ask: 'Does the question card look right to you?', gates: ['T-12'], where: 'This chat',
+  try: [{ do: 'Press a letter key', expect: 'it is selected' }], checked: ['It opens', 'It closes'] });
 const entry = resolve(root, 'src/askerdo-questions-fixture.tsx');
 const fixture = `
   import { initializeGT } from 'gt-react';
@@ -50,8 +54,10 @@ const fixture = `
       options: [yes('a', 'Looks right', 'The task closes.'), yes('b', 'Something is off', 'The task opens again with your words.')],
       detail: { ask: '', where: 'This chat, above the message box', steps: [{ text: 'Press a letter key on the card', note: 'The answer with that letter is selected' }, { text: 'Hover the number' }] } }),
     general: base('Q204', 'Name for the export', 'general', { ask: 'What should the export file be called?', detail: { ask: '', why: 'The name shows in every download. See D:/work/exports/README.md and https://example.com/names for the ones in use.', steps: [] } }),
-    placement: base('Q205', 'Where the color fix goes', 'choice', { placement: true, ask: 'Where should this work go?', pick: 'a', files: { name: 'Match the colors on the second screen', about: 'The second screen draws its meters one shade darker than the first.' },
-      options: [yes('a', 'Do it on this track', 'Added here, ready now.'), yes('b', 'Put it on Mixer layout', 'Added there, last.', { catch: 'Nobody works on that track today.' }), yes('c', 'Drop it', 'Nothing is added.')], grants: { pick: 'a', effects: ['Place its other finds on this track without asking again'] } }),
+    placement: base('Q205', 'field-bug: the second screen draws its meters one shade darker than the first, so two screens never match', 'general', { title: 'The second screen draws its meters one shade darker', placement: true, pick: 'a',
+      ask: 'Can this go on TR-21 (Mixer layout) in Northwind instead of TR-19 (Panel rebuild) in Studio?', files: { name: 'Match the colors on the second screen', about: 'Seen today.' },
+      detail: { ask: '', why: 'x', steps: [], points: [{ label: "What's wrong", text: 'The second screen draws its meters one shade darker than the first, so nobody can tell whether a channel clips.' }, { label: 'Why there', text: 'That track already changes the meter colors.' }] },
+      options: [yes('a', 'Yes, put it on TR-21 (Mixer layout) in Northwind', 'After T-88 (Meter colors), before T-90 (Next Northwind release)'), yes('b', 'No, put it on TR-19 (Panel rebuild) in Studio', 'After T-71 (Fader steps), before T-72 (Check the panel)'), yes('c', "Don't fix it", 'The two screens go on looking different'), yes('d', "Let's talk", '')], grants: { pick: 'a', effects: ['Place its other finds on this track without asking again'] } }),
     reversal: base('Q206', 'Meter colors again', 'choice', { ask: 'Should the meters turn orange before they turn red?', pick: 'b', because: 'Two testers missed the jump from green to red.',
       prior: { why: 'The earlier answer was given before anyone had tried it on stage.', rulings: [{ id: 'K-12', name: 'Meters stay green until they clip', quote: 'Keep them green, orange is noise.', declined: ['Orange from minus six'] }] },
       options: [yes('a', 'Keep the ruling', 'Nothing changes.'), yes('b', 'Add orange', 'The earlier decision is replaced.')] }),
@@ -69,14 +75,16 @@ const fixture = `
   const typed = [{ message: 'u1', question: 'Q180', pick: 'a', name: 'Default size', state: 'saved' }, { message: 'u1', question: 'Q193', pick: 'b', name: 'Mac panel timing', state: 'unclear', why: 'mention' }];
   const scenes = {
     normal: { mine: [ask.choice, ask.look], others: [other(0)], answered: [answeredRow('Q180', 'Default size', 'a', ''), answeredRow('Q171', 'Export folder', 'b', 'Use D:/out\\nand keep the old one.')], saved, typed, asleep: true },
-    kinds: { mine: [ask.go, ask.general, ask.placement], others: [] },
+    kinds: { mine: [ask.go, ask.general, ask.placement], others: [] }, placement: { mine: [{ ...ask.placement, grants: undefined }], others: [] },
     reversal: { mine: [ask.reversal], others: [] },
     long: { mine: [ask.long], others: [other(0, { name: longName })] },
     crowded: { mine: [ask.choice, ask.go, ask.look, ask.general, ask.placement, ask.reversal, ask.long], others: Array.from({ length: 14 }, (_, i) => other(i)), answered: [answeredRow('Q180', 'Default size', 'a', '')], asleep: true },
+    back: { mine: [ask.look], others: [], takenBack: [{ id: 'Q208', version: 3, name: 'Which sample to print', kind: 'choice', ask: 'Which sample should the next print use?', takenBack: { reason: 'Asked twice.', at: now - 4 * min, stands: { id: 'Q203', name: 'The new question card' } } },
+      { id: 'Q209', version: 2, name: longName, kind: 'general', ask: longName + '?', takenBack: { reason: 'The export is gone, so its name no longer matters. ' + longName, at: now - 60 * min } }] },
     empty: { mine: [], others: [] }, loading: { none: true }, offline: { mine: [ask.choice], others: [other(0)], failed: true },
     alone: { alone: true, mine: [ask.choice], others: [other(0)], asleep: true }, sample: { sample: true },
   };
-  const reply = \`Here is where things stand.\\n\\n\${block(ask.choice)}\\n\\nThe rest of the reply.\\n\\n\${block({ ...ask.choice, id: 'Q999', name: 'Unknown one' })}\`;
+  const reply = \`Here is where things stand.\\n\\n\${block(ask.choice)}\\n\\nThe rest of the reply.\\n\\n\${${JSON.stringify(told)}}\\n\\nWords after it.\\n\\n\${block({ ...ask.choice, id: 'Q999', name: 'Unknown one' })}\`;
   // A row as T3's timeline hands it over.
   const rowOf = (id, text) => ({ ctx: { routeThreadKey: 'r', findActive: false }, row: { message: { id, runId: 'r1', text }, projectedItem: { item: { id: 's' } } }, text });
   const Words = ({ text }) => <div data-markdown="" className="my-2 whitespace-pre-wrap">{text}</div>;
@@ -202,7 +210,7 @@ try {
     assert.deepEqual((await calls('answer')).map(([, { question }]) => question), ['Q201', 'Q204']);
     // A placement says what it filed and where.
     await card('Q205').locator('[data-askerdo-send]').click();
-    assert.match(await settled('Q205'), /Match the colors on the second screen is now T-801 on Panel rebuild/);
+    assert.match(await settled('Q205'), /Match the colors on the second screen is now T-801 on TR-21 \(Mixer layout\), after T-88/);
     await page.close();
   });
   await scenario('Ask, snooze, drop and take it back', async () => {
@@ -228,6 +236,15 @@ try {
     await drop.send('Q203').waitFor();
     assert.deepEqual((await drop.calls()).map(row => row[0]), ['drop', 'undo']);
     await drop.page.close();
+  });
+  await scenario('One the thread took back says why and comes back', async () => {
+    const { page, card, calls, send } = await open('back');
+    await page.locator('[data-askerdo-question-row=Q208] > button').click();
+    assert.match(await card('Q208').innerText(), /Taken back[^]*Asked twice[^]*Q203/);
+    await card('Q208').getByRole('button', { name: 'Bring it back' }).click();
+    await send('Q208').waitFor();
+    assert.deepEqual((await calls()).map(([route, { question }]) => [route, question]), [['undo', 'Q208']]);
+    await page.close();
   });
   // The board's refusal shows in its words and the note stays. A press that never arrived says so.
   for (const [fails, words] of [['refused', /needs this answered on its own page/], ['lost', /did not reach the board/]]) await scenario(fails, async () => {
@@ -285,6 +302,10 @@ try {
     const { page, card, settled, send, calls } = await open('normal', 'chat');
     await card('Q193').waitFor();
     assert.equal(await page.locator('[data-markdown]:visible').filter({ hasText: 'Q193' }).count(), 0);
+    // The board's own block goes whole, its list and last line with it, and the reply's next words stay.
+    await card('Q203').waitFor();
+    assert.equal(await page.locator('[data-markdown]:visible').filter({ hasText: /203a|T-12|Something is off/ }).count(), 0);
+    assert.equal(await page.locator('[data-markdown]:visible').filter({ hasText: 'Words after it.' }).count(), 1);
     assert.equal(await page.locator('[data-markdown]').filter({ hasText: 'Q999' }).count(), 1);
     await card('Q193').getByText('As written in the reply').click();
     await page.locator('[data-markdown]:visible').filter({ hasText: 'Q193' }).waitFor();
@@ -399,7 +420,7 @@ try {
     await page.close();
   });
 
-  const scenes = [...['normal', 'kinds', 'reversal', 'long', 'crowded', 'empty', 'loading', 'offline', 'alone', 'sample'].map(name => [name, 'panel']), ['normal', 'chat'], ['normal', 'composer'], ['long', 'composer']];
+  const scenes = [...['normal', 'kinds', 'reversal', 'long', 'crowded', 'empty', 'loading', 'offline', 'alone', 'back', 'sample'].map(name => [name, 'panel']), ['normal', 'chat'], ['normal', 'composer'], ['long', 'composer']];
   for (const [name, place] of scenes) for (const dark of shots ? [true, false] : [true]) {
     const { page } = await open(name, place);
     await page.evaluate(([n, p, d]) => window.show(n, p, d), [name, place, dark]);

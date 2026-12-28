@@ -105,6 +105,11 @@ test('a call to a board tool is saved without its wrong parts, which are named, 
   assert.deepEqual([answered('Q11', '11b').letter, answered('L1', 'L1a').letter, !!answered('Q11', '12b').error], ['b', 'a', true], 'an answer never lands on a question its token does not name');
   /* a record the board does not know leaves the links; a go answer keeps the gates it frees */
   assert.deepEqual(unlinked({ title: 'Tabs', tasks: ['T-1', 'T-999'] }, 'unknown task id: T-999'), { title: 'Tabs', tasks: ['T-1'] });
+  /* a label several questions held is asked for again, never left out */
+  assert.equal(unlinked({ ask: 'Again?', revisits: ['Q13'] }, 'revisits: Q13 names 2 questions, so send the key'), null);
+  assert.equal(unlinked({ title: 'Tabs', tasks: ['T-5'] }, 'T-5 names 3 tasks, so send the key of the one you mean'), null);
+  assert.deepEqual(['4k2m8p3a', 'T-5@2026-03-04', 'T5'].map((id) => !taskEditArgs({ id, note: 'n' }).error && !placeArgs({ name: 'n', description: 'd', after: [id] }).error), [true, true, false], 'what a refusal says to send is taken');
+  assert.deepEqual(['4k2m8p3a', 'Q13@2026-03-04', 'Q-13'].map((id) => !validateAsk({ kind: 'general', name: 'n', ask: 'Go?', why: 'w', blocking: false, cites: [id] }).error), [true, true, false]);
   assert.equal(unlinked({ ask: 'Go?', options: [{ type: 'a', option: 'Go', go: true }], gates: ['T-999'] }, 'unknown task id: T-999'), null);
 });
 
@@ -352,6 +357,17 @@ test('the desktop hide takes a question told in the footer with its bullets and 
   const cut = hideTold('Done.\n\n\u{1f64b} **Needs you:** ' + pasted + '\n\n- **Why:** the reply\'s own gist\n\nThen the merge.', [{ ...q, name: 'the hide, reworded' }]);
   assert.ok(!/542[ab]|Cut from|draws twice|put inside|Reversal/.test(cut) && /Needs you.*\bQ542\b.*card/.test(cut), cut);
   assert.ok(cut.includes('own gist') && cut.includes('Then the merge') && cut.startsWith('Done.'), cut);
+  /* the list goes with what is nested under it and its last line, the reply's next words stay; an older reply's table still hides */
+  const rq = { id: 'Q9', kind: 'choice', name: 'the rows', ask: 'What should a long row do?', because: 'nothing is lost', pick: 'a', gates: ['T-1'],
+    options: [{ type: 'a', option: 'Wrap', then: 'it grows', catch: 'taller' }, { type: 'b', option: 'Cut', then: 'it ends in dots' }] };
+  for (const block of [tellBlock(rq), tellBlock(rq).split('\n').slice(1).join('\n'), '\u{2753} Q9 (the rows) \u00b7 Choice\n\n**What should a long row do?**\n\n|type|option|you get|\n|-|-|-|\n|9a *|Wrap|it grows|\n|9b|Cut|it ends in dots|']) {
+    const left = hideTold('Done.\n\n\u{1f64b} **Needs you:**\n\n' + block + '\n\nThe merge waits too.', [rq]).split('\n').filter((l) => l.trim());
+    assert.ok(left.length === 3 && /Needs you.*\bQ9\b/.test(left[1]) && left[2] === 'The merge waits too.', left.join('\n'));
+  }
+  /* an older reply's question with no answers to pick from hides whole too */
+  const free = { id: 'Q10', kind: 'general', name: 'the name', ask: 'What should it be called?', why: 'It has no name. It needs one.', steps: ['Read the label'], options: [] };
+  const old = '\u{2753} Q10 (the name) \u00b7 Question\n\n**What should it be called?**\n\n**Why:** It has no name. It needs one.\n\n**Steps**\n\n1. Read the label';
+  assert.equal(hideTold(old + '\n\nThe merge waits too.', [free]).split('\n').filter((l) => l.trim()).length, 2);
   /* a reply with neither the header nor a registered string is left as it was */
   assert.equal(hideTold('Done.\n\nThe band stays short.', [q]), 'Done.\n\nThe band stays short.');
   /* fenced lines above the footer repeat the ask; they stay whole and only the footer's block folds */

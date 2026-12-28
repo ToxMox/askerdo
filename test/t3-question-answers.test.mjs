@@ -8,7 +8,8 @@ import { companionBoard } from '../integration/t3/companion-replies.mjs';
 import { ownerEvents, panelReplies } from '../integration/t3/owner-events.mjs';
 import { openProject } from '../integration/t3/project-connection.mjs';
 import { sessionFor } from '../integration/t3/identity.mjs';
-import { typedAnswers } from '../integration/t3/typed-answers.mjs';
+import { ownWords, typedAnswers } from '../integration/t3/typed-answers.mjs';
+import { quotedIn } from '../lib/mod-core.mjs';
 import { dropTempDir, tempDir } from './helpers/sandbox.mjs';
 
 const link = 'Compare C:\\work\\plan.md with https://example.com/a first.';
@@ -125,8 +126,10 @@ test('typed answers are read from plain words only', () => {
   const read = text => typedAnswers(text).map(a => a.question + a.pick + (a.unclear ? '?' : '') + (a.loose ? '~' : ''));
   for (const [text, expected] of [['193a', ['Q193a']], ['Q193 a.', ['Q193a']], ['193a\n194b', ['Q193a', 'Q194b']], ['193a and 194b', ['Q193a', 'Q194b']],
     ['Fine, Q193a then', ['Q193a']], ['we do 193a today', ['Q193a~']], ['193a or 193b', ['Q193a?~']], ['not Q193a', ['Q193a?']], ['why Q193a?', ['Q193a?']],
-    ['`193a`', []], ['"193a"', []], ['| 193a * | x |', []], ['<paste>\n193a\n</paste>', []], ['see out/193a', []], ['give 5 a try', []],
+    ['`193a`', []], ['"193a"', []], ['| 193a * | x |', []], ['### ❓ Q193: 193a\n- **193a** Yes (my pick)\n  - It lands', []], ['- 193a', ['Q193a~']], ['<paste>\n193a\n</paste>', []], ['see out/193a', []], ['give 5 a try', []],
     ['Board TR-1 · "x"\nI answered Q193 ("n"): 193a, "c".', []]]) assert.deepEqual(read(text), expected, text);
+  // Words the user quotes or forwards are somebody else's; their own around them count.
+  assert.deepEqual(['> put it last\nWhat does it mean?', '<paste>\nput it last\n</paste>\nSee this', '- **5a** Yes, put it last\n\nHm', 'Fine,\nput it last'].map(text => quotedIn(ownWords(text), 'put it last')), [false, false, false, true]);
   // A long hostile paste must not hold up the helper.
   const at = Date.now();
   for (const part of ['<a>', '```', '"', '1', '~~~\n']) typedAnswers(part.repeat(60000));

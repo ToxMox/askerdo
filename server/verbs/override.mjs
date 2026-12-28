@@ -5,7 +5,7 @@ import { createHash, scryptSync } from 'node:crypto';
 import { readTx, tx } from '../db.mjs';
 import { actorOf, addNote, getMeta, guardHeadings, labelOf, logRow, logVerb, putRecord, sessionWords, setMeta, stampNow, unguardHeadings } from '../records.mjs';
 import { WEB } from '../paths.mjs';
-import { UsageError, loadEntry, resolveRecord } from './labels.mjs';
+import { UsageError, loadEntry, resolveRecord, theRecord } from './labels.mjs';
 import { WORK_KINDS, amendedStampFor, editKnowledge, editRecord, isImportFact, normalize, orderFront, sectionsOf, startedBy, withSection, withdrawnWhy } from './work.mjs';
 import { addHistory, historyRef, usedBy } from './history.mjs';
 import { closeOf, closeText, inScope } from './upkeep.mjs';
@@ -156,7 +156,7 @@ function itemOf(db, kind, raw, ctx, named = new Set()) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new UsageError('each item is { record, ... }');
   const id = String(raw.record ?? raw.id ?? '').trim();
   if (!id) throw new UsageError('each item names its record');
-  const found = resolveRecord(db, id, { day: ctx.day });
+  const found = theRecord(db, id, { day: ctx.day });
   if (!found || found.kind === 'profile' || (found.kind === 'handoff' && kind !== 'scrub')) {
     throw new UsageError(found && found.kind === 'handoff' ? 'a handoff takes a scrub only: ' + id : 'unknown record id: ' + id);
   }
@@ -353,7 +353,7 @@ export function overrideRequest(db, input = {}, actor, opts) {
   const asked = Array.isArray(o.items) ? o.items : [];
   if (!asked.length) throw new UsageError('override request names at least one record');
   const run = () => {
-    const keyOf = (r) => { const f = r && typeof r === 'object' && !Array.isArray(r) ? resolveRecord(db, String(r.record ?? r.id ?? '').trim(), { day: ctx.day }) : null; return f && f.key; };
+    const keyOf = (r) => { const f = r && typeof r === 'object' && !Array.isArray(r) ? theRecord(db, String(r.record ?? r.id ?? '').trim(), { day: ctx.day }) : null; return f && f.key; };
     const { raws, joined } = withWaiting(db, kind, asked, keyOf, ctx);
     /* the request page carries the whole before and after, so a long summary is cut to what a card shows */
     const parts = [...new Set([...joined.map((r) => r.summary), said])];
@@ -624,7 +624,7 @@ export function overrideUnscrub(db, input = {}, actor, opts) {
     if (input.seal !== undefined && input.seal !== null) seal = db.stmt('SELECT * FROM seals WHERE id = ?').get(Number(String(input.seal).replace(/^#/, '')));
     else {
       const raw = String(input.id ?? '').trim();
-      const e = resolveRecord(db, raw, { day: ctx.day });
+      const e = theRecord(db, raw, { day: ctx.day });
       if (!e) throw new UsageError('unknown record id: ' + raw);
       seal = db.stmt('SELECT * FROM seals WHERE record = ? ORDER BY id DESC LIMIT 1').get(e.key);
     }
