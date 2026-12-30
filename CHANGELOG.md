@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A moment of trouble at GitHub no longer looks like a broken AskerDo.** The job that makes the T3 windows asks again when GitHub fails for a moment. Before, it ended red, and GitHub mailed about it.
+
 ## 0.11.1 - 2026-12-30
 
 - **AskerDo's screens follow T3 Code Nightly 7019.** T3 renamed a value AskerDo's panel reads, so no screens could be made for it. The panel takes the old name and the new one, and earlier versions of T3 keep working.

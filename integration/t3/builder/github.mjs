@@ -5,6 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { RELEASES, newestT3, nextWindow, notMade } from './builder.mjs';
 import { ADDRESS, WINDOWS, publicOf, sha256, signed, windowName } from './window.mjs';
 
@@ -13,11 +14,23 @@ export const TAG = 't3-windows', FIRST = [0, 10, 1], KEPT = 14 * 86400000;
 const ABOUT = 'AskerDo\'s window for each new T3 Code Nightly, made and signed by [this repository\'s workflow](https://github.com/' + repo + '/actions/workflows/t3-windows.yml). '
   + 'AskerDo takes the right one by itself after T3 updates, so there is nothing to download here. To install AskerDo, take the [latest release](https://github.com/' + repo + '/releases/latest).';
 
-async function ask(path, { method = 'GET', body, type = 'application/json', accept = 'application/vnd.github+json', missing = false } = {}) {
+// GitHub fails for a moment now and then. That passes by itself, so it is no reason to end a run red.
+export async function patiently(work, pause = 5000) {
+  for (let tries = 1; ; tries++) {
+    try { return await work(); } catch (error) {
+      if (tries === 4 || error.passing === false) throw error;
+      console.log('Again, because ' + error.message);
+      await wait(pause * tries);
+    }
+  }
+}
+// What makes something new is asked once here, since a second one could follow the first. `put` tries that again itself.
+const ask = (path, how = {}) => how.method === 'POST' ? once(path, how) : patiently(() => once(path, how));
+async function once(path, { method = 'GET', body, type = 'application/json', accept = 'application/vnd.github+json', missing = false } = {}) {
   const answer = await fetch(path.startsWith('https:') ? path : api + '/repos/' + repo + path, { method, body, signal: AbortSignal.timeout(600000), ...(body && { duplex: 'half' }),
     headers: { accept, authorization: 'Bearer ' + token, 'user-agent': 'window-builder', ...(body && { 'content-type': type }) } });
   if (missing && answer.status === 404) return null;
-  if (!answer.ok) throw new Error(method + ' ' + path.split('?')[0] + ': GitHub answered ' + answer.status);
+  if (!answer.ok) throw Object.assign(new Error(method + ' ' + path.split('?')[0] + ': GitHub answered ' + answer.status), { passing: answer.status >= 500 || answer.status === 429 });
   return answer;
 }
 const json = async (...args) => (await ask(...args))?.json();
@@ -57,8 +70,13 @@ async function folder() {
     drop: one => ask('/releases/assets/' + one.id, { method: 'DELETE', missing: true }),
     // Under another name first, so the one it replaces is away for a moment only.
     async put(name, body, type) {
-      for (const one of files.filter(one => one.name === 'new-' + name)) await this.drop(one);
-      const made = await json(release.upload_url.replace(/\{.*$/, '') + '?name=new-' + name, { method: 'POST', body, type });
+      let left = files;
+      const made = await patiently(async () => {
+        // An upload that broke off can leave its file behind, and then the name is taken.
+        for (const one of (left ?? await filesOf(json, release.id)).filter(one => one.name === 'new-' + name)) await this.drop(one);
+        left = null;
+        return json(release.upload_url.replace(/\{.*$/, '') + '?name=new-' + name, { method: 'POST', body, type });
+      });
       for (const one of files.filter(one => one.name === name)) await this.drop(one);
       await ask('/releases/assets/' + made.id, { method: 'PATCH', body: JSON.stringify({ name }) });
     },

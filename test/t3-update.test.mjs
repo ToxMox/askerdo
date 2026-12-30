@@ -14,7 +14,7 @@ import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs'
 import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
 import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
-import { outdated, tells } from '../integration/t3/builder/github.mjs';
+import { outdated, patiently, tells } from '../integration/t3/builder/github.mjs';
 import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
@@ -315,4 +315,12 @@ test('the builder makes the newest T3 once for each AskerDo it holds, and tries 
   assert.equal(tells(state, second), false, 'an older AskerDo is not');
   const day = 86400000, files = [[6700, 15], [6710, 13], [6733, 20]].flatMap(([one, days]) => ['json', 'tgz'].map(kind => ({ name: windowName(commit, t3(one)) + '.' + kind, created_at: new Date(30 * day - days * day).toISOString() })));
   assert.deepEqual(outdated(files, want.t3, 30 * day), files.slice(0, 2), 'two weeks, and the one for the T3 of now stays');
+});
+
+test('a moment of trouble at GitHub does not end the run, and a real refusal does at once', async () => {
+  const answers = (...all) => { let asked = 0; return { run: () => patiently(async () => { const one = all[asked++]; if (one.passing === undefined) return one; throw Object.assign(new Error('GitHub'), one); }, 1), asked: () => asked }; };
+  const passes = answers({ passing: true }, { passing: true }, { id: 7 }), refused = answers({ passing: false }, { id: 7 });
+  assert.deepEqual(await passes.run(), { id: 7 });
+  await assert.rejects(refused.run());
+  assert.equal(refused.asked(), 1);
 });
