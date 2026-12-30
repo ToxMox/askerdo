@@ -1,6 +1,6 @@
 # T3 Code Nightlies
 
-The panel is built for T3 Code Nightly `0.1.19-nightly.20261227.6859`, which [nightlies.json](../../integration/t3/ui/nightlies.json) names. A newer Nightly opens it too while T3 keeps the same [protocol number](version-notice.md#when-the-screens-cannot-connect). The [AskerDo connector](nightly-controller-compatibility.md) accepts any Nightly from 6574 on that proves it is T3's own.
+The panel is built for the T3 Code Nightly that stands last in [nightlies.json](../../integration/t3/ui/nightlies.json). A newer Nightly opens it too while T3 keeps the same [protocol number](version-notice.md#when-the-screens-cannot-connect). The [AskerDo connector](nightly-controller-compatibility.md) accepts any Nightly from 6574 on that proves it is T3's own.
 
 ## Target
 

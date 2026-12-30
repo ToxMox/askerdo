@@ -77,6 +77,10 @@ async function look() {
   appendFileSync(process.env.GITHUB_OUTPUT, 'commit=' + next.commit + '\nt3=' + next.t3 + '\n');
 }
 
+// Whether a window that was not made ends the job red, which GitHub mails to the owner. T3 changes four times a day and each
+// time three releases can fail for one reason, so only the newest release does, once until a window of it is made again.
+export const tells = ({ serves, told }, { commit }) => (serves?.[0] ?? commit) === commit && told !== commit;
+
 async function offer(made) {
   const { COMMIT: commit, T3: t3, WINDOW_KEY: pem } = process.env, name = windowName(commit, t3), at = await folder(), file = join(made, 'window.tgz');
   const result = (() => { try { return JSON.parse(readFileSync(join(made, 'result.json'), 'utf8')); } catch { return {}; } })();
@@ -85,14 +89,16 @@ async function offer(made) {
   const right = (() => { try { return publicOf(pem) === ADDRESS.exec(WINDOWS)[2]; } catch { return false; } })();
   if (!right || !result.selected || !existsSync(file)) {
     const one = notMade(before, { commit, t3 }, right ? result : {}, right ? 'The build ended early.' : 'The secret T3_WINDOW_KEY does not belong to the key in window.mjs.');
-    await at.tell({ making: null, failed: [...others, one] });
-    throw new Error('Not made: ' + one.text);
+    const red = !right || tells(at.state, one);
+    await at.tell({ making: null, failed: [...others, one], ...(red && right && { told: commit }) });
+    if (red) throw new Error('Not made: ' + one.text);
+    return console.log('::warning::Not made: ' + one.text.replace(/\s+/g, ' '));
   }
   const { selected, entry } = result, facts = { commit, t3, selected, entry, file: name + '.tgz', size: statSync(file).size, sha256: await sha256(file), made: new Date().toISOString() };
   // What a PC reads first comes last.
   await at.put(name + '.tgz', readFileSync(file), 'application/gzip');
   await at.put(name + '.json', signed(facts, pem), 'application/json');
-  await at.tell({ making: null, failed: others, key: publicOf(pem) });
+  await at.tell({ making: null, failed: others, key: publicOf(pem), ...(at.state.told === commit && { told: null }) });
   for (const one of outdated(at.files, t3)) await at.drop(one);
   console.log('Offered ' + name + ', ' + Math.round(facts.size / 1e6) + ' MB');
 }

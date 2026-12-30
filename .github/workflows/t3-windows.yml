@@ -44,6 +44,8 @@ jobs:
     if: needs.look.outputs.commit
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The offer job says whether a window that was not made is worth a mail.
+    continue-on-error: true
     permissions:
       contents: read
     env:

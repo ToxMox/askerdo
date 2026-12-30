@@ -14,7 +14,7 @@ import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs'
 import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
 import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
-import { outdated } from '../integration/t3/builder/github.mjs';
+import { outdated, tells } from '../integration/t3/builder/github.mjs';
 import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
@@ -309,6 +309,10 @@ test('the builder makes the newest T3 once for each AskerDo it holds, and tries 
   assert.deepEqual(next(both), want, 'the newest AskerDo first');
   assert.deepEqual(next({ ...both, made: [windowName(commit, want.t3)] }), second, 'a PC may still run the one before');
   assert.deepEqual(next({ ...both, failed: { ...want, changed: true } }), second, 'one that fails holds no other');
+  const state = { serves: [commit, older] };
+  assert.equal(tells(state, want), true, 'the newest AskerDo not made is worth a mail');
+  assert.equal(tells({ ...state, told: commit }, { ...want, t3: t3(6746) }), false, 'the next T3 fails for the same reason');
+  assert.equal(tells(state, second), false, 'an older AskerDo is not');
   const day = 86400000, files = [[6700, 15], [6710, 13], [6733, 20]].flatMap(([one, days]) => ['json', 'tgz'].map(kind => ({ name: windowName(commit, t3(one)) + '.' + kind, created_at: new Date(30 * day - days * day).toISOString() })));
   assert.deepEqual(outdated(files, want.t3, 30 * day), files.slice(0, 2), 'two weeks, and the one for the T3 of now stays');
 });

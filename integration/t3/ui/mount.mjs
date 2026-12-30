@@ -7,22 +7,31 @@ import { buildStyleNote, continuityRequest } from '../contract.mjs';
 import { nativeDigest } from '../release/native.mjs';
 import { change, files, HostChanged, hostOfSet, hosts, nightly } from './hosts.mjs';
 
-// What the panel reads of an open chat, under the names T3's chat screen has for it. ChatHost.tsx types each one.
+// What the panel reads of an open chat, under the names T3's chat screen has for it. ChatHost.tsx types each one by its
+// first name. After a | stand the names other T3 versions have for the same value.
 const chatValues = `
   routeThreadRef embedded activeThread serverThread serverProjection activeProject serverConfig providerStatuses activeLatestRun latestRunSettled
   activeRuntime phase canSteer isWorking isCompacting pendingApprovals pendingUserInputs pendingBackgroundTasks hasActiveSubagents hasDeferredTurnWork
   subagentsTabStatus subagentsSurfaceAvailable rawChildSubagentShells childSubagentShells subagentChildShellsComplete reopenedRemoteTasks messages
-  serverThreadHistory threadHistoryControls activeContextWindow freshSessionPending pendingHandoff pendingHandoffSelection
+  serverThreadHistory threadHistoryControls activeContextWindow freshSessionPending pendingHandoff|hasPendingHandoff pendingHandoffSelection
   pendingHandoffSelectionUsable multipleModelSelections queuedRunEdit composerSendHeld hasHeldQueuedRuns activeEnvironmentUnavailable missingWorkspace
   isPreparingWorktree isRevertingCheckpoint threadDetailLoading syncingPrimaryThread feedbackUploading isSendBusy backgroundSubmissionPending
   runtimeMode terminalUiState activeServerOrderedTerminalIds activeProviderInstanceId activeUsageModel providerSubagentModelLabel
   providerSubagentEffortLabel isGitRepo addDiffSurfaceStable addSubagentsSurfaceStable scheduleComposerFocusStable promptRef composerRef legendListRef
 `.trim().split(/\s+/);
+// Each value as an argument. A name T3's code has nowhere is found here, minutes before the type check would.
+function chatArguments(code) {
+  return chatValues.map(value => {
+    const names = value.split('|'), there = names.find(name => new RegExp('\\b' + name + '\\b').test(code));
+    if (!there) throw new HostChanged(files.chatView, 'reads ' + names.join(' or '), 0, names[0]);
+    return there === names[0] ? there : names[0] + ': ' + there;
+  }).join(', ');
+}
 // Every change to a file of T3's, in the order it is made. `find` is all of T3's text a change relies on. An import goes
 // above T3's own, so it relies on none. The rest of what the panel takes from T3 stands in t3*.ts beside this file.
 export const edits = Object.freeze([
   { file: files.chatView, take: ['AskerDoComposer', 'AskerDoRoom', 'AskerDoTimeline', 'useAskerDo'], from: 'ChatHost', changes: [
-    ['reads the chat', '  if (!activeThread) {\n    return embedded ? null : <NoActiveThreadState />;', '  const askerdo = useAskerDo({ ' + chatValues.join(', ') + ' });\n$&'],
+    ['reads the chat', '  if (!activeThread) {\n    return embedded ? null : <NoActiveThreadState />;', code => '  const askerdo = useAskerDo({ ' + chatArguments(code) + ' });\n$&'],
     ['makes room for the panel', '          <ThreadFindCanvas\n', '          <AskerDoRoom on={askerdo}>\n$&'],
     ['makes room for the panel', '          </ThreadFindCanvas>', '$&\n          </AskerDoRoom>'],
     ['draws the timeline', '                <ThreadTimeline\n', '                <AskerDoTimeline\n'],
@@ -46,7 +55,7 @@ export const edits = Object.freeze([
 ]);
 
 function mountFile(raw, { file, take, from, changes }) {
-  const code = changes.reduce((text, [purpose, find, put]) => change(text, file, purpose, find, put), raw.replace(/\r\n/g, '\n'));
+  const code = changes.reduce((text, [purpose, find, put]) => change(text, file, purpose, find, typeof put === 'function' ? put(raw) : put), raw.replace(/\r\n/g, '\n'));
   return 'import { ' + take.join(', ') + ' } from "' + (file.includes('/chat/') ? '../' : './') + 'askerdo/' + from + '";\n' + code;
 }
 

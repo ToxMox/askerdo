@@ -59,7 +59,7 @@ else {
   for (const name of [...Object.keys(entry.blobs), 'apps/web/src/main.tsx']) cpSync(join(folder, 'stock', name), join(source, name));
   cpSync(overlay, source, { recursive: true });
   console.log('Building the web client');
-  run(process.execPath, [pnpm, '--filter', '@t3tools/web', 'run', 'build'], source, 'build.log');
+  run(process.execPath, [pnpm, '--config.shell-emulator=true', '--filter', '@t3tools/web', 'run', 'build'], source, 'build.log');
 }
 writeFileSync(made, JSON.stringify({ entry, mounted, askerdo: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim() }, null, 2) + '\n');
 console.log('The panel for T3 ' + version + ' is ready in ' + folder);

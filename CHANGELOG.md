@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-30
+
+- **AskerDo's screens follow T3 Code Nightly 7019.** T3 renamed a value AskerDo's panel reads, so no screens could be made for it. The panel takes the old name and the new one, and earlier versions of T3 keep working.
+- **A Windows PC can make its own screens for that version again.** T3's build line sets a variable the way only Linux and macOS read it. AskerDo has it read the same way on Windows.
+- **A T3 change that needs a newer AskerDo is named in seconds** and is tried once. Before, the type check found it minutes later, and it was tried again and again.
+- **GitHub mails about it once.** When the windows for a new T3 cannot be made, only the newest AskerDo release ends its run red, and only the first time. Every other run ends green with a warning.
+
 ## 0.11.0 - 2026-12-28
 
 - **Open and Stop on an agent's row go away with the pointer.** After a press they stayed over the row's time until the pointer passed over them. The keyboard still brings them.

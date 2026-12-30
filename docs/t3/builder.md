@@ -20,6 +20,8 @@ A PC with an older release, or with an AskerDo you changed, finds no window ther
 
 A PC sends GitHub nothing but the request for the file.
 
+When a window cannot be made, the run says why. Only the newest AskerDo release ends it red, which GitHub mails to whoever started it, and only once until a window of that release is made again. For the other releases, and for the same release on later Nightlies, the run ends green with a warning.
+
 ### The timer
 
 [timer.mjs](../../integration/t3/builder/timer.mjs) looks every 2 minutes whether T3 has a Nightly for which the workflow would make a window, and only then starts it. It builds nothing. It needs a server that is always on and a GitHub key of the repository's owner: a fine-grained token for this one repository with **Actions: Read and write**. Such a key starts and stops jobs and cannot change code or read secrets.
@@ -95,4 +97,4 @@ The builder makes a window of each new T3 for the newest three AskerDo versions 
 
 T3's packages run programs of their own during a build. They run as another account, which cannot read the key or change what was signed. The key never leaves the server. Whoever has it can make windows your PCs accept, so keep the folder out of shares. For a new key, stop the app, delete `key/`, start it, and set the new line on each PC.
 
-A window that could not be made is tried again after 20 minutes, then 40, and up to 6 hours apart. When T3 changed code an AskerDo version relies on, that one waits for another T3, and the others go on.
+A window that could not be made is tried again after 20 minutes, then 40, and up to 6 hours apart. When T3 changed code an AskerDo version relies on, or the type check fails, that one waits for another T3, and the others go on.

@@ -180,15 +180,17 @@ async function proven(source, overlay, { archived, release, cli, browsers, deps,
   const env = environment({ ...vars, ASKERDO_ROOT: join(own, 'askerdo'), ASKERDO_SANDBOX_HOME: join(own, 'home') });
   const passes = deps && join(deps, 'passed'), node = (name, args, more) => step(name, process.execPath, args, { cwd: source, env: environment(more) });
   const failed = results => results.filter(row => !row.passed).map(row => row.name);
-  const stop = names => { if (names.length) throw new Error('The panel does not pass on this T3 version. Failed: ' + names.join(', ') + '. Their output is above. Fix AskerDo\'s files, commit and run this again.'); };
+  // The types fail the same way each time, so only a newer AskerDo can follow that T3.
+  const stop = names => { if (names.length) throw Object.assign(new Error('The panel does not pass on this T3 version. Failed: ' + names.join(', ') + '. Their output is above. Fix AskerDo\'s files, commit and run this again.'), { changed: names.includes('type-check.mjs') }); };
   // Beside everything else, and always awaited, so none is left at work.
   const types = deps ? pool([typeCheck(source, passes, { host, env, deps })]) : Promise.resolve([]);
   try {
     at('screens');
     stop(failed(await Promise.all([
       // T3 stamps its releases this way. The source alone only knows the last stable version.
+      // T3's build line sets a variable the way Linux does, and pnpm's own shell reads that on Windows too.
       // pnpm would first install again, from the user's own store, when it doubts the packages it just brought.
-      node('The web client', [cli, '--config.verify-deps-before-run=false', '--filter', '@t3tools/web', 'run', 'build'], { APP_VERSION: release.slice(1) }),
+      node('The web client', [cli, '--config.verify-deps-before-run=false', '--config.shell-emulator=true', '--filter', '@t3tools/web', 'run', 'build'], { APP_VERSION: release.slice(1) }),
       node('The test browser', ['apps/web/node_modules/playwright/cli.js', 'install', 'chromium', '--only-shell'], vars),
     ])));
     at('checks');
