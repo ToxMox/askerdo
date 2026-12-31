@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.2 - 2026-12-31
+
+- **AskerDo's screens follow T3 Code Nightly 7071.** T3 changed how it tells which of a thread's agents are gone, so no screens could be made for it. The panel reads it the way each T3 version tells it, and earlier versions keep working.
+- **A Windows PC can make its own screens for that version too.** T3's source holds a link in a new place, and Windows cannot unpack links. AskerDo leaves out every link, wherever T3 puts one.
 - **A moment of trouble at GitHub no longer looks like a broken AskerDo.** The job that makes the T3 windows asks again when GitHub fails for a moment. Before, it ended red, and GitHub mailed about it.
 
 ## 0.11.1 - 2026-12-30

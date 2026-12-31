@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { inputs } from '../integration/t3/release/panel-checks.mjs';
-import { contents, nextSource, restore } from '../integration/t3/release/prepared.mjs';
+import { contents, nextSource, restore, withoutLinks } from '../integration/t3/release/prepared.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 
 const write = (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
@@ -61,4 +61,11 @@ test('a panel check reads its own helpers and every panel file behind the view i
   write(join(web, 'components/askerdo/TrackMap.tsx'), '');
   assert.deepEqual(inputs(join(root, 'ui/now-check.mjs'), source).map(file => basename(file)).sort(),
     ['Band.tsx', 'NowView.tsx', 'Row.tsx', 'board.mjs', 'now-check.mjs', 'now-fixture.jsx']);
+});
+
+test('a link T3 adds anywhere is left out of the source, with either tar', () => {
+  const file = '-rw-r--r--  0 root   root       12 Dec 31 05:09 t3code-abc/apps/web/a -> b.ts';
+  for (const link of ['lrwxrwxrwx  0 root   root        0 Dec 31 05:09 t3code-abc/apps/new/Job.kt -> ../../Job.kt',
+    'lrwxrwxrwx root/root         0 2026-12-31 05:09 t3code-abc/apps/new/Job.kt -> ../../Job.kt'])
+    assert.deepEqual(withoutLinks(file + '\n' + link + '\n'), ['--exclude=t3code-abc/apps/new/Job.kt']);
 });

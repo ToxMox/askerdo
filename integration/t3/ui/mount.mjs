@@ -8,11 +8,12 @@ import { nativeDigest } from '../release/native.mjs';
 import { change, files, HostChanged, hostOfSet, hosts, nightly } from './hosts.mjs';
 
 // What the panel reads of an open chat, under the names T3's chat screen has for it. ChatHost.tsx types each one by its
-// first name. After a | stand the names other T3 versions have for the same value.
+// first name. After a | stand the names other T3 versions have for the same value. name=a:b|c gives an object with the part T3 has:
+// { a: b } or { c }.
 const chatValues = `
   routeThreadRef embedded activeThread serverThread serverProjection activeProject serverConfig providerStatuses activeLatestRun latestRunSettled
   activeRuntime phase canSteer isWorking isCompacting pendingApprovals pendingUserInputs pendingBackgroundTasks hasActiveSubagents hasDeferredTurnWork
-  subagentsTabStatus subagentsSurfaceAvailable rawChildSubagentShells childSubagentShells subagentChildShellsComplete reopenedRemoteTasks messages
+  subagentsTabStatus subagentsSurfaceAvailable rawChildSubagentShells childSubagentShells agentFamily=childShellsComplete:subagentChildShellsComplete|excludedChildIds reopenedRemoteTasks messages
   serverThreadHistory threadHistoryControls activeContextWindow freshSessionPending pendingHandoff|hasPendingHandoff pendingHandoffSelection
   pendingHandoffSelectionUsable multipleModelSelections queuedRunEdit composerSendHeld hasHeldQueuedRuns activeEnvironmentUnavailable missingWorkspace
   isPreparingWorktree isRevertingCheckpoint threadDetailLoading syncingPrimaryThread feedbackUploading isSendBusy backgroundSubmissionPending
@@ -22,9 +23,11 @@ const chatValues = `
 // Each value as an argument. A name T3's code has nowhere is found here, minutes before the type check would.
 function chatArguments(code) {
   return chatValues.map(value => {
-    const names = value.split('|'), there = names.find(name => new RegExp('\\b' + name + '\\b').test(code));
-    if (!there) throw new HostChanged(files.chatView, 'reads ' + names.join(' or '), 0, names[0]);
-    return there === names[0] ? there : names[0] + ': ' + there;
+    const [list, whole] = value.split('=').reverse(), choices = list.split('|').map(choice => choice.split(':'));
+    const names = choices.map(choice => choice.at(-1)), at = names.findIndex(name => new RegExp('\\b' + name + '\\b').test(code));
+    if (at < 0) throw new HostChanged(files.chatView, 'reads ' + names.join(' or '), 0, names[0]);
+    if (whole) return whole + ': { ' + choices[at].join(': ') + ' }';
+    return at === 0 ? names[0] : names[0] + ': ' + names[at];
   }).join(', ');
 }
 // Every change to a file of T3's, in the order it is made. `find` is all of T3's text a change relies on. An import goes

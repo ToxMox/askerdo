@@ -67,6 +67,8 @@ export type OpenProject = NonNullable<ReturnType<typeof useProject>>;
 export type ChatHistory = Pick<ReturnType<typeof useThreadHistory>, "hasMoreHistory" | "gaps" | "loading">;
 export type RunNow = OpenThread["latestRun"];
 export type AgentShells = ReturnType<typeof useDescendantSubagentShells>;
+// What T3 knows of agents that are gone. The name and kind of it differ between T3 versions.
+export type AgentFamily = Partial<Parameters<typeof deriveThreadSubagentsOverview>[0]>;
 export type ReopenedTasks = ReturnType<typeof useReopenedRemoteTasks>;
 export type Words = NonNullable<Parameters<typeof deriveThreadSubagentsOverview>[0]["resolve"]>;
 export type AskedInput = PendingUserInput;

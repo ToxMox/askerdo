@@ -122,3 +122,6 @@ export async function withSource(key, make, use) {
     return await use(source, { root, slot });
   } finally { free(); tidy(root); }
 }
+
+// Windows tar cannot make links, and T3's web client needs none of them. Reads tar's long list of an archive and leaves each one out.
+export const withoutLinks = list => [...list.matchAll(/^l.*? (t3code-.+?) -> /gm)].map(([, path]) => '--exclude=' + path.replace(/[[\]*?\\]/g, '?'));

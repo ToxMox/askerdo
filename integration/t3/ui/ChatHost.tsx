@@ -20,7 +20,7 @@ import { commentRecord, contextReferences } from "./t3Context";
 import { addStyleRecord, compactTurn, draftKey, draftOf, draftPending, draftSending, draftStore, findShown, freeTerminal, holdsMore, providerName,
   replyOffset, requestOf, setDraft, showTerminal, T3Composer, T3Timeline, taskList, threadKey, threadRef, useAllProviders, useDraft, useFollowUp, useMay,
   useOpenTerminal, usePrimaryId, useReadItem, useRows, useSendHere, useSessionConfig, useSteady, useStructure, useSubagents, useThreadPresses, useUsagePage,
-  type AgentShells, type AskedInput, type ChatHistory, type ChatLimits, type ChatList, type Composer, type DraftTarget, type OpenProject, type OpenThread, type Outline, type ReopenedTasks,
+  type AgentFamily, type AgentShells, type AskedInput, type ChatHistory, type ChatLimits, type ChatList, type Composer, type DraftTarget, type OpenProject, type OpenThread, type Outline, type ReopenedTasks,
   type RunNow, type ServerConfig, type ThreadPlace, type Words } from "./t3Data";
 import { toast, useWindow } from "./t3Parts";
 import { TimelineAnswers } from "./TimelineAnswers";
@@ -41,7 +41,7 @@ type Chat = {
   phase: string; canSteer: boolean; isWorking: boolean; isCompacting: boolean;
   pendingApprovals: readonly unknown[]; pendingUserInputs: readonly AskedInput[]; pendingBackgroundTasks: Parameters<typeof backgroundRows>[0] & NonNullable<Parameters<typeof activityHistory>[5]>;
   hasActiveSubagents: boolean; hasDeferredTurnWork: boolean; subagentsTabStatus: ChildRequest | "running" | null; subagentsSurfaceAvailable: boolean;
-  rawChildSubagentShells: AgentShells; childSubagentShells: AgentShells; subagentChildShellsComplete: boolean; reopenedRemoteTasks: ReopenedTasks; messages: Words;
+  rawChildSubagentShells: AgentShells; childSubagentShells: AgentShells; agentFamily: AgentFamily; reopenedRemoteTasks: ReopenedTasks; messages: Words;
   serverThreadHistory: ChatHistory; threadHistoryControls: { readonly onLoadEarlier?: ((item?: string) => void) | undefined } | undefined; activeContextWindow: Context | null;
   freshSessionPending: boolean; pendingHandoff: unknown; pendingHandoffSelection: { readonly instanceId: string } | null | undefined; pendingHandoffSelectionUsable: boolean;
   multipleModelSelections: unknown;
@@ -65,7 +65,7 @@ const checksTurns = /^[a-z]:\\Users\\[^\\]+\\\.t3\\userdata\\keybindings\.json$/
 // refs go in under their own names, and none comes back out.
 export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThread, serverProjection, activeProject, serverConfig, providerStatuses, activeLatestRun,
   latestRunSettled, activeRuntime, phase, canSteer, isWorking, isCompacting, pendingApprovals, pendingUserInputs, pendingBackgroundTasks, hasActiveSubagents,
-  hasDeferredTurnWork, subagentsTabStatus, subagentsSurfaceAvailable, rawChildSubagentShells, childSubagentShells, subagentChildShellsComplete, reopenedRemoteTasks,
+  hasDeferredTurnWork, subagentsTabStatus, subagentsSurfaceAvailable, rawChildSubagentShells, childSubagentShells, agentFamily, reopenedRemoteTasks,
   messages, serverThreadHistory, threadHistoryControls, activeContextWindow, freshSessionPending, pendingHandoff, pendingHandoffSelection,
   pendingHandoffSelectionUsable, multipleModelSelections, queuedRunEdit, composerSendHeld, hasHeldQueuedRuns, activeEnvironmentUnavailable, missingWorkspace,
   isPreparingWorktree, isRevertingCheckpoint, threadDetailLoading, syncingPrimaryThread, feedbackUploading, isSendBusy, backgroundSubmissionPending, runtimeMode,
@@ -121,7 +121,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
 
   const subagents = useSubagents(key && saved && activeThread && subagentsSurfaceAvailable
     ? { currentThreadId: activeThread.id, projection: structure, shells: rawChildSubagentShells, reopenedRemoteTaskIds: reopenedRemoteTasks,
-        resolve: messages, childShellsComplete: subagentChildShellsComplete } : null, activeThread?.environmentId ?? environmentId);
+        resolve: messages, ...agentFamily } : null, activeThread?.environmentId ?? environmentId);
   // A chat of its own, which no other thread, agent or workflow started.
   const line = own ? serverProjection?.thread : undefined;
   const root = !!line && line.lineage.rootThreadId === line.id && line.lineage.parentThreadId === null && line.lineage.relationshipToParent === null &&

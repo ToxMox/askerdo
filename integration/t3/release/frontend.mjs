@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { panelChecks, pool, step, timed, typeCheck } from './panel-checks.mjs';
-import { nextSource, sha, withSource } from './prepared.mjs';
+import { nextSource, sha, withoutLinks, withSource } from './prepared.mjs';
 import { distribution, locate, publish, rollback, scratch, status } from './store.mjs';
 
 // Pin the actual codeload archive, including the workspace lock and build scripts.
@@ -34,7 +34,7 @@ function run(command, args, cwd, capture = false, vars = {}) {
   const env = environment(vars);
   const result = spawnSync(command, args, {
     cwd, env, stdio: capture ? ['ignore', 'pipe', 'inherit'] : 'inherit',
-    encoding: 'utf8', windowsHide: true,
+    encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(command + ' failed with exit code ' + result.status);
@@ -54,7 +54,6 @@ function unpack(archive, temp, commit, compareOnly) {
   let name = relative(temp, archive).replaceAll('\\', '/');
   if (isAbsolute(name)) copyFileSync(archive, join(temp, name = 'source.tar.gz'));
   mkdirSync(join(temp, 'source'), { recursive: true });
-  // Windows tar cannot recreate the mobile and developer-tool symlinks.
   const subset = compareOnly ? [
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/web/package.json',
     'apps/server/scripts/dev-replay-agent.ts', 'apps/server/src/bin.ts', 'apps/desktop/src/window/DesktopWindow.ts',
@@ -63,11 +62,7 @@ function unpack(archive, temp, commit, compareOnly) {
     'apps/web/src/components/chat/useQueuedRunEdit.ts', 'apps/web/src/components/composerContextPresentation.tsx',
     'apps/web/src/components/chat/TimelineAssistantRows.tsx', 'apps/web/src/components/chat/TimelineUserMessageRow.tsx',
   ].map(path => 't3code-' + commit + '/' + path) : [
-    '--exclude=*/.repos', '--exclude=*/.claude', '--exclude=*/apps/mobile*/Modules/*/lexer',
-    '--exclude=*/apps/mobile-nitro/Modules/T3Terminal/Vendor',
-    '--exclude=*/apps/mobile-nitro/Modules/T3Terminal/core',
-    '--exclude=*/apps/mobile-nitro/Modules/T3UIKit/ios',
-    '--exclude=*/apps/mobile/modules/t3-voice-transcription/ios',
+    '--exclude=*/.repos', '--exclude=*/.claude', ...withoutLinks(run('tar', ['-tvzf', name], temp, true)),
   ];
   run('tar', ['-xzf', name, '--strip-components=1', '-C', 'source', ...subset], temp);
   rmSync(join(temp, 'source.tar.gz'), { force: true });

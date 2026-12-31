@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { contents, sha } from '../release/prepared.mjs';
+import { contents, sha, withoutLinks } from '../release/prepared.mjs';
 import { installedPair } from './finish-pair.mjs';
 
 const repo = resolve(import.meta.dirname, '../../..');
@@ -39,10 +39,8 @@ if (!existsSync(join(folder, 'installed-' + entry.commit))) {
   await sourceArchive(entry.commit, folder);
   rmSync(source, { recursive: true, force: true, maxRetries: 6 });
   mkdirSync(source);
-  // Windows tar cannot recreate the symlinks of the mobile and developer tools.
-  run('tar', ['-xzf', 't3code-' + entry.commit + '.tar.gz', '--strip-components=1', '-C', 'source', '--exclude=*/.repos', '--exclude=*/.claude',
-    '--exclude=*/apps/mobile*/Modules/*/lexer', '--exclude=*/apps/mobile-nitro/Modules/T3Terminal/Vendor', '--exclude=*/apps/mobile-nitro/Modules/T3Terminal/core',
-    '--exclude=*/apps/mobile-nitro/Modules/T3UIKit/ios', '--exclude=*/apps/mobile/modules/t3-voice-transcription/ios'], folder);
+  const archive = 't3code-' + entry.commit + '.tar.gz';
+  run('tar', ['-xzf', archive, '--strip-components=1', '-C', 'source', '--exclude=*/.repos', '--exclude=*/.claude', ...withoutLinks(run('tar', ['-tvzf', archive], folder))], folder);
   for (const file of Object.keys(entry.blobs)) cpSync(join(source, file), join(folder, 'stock', file));
   cpSync(join(source, 'apps/web/src/main.tsx'), join(folder, 'stock/apps/web/src/main.tsx'));
   console.log('Installing what the web client builds with');
