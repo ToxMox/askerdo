@@ -17,6 +17,9 @@ const own = mac ? {
 export const its = { ...wordsFor(process.platform), ...own };
 export const press = letter => its.key + (mac ? ' ' : '+') + letter;
 
+// What went wrong, for a person to read. A full drive says so itself, where the system's own words name a code.
+export const inWords = error => ['ENOSPC', 'EDQUOT'].includes(error?.code) || /\bENOSPC\b|not enough space on the disk/i.test(error?.message ?? '') ? 'The drive is full. Make room on it, then try again.' : error.message;
+
 // Where the local server's start at sign-in is kept, for the list of what changes.
 export const signIn = (home, onMac = mac) => onMac ? agentFile(home) : 'Windows Task Scheduler, AskerDo board';
 export const signInNote = 'macOS shows a notice that something was added that can run in the background. It is AskerDo\'s local server, and macOS may call it node or Node.js Foundation. Leave it on, or the server does not start when you log in.';

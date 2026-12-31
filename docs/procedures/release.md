@@ -22,6 +22,7 @@ The maintainer asks for a release of the plugin, so that installed users pick up
 - The maintainer asked for this release.
 - The working tree is clean. check: `git status --short` prints nothing.
 - `## Unreleased` in `CHANGELOG.md` holds one bullet for every change that ships.
+- Every code task that ships is reviewed, and the review's fixes are in. This comes before the go is asked for and before anything is signed, since a fault found later ships or means signing again. check: the `coverage` tool on the release's track says no code task is unreviewed.
 - The suite is green. check: `node scripts/run-tests.mjs` exits 0.
 - Whether the committed tray exe is signed, which decides step 4: a rebuild committed between releases is unsigned. check: `node scripts/check-tray-signed.mjs` exits 0 when it is signed.
 
@@ -72,7 +73,7 @@ Edit `CHANGELOG.md`: insert `## <x.y.z> - <yyyy-mm-dd>` and a blank line directl
 
 ### 6. Run the build
 
-The build stamps the plugin version into `server/version.json`, the version every board server reports, and regenerates the generated guide pages. It also writes `board-code.json`: the release that last changed `server/`. A PC asks for a board update only when its board is older than that.
+The build stamps the plugin version into `server/version.json`, the version every board server reports, and regenerates the generated guide pages. It also writes `board-code.json`: the release that last changed `server/`. A PC asks for a board update only when its board is older than that. An edit under `server/` at a version that was built before is marked `edited`, and the next version then names itself.
 
 ```sh
 node scripts/build.mjs

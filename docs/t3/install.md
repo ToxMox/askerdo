@@ -104,7 +104,7 @@ This page writes `askerdo-t3` for either one:
 |Update by hand, or repair|The newer file from the [releases page](https://github.com/ToxMox/askerdo/releases), or the same one again, also while the local server runs. `askerdo-t3 update` finds one that is on this PC already|
 |Look for problems|`askerdo-t3 check`, or `check --json` for `{ problem, fix }` data|
 |Add a provider you installed later, or what **o** left out|`askerdo-t3 setup`|
-|Go back one version, or forward again|`askerdo-t3 go-back`|
+|Go back to the AskerDo version before, or forward again|`askerdo-t3 go-back`|
 |Remove|`askerdo-t3 remove`|
 |Run an AskerDo command|`askerdo-t3 run list`|
 
@@ -122,14 +122,16 @@ After the press the panel shows each step, also when you close T3 or open it aga
 1. It downloads the file for this computer, about 160 MB, and needs 2.5 GB free while it works.
 2. It compares the size and the checksum with the releases page, and has Windows or macOS confirm that the file comes from the maker of the AskerDo you have. A file that fails is deleted.
 3. Where this PC has AskerDo's plugin for Claude Code, it updates that first, with `claude plugin update askerdo@askerdo`.
-4. It installs, within the list of files you approved at the first setup. T3's window reloads once, and your threads keep running.
+4. It installs, within the list of files you approved at the first setup. T3's window reloads, and your threads keep running. If your T3 is newer than the screens in that file, AskerDo then takes the [finished window](builder.md) for it, and T3's window reloads a second time.
 
-When a step fails, the panel says what happened and offers **Try again**. The version you have keeps working. Some things need you first:
+When a step fails, the panel says what happened and offers **Try again**. The version you have keeps working. An install that was cut off, by a restart for one, is put back or finished by itself within a minute of AskerDo's local server running. Some things need you first:
 
 |The panel says|What to do|
 |-|-|
 |Update your board first|Your board runs on another machine or in Docker, and this version needs a newer one. [Upgrade it](../guide/board-setup.md#upgrade), and **Update** shows up|
-|AskerDo's plugin for Claude has to be updated first, or could not be|Run `claude plugin update askerdo@askerdo` in a terminal, start Claude once, then press **Try again**|
+|AskerDo's plugin for Claude has to be updated first, or could not be|Run `claude plugin update askerdo@askerdo` in a terminal, start Claude once, then press **Try again**. Where Claude's app is all you have, start a Code session in it once instead|
+|This Mac's AskerDo is a build without a maker's name|Choose **All changes**, take the file for your Mac and install it once. After that **Update** works|
+|Another AskerDo setup is running|Let it finish, then press **Try again**|
 |The package changes files you have not approved yet|Run the file it names yourself. It shows its list and asks|
 |It needs a later T3 Code|Let T3 update itself, then press **Try again**|
 |AskerDo runs from a development copy|Nothing. Whoever keeps that copy updates it|

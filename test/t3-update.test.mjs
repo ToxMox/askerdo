@@ -17,6 +17,8 @@ import { sameMaker, take as takeFile } from '../integration/t3/install/newest.mj
 import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
 import { outdated, patiently, tells } from '../integration/t3/builder/github.mjs';
+import { refused } from '../integration/t3/release/frontend.mjs';
+import { step } from '../integration/t3/release/panel-checks.mjs';
 import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/window.mjs';
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
@@ -194,6 +196,16 @@ test('the local server looks once for each T3 change, after files stopped changi
   appendFileSync(exe, 'two');
   assert.equal(looks(1), 1, 'T3 may still be writing');
   assert.equal(looks(4), 2);
+  const busy = join(local, 'AskerDo-T3/busy.json');
+  writeFileSync(busy, JSON.stringify({ pid: process.pid }));
+  appendFileSync(exe, 'three');
+  assert.equal(looks(4), 2, 'another setup is at work');
+  rmSync(busy);
+  assert.equal(looks(2), 3, 'the look comes once that one is done');
+  rmSync(join(local, 'AskerDo-T3/packages'), { recursive: true });
+  assert.equal(looks(4), 3);
+  writeFileSync(join(local, 'AskerDo-T3/state.json'), JSON.stringify({ unfinished: {} }));
+  assert.equal(looks(4), 4, 'an install that was cut off is a reason of its own');
   assert.equal(startUpdateWatch(join(local, 'store'), { LOCALAPPDATA: local, ASKERDO_SANDBOX_HOME: join(local, 'elsewhere') }), null);
   assert.equal(startUpdateWatch(join(local, 'store'), { LOCALAPPDATA: local }), null);
 });
@@ -368,7 +380,7 @@ test('a PC takes only a finished window the builder signed for its own AskerDo a
   assert.equal(JSON.parse(readFileSync(list, 'utf8')).at(-1).release, release);
 });
 
-test('the builder makes the newest T3 once for each AskerDo it holds, and tries again only what can still work', () => {
+test('the builder makes the newest T3 once for each AskerDo it holds, and tries again only what can still work', async () => {
   const now = 1e9, commit = 'a'.repeat(40), want = { commit, t3: t3(6733) }, older = 'b'.repeat(40);
   const next = ({ failed, ...more } = {}) => nextWindow({ commits: [commit], t3: want.t3, made: [], failed: failed ? [failed] : [], ...more }, now);
   assert.deepEqual(next(), want);
@@ -376,6 +388,11 @@ test('the builder makes the newest T3 once for each AskerDo it holds, and tries 
   assert.equal(next({ failed: { ...want, again: now + 1 } }), null);
   assert.deepEqual(next({ failed: { ...want, again: now - 1 } }), want);
   assert.equal(next({ failed: { ...want, again: now - 1, changed: true } }), null, 'only a newer AskerDo can');
+  // A type check that ran out of memory says nothing about T3. One that names a type error comes back each time.
+  for (const [said, changed] of [['FATAL ERROR: Reached heap limit', false], ['src/a.ts(1,2): error TS2345: no', true]]) {
+    const row = await step('type-check.mjs', process.execPath, ['-e', 'console.error(' + JSON.stringify(said) + '); process.exitCode = 1'], {});
+    assert.equal(refused([row]).changed, changed);
+  }
   const both = { commits: [commit, older] }, second = { commit: older, t3: want.t3 };
   assert.deepEqual(next(both), want, 'the newest AskerDo first');
   assert.deepEqual(next({ ...both, made: [windowName(commit, want.t3)] }), second, 'a PC may still run the one before');

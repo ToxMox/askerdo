@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { execNode, runNode } from './helpers/run-node.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
@@ -107,6 +107,38 @@ test('an update stopped at any step leaves the earlier build, and a finished one
   assert.equal(repairBuild(status(store), root, next.selected).changed, true);
   assert.equal(watchedInstall(root).selected, next.selected);
   assert.equal(previousBuild(root), null);
+});
+
+test('a window for another T3, stopped at any step, leaves the way back to the AskerDo version before', async t => {
+  const { root, store, save, index, assets } = fixture(t), page0 = readFileSync(index);
+  // Each build has a chunk of its own, which the one after it does not name.
+  const build = name => {
+    for (const file of readdirSync(assets)) if (file.startsWith('own-')) rmSync(join(assets, file));
+    writeFileSync(join(assets, 'own-' + name + '.js'), 'export default 1');
+    writeFileSync(index, page0 + '<link href="/assets/own-' + name + '.js">');
+    return save().selected;
+  };
+  const before = build('before00'), { path } = deploy(store, root, before), update = build('update00');
+  deploy(store, root, update);
+  const window = build('window00'), home = dirname(path), kept = join(root, 'kept'), child = join(tempDir('askerdo-t3-', t), 'child.mjs');
+  cpSync(home, kept, { recursive: true });
+  writeFileSync(child, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+    const [live, builds, store, root, id, stop] = process.argv.slice(2); const { renameSync } = fs; let count = 0;
+    fs.renameSync = (...args) => { if (++count === Number(stop)) process.exit(9); renameSync(...args); };
+    syncBuiltinESMExports(); (await import(live)).deployBuild((await import(builds)).status(store), root, id, undefined, true);`);
+  const [live, builds] = ['live', 'store'].map(name => new URL('../integration/t3/release/' + name + '.mjs', import.meta.url).href), ends = new Set();
+  for (let stop = 1, code = 9; code; stop++) {
+    rmSync(home, { recursive: true });
+    cpSync(kept, home, { recursive: true });
+    ({ status: code } = await runNode([child, live, builds, store, root, window, String(stop)]));
+    const end = recover(root, () => false), used = watchedInstall(root).selected;
+    ends.add(end);
+    assert.equal(used, end === 'undone' || code && end === 'clean' ? update : window);
+    assert.equal(goBack(root).selected, before, 'stopped at ' + stop);
+    assert.ok(existsSync(join(path, 'assets/own-before00.js')) && readFileSync(join(path, 'index.html'), 'utf8').includes('own-before00'));
+    assert.equal(goBack(root).selected, used, 'and forward again');
+  }
+  assert.deepEqual([...ends].sort(), ['clean', 'finished', 'undone']);
 });
 
 test('a digest reused within one run is dropped when its file changes, even with size and mtime restored', t => {

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.12.1 - 2026-12-31
+
+- **Going back after an update leads to the AskerDo version before.** After an update and the window for a newer T3 that follows it, "go back" led to the same version again, and the older one was gone. A window for another T3 now keeps the way back to the version before, wherever that install is stopped.
+- **An install that was cut off is put right by itself.** When a restart stopped an install after its version was in place, AskerDo's local server stayed on the old version and nothing said so. The server now finishes the rest within a minute, and `askerdo-t3 check` names a server that runs another version.
+- **Update waits its turn, and finds Claude on more Macs.** It failed with "Another AskerDo setup is running" while AskerDo looked for a window by itself. On a Mac where Claude's app is the only Claude, it did not find the program that updates the plugin. When none is found, the panel says what to do.
+- **The window for your T3 comes even when another setup is running.** AskerDo looked for it once after an install, and a setup at work at that moment turned the look away for good. The look now waits.
+- **A check that dies is tried again.** When the type check ran out of memory on a PC that makes its own window, AskerDo took it for a change in T3 and never tried that T3 version again.
+- **The panel says more plainly what an update does.** T3's window can reload a second time, for the newest T3 screens. A full drive is named as one. A Mac copy without a maker's name is refused before the download and not after it, and `askerdo-t3 update` only sees a downloaded file once its signature is checked.
+
 ## 0.12.0 - 2026-12-31
 
 - **AskerDo in T3 says when a new version is out, with an Update button.** The panel shows what changed. A press downloads the file, checks who signed it, updates the plugin for Claude Code first where the PC has it, and installs it. T3's window reloads once and threads keep running. When a step fails, the panel says why and offers Try again, and the version you have keeps working. Each PC waits for its own press. The setting `t3NewVersion` turns the look off ([guide](docs/t3/install.md#a-new-askerdo-version)).

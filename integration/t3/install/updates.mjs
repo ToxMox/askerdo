@@ -48,7 +48,7 @@ export function ownPackages(at, data) {
 // Downloads folder without asking, so a file there is only offered.
 export const sources = [
   { where: at => at.packages, auto: true, find: ownPackages },
-  // What a press on Update took from GitHub (newest.mjs), left here only when its install failed.
+  // What a press on Update took from GitHub and proved (newest.mjs), left here only when its install failed.
   { where: at => releaseFolder(at.local), auto: false, find: at => at.local ? packagesIn(releaseFolder(at.local), at.platform) : [] },
   { where: (at, data) => data.from, auto: false, find: (at, data) => packagesIn(data.from, at.platform) },
 ];

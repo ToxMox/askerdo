@@ -95,12 +95,13 @@ export function merge(installed, current, own, next, target) {
 }
 
 // The hashed scripts no start page here reaches: what builds before this one left behind.
-// Only names a build makes are candidates, and every page and manifest outside assets/ is a start.
-export function leftBehind(target, files) {
+// Only names a build makes are candidates, and every page and manifest outside assets/ is a start. `at` says where a
+// file is read, for a build whose pages are put away.
+export function leftBehind(target, files, at = file => join(target, file)) {
   const names = new Map([...files.keys()].filter(file => /^assets\/[^/]+$/.test(file)).map(file => [file.slice(7), file]));
   const reached = new Set(), todo = [...files.keys()].filter(file => !file.startsWith('assets/') && /\.(?:html|json)$/.test(file));
   while (todo.length) {
-    const text = readFileSync(join(target, todo.pop()), 'latin1');
+    const text = readFileSync(at(todo.pop()), 'latin1');
     for (const [name] of text.matchAll(/[\w.-]+\.\w+/g)) {
       const file = names.get(name);
       if (!file || reached.has(file)) continue;
@@ -167,14 +168,32 @@ export function recover(parent, running = alive) {
   return state;
 }
 
-// What the last install replaced is all it takes to go back once.
+// What the last install replaced is all it takes to go back once. With `past` the build before stays the one to go back
+// to: what it lacks comes from this install, and its own files win. Stopped at any point, the next run goes on with it.
 function keep(root, lock) {
-  const previous = join(root, 'previous');
+  const previous = join(root, 'previous'), ready = join(lock, 'previous'), file = join(lock, 'plan.json');
+  const write = (path, data) => { writeFileSync(path + '.new', JSON.stringify(data), { flush: true }); renameSync(path + '.new', path); };
+  let plan = json(file);
+  if (plan.receipt === null) return rmSync(previous, { recursive: true, force: true });
+  if (!exists(join(ready, 'plan.json'))) {
+    const old = join(lock, 'old');
+    // It was in its place already.
+    if (plan.replaced.length && !exists(old) && !exists(join(ready, 'old'))) return undefined;
+    if (plan.past) {
+      const first = json(join(previous, 'plan.json')), there = name => exists(join(root, plan.folder, name));
+      for (const name of first.replaced) {
+        mkdirSync(dirname(join(old, name)), { recursive: true });
+        copyFileSync(join(previous, 'old', name), join(old, name));
+      }
+      plan = { ...plan, past: false, receipt: first.receipt, replaced: [...new Set([...plan.replaced, ...first.replaced])].filter(there) };
+      write(file, plan);
+    }
+    mkdirSync(ready, { recursive: true, mode: 0o700 });
+    if (exists(old)) renameSync(old, join(ready, 'old'));
+    write(join(ready, 'plan.json'), plan);
+  }
   rmSync(previous, { recursive: true, force: true });
-  if (json(join(lock, 'plan.json')).receipt === null) return rmSync(join(lock, 'plan.json'));
-  mkdirSync(previous, { mode: 0o700 });
-  if (exists(join(lock, 'old'))) renameSync(join(lock, 'old'), join(previous, 'old'));
-  renameSync(join(lock, 'plan.json'), join(previous, 'plan.json'));
+  return renameSync(ready, previous);
 }
 
 function locked(lock, action) {
@@ -191,7 +210,7 @@ function locked(lock, action) {
 }
 
 // Move the files of next that differ from current out of from, index.html last.
-function change({ root, stamp, receipt, previous, folder, target, lock }, { from, own, selected, current, next, files, seen, repair, stale = [] }) {
+function change({ root, stamp, receipt, previous, folder, target, lock }, { from, own, selected, current, next, files, seen, repair, stale = [], past = false }) {
   const crossing = previous && previous.release !== own;
   const changed = [...next.keys()].filter(file => next.get(file) !== current.get(file));
   const added = changed.filter(file => !current.has(file));
@@ -203,7 +222,7 @@ function change({ root, stamp, receipt, previous, folder, target, lock }, { from
     if (createHash('sha256').update(readFileSync(old)).digest('hex') !== current.get(file)) throw new Error('Cannot keep the earlier file: ' + file);
   }
   const plan = join(lock, 'plan.json');
-  writeFileSync(plan + '.new', JSON.stringify({ receipt, folder, added, replaced, stale }), { flag: 'wx', flush: true });
+  writeFileSync(plan + '.new', JSON.stringify({ receipt, folder, added, replaced, stale, past }), { flag: 'wx', flush: true });
   renameSync(plan + '.new', plan);
   if (!previous) {
     renameSync(from, target);
@@ -253,7 +272,8 @@ export function deploy(store, parent, expected) {
 }
 
 // build is one verified distribution: its folder, T3 release and digest.
-export function deployBuild(build, parent, expected, hashed = new Map()) {
+// `past` keeps the way back to the build before the one in use, which this one takes the place of.
+export function deployBuild(build, parent, expected, hashed = new Map(), past = false) {
   if (expected !== build.selected) throw new Error('Selected release changed');
   const own = build.release;
   const { root, lock } = place(parent, own);
@@ -275,8 +295,10 @@ export function deployBuild(build, parent, expected, hashed = new Map()) {
         throw new Error('Staged frontend changed');
       const { files } = merge(previous?.release ?? null, current, own, next, previous ? target : undefined);
       // The build in use stays whole, for a go back and for windows that still show it.
-      const stale = previous ? leftBehind(target, current).filter(file => !next.has(file)) : [];
-      return change(here, { from: stage, own, selected: expected, current, next, files, seen, stale });
+      const old = file => { const put = join(root, 'previous/old', file); return exists(put) ? put : join(target, file); };
+      const back = past && previousBuild(parent) ? new Set(leftBehind(target, current, old)) : null;
+      const stale = previous ? leftBehind(target, current).filter(file => !next.has(file) && (!back || back.has(file))) : [];
+      return change(here, { from: stage, own, selected: expected, current, next, files, seen, stale, past: !!back });
     });
   });
 }

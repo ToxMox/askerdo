@@ -29,7 +29,8 @@ export async function timed(name, work) {
   return result;
 }
 
-// One program with its output kept together. It says how long it took and answers whether it passed.
+// One program with its output kept together. It says how long it took and answers whether it passed, and whether it
+// named a type error. A type check that died, for want of memory for one, names none.
 export function step(name, command, args, { cwd, env }) {
   const from = Date.now();
   return new Promise(done => {
@@ -37,8 +38,9 @@ export function step(name, command, args, { cwd, env }) {
     for (const stream of [child.stdout, child.stderr]) stream.on('data', data => parts.push(data));
     child.on('error', error => parts.push(Buffer.from(String(error))));
     child.on('close', code => {
-      console.log('\n' + name + ': ' + (code === 0 ? 'passed' : 'FAILED') + ' in ' + Math.round((Date.now() - from) / 1000) + ' s\n' + Buffer.concat(parts).toString().trim());
-      done({ name, passed: code === 0 });
+      const said = Buffer.concat(parts).toString().trim();
+      console.log('\n' + name + ': ' + (code === 0 ? 'passed' : 'FAILED') + ' in ' + Math.round((Date.now() - from) / 1000) + ' s\n' + said);
+      done({ name, passed: code === 0, types: code !== 0 && /\berror TS\d/.test(said) });
     });
   });
 }

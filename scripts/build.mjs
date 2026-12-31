@@ -21,15 +21,16 @@ if (at < 0) {
   process.exit(1);
 }
 
-/* What server/Dockerfile copies, without the stamps. Written once per version: a later edit belongs to the next one. */
+/* What server/Dockerfile copies, without the stamps. An edit at the same version may come after its release, so `edited`
+ * has the next version ask for its own board too: one asked for too often is safe, one that is missed is not. */
 function boardCode() {
   const now = read(join(pluginRoot, 'board-code.json')), was = now ? JSON.parse(now) : {};
-  if (was.release === version) return now;
   const hash = createHash('sha256'), root = join(pluginRoot, 'server');
   for (const file of readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).replaceAll('\\', '/')).sort())
     if (!['version.json', 'build.json'].includes(file)) hash.update(file + '\0').update(readFileSync(join(root, file), 'latin1').replaceAll('\r\n', '\n') + '\0');
   const code = hash.digest('hex');
-  return JSON.stringify({ release: version, board: was.code === code ? was.board : version, code }, null, 2) + '\n';
+  const same = was.code === code, here = was.release === version, edited = here && (was.edited || !same);
+  return JSON.stringify({ release: version, board: same && (here || !was.edited) ? was.board : version, code, ...(edited && { edited }) }, null, 2) + '\n';
 }
 
 const outputs = [

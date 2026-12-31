@@ -3,7 +3,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, writeSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { boardUrl } from '../../../lib/board-call.mjs';
 import { versionBehind } from '../../../lib/mod-core.mjs';
 import { claudeHome, sandboxHome, storeRoot } from '../../../lib/node-helpers.mjs';
@@ -15,7 +15,7 @@ import { nodeOnPath } from '../hook-node.mjs';
 import { nativeProgram } from '../release/native.mjs';
 import { watchedPins } from '../release/support-release.mjs';
 import { ASKERDO_PUBLISHER, panelReceipt, programs, T3_PUBLISHER } from './check.mjs';
-import { endTree, its, mac } from './system.mjs';
+import { endTree, inWords, its, mac } from './system.mjs';
 import { appAround, packagesIn, runsOn, versionOf } from './updates.mjs';
 
 const HOUR = 3600000, STILL = 60000, BEAT = 3000, ROOM = 2.5e9;
@@ -51,10 +51,8 @@ export async function take({ url, size, sha256 }, file, had = () => {}, still = 
 const maker = found => found?.valid ? found.who?.find(one => (mac ? /^[A-Z0-9]{10}$/ : /^1\.3\.6\.1\.4\.1\.311\.97(\.\d+){4}$/).test(one)) : undefined;
 // Whether the file comes from the maker of the AskerDo in use. One this PC built itself names none, so on Windows
 // AskerDo's own is asked for.
-export function sameMaker(file, inUse) {
-  const makers = new Set(inUse.map(maker)), want = makers.size === 1 && [...makers][0] || (mac ? undefined : ASKERDO_PUBLISHER);
-  return !!want && maker(file) === want;
-}
+const wanted = inUse => { const makers = new Set(inUse.map(maker)); return makers.size === 1 && [...makers][0] || (mac ? undefined : ASKERDO_PUBLISHER); };
+export const sameMaker = (file, inUse) => { const want = wanted(inUse); return !!want && maker(file) === want; };
 
 // Runs a program to its end and gives its code and words.
 function run(file, args, { env = process.env, minutes = 10, cwd } = {}) {
@@ -72,15 +70,22 @@ function run(file, args, { env = process.env, minutes = 10, cwd } = {}) {
 }
 
 const dirs = dir => { try { return readdirSync(dir, { withFileTypes: true }).filter(one => one.isDirectory()).map(one => one.name); } catch { return []; } };
-// The claude command, or the one inside Claude's own app on Windows, which puts none on the PATH.
-export function findClaude(home, env = process.env) {
-  const found = findProgram('claude', { home, env });
-  if (found || mac) return found;
+// The claude command, or the one Claude's own app keeps for itself, which puts none on the PATH. On a Mac that is
+// claude-code/<version>/claude.app, and in early versions of the app a bare program there (anthropics/claude-code#90748, #36735).
+export function findClaude(home, env = process.env, onMac = mac) {
+  const found = findProgram('claude', { home, env, platform: onMac ? 'darwin' : process.platform });
+  if (found) return found;
+  const later = (a, b) => versionBehind(a.version, b.version) ? 1 : -1;
+  if (onMac) {
+    const at = join(home, 'Library/Application Support/Claude/claude-code');
+    return dirs(at).sort((a, b) => later({ version: a }, { version: b })).flatMap(version => ['claude.app/Contents/MacOS/claude', 'claude'].map(file => join(at, version, file)))
+      .find(file => statSync(file, { throwIfNoEntry: false })?.isFile()) ?? null;
+  }
   const { LOCALAPPDATA: local, APPDATA: roaming } = env, packages = local ? join(local, 'Packages') : '';
   const apps = [...local ? dirs(join(local, 'Claude-Data')).map(name => join(local, 'Claude-Data', name)) : [], ...roaming ? [join(roaming, 'Claude')] : [],
     ...packages ? dirs(packages).filter(name => name.startsWith('Claude_')).map(name => join(packages, name, 'LocalCache/Roaming/Claude')) : []];
   return apps.map(app => join(app, 'claude-code')).flatMap(at => dirs(at).flatMap(version => dirs(join(at, version)).map(build => ({ version, file: join(at, version, build, 'claude.exe') }))))
-    .filter(({ file }) => existsSync(file)).sort((a, b) => versionBehind(a.version, b.version) ? 1 : -1)[0]?.file ?? null;
+    .filter(({ file }) => existsSync(file)).sort(later)[0]?.file ?? null;
 }
 
 // AskerDo's plugin for Claude, where this PC has one that is older. Its own first step then moves the local server along.
@@ -88,7 +93,7 @@ async function plugin(version, home) {
   const env = process.env, was = pluginHere(env);
   if (!was || !versionBehind(was.version, version)) return;
   const by = ' Run ' + COMMAND + ' in a terminal, start Claude once, then try again here.', claude = findClaude(home, env);
-  if (!claude) throw new Error('AskerDo\'s plugin for Claude has to be updated first, and the claude program was not found.' + by);
+  if (!claude) throw new Error('AskerDo\'s plugin for Claude has to be updated first, and the claude program was not found. If you use Claude\'s app alone, open it and start a Code session there once, so the app fetches its own claude. Then try again here. Or run ' + COMMAND + ' in a terminal that has claude.');
   const { said } = await run(claude, ['plugin', 'update', 'askerdo@askerdo'], { env: { ...env, ...sandboxHome(env) && { CLAUDE_CONFIG_DIR: claudeHome(env) } } });
   const now = pluginHere(env);
   if (!now || versionBehind(now.version, version)) throw new Error('AskerDo\'s plugin for Claude could not be updated' + (lastLine(said) ? ': ' + lastLine(said) : '.') + by);
@@ -127,9 +132,14 @@ export async function installNewest(at, setup) {
     const board = await boardFirst(storeRoot(), found.needs);
     if (board === undefined) throw new Error('Your board at ' + new URL(boardUrl()).host + ' does not answer, so AskerDo cannot tell whether it is ready for ' + version + '.');
     if (board) throw new Error('Update your board at ' + board.at + ' first. It runs AskerDo ' + board.runs + ', and ' + version + ' needs ' + board.needs + ' or later.');
-    const folder = releaseFolder(local), path = join(folder, found.file.name);
-    mkdirSync(folder, { recursive: true });
-    for (const name of readdirSync(folder)) if (name !== found.file.name) rmSync(join(folder, name), { recursive: true, force: true, maxRetries: 6 });
+    const pins = watchedPins(join(at.root, panelReceipt(at).folder)), connector = ['board', 'finish'].map(kind => nativeProgram(at.native, pins[kind]));
+    // Nothing downloaded could match a Mac's own build, so it is told before the download.
+    if (mac) { const { of } = programs(connector); if (!wanted(connector.map(of))) throw new Error('The AskerDo on this Mac was built without a maker\'s name, so no download can be matched to it. Choose All changes, take the file for your Mac there and install it yourself once. After that Update works here.'); }
+    // `update` looks in the folder itself, so a file lies one deeper until it is proven.
+    const folder = releaseFolder(local), fresh = join(folder, 'new'), path = join(fresh, found.file.name), kept = join(folder, found.file.name);
+    mkdirSync(fresh, { recursive: true });
+    if (existsSync(kept)) renameSync(kept, path);
+    for (const [dir, keep] of [[folder, 'new'], [fresh, found.file.name]]) for (const name of readdirSync(dir)) if (name !== keep) rmSync(join(dir, name), { recursive: true, force: true, maxRetries: 6 });
     const free = statfsSync(folder);
     if (free.bavail * free.bsize < ROOM) throw new Error('This needs 2.5 GB free on the drive while it works.');
 
@@ -137,10 +147,9 @@ export async function installNewest(at, setup) {
     await take(found.file, path, had => { doing.had = had; });
 
     step('check');
-    if (mac && spawnSync('/usr/bin/ditto', ['-x', '-k', path, folder]).status !== 0) throw new Error('The file could not be unpacked.');
-    const pack = packagesIn(folder).find(one => versionOf(one.id) === version), signed = pack && mac ? appAround(pack.file) : pack?.file;
+    if (mac && spawnSync('/usr/bin/ditto', ['-x', '-k', path, fresh]).status !== 0) throw new Error('The file could not be unpacked.');
+    const pack = packagesIn(fresh).find(one => versionOf(one.id) === version), signed = pack && mac ? appAround(pack.file) : pack?.file;
     if (!signed) throw new Error('The file holds no AskerDo ' + version + ' for this ' + its.pc + '.');
-    const pins = watchedPins(join(at.root, panelReceipt(at).folder)), connector = ['board', 'finish'].map(kind => nativeProgram(at.native, pins[kind]));
     const look = programs([at.app, signed, ...connector]), t3 = look.of(at.app);
     if (!sameMaker(look.of(signed), connector.map(look.of)) || mac && spawnSync('/usr/sbin/spctl', ['-a', '-t', 'exec', signed]).status !== 0) {
       rmSync(folder, { recursive: true, force: true, maxRetries: 6 });
@@ -148,6 +157,8 @@ export async function installNewest(at, setup) {
     }
     if (!t3?.valid || !t3.who?.includes(T3_PUBLISHER)) throw new Error(its.system + ' could not confirm the T3 Code on this ' + its.pc + '.');
     if (!runsOn(pack, t3.version)) throw new Error('AskerDo ' + version + ' needs T3 Code ' + pack.t3 + ' or later, and this is ' + t3.version + '. Update T3 Code first.');
+    const proven = file => join(folder, relative(fresh, file));
+    renameSync(signed, proven(signed));
 
     step('plugin');
     await plugin(version, at.home);
@@ -155,14 +166,14 @@ export async function installNewest(at, setup) {
     step('install');
     // Another setup at work ends first, and one that was cut off is put right.
     await setup.settled();
-    const { said } = await run(mac ? '/bin/sh' : pack.file, [...mac ? [pack.file] : [], 'install', '--auto'], { cwd: local, minutes: 30 });
-    if (versionBehind(installedHere(local)?.version, version)) throw new Error(whyNot(said) + ' The file is ' + signed);
+    const { said } = await run(mac ? '/bin/sh' : proven(pack.file), [...mac ? [proven(pack.file)] : [], 'install', '--auto'], { cwd: local, minutes: 30 });
+    if (versionBehind(installedHere(local)?.version, version)) throw new Error(whyNot(said) + ' The file is ' + proven(signed));
     // Going back held every later package. This one the user asked for.
     setup.unhold();
     updateDone(local);
   } catch (error) {
     console.log(error.stack);
-    note({ state: 'failed', says: error.message });
+    note({ state: 'failed', says: inWords(error) });
     process.exitCode = 1;
   } finally { clearInterval(timer); }
 }

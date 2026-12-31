@@ -167,6 +167,13 @@ function tools(pnpm) {
   return cli;
 }
 
+// Why these results stop a build, or null. A type error comes back each time, so only a newer AskerDo can follow that T3.
+export function refused(results) {
+  const late = results.filter(row => !row.passed);
+  return late.length ? Object.assign(new Error('The panel does not pass on this T3 version. Failed: ' + late.map(row => row.name).join(', ') + '. Their output is above. Fix AskerDo\'s files, commit and run this again.'),
+    { changed: late.some(row => row.name === 'type-check.mjs' && row.types) }) : null;
+}
+
 // The web build, and all that has to hold before `save` gets it. With `deps` T3's types too, and `views` adds the panel's own checks.
 async function proven(source, overlay, { archived, release, cli, browsers, deps, views, save, at = () => {} }) {
   const own = mkdtempSync(join(tmpdir(), 'askerdo-web-')), dist = join(source, 'apps/web/dist');
@@ -174,20 +181,18 @@ async function proven(source, overlay, { archived, release, cli, browsers, deps,
   const vars = { PLAYWRIGHT_BROWSERS_PATH: browsers };
   const env = environment({ ...vars, ASKERDO_ROOT: join(own, 'askerdo'), ASKERDO_SANDBOX_HOME: join(own, 'home') });
   const passes = deps && join(deps, 'passed'), node = (name, args, more) => step(name, process.execPath, args, { cwd: source, env: environment(more) });
-  const failed = results => results.filter(row => !row.passed).map(row => row.name);
-  // The types fail the same way each time, so only a newer AskerDo can follow that T3.
-  const stop = names => { if (names.length) throw Object.assign(new Error('The panel does not pass on this T3 version. Failed: ' + names.join(', ') + '. Their output is above. Fix AskerDo\'s files, commit and run this again.'), { changed: names.includes('type-check.mjs') }); };
+  const stop = results => { const why = refused(results); if (why) throw why; };
   // Beside everything else, and always awaited, so none is left at work.
   const types = deps ? pool([typeCheck(source, passes, { host, env, deps })]) : Promise.resolve([]);
   try {
     at('screens');
-    stop(failed(await Promise.all([
+    stop(await Promise.all([
       // T3 stamps its releases this way. The source alone only knows the last stable version.
       // T3's build line sets a variable the way Linux does, and pnpm's own shell reads that on Windows too.
       // pnpm would first install again, from the user's own store, when it doubts the packages it just brought.
       node('The web client', [cli, '--config.verify-deps-before-run=false', '--config.shell-emulator=true', '--filter', '@t3tools/web', 'run', 'build'], { APP_VERSION: release.slice(1) }),
       node('The test browser', ['apps/web/node_modules/playwright/cli.js', 'install', 'chromium', '--only-shell'], vars),
-    ])));
+    ]));
     at('checks');
     verifyBundle(source, dist);
     checkChatCompiler(source);
@@ -196,8 +201,8 @@ async function proven(source, overlay, { archived, release, cli, browsers, deps,
     const smoke = () => node('saved-smoke.mjs', [savedClient, resolve(source)], vars);
     const checks = await pool([smoke, ...views ? panelChecks(source, passes, { host, env }) : []]), late = checks.filter(row => !row.passed);
     // On a busy PC a check can run out of time beside the others. A real fault fails alone too.
-    if (late.length) console.log('\nOnce more, one at a time: ' + failed(late).join(', '));
-    stop(failed([...await types, ...await pool(late.map(row => row.again), 1)]));
+    if (late.length) console.log('\nOnce more, one at a time: ' + late.map(row => row.name).join(', '));
+    stop([...await types, ...await pool(late.map(row => row.again), 1)]);
     return save(dist, digest);
   } finally {
     await types;

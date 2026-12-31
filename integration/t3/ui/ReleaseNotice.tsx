@@ -14,7 +14,7 @@ const markOf = ({ version, state, at }: Release) => version + (state === "availa
 const closedFor = (release: Release, mark: string) => mark === markOf(release) || release.state === "available" && /^[\d.]+( \d+)?$/.test(mark) && mark.split(" ")[0] === release.version;
 
 const steps: Record<string, string> = { start: "Starting.", look: "Looking at what this " + sys.pc + " needs.", download: "Downloading.", check: "Checking who made the file.",
-  plugin: "Updating AskerDo's plugin for Claude.", install: "Installing. T3's window reloads once." };
+  plugin: "Updating AskerDo's plugin for Claude.", install: "Installing. T3's window reloads, and maybe once more for the newest T3 screens." };
 const mb = (bytes: number) => Math.round(bytes / 1e6);
 const button = "inline-flex h-7 items-center rounded-md px-3 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-60 " + primary;
 
@@ -48,7 +48,7 @@ export function ReleaseNotice({ release, kept = false }: { release: Release & { 
         {notes.length > 0 && <ul className="list-disc space-y-0.5 ps-4">{notes.map((note, i) => <li key={i} title={note}><span className="line-clamp-2">{note}</span></li>)}</ul>}
         {state === "board" && board ? <p className={amber}>Update your board at {board.at} first. It runs AskerDo {board.runs}, and this one needs {board.needs} or later. Then Update shows up here.</p> :
           state === "owner" ? <p>AskerDo runs from a development copy on this {sys.pc}, so its owner updates it.</p> :
-          <p>Update installs it on this {sys.pc}. T3&apos;s window reloads once, and your threads keep running.</p>}
+          <p>Update installs it on this {sys.pc}. T3&apos;s window reloads, and maybe once more for the newest T3 screens. Your threads keep running.</p>}
       </>}
       {trouble && <p role="alert" className={amber}>{trouble}</p>}
       {!working && <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

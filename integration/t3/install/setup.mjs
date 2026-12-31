@@ -10,6 +10,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as wait } from 'node:timers/promises';
 import { serverCopy } from '../../../lib/board-ensure.mjs';
+import { versionBehind } from '../../../lib/mod-core.mjs';
 import { storeRoot } from '../../../lib/node-helpers.mjs';
 import { nodeName, packageLauncher, programFiles, programFilesOf } from '../../../lib/places.mjs';
 import { setupLocations } from '../global-hooks.mjs';
@@ -29,7 +30,7 @@ import { powershell } from './powershell.mjs';
 import { builderLines, endBuild, follow, followLines } from './follow.mjs';
 import { installNewest } from './newest.mjs';
 import { newerRelease } from '../../../lib/t3-release.mjs';
-import { copyText, its, mac, networkNote, press, runPackage, signIn, signInNote, usersOf } from './system.mjs';
+import { copyText, inWords, its, mac, networkNote, press, runPackage, signIn, signInNote, usersOf } from './system.mjs';
 import { appAround, bestPackage, sources } from './updates.mjs';
 
 const line = mac ? '\n' : '\r\n';
@@ -57,7 +58,7 @@ const store = data => save(at.state, JSON.stringify(data, null, 2) + '\n');
 // One setup at a time. A process that ended without cleaning up does not block the next.
 async function busy(stage) {
   mkdirSync(at.base, { recursive: true });
-  const file = join(at.base, 'busy.json'), auto = process.argv.includes('--auto');
+  const file = join(at.base, 'busy.json'), auto = process.argv.includes('--auto'), looks = auto && process.argv[2] === 'update';
   let theirs;
   for (let left = 180; ; left--) {
     const { pid: other, stage: unpacked, auto: unasked } = read(file) ?? {};
@@ -65,8 +66,8 @@ async function busy(stage) {
     if (runs) try { process.kill(other, 0); } catch (error) { runs = error.code === 'EPERM'; }
     theirs = unpacked;
     if (!runs) break;
-    // AskerDo's own look for an update is no setup the user can see, so their command waits for it.
-    if (auto || !unasked || !left) stop('Another AskerDo setup is running on this ' + its.pc + '. Let it finish, then run this again.');
+    // AskerDo's own look for an update is no setup the user can see, so their command and a press on Update wait for it.
+    if (looks || !unasked || !left) stop('Another AskerDo setup is running on this ' + its.pc + '. Let it finish, then try again.');
     if (left === 180 && !process.argv.includes('--json')) say('AskerDo is looking for an update by itself. This goes on when that is done.');
     await wait(1000);
   }
@@ -132,14 +133,33 @@ async function disconnect(data) {
 }
 const installedApp = data => newest(data) ? appOf(newest(data)) : join(import.meta.dirname, '../../..');
 
-// A stopped install left the earlier version working. Put away what it had started.
+// Another window of the AskerDo in use, made for another T3.
+const sameApp = (a, b) => !!a && !a.adopted && a.version === b.version && a.commit === b.commit;
+// The rest of an install whose version is in place.
+async function finishRest(data) {
+  useVersion(data);
+  await connectVersion(data, data.unfinished);
+  delete data.unfinished;
+  store(data);
+  prune(data);
+}
+
+// A stopped install left the earlier version working. Put away what it had started, or do the rest of one that had its
+// version in place.
 async function settle(quiet = false) {
   const undone = recover(at.local);
   if (undone === 'busy') stop('Another AskerDo setup is changing the panel. Let it finish, then run this again. If none is running, try again in ten minutes.');
   const data = state();
-  if (!data.pending) return data;
   const now = panelReceipt(at), back = previousBuild(at.local);
-  const before = data.current?.panel?.digest ?? data.pending.over;
+  const before = data.current?.panel?.digest ?? data.pending?.over, { window } = data.pending ?? {};
+  // A window leaves the way back to the version before, so there is none to the window it replaced.
+  if (window && now?.selected === window.panel.digest && before !== now.selected) Object.assign(data, { current: window, pending: null, unfinished: { stopped: true } });
+  if (!data.pending) {
+    if (!data.unfinished) return data;
+    if (!quiet) say('The last install was stopped before it finished. Its version is in place, and the rest is done now.', '');
+    await finishRest(data);
+    return data;
+  }
   if (before && now?.selected === data.pending.panel.digest && before !== now.selected && back?.selected === before) goBack(at.local);
   if (newest(data) && existsSync(at.node)) { useVersion(data); await connectVersion(data); }
   else if (existsSync(at.node)) await disconnect(data);
@@ -435,7 +455,10 @@ async function install(flags) {
       say('', 'This version is already installed.' + (open.length ? '' : ' Nothing needs to change.'));
       return await nextSteps(pc, flags, true, open);
     }
-    say('', data.current?.id === manifest.id ? invite && plan.same && !Object.values(plan.broken).includes(true) ? 'This version is already installed. This adds what is missing' : 'Some of its files are missing or were changed. This will repair them' : data.current ? 'This will replace ' + name(data.current) + ', which stays on this ' + its.pc + ' so you can go back' : 'This will install');
+    // Going back leads to another AskerDo, so a window keeps the version before, where its panel can still be put back.
+    const past = data.previous, held = past?.panel.digest === data.current?.panel.digest || previousBuild(at.local)?.selected === past?.panel.digest;
+    const window = data.current?.id !== manifest.id && sameApp(data.current, manifest) && !!past && !sameApp(past, manifest) && held && !plan.broken.panel && pc.receipt?.selected === data.current.panel.digest;
+    say('', data.current?.id === manifest.id ? invite && plan.same && !Object.values(plan.broken).includes(true) ? 'This version is already installed. This adds what is missing' : 'Some of its files are missing or were changed. This will repair them' : window ? 'This will replace the T3 screens of ' + name(data.current) + '. Going back still leads to ' + name(past) : data.current ? 'This will replace ' + name(data.current) + ', which stays on this ' + its.pc + ' so you can go back' : 'This will install');
     rows(plan.own);
     if (data.current?.made > manifest.made) say('', '  note  This package is older than the version installed now.');
     if (plan.other.length) { say('', 'These files are shared with other programs'); rows(plan.other); }
@@ -444,6 +467,8 @@ async function install(flags) {
     if (pc.receipt && !plan.same) say('Open T3 windows reload once.');
     if (flags.only === 'check') return say('', 'This was only a check. Nothing was installed or changed.');
     say('');
+    // A look for a window can come after an update that began later.
+    if (flags.auto && data.current && versionBehind(manifest.version, data.current.version)) stop('A newer AskerDo is installed already.');
     if (flags.auto && unapproved(data, plan)) stop('This package changes files you have not approved yet. Run it yourself to see them.');
     const answer = flags.auto ? 'o' : await approve(plan, flags, data);
     if (answer === 'n') return say('Nothing was installed or changed.');
@@ -455,28 +480,31 @@ async function install(flags) {
       native: Object.values(manifest.native).map(n => n.digest), app: appDigest(appFiles(manifest)) };
     data.own.panel ??= pc.receipt ? 'here before' : 'added';
     data.own.native = [...new Set([...data.own.native, ...record.native.filter(name => !existsSync(join(at.native, name)))])];
-    data.pending = { id: record.id, panel: record.panel, over: pc.receipt?.selected ?? null };
+    data.pending = { id: record.id, panel: record.panel, over: pc.receipt?.selected ?? null, ...(window && { window: record }) };
     store(data);
     say('Copying AskerDo');
     installNode(stage, pc, manifest);
+    const runs = await ownServer(at);
     // A folder a running server watches cannot be replaced.
     if (!appWhole(manifest)) {
-      const runs = await ownServer(at);
       if (runs && inside(appOf(record), join(runs.dir, 'lib'))) ({ stopped } = await stopServer(at));
       await installApp(stage, record);
     }
     installHelpers(stage, manifest);
     say('Switching the panel');
-    const live = (plan.broken.panel ? repairBuild : deployBuild)({ path: join(stage, 'panel'), release: manifest.panel.release, selected: manifest.panel.digest }, at.local, manifest.panel.digest, hashed);
+    const live = (plan.broken.panel ? repairBuild : deployBuild)({ path: join(stage, 'panel'), release: manifest.panel.release, selected: manifest.panel.digest }, at.local, manifest.panel.digest, hashed, window && past.panel.digest !== data.current.panel.digest);
 
     const hooks = nodeForHooks(pc);
     if (hooks) save(hookNodeFile(at.local), hooks + line);
-    if (data.current?.id !== record.id) data.previous = data.current ??
+    if (data.current?.id !== record.id && !window) data.previous = data.current ??
       (pc.receipt && live.changed ? { adopted: true, panel: { release: pc.receipt.release, digest: pc.receipt.selected } } : data.previous);
     // A repaired folder holds this version only.
     if (plan.broken.panel) data.previous = null;
     data.current = record;
     data.pending = null;
+    // Kept until the rest is done, so a cut from here on is finished by the next setup or by the local server's look.
+    const sharing = ['y', 'c'].includes(answer);
+    data.unfinished = { add: sharing && !plan.elsewhere, command: sharing && plan.command, stopped: stopped || !!runs };
     data.skip = data.skip?.filter(id => id !== record.id);
     if (!flags.auto) delete data.hold;
     const from = process.env.PACKAGE && dirname(appAround(process.env.PACKAGE) ?? process.env.PACKAGE);
@@ -488,6 +516,7 @@ async function install(flags) {
     changed = false;
     say('Setting up your threads');
     const open = await connect(data, { answer, invite, plan, stopped });
+    delete data.unfinished;
     store(data);
     prune(data);
     say('', name(record) + ' is installed.');
@@ -498,7 +527,7 @@ async function install(flags) {
     // A failure is undone here, a killed window by the next run.
     let undone = '';
     try { const before = await settle(true); if (stopped) await startServer(at, installedApp(before)); } catch { undone = 'Run this file again and it will tidy up first.'; }
-    stop('The install did not finish: ' + error.message, data.current || data.pending?.over ? 'The version you had before still works.' : 'T3 Code works as it did before.', undone || 'Run this file again to retry.');
+    stop('The install did not finish: ' + inWords(error), data.current || data.pending?.over ? 'The version you had before still works.' : 'T3 Code works as it did before.', undone || 'Run this file again to retry.');
   } finally { release(); }
 }
 
@@ -558,10 +587,12 @@ async function back(flags) {
     // What it cannot change here, that version names itself.
     if (threads && older) await earlierHooks(place(process.env, at.home)).catch(() => {});
     data.pending = null;
+    data.unfinished = { stopped: !!runs && inside(at.versions, runs.dir) };
     [data.current, data.previous] = [to, data.current];
     store(data);
     useVersion(data);
     const open = await connectVersion(data);
+    delete data.unfinished;
     store(data);
     say('Done. ' + name(to)[0].toUpperCase() + name(to).slice(1) + ' is in use.', 'Run the same command again to switch back. No package installs itself until you run ' + inShell('update') + ' or a package file.', ...open.map(({ problem, fix }) => '  note  ' + problem + ' ' + fix));
   } finally { release(); }
@@ -594,6 +625,8 @@ async function check(flags) {
     lines.push(...waiting.map(({ problem, fix }) => ({ state: 'note', text: problem, next: fix })));
     lines.push(connects() ? { state: 'ok', text: 'AskerDo reads T3 for the threads that pick up a track' } :
       { state: 'note', text: 'AskerDo does not read T3 on this ' + its.pc + ', so the panel misses each thread\'s agents and context.', next: 'To allow it run ' + inShell('run', 'settings', 'set', 't3Connect', 'on') });
+    const runs = await serverCopy(storeRoot());
+    if (runs && inside(at.versions, runs.dir) && !inside(appOf(record), join(runs.dir, 'lib'))) lines.push({ state: 'stop', text: 'AskerDo\'s local server still runs another version than the one installed.', next: 'Run ' + inShell('run', 'board', '--restart') });
     const folder = join(at.root, pc.receipt?.folder ?? '');
     lines.push(samePlace(pc.chosen, folder) ? { state: 'ok', text: 'T3 is set to use this panel' } :
       { state: 'note', text: 'T3 is not using this panel yet.', next: 'Press ' + press('K') + ' in T3, type custom frontend, choose Configure and enter ' + folder });
@@ -759,6 +792,6 @@ async function main(args) {
 
 try { await main(process.argv.slice(2)); }
 catch (error) {
-  console.error(error instanceof Plain ? error.message : 'This did not finish: ' + error.message);
+  console.error(error instanceof Plain ? error.message : 'This did not finish: ' + inWords(error));
   process.exitCode = 1;
 } finally { asked(); }
