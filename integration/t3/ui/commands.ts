@@ -142,5 +142,11 @@ export function readCommand(prompt: string): Command | undefined {
   if (/^L\d/i.test(word)) return refuse("L numbers belong to one Claude session. Answer it in that session.");
   return refuse("There is no /askerdo " + (word.length > 30 ? word.slice(0, 30) + "..." : word) + ". " + exists);
 }
+// A new thread has nothing to run a command in yet, so what only asks the thread for something goes out as its first message.
+export function firstMessage(command: Command): string | undefined {
+  if (command.do === "ask" && !command.holds) return command.text("");
+  if (command.do !== "pickup") return;
+  return (command.id.startsWith("WS-") ? "Pick up the track of " + command.id + " that is ready" : "Pick up " + command.id) + " in this thread." + (command.words ? "\n\n" + command.words : "");
+}
 // The answers that were not saved, as the user typed them, to leave in the message box.
 export const remaining = (left: readonly TypedPick[]) => "/askerdo " + left.map(row => row.typed).join(", ");

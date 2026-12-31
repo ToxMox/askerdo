@@ -4,7 +4,7 @@ import { providerSwitchPending } from '../integration/t3/ui/view.ts';
 import { localVersion, versionState } from '../integration/t3/ui/localVersion.ts';
 import { edits } from '../integration/t3/ui/mount.mjs';
 import { blobId, change, files, hostOfSet } from '../integration/t3/ui/hosts.mjs';
-import { readCommand } from '../integration/t3/ui/commands.ts';
+import { firstMessage, readCommand } from '../integration/t3/ui/commands.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { marks, artwork } from '../integration/t3/artwork.mjs';
 import { statusPicture } from '../lib/mod-core.mjs';
@@ -89,6 +89,10 @@ test('a typed command is read as the user meant it', () => {
   // A question the user only mentions is never answered.
   for (const text of ['106b same as 107a', '106b, 106a', '106', 'questons', 'guard on', 'handoff 106b']) assert.equal(picks(text), 'refuse', text);
   for (const text of ['106b', 'see /askerdo help', '/askerdo:configure']) assert.equal(readCommand(text), undefined);
+  // A handoff's resume line is typed in a new thread, where it goes out as the first message.
+  const first = text => firstMessage(readCommand('/askerdo ' + text));
+  assert.match(first('resume TR-22 start with the form'), /TR-22[^]*start with the form/);
+  for (const text of ['106b', 'track finish', 'handoff', 'board']) assert.equal(first(text), undefined, text);
 });
 
 test('only the adapter imports from T3, and the docs name everything taken and changed there', () => {

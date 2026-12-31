@@ -260,7 +260,8 @@ export function useAskerDoView(selection: Scope | null, primary: boolean, getCom
   const switching = activity?.warning, first = !!switching && !switching.held && !!delivery?.working && !delivery.steers;
   const warning = first ? switching.edited ? { ...switching, answers: 0 } : undefined : switching;
   const letting = view?.letting, going = letting?.track ?? (letting && letting.action !== "pickup" ? view?.track?.id : undefined);
-  const link: Connection = { ...connection, look: readLook, ...(letting && { letting: { ...letting, ...(going && { track: going, name: nameOf(going) }),
+  const release = connection.release;
+  const link: Connection = { ...connection, look: readLook, ...(release && client && { release: { ...release, update: () => client.update(release.version) } }), ...(letting && { letting: { ...letting, ...(going && { track: going, name: nameOf(going) }),
       ...(live && client && going && view?.host.here && { cancel: async () => { await client.onTrack(letting.action, { track: going, cancel: true }); } }) } }), providers: host?.providers?.from !== host?.providers?.to ? host?.providers : undefined,
     finishedTrack: finished && { id: finished.id, name: finished.name, handoff: finished.handoff, dismiss: () => setEnded(undefined) },
     review, finish, replies: showHistory ? activity?.replies : undefined, queueChange: warning, pendingReplies: following && !warning ? activity?.pending : undefined, sendNow: delivery?.now };

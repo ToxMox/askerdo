@@ -56,6 +56,9 @@ function located(command, search, env, platform) {
 const started = (command, home, env, platform, login) => located(command, folders(home, env, platform).search, env, platform) ??
   (platform === 'darwin' && !command.includes('/') ? located(command, login(env).split(':').filter(isAbsolute), env, platform) : null);
 
+// Any other command, looked for in the same places.
+export const findProgram = (command, { home, env = {}, platform = process.platform, login = loginPath }) => started(command, home, env, platform, login);
+
 // The program npm's launcher would start, found the way the package's own bin/codex.js finds it.
 function packaged(script, platform) {
   const [maker, system] = isWindows(platform) ? ['pc-windows-msvc', 'win32'] : ['apple-darwin', 'darwin'], program = programName(platform);

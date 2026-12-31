@@ -1,4 +1,4 @@
-// Opt-in check of the T3 version notice in a disposable, mounted T3 checkout:
+// Opt-in check of the notices for a new T3 and a new AskerDo in a disposable, mounted T3 checkout:
 // node integration/t3/ui/version-check.mjs <checkout> [shots folder]. Offline: every request but the page aborts.
 // Stock T3 session atoms feed the panel, so a switch here follows the same path as a restarted T3. T3's own toasts show the
 // build of a matching window, from a build.json in a scratch folder.
@@ -70,10 +70,11 @@ const fixture = `
   function Panel({ origin, platform }) {
     const dock = { ...useDock('version'), id: 'panel' };
     useEffect(() => { dock.toggle(); }, []);
-    const config = useAtomValue(atoms.initialConfigValueAtom(id)), [follows, follow] = useState();
+    const config = useAtomValue(atoms.initialConfigValueAtom(id)), [follows, follow] = useState(), [release, offer] = useState();
     window.follow = follow;
+    window.release = found => offer(found && { ...found, update: async () => { window.pressed = (window.pressed ?? 0) + 1; } });
     return <div className="@container/ado flex h-dvh flex-col"><Workspace dock={dock} model="Fixture" working={false} context={null}
-      active={false} agents={0} compacting={false} limits={null} connection={follows && { kind: 'missing', label: 'No track', title: 'No track', detail: '', warning: false, follows }} version={localVersion(${JSON.stringify(expected)}, origin, platform, config)} /></div>;
+      active={false} agents={0} compacting={false} limits={null} connection={(follows || release) && { kind: 'missing', label: 'No track', title: 'No track', detail: '', warning: false, follows, release }} version={localVersion(${JSON.stringify(expected)}, origin, platform, config)} /></div>;
   }
   window.show = (dark, origin = 't3code://app', platform = 'Win32') => {
     const html = document.documentElement, vars = APP_THEME_VARIABLES;
@@ -198,6 +199,48 @@ try {
   await page.evaluate(() => window.show(false, 'https://t3.example'));
   await notice.waitFor({ state: 'detached' });
   assert.equal(await panel.locator('[data-askerdo-version]').count(), 0);
+
+  // A newer AskerDo (lib/t3-release.mjs), in each state its server names. Only one that can go ahead has a button for it.
+  await connect(expected);
+  await page.evaluate(() => window.show(false));
+  const facts = { version: '0.12.0', page: 'https://github.com/ToxMox/askerdo/releases/tag/v0.12.0', notes: ['AskerDo in T3 says when a new version is out and installs it when you press Update.',
+    'Questions keep their place in the list after an answer, and a long one folds to its first lines so that the next one stays in view on a small window.', 'The panel opens faster on a long thread.'] };
+  const releases = { available: {}, download: { state: 'working', step: 'download', had: 61e6, total: 158e6 }, install: { state: 'working', step: 'install' },
+    failed: { at: 1, says: 'The connection was lost during the download.' }, board: { board: { at: 'nas:17440', runs: '0.11.2', needs: '0.12.0' } }, owner: {} };
+  await panel.getByRole('button', { name: /^Back to / }).click();
+  const offer = (name, more) => page.evaluate(found => window.release(found), { ...facts, state: name, ...releases[name], ...more });
+  const release = panel.locator('[data-askerdo-release]:visible'), named = name => release.getByRole('button', { name, exact: true });
+  for (const [name, buttons] of Object.entries({ available: ['Update', 'Close'], download: [], install: [], failed: ['Try again', 'Close'], board: ['Close'], owner: ['Close'] })) {
+    await offer(name);
+    await release.waitFor();
+    assert.deepEqual(await release.getByRole('button').evaluateAll(all => all.map(el => el.getAttribute('aria-label') ?? el.textContent)), buttons, name);
+    for (const dark of [false, true]) for (const width of [238, 438, 900]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.evaluate(d => window.show(d), dark);
+      assert.ok(await release.evaluate(el => [el, ...el.querySelectorAll('*')].every(one => one.closest('.line-clamp-2') || one.scrollWidth <= one.clientWidth + 1 || getComputedStyle(one).display === 'inline')), name + ' overflows at ' + width);
+      if (shots) { await page.waitForTimeout(150); await panel.screenshot({ path: resolve(shots, 'release-' + name + '-' + (dark ? 'dark' : 'light') + '-' + width + '.png') }); }
+    }
+  }
+  await offer('available', { notes: ['<b>one</b>'] });
+  assert.ok((await release.innerText()).includes('<b>one</b>'), 'the release page is drawn as plain text');
+  await named('Update').click();
+  assert.equal(await page.evaluate(() => window.pressed), 1);
+  // Closed, it stays away until the next version, but a failure of a later press is said.
+  await named('Close').click();
+  assert.equal(await release.count(), 0);
+  await offer('failed');
+  await named('Close').click();
+  await offer('available');
+  assert.equal(await release.count(), 0);
+  await offer('available', { version: '0.12.1' });
+  await named('Update').waitFor();
+  await named('Close').click();
+  // Help still has it, for a later mind.
+  await page.setViewportSize({ width: 438, height: 700 });
+  await panel.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Help', exact: true }).click();
+  await named('Update').waitFor();
+  await page.evaluate(() => window.release(undefined));
 
   // The build of a matching window, from its first part to the reload that brings it.
   const toasts = page.locator('[data-slot="toast-title"]'), build = page.locator('[data-askerdo-build]');

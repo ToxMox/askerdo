@@ -1,5 +1,5 @@
 // Shared by the desktop renderer replays: pinned T3 server and production client in a
-// disposable, hidden Electron 44.10.1 driven step by step, with the companion, readers and board
+// disposable, hidden Electron 44 driven step by step, with the companion, readers and board
 // verbs from the checkout or from verified private copies of the installed board package and frontend.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -136,7 +136,7 @@ function steppedDesktop(config, permissions, extend) {
   app.commandLine.appendSwitch('disable-background-networking');
   registerDesktopSchemePrivilegesSync();
   app.whenReady().then(async () => {
-    if (process.versions.electron !== '44.10.1' || !token) throw new Error();
+    if (!process.versions.electron.startsWith('44.') || !token) throw new Error();
     const csp = makeDesktopContentSecurityPolicy({ scheme: DESKTOP_PRODUCTION_SCHEME });
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
       '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',

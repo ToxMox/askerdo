@@ -16,7 +16,7 @@ import { replaceOnce } from './private-companion.mjs';
 const repo = resolve(import.meta.dirname, '../../..');
 const files = [
   'tray/Cargo.toml', 'tray/Cargo.lock', 'tray/build.rs', 'tray/rust-toolchain.toml',
-  'tray/.cargo/config.toml', 'assets/app.ico',
+  'tray/.cargo/config.toml', 'assets/app.ico', 'lib/mac-chips.mjs',
   ...['main', 'saved','selection','desktop','package','runtime','job','process','transport','windows','mac'].map(n => 'tray/src/t3/' + n + '.rs'),
   ...['native','companion','finish-terminal','store','review'].map(n => 'integration/t3/release/' + n + '.mjs'),
 ];
@@ -36,7 +36,9 @@ function deriveProfile(code) {
   // USERPROFILE is replaced for every process inside the private desktop.
   // Windows expands LocalAppData relative to that profile too. Bind the
   // actual, independently pinned application directory before that change.
-  const installation = join(process.env.LOCALAPPDATA, 'Programs/t3code');
+  // The finish check can name another T3 than the installed one.
+  const pair = process.env.ASKERDO_FINISH_PAIR && JSON.parse(process.env.ASKERDO_FINISH_PAIR);
+  const installation = pair ? dirname(pair.app) : join(process.env.LOCALAPPDATA, 'Programs/t3code');
   assert.match(installation, /^[A-Za-z]:\\[^"\r\n]*$/);
   assert.equal(realpathSync.native(installation), installation);
   return replaceOnce(code, current, `fn paths() -> Result<[PathBuf; 6], ()> {

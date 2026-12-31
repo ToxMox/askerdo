@@ -400,6 +400,14 @@ export const PC_SETTINGS = Object.freeze({
     changes: 'After T3 updated, this PC asks this builder and takes the window only when it carries the signature of the key in this line. When the builder is off or has no window for this T3, a PC looks again later, and one with Follow T3 updates on makes its own after 20 minutes. Empty asks GitHub.',
     example: { kind: 'text', text: 'http://<server>:17490#<key>, the line the builder prints as it starts.' },
   },
+  /* the look alone; nothing installs without the press */
+  t3NewVersion: {
+    kind: 'choice', values: ['off', 'on'], def: 'on', pc: true, label: 'New AskerDo versions', takes: 't3',
+    line: 'Whether AskerDo in T3 looks for a newer AskerDo and tells you.',
+    changes: "On asks AskerDo's page on GitHub twice a day for its newest version and sends nothing about you or this PC. When there is a newer one, the panel says so with what changed and an Update button, and nothing on this PC changes until you press it. Off does not ask and says nothing. It works on Windows and on a Mac, with the AskerDo package for T3.",
+    choices: { off: 'off', on: 'on' },
+    example: { kind: 'values', values: { off: 'You look at the releases page yourself and run the newer file.', on: 'The panel says AskerDo 0.12.0 is out. A press on Update installs it, and T3 reloads once.' } },
+  },
 });
 /* when a saved value takes effect, by the settings' `takes` family; replyPc is a reply option with no board */
 export const TAKES_EFFECT = Object.freeze({
@@ -1090,7 +1098,7 @@ export function withPcRows(rows, config, { board } = {}) {
   for (const [key, spec] of Object.entries(PC_SETTINGS)) {
     const v = config[key] === undefined ? spec.def : config[key];
     const row = { ...shapeOf(key, spec, board), value: spec.kind === 'secret' ? (v ? 'set' : 'not set') : v, layer: 'pc', record: null, profile: null };
-    if ((key === 'queue' && !board) || key === 'boardBackups' || key === 'boardContainer' || key === 'answerPresses' || key === 'pluginUpdates' || key === 't3Connect' || key === 't3Build' || key === 't3Builder') Object.assign(row, { editable: true, changed: !same(v, spec.def) });
+    if ((key === 'queue' && !board) || key === 'boardBackups' || key === 'boardContainer' || key === 'answerPresses' || key === 'pluginUpdates' || key === 't3Connect' || key === 't3Build' || key === 't3Builder' || key === 't3NewVersion') Object.assign(row, { editable: true, changed: !same(v, spec.def) });
     else Object.assign(row, { editable: false, why: key === 'queue' ? "a board PC's queue is hub, set by the join" : 'set by the join', changed: false });
     out.push(row);
   }

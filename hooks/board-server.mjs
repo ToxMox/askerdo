@@ -46,6 +46,7 @@ import { hasT3, isMachineName, machinesHere, machineStamp, ownMachine, t3Home } 
 import { ownerOf } from '../lib/t3-owner.mjs';
 import { callerIn, ownEnv, settle } from '../lib/t3-owner-move.mjs';
 import { followedHere, startUpdateWatch } from '../lib/t3-update.mjs';
+import { newReleases } from '../lib/t3-release.mjs';
 import { handleT3Project } from '../lib/t3-project.mjs';
 import { handleT3Tool, landedHandoff } from '../lib/t3-tools.mjs';
 import { createRulesDoor, t3Record, userTyped } from '../lib/t3-rules.mjs';
@@ -158,6 +159,7 @@ let t3Rules = null;
 let t3Started = null;
 let t3Typed = null;
 let t3On = false;
+let t3Releases = null;
 /* the panel's own key, renewed while this runs; the server's secret also opens the command line */
 const panelKeys = createPanelKeys({ save: ({ key, until }) => {
   /* the server that takes over has its own file by now */
@@ -363,7 +365,7 @@ function watchLag() {
 const t3Dir = () => t3DirOf(root);
 function threadsHere() {
   return createThreads({ later: () => t3Later, board: () => localBoard, dir: threadsDir(root), own: () => machinesHere(t3Home()),
-    box: async (owner, line) => localBoard.box(owner, line), follows: () => followedHere(root), taken: (thread) => void t3Chats.joined(thread),
+    box: async (owner, line) => localBoard.box(owner, line), follows: () => followedHere(root), releases: () => t3Releases, taken: (thread) => void t3Chats.joined(thread),
     reader: (thread) => t3Chats?.state(thread), health: (body) => t3Chats.request({ op: 'health', ...body }), log: (s) => appendLog(root, s) });
 }
 
@@ -451,6 +453,7 @@ function followT3() {
     t3On = true;
     t3Rules = t3RulesDoor();
     startUpdateWatch(root);
+    t3Releases = newReleases(root);
   }
   if (t3On) panelKeys.renew();
 }

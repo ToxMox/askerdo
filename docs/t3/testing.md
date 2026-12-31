@@ -9,6 +9,7 @@ Run the smallest check that can catch what you changed.
 |A view or a card|That view's check in a mounted build, below|
 |What a thread sends or receives|[The finish check](#the-finish-check)|
 |The installer|[install-profile.mjs](../../integration/t3/lab/install-profile.mjs), on scratch profiles|
+|How a new AskerDo version is found or installed|[new-version-profile.mjs](../../integration/t3/lab/new-version-profile.mjs), on a scratch profile with a server in GitHub's place|
 |Several files, or you are not sure|[Only what a change can break](#only-what-a-change-can-break)|
 |The T3 version|[pack.mjs with `--nightly`](nightly.md#move-to-the-next-nightly), which runs every panel check|
 |The guide or these pages|`node scripts/run-tests.mjs test/guide-t3.test.mjs`|

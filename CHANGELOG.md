@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-31
+
+- **AskerDo in T3 says when a new version is out, with an Update button.** The panel shows what changed. A press downloads the file, checks who signed it, updates the plugin for Claude Code first where the PC has it, and installs it. T3's window reloads once and threads keep running. When a step fails, the panel says why and offers Try again, and the version you have keeps working. Each PC waits for its own press. The setting `t3NewVersion` turns the look off ([guide](docs/t3/install.md#a-new-askerdo-version)).
+- **`/askerdo resume TR-12` works as the first message of a new T3 thread.** It is the line a handoff gives you, and a new thread refused it. It goes out as "Pick up TR-12", with the words you add, for every provider.
+- **A newer AskerDo on this PC wins over later T3 screens of an older one.** `askerdo-t3 update` offered the package with the latest T3 screens, even when it held an older AskerDo.
+- **AskerDo asks for a board update only when the board's code changed.** After a release that left it alone, a PC still read "update the board", though an update would have changed nothing.
+
 ## 0.11.2 - 2026-12-31
 
 - **AskerDo's screens follow T3 Code Nightly 7071.** T3 changed how it tells which of a thread's agents are gone, so no screens could be made for it. The panel reads it the way each T3 version tells it, and earlier versions keep working.

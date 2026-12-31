@@ -147,6 +147,8 @@ export type ProjectClient = {
   // Only on the user's press. A track this thread has is parked first.
   pickUp(track: ProjectTrack): Promise<PickupReply>;
   activity(scope: "project" | "all"): Promise<ActivityRow[]>;
+  // Installs this newer AskerDo on this PC. A second press finds the first one at work.
+  update(version: string): Promise<unknown>;
   look(since: LookCursor | null): Promise<(LookCursor & { new: number; started: number; done: number }) | undefined>;
 };
 

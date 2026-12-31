@@ -4321,7 +4321,7 @@ function paneBuild($: any, tab: PaneTab, cols: any, surface: string, now: number
   /* Right now on the desktop while chosen; on the terminal, which has no views pair, under the lines */
   if (graphOpen && heldId && (surface === 'desktop' ? view.now : true)) gm = { ...gm, now: nowModel($, (am && am.rows) || []) }
   return Object.assign(m, { b, hm, sm: statusOf($), openQ: qm.cards.map((c: any) => c.id), gm, graphOpen,
-    line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion), drift: driftHome(), font: appFont.line })
+    line: standLine(heldNow(), gm), am, bm, versions: versionWords(ownVersion($), band.near && band.near.boardVersion, own.needs), drift: driftHome(), font: appFont.line })
 }
 
 /* the desktop header's picture at this draw's width, from the status row's model (its mark and parts),
@@ -6527,11 +6527,13 @@ function cardActions($: any, pick: QuestionsActions['pick'], end: QuestionsActio
 const firstUsage: { asked?: boolean; reading?: any } = {}
 
 /* this PC's plugin version for the mark's card and Home, read once (no seam: it is shown, not compared) */
-const own: { asked?: boolean; version?: string; repo?: string } = {}
+const own: { asked?: boolean; version?: string; repo?: string; needs?: string } = {}
 function ownVersion($: any): string {
   if (!own.asked) {
     own.asked = true
-    void Promise.resolve($.fs.read($.plugin.root + '/.claude-plugin/plugin.json')).then((t: any) => {
+    const needs = Promise.resolve($.fs.read($.plugin.root + '/board-code.json')).then((t: any) => String(JSON.parse(String(t)).board || '')).catch(() => '')
+    void Promise.all([$.fs.read($.plugin.root + '/.claude-plugin/plugin.json'), needs]).then(([t, board]: any[]) => {
+      own.needs = board
       const j = JSON.parse(String(t))
       own.version = String(j.version || '')
       /* the Guide tab's links go to the repository the manifest names */

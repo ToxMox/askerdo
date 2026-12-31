@@ -54,7 +54,7 @@ const gaps: Record<ReturnType<typeof trackRead>, [string, string]> = {
   none: ["This thread has no track", line + "The ones below are what this project has."],
   far: ["The tracks show on the " + sys.other + " that runs this thread", line + "This window cannot read them now."],
   unconnected: ["AskerDo has no board for this thread", line + "AskerDo Help says how to put this " + sys.pc + " on one."],
-  draft: ["This thread has not started", line + "It can take one after its first message."],
+  draft: ["This thread has not started", line + "Its first message can pick one up, like: Pick up TR-12."],
   reading: ["Reading this thread's track", "It shows here with the next read."],
   away: [boardAway, "Whether this thread holds a track is not known until the board answers. It comes back by itself."],
 };

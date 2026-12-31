@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useWindow } from "./t3Parts";
 import type { Dock } from "./Band";
-import { readCommand, remaining, type Command, type TypedPick } from "./commands";
+import { firstMessage, readCommand, remaining, type Command, type TypedPick } from "./commands";
 import type { Delivery } from "./delivery";
 import { finishHeld, type Panel } from "./desktop";
 import type { PanelData } from "./panelContext";
@@ -236,6 +236,8 @@ export function useCommands(host: CommandHost) {
     const command = readCommand(draft.prompt), { dock, local, composer } = latest.current;
     // T3's own open question takes whatever is typed.
     if (!command || !dock || composer()?.answeringPendingUserInput) return false;
+    const first = dock.newDraft && !running.current ? firstMessage(command) : undefined;
+    if (first && draft.put(draft.prompt, first)) return false;
     if (!local && !["view", "help", "refuse", "ask"].includes(command.do)) return false;
     if (running.current) { draft.say("info", "Still working on your last command"); return true; }
     const { chat } = dock, say = draft.say;

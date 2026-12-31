@@ -38,13 +38,16 @@ export type Letting = { action: "handoff" | "park" | "pickup"; track?: string; a
 export type DroppedRow = { id: string; version: number; name: string; kind?: QuestionRow["kind"]; ask?: string; takenBack?: { reason: string; at?: number; stands?: { id: string; name?: string } } };
 export type Over = { reason: "taken" | "finished" | "dropped" | "handed" | "released"; track: string; name?: string; at?: number; by?: Who; parked?: boolean };
 type Track = Omit<Panel["track"], "inHand"> & { version: number; since?: number; workstream?: string; workstreamName?: string; path: string };
+// A newer AskerDo than the one installed on this PC, or the update to it at work. `at`: when it failed.
+export type Release = { version: string; state: "available" | "working" | "failed" | "board" | "owner"; notes?: string[]; page?: string; step?: string; had?: number; total?: number;
+  says?: string; at?: number; board?: { at: string; runs: string; needs: string } };
 export type ThreadView = {
   v: number; thread: string; owner?: string; live: boolean; now: number; at: { board?: number; t3?: number };
   board: "ready" | "away" | "none"; host: { here?: boolean; pc?: string; known?: boolean };
   // What is in the way, and what the user can do about it.
   notice?: { is: string; says: string }; saved?: SavedRow[];
   // This PC makes the window for a new T3 by itself. says: why the one for that T3 is not here.
-  follows?: { t3?: string; says?: string }; letting?: Letting;
+  follows?: { t3?: string; says?: string }; letting?: Letting; release?: Release;
   track: Track | null; working: { id: string; name: string; state: "running" | "unconfirmed"; who: Who; elsewhere?: true }[];
   questions: QuestionRow[]; asleep: SleepRow[]; answers: AnswerRow[]; dropped: DroppedRow[]; typed: TypedRow[];
   agents: (Who & { state: string; ended?: number; tasks: { id: string; name: string }[] })[];

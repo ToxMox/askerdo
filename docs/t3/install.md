@@ -100,12 +100,41 @@ This page writes `askerdo-t3` for either one:
 
 |To|Run|
 |-|-|
-|Update or repair|The newer file from the [releases page](https://github.com/ToxMox/askerdo/releases), or the same one again, also while the local server runs. `askerdo-t3 update` finds one that is on this PC already|
+|Update|**Update** in the panel when it says [a new version](#a-new-askerdo-version) is out|
+|Update by hand, or repair|The newer file from the [releases page](https://github.com/ToxMox/askerdo/releases), or the same one again, also while the local server runs. `askerdo-t3 update` finds one that is on this PC already|
 |Look for problems|`askerdo-t3 check`, or `check --json` for `{ problem, fix }` data|
 |Add a provider you installed later, or what **o** left out|`askerdo-t3 setup`|
 |Go back one version, or forward again|`askerdo-t3 go-back`|
 |Remove|`askerdo-t3 remove`|
 |Run an AskerDo command|`askerdo-t3 run list`|
+
+### A new AskerDo version
+
+Twice a day AskerDo asks its [releases page](https://github.com/ToxMox/askerdo/releases) on GitHub for the newest version. It sends nothing about you or this PC. When there is a newer one, the panel says so, with the first points of what changed and a link to all of them. Nothing on the PC changes until you press **Update**.
+
+|Button|What it does|
+|-|-|
+|**Update**|Installs that version on the PC whose T3 shows the panel. Your other PCs each say it themselves and wait for a press there|
+|**Close**|Puts the notice away until the next version. **Help** in the panel keeps it, with its button|
+
+After the press the panel shows each step, also when you close T3 or open it again meanwhile. A second press, or one in another T3 window, joins the update at work.
+
+1. It downloads the file for this computer, about 160 MB, and needs 2.5 GB free while it works.
+2. It compares the size and the checksum with the releases page, and has Windows or macOS confirm that the file comes from the maker of the AskerDo you have. A file that fails is deleted.
+3. Where this PC has AskerDo's plugin for Claude Code, it updates that first, with `claude plugin update askerdo@askerdo`.
+4. It installs, within the list of files you approved at the first setup. T3's window reloads once, and your threads keep running.
+
+When a step fails, the panel says what happened and offers **Try again**. The version you have keeps working. Some things need you first:
+
+|The panel says|What to do|
+|-|-|
+|Update your board first|Your board runs on another machine or in Docker, and this version needs a newer one. [Upgrade it](../guide/board-setup.md#upgrade), and **Update** shows up|
+|AskerDo's plugin for Claude has to be updated first, or could not be|Run `claude plugin update askerdo@askerdo` in a terminal, start Claude once, then press **Try again**|
+|The package changes files you have not approved yet|Run the file it names yourself. It shows its list and asks|
+|It needs a later T3 Code|Let T3 update itself, then press **Try again**|
+|AskerDo runs from a development copy|Nothing. Whoever keeps that copy updates it|
+
+To stop the look, run `askerdo-t3 run settings set t3NewVersion off`, or change **New AskerDo versions** in AskerDo's settings.
 
 ### After a T3 update
 
@@ -129,7 +158,7 @@ You can put a package in that folder before T3 updates. It waits until T3 is at 
 
 A package in the folder you last ran one from, such as Downloads, is only offered by `update` and `check`. A browser can save a file there without asking you.
 
-AskerDo never downloads a newer AskerDo by itself. After a T3 update it downloads only the window that fits the AskerDo you have, from its [page on GitHub](https://github.com/ToxMox/askerdo/releases/tag/t3-windows), and takes it only with the right signature. `askerdo-t3 run settings set t3Build off` stops that.
+AskerDo downloads a newer AskerDo only when you press **Update**. After a T3 update it downloads only the window that fits the AskerDo you have, from its [page on GitHub](https://github.com/ToxMox/askerdo/releases/tag/t3-windows), and takes it only with the right signature. `askerdo-t3 run settings set t3Build off` stops that.
 
 If this PC also has the AskerDo plugin or a checkout, that copy runs the local server that watches for the update. Keep it up to date too.
 
@@ -147,7 +176,7 @@ First choose **View**, **Restore Bundled Frontend** in T3, then close T3 and run
 
 |On Windows|On a Mac|What|
 |-|-|-|
-|`%LOCALAPPDATA%\AskerDo-T3`|`~/.askerdo/AskerDo-T3`|AskerDo's own commands, the copy of Node and the record of this setup|
+|`%LOCALAPPDATA%\AskerDo-T3`|`~/.askerdo/AskerDo-T3`|AskerDo's own commands, the copy of Node, the record of this setup, and what the look for a new version found|
 |`%LOCALAPPDATA%\AskerDo-T3-Development`|`~/.askerdo/AskerDo-T3-Development`|The panel T3 loads, and the AskerDo connector|
 |`~/.askerdo/t3`|The same|The hooks and tools threads use, and the first bytes of each file it edited|
 |Codex `config.toml` and `hooks.json`, Antigravity `mcp_config.json` and `hooks.json`|The same|AskerDo's entries, only for a provider in use here|
@@ -194,6 +223,7 @@ Run `askerdo-t3 check`. It changes nothing, marks what stops AskerDo with STOP a
 |A Codex or Antigravity thread does not know AskerDo|Start a new thread. If you answered **o** or added the provider later, run `askerdo-t3 setup`|
 |On a Mac, the first AskerDo command of an Antigravity thread fails|Let the thread run it again outside its sandbox. Antigravity's sandbox cannot see `~/.claude`|
 |The setup names an AskerDo copy that is older than this version|Update that copy, then start Claude Code once|
+|The panel says a new version is not installed|Read why there and press **Try again**. `update.log` in the first folder under [What it changes](#what-it-changes) has the details|
 |The setup stopped halfway|Run the file again. It puts the earlier version back first|
 
 For questions and tracks, see [When the two disagree](../guide/t3.md#when-the-two-disagree).

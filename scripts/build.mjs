@@ -1,10 +1,12 @@
 /* Writes the generated docs and stamps: docs/guide/reply-rules.md whole from the
  * contract builder, docs/guide/cli.md below its marker from the CLI's own help,
  * and server/version.json, the plugin version the board server carries wherever
- * it runs. --check rebuilds and compares against the committed files instead of
+ * it runs. board-code.json names the release that last changed the board's code,
+ * so no PC is told to update a board that would stay the same. --check rebuilds and compares against the committed files instead of
  * writing. */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { pluginRoot, pluginVersion } from '../lib/node-helpers.mjs';
 import { CLI_MARKER, cliReferenceBody } from './build-cli-ref.mjs';
 import { rulesPage } from './build-rules-ref.mjs';
@@ -19,10 +21,22 @@ if (at < 0) {
   process.exit(1);
 }
 
+/* What server/Dockerfile copies, without the stamps. Written once per version: a later edit belongs to the next one. */
+function boardCode() {
+  const now = read(join(pluginRoot, 'board-code.json')), was = now ? JSON.parse(now) : {};
+  if (was.release === version) return now;
+  const hash = createHash('sha256'), root = join(pluginRoot, 'server');
+  for (const file of readdirSync(root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(root, join(e.parentPath, e.name)).replaceAll('\\', '/')).sort())
+    if (!['version.json', 'build.json'].includes(file)) hash.update(file + '\0').update(readFileSync(join(root, file), 'latin1').replaceAll('\r\n', '\n') + '\0');
+  const code = hash.digest('hex');
+  return JSON.stringify({ release: version, board: was.code === code ? was.board : version, code }, null, 2) + '\n';
+}
+
 const outputs = [
   ['docs/guide/reply-rules.md', rulesPage()],
   ['docs/guide/cli.md', cliNow.slice(0, at + CLI_MARKER.length) + '\n' + cliReferenceBody()],
   ['server/version.json', JSON.stringify({ version }, null, 2) + '\n'],
+  ['board-code.json', boardCode()],
 ];
 
 if (process.argv.includes('--check')) {

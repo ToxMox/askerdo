@@ -13,7 +13,7 @@ import { tempDir } from './helpers/sandbox.mjs';
 
 const healthy = {
   env: { ASKERDO_BOARD_URL: 'http://board.test:8080', ASKERDO_BOARD_TOKEN: 't' }, platform: 'win32',
-  root: '/store', config: { queue: 'hub', boardUrl: 'http://board.test:8080' }, version: '0.8.13', replaced: false, device: 'pc-two',
+  root: '/store', config: { queue: 'hub', boardUrl: 'http://board.test:8080' }, version: '0.8.13', needs: () => '0.8.13', replaced: false, device: 'pc-two',
   exists: () => true, identity: () => ({ port: 17435, secret: 's' }), place: () => null,
   health: async () => ({ ok: true, version: '0.8.13' }), token: async () => 'ok',
   ping: async () => ({ listening: true, mine: true, version: '0.8.13', tray: 'up' }), checkout: () => null, claude: () => true,

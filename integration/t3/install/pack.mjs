@@ -28,7 +28,7 @@ const app = file => /^(bin|lib|server|hooks|skills|assets|integration|templates|
     && (!file.startsWith('integration/t3/lab/') || file.endsWith('/long-track.mjs')) || nativeSources.includes(file)
   || /^scripts\/(mod-[^/]+|depth-marker|drift|check-handoff)\.mjs$/.test(file)
   || /^docs\/(question-file|guide\/[^/]+|t3\/install)\.md$/.test(file)
-  || ['LICENSE', 'README.md', 'CHANGELOG.md', 'compose.yaml', 'board-shipped.json'].includes(file);
+  || ['LICENSE', 'README.md', 'CHANGELOG.md', 'compose.yaml', 'board-code.json', 'board-shipped.json'].includes(file);
 
 // What a Mac needs besides, to compile the two programs and to pack.
 const making = file => app(file) || /^(tray|integration\/t3\/install)\//.test(file) || ['scripts/build-tray.mjs', 'scripts/check-t3-signed.mjs', 'docs/t3/mac.md', 'docs/t3/packaging.md'].includes(file);

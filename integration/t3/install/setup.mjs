@@ -27,6 +27,8 @@ import { chosenFolder, panelReceipt, places, programs, readPc, samePlace, T3_PUB
 import { installedCommand, treeHashes } from './files.mjs';
 import { powershell } from './powershell.mjs';
 import { builderLines, endBuild, follow, followLines } from './follow.mjs';
+import { installNewest } from './newest.mjs';
+import { newerRelease } from '../../../lib/t3-release.mjs';
 import { copyText, its, mac, networkNote, press, runPackage, signIn, signInNote, usersOf } from './system.mjs';
 import { appAround, bestPackage, sources } from './updates.mjs';
 
@@ -597,6 +599,8 @@ async function check(flags) {
       { state: 'note', text: 'T3 is not using this panel yet.', next: 'Press ' + press('K') + ' in T3, type custom frontend, choose Configure and enter ' + folder });
     const newer = pc.t3 && await bestPackage(at, data, pc.t3);
     if (newer) lines.push({ state: 'note', text: 'A newer package that fits T3 is on this ' + its.pc + ': ' + newer.file, next: 'To install it run ' + inShell('update') });
+    const out = newerRelease(at.local);
+    if (out) lines.push({ state: 'note', text: 'AskerDo ' + out.version + ' is out.', next: 'Press Update in the AskerDo panel in T3, or take the file from ' + out.page });
     lines.push(...followLines(at, pc.t3, data), ...await builderLines());
     const listed = kind => [...pc.lines, ...lines].filter(line => line.state === kind).map(({ text, next }) => ({ problem: text, fix: next ?? null }));
     const problems = listed('stop');
@@ -609,6 +613,10 @@ async function check(flags) {
     say('', problems.length ? problems.length + ' to fix, marked STOP.' : 'Everything AskerDo installed is in order.');
   } finally { release(); }
 }
+
+// For newest.mjs: every other setup is over and put right, and a way back no longer holds later packages.
+async function settled() { const release = await busy(); try { await settle(true); } finally { release(); } }
+function unhold() { const data = state(); if (data.hold) { delete data.hold; store(data); } }
 
 // Looks for a package that brings the panel closer to the T3 running here. The package's own setup does the rest.
 async function update(flags) {
@@ -742,6 +750,8 @@ async function main(args) {
   if (verb === 'check') return check(flags);
   if (verb === 'go-back') return back(flags);
   if (verb === 'update') return update(flags);
+  // A press on Update in T3 starts this, not a person at a prompt.
+  if (verb === 'newest') return installNewest(at, { settled, unhold });
   if (verb === 'remove') return remove(flags);
   if (verb === 'setup') return setup(flags);
   return say(...HELP);

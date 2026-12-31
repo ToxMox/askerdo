@@ -107,6 +107,7 @@ The board links each commit to the task it belongs to, and a review task (labell
 |`t3Connect`|Connect T3 threads: `off` or `on`|`off`|
 |`t3Build`|Follow T3 updates: `off`, `ready` or `on`|`ready`|
 |`t3Builder`|T3 window builder: its address and key|empty: the one on GitHub|
+|`t3NewVersion`|New AskerDo versions: `off` or `on`|`on`|
 
 `boardBackups` is where a board this PC hosts is copied each day, keeping the newest 30. Empty means `~/.claude/askerdo/board-host/backups/`, beside the database; a folder in OneDrive, Dropbox or on a NAS share keeps the copies off this PC. It takes a full folder path, creates the folder, and refuses one this PC cannot write (`Board backups folder must be a folder this PC can write, and <folder> is not (<why>)`), writing nothing. `settings unset boardBackups` goes back to the folder beside the database. Copies the board makes before a schema change stay beside the database whatever this says, so a board whose folder is offline still starts. A PC whose board runs elsewhere makes no copies: the board's host keeps its own ([Backups, export and the integrity check](board-setup.md#backups-export-and-the-integrity-check)).
 
@@ -119,6 +120,8 @@ The board links each commit to the task it belongs to, and a review task (labell
 `t3Build` says how this PC gets the AskerDo window for a new T3 version. At `ready` it takes the finished one from AskerDo's page on GitHub, checks its signature and installs it, and never builds. `on` is your yes, on this PC alone, for AskerDo to download T3's public source and the packages its build needs when there is still no finished window after 20 minutes, and to make and check the window itself. T3's windows reload once when it is in, and until then the present window stays. `off` ends a running build and deletes what it kept. It needs the [AskerDo package for T3](t3.md), on Windows or on a Mac.
 
 `t3Builder` names a builder on your own server, asked in place of the one on GitHub. It is one line, the address and the key the builder signs with, as the builder prints it when it starts. After T3 updated, this PC takes the finished window from there and refuses one that key did not sign. When the builder is off or has none, the PC looks again later, and one with `t3Build` at `on` makes its own after 20 minutes. It does nothing while `t3Build` is `off`, and `settings unset t3Builder` asks GitHub again.
+
+`t3NewVersion` says whether AskerDo in T3 looks for a newer AskerDo. At `on` it asks AskerDo's page on GitHub twice a day and sends nothing about you or this PC. The panel then says when a newer version is out, and [installs it when you press **Update**](../t3/install.md#a-new-askerdo-version). At `off` it does not ask and says nothing. It is for a PC with the AskerDo package for T3, on Windows or a Mac.
 
 `boardContainer` names a Docker board on this PC; configure sets it to `askerdo` when it starts one. The first session start of each day then runs the board's own backup inside that container, into its backups volume, keeping the newest 30. A day Docker or the container is not running goes without a copy, with a line in the log. It takes a container name; `settings unset boardContainer` stops the copies.
 

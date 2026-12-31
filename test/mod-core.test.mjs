@@ -908,6 +908,9 @@ test('the mark names this PC\'s version in both shapes; the board is behind only
   assert.match(versionWords('0.8.10', '0.8.9').behind, /0\.8\.9.*0\.8\.10/);
   assert.match(versionWords('0.8.10', '0.8.8').board, /0\.8\.8/);
   for (const board of ['0.8.10', '0.9.0', 'unknown', undefined]) assert.equal(versionWords('0.8.10', board).behind, '', String(board));
+  /* a release that left the board's code alone asks for no board update; an older board still needs one */
+  assert.equal(versionWords('0.8.10', '0.8.8', '0.8.8').behind, '');
+  assert.match(versionWords('0.8.10', '0.8.7', '0.8.8').behind, /0\.8\.7/);
   /* behind only on an older shipped commit; a commit off the record or none at all never nags */
   const { commitWords } = await import('../lib/mod-core.mjs');
   const shipped = [{ commit: '86b0d444' }, { commit: '2c5a27a0' }];

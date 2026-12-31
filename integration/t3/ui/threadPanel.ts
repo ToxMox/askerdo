@@ -144,6 +144,7 @@ export function threadClient(door: Door, ref: ThreadRef, folder: () => string | 
       if (reply.status === "ask-thread" || reply.status === "saved" || reply.status === "waiting") return reply;
       return { status: "refresh" };
     },
+    update: version => press("update", { version }),
     activity: scope => door.call("activity", ref, { scope }),
     look: async since => await door.call("activity", ref, { since }) ?? undefined,
   };

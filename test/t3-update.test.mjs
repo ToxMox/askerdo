@@ -3,15 +3,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { launcher, macLauncher, programHead } from '../integration/t3/install/files.mjs';
 import { canCompile, installerProgram } from '../integration/t3/install/release.mjs';
 import { seal } from '../integration/t3/install/package.mjs';
 import { endTree } from '../integration/t3/install/system.mjs';
 import { bestPackage, ownPackages } from '../integration/t3/install/updates.mjs';
 import { builderLines, follow, nextStep } from '../integration/t3/install/follow.mjs';
+import { ASKERDO_PUBLISHER } from '../integration/t3/install/check.mjs';
+import { sameMaker, take as takeFile } from '../integration/t3/install/newest.mjs';
 import { offered, readyWindow } from '../integration/t3/install/ready.mjs';
 import { nextWindow } from '../integration/t3/builder/builder.mjs';
 import { outdated, patiently, tells } from '../integration/t3/builder/github.mjs';
@@ -19,6 +21,8 @@ import { newKey, publicOf, signed, windowName } from '../integration/t3/builder/
 import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
 import { pcDir } from '../lib/node-helpers.mjs';
+import { packageHome, packageNode, programFilesOf } from '../lib/places.mjs';
+import { newReleases, releaseFile, releaseOf, updateFile } from '../lib/t3-release.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 import { image } from './helpers/t3-native-image.mjs';
 
@@ -51,6 +55,73 @@ test('after a T3 update the closest package that T3 can run is taken, and only o
   data.hold = true;
   assert.equal(await pick(6720, { auto: true }), null);
   assert.equal(await pick(6720), 'early');
+
+  // A newer AskerDo goes before a later window of an older one, and without asking only where it brings later screens too.
+  delete data.hold;
+  Object.assign(data.current, { id: '0.12.0-aaaaaaaa-bbbbbb' });
+  put(at.packages, '0.11.2-aaaaaaaa-bbbbbb', 6700);
+  put(at.packages, '0.12.1-aaaaaaaa-bbbbbb', 6656);
+  for (const old of [join(from, 'downloaded.cmd'), join(at.packages, 'kept.cmd'), join(at.packages, 'early.exe')]) rmSync(old);
+  assert.deepEqual([await pick(6700), await pick(6700, { auto: true })], ['0.12.1-aaaaaaaa-bbbbbb', null]);
+});
+
+test('a press on Update starts one update, takes only the file the release promises, and only from the maker of the AskerDo in use', async t => {
+  const home = tempDir('askerdo-t3-', t), id = '0.11.2-aaaaaaaa-bbbbbb', env = { ...process.env, ASKERDO_SANDBOX_HOME: home, ASKERDO_BOARD_URL: '' };
+  const local = programFilesOf(home), base = packageHome(local), setup = join(base, 'versions', id, 'integration/t3/install'), runs = join(home, 'runs');
+  if (process.platform === 'win32') env.LOCALAPPDATA = local;
+  for (const dir of [setup, dirname(packageNode(local))]) mkdirSync(dir, { recursive: true });
+  try { linkSync(process.execPath, packageNode(local)); } catch { copyFileSync(process.execPath, packageNode(local)); }
+  writeFileSync(join(setup, 'newest.mjs'), '');
+  writeFileSync(join(setup, 'setup.mjs'), "import { appendFileSync } from 'node:fs'; appendFileSync(" + JSON.stringify(runs) + ", process.argv[2] + ' ' + process.pid + '\\n'); setTimeout(() => {}, 5000);");
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.11.2' } }));
+
+  const bytes = Buffer.from('a package'), sha256 = createHash('sha256').update(bytes).digest('hex'), from = 'https://github.com/ToxMox/askerdo/releases/download/';
+  const name = 'AskerDo-for-T3-0.12.0-aaaaaaaa-bbbbbb.exe', body = '## What is new\n\n- **A list** with [a link](https://example.com)\n\n## Other\n\n- no';
+  const answer = { tag_name: 'v0.12.0', body, assets: [{ name, size: bytes.length, digest: 'sha256:' + sha256, browser_download_url: from + 'v0.12.0/' + name }] };
+  const found = releaseOf(answer, { platform: 'win32' });
+  assert.deepEqual(found.notes, ['A list with a link']);
+  assert.equal(releaseOf({ ...answer, tag_name: 't3-windows' }), null);
+  assert.equal(releaseOf({ ...answer, assets: [{ ...answer.assets[0], browser_download_url: 'https://example.com/' + name }] }, { platform: 'win32' }).file, undefined);
+
+  writeFileSync(releaseFile(local), JSON.stringify({ ...found, needs: '0.12.0', at: Date.now(), again: Date.now() + 3600000 }));
+  const window = async () => { const one = newReleases(home, env, { owned: () => false }); t.after(() => one.stop()); await one.look(); return one; };
+  const first = await window(), second = await window(), said = () => { try { return readFileSync(runs, 'utf8'); } catch { return ''; } };
+  assert.equal(first.here().state, 'available');
+  first.press('0.13.0');
+  assert.equal(first.here().state, 'available', 'only the version the user saw');
+  first.press('0.12.0');
+  for (const one of [first, second]) { assert.equal(one.here().state, 'working'); one.press('0.12.0'); }
+  for (let i = 0; !said() && i < 100; i++) await new Promise(done => setTimeout(done, 100));
+  await new Promise(done => setTimeout(done, 300));
+  const [, pid] = /^newest (\d+)\n$/.exec(said()) ?? assert.fail('started: ' + said());
+  // One that ended does not end the try after it.
+  writeFileSync(updateFile(local), JSON.stringify({ version: '0.12.0', state: 'failed', says: 'no', at: Date.now() }));
+  first.press('0.12.0');
+  process.kill(Number(pid));
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(second.here().state, 'working');
+  // Cut off, it says so and can be tried again.
+  writeFileSync(updateFile(local), JSON.stringify({ version: '0.12.0', state: 'working', step: 'install', pid: process.pid, at: Date.now() - 3600000 }));
+  assert.equal((await window()).here().state, 'failed');
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.12.0' } }));
+  assert.equal((await window()).here(), undefined);
+  assert.ok(!existsSync(updateFile(local)), 'installed by hand, nothing of the failed one stays');
+
+  const server = createServer((asked, answer) => answer.end(bytes)), file = join(home, name);
+  await new Promise(done => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const url = 'http://127.0.0.1:' + server.address().port;
+  for (const wrong of [{ sha256: 'c'.repeat(64) }, { size: 4 }]) {
+    await assert.rejects(takeFile({ url, size: bytes.length, sha256, ...wrong }, file));
+    assert.ok(!existsSync(file));
+  }
+  await takeFile({ url, size: bytes.length, sha256 }, file);
+  assert.deepEqual(readFileSync(file), bytes);
+
+  const mac = process.platform === 'darwin', by = (who, valid = true) => ({ valid, who: [who] }), ours = mac ? 'A'.repeat(10) : ASKERDO_PUBLISHER, other = mac ? 'B'.repeat(10) : ASKERDO_PUBLISHER.replace(/\d+$/, '1');
+  assert.ok(sameMaker(by(ours), [by(ours), by(ours)]));
+  for (const wrong of [by(other), by(ours, false), null]) assert.ok(!sameMaker(wrong, [by(ours), by(ours)]));
+  assert.ok(!sameMaker(by(other), [null, null]), 'one that names no maker trusts no other either');
 });
 
 test('a window this PC made from the AskerDo before never takes the place of the one the user installed', async t => {

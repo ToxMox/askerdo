@@ -72,7 +72,7 @@ Edit `CHANGELOG.md`: insert `## <x.y.z> - <yyyy-mm-dd>` and a blank line directl
 
 ### 6. Run the build
 
-The build stamps the plugin version into `server/version.json`, the version every board server reports, and regenerates the generated guide pages.
+The build stamps the plugin version into `server/version.json`, the version every board server reports, and regenerates the generated guide pages. It also writes `board-code.json`: the release that last changed `server/`. A PC asks for a board update only when its board is older than that.
 
 ```sh
 node scripts/build.mjs
@@ -83,7 +83,7 @@ node scripts/build.mjs
 Stage and commit by explicit path, after the maintainer's signature and its `Valid` check when step 4 applied. When step 4 applied, add `assets/askerdo-tray.exe` to both lists; when step 3 ran, add `tray/Cargo.toml`, `tray/Cargo.lock` and `assets/licenses/askerdo-tray.txt` too. The message body names what ships (the task ids) and the suite count.
 
 ```sh
-git add -- .claude-plugin/plugin.json .claude-plugin/marketplace.json CHANGELOG.md server/version.json && git commit -m "release: <x.y.z>" -- .claude-plugin/plugin.json .claude-plugin/marketplace.json CHANGELOG.md server/version.json
+git add -- .claude-plugin/plugin.json .claude-plugin/marketplace.json CHANGELOG.md server/version.json board-code.json && git commit -m "release: <x.y.z>" -- .claude-plugin/plugin.json .claude-plugin/marketplace.json CHANGELOG.md server/version.json board-code.json
 ```
 
 ## Verify
@@ -116,6 +116,7 @@ git log -1 --format=%s
 - `CHANGELOG.md`: the Unreleased section that becomes the release section.
 - `scripts/build.mjs`: stamps the version into `server/version.json` and writes the generated guide pages; `--check` compares.
 - `server/version.json`: the version every board server reports.
+- `board-code.json`: the release that last changed the board's code, written by the build.
 - `tray/src/`: a change here since the last release means the crate moves.
 - `tray/Cargo.toml`: the crate version, bumped only with a rebuilt exe.
 - `tray/Cargo.lock`: records the crate version, so it moves with it.
