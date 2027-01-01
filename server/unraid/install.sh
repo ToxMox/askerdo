@@ -4,7 +4,7 @@
 #   bash server/unraid/install.sh [--staging] [--new] [tag]
 # --new starts an empty board when the data folder holds no database yet.
 # A tag ending -<commit> (0.8.16-dev-86b0d444) or ASKERDO_COMMIT names the server tree's commit, which /health reports.
-# ASKERDO_PORT, ASKERDO_DATA_DIR, ASKERDO_BACKUP_DIR and ASKERDO_TZ set the app's values;
+# ASKERDO_PORT, ASKERDO_DATA_DIR, ASKERDO_BACKUP_DIR, ASKERDO_TZ and ASKERDO_NOTIFY_KEY set the app's values;
 # unset, a rerun keeps what the app's template holds, else the defaults below.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -32,6 +32,10 @@ PORT="${ASKERDO_PORT:-$(saved 17480)}"; PORT="${PORT:-$DEF_PORT}"
 DATA="${ASKERDO_DATA_DIR:-$(saved /data)}"; DATA="${DATA:-/mnt/cache/appdata/$SLUG}"
 BACKUPS="${ASKERDO_BACKUP_DIR:-$(saved /backups)}"; BACKUPS="${BACKUPS:-/mnt/user/backups/$SLUG}"
 TZONE="${ASKERDO_TZ:-$(saved TZ)}"; TZONE="${TZONE:-UTC}"
+# the key that opens the board's saved notification keys: made once, never printed
+NKEY="${ASKERDO_NOTIFY_KEY:-$(saved ASKERDO_NOTIFY_KEY)}"; NKEY="${NKEY:-$(head -c 32 /dev/urandom | base64 | tr -d '\n')}"
+# it goes into the template as it is, so nothing but base64 may pass
+case "$NKEY" in *[!A-Za-z0-9+/=]*) echo "the unlocking key (ASKERDO_NOTIFY_KEY) is not base64: clear it in the app's settings for a new one, or set 32 random bytes in base64" >&2; exit 1 ;; esac
 
 # the database sits on the pool path; a mistyped folder would start an empty board, so only --new makes one
 if [ ! -f "$DATA/askerdo.db" ]; then
@@ -55,7 +59,7 @@ docker build -f server/Dockerfile -t "$IMAGE" .
 chown -R --reference=. server
 
 sed -e "s#@NAME@#$NAME#g" -e "s#@IMAGE@#$IMAGE#g" -e "s#@PORT@#$PORT#g" -e "s#@DATA@#$DATA#g" \
-  -e "s#@BACKUPS@#$BACKUPS#g" -e "s#@TZ@#$TZONE#g" -e "s#@ICON@#http://$IP:$PORT/web/icon.png#g" \
+  -e "s#@BACKUPS@#$BACKUPS#g" -e "s#@TZ@#$TZONE#g" -e "s#@NOTIFYKEY@#$NKEY#g" -e "s#@ICON@#http://$IP:$PORT/web/icon.png#g" \
   server/unraid/askerdo.xml > "$TPL"
 # the Docker tab draws the cached icon, so it shows before the board first answers
 cp server/web/assets/icon.png "/var/lib/docker/unraid/images/$NAME-icon.png"

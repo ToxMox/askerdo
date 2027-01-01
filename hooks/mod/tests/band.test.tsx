@@ -301,6 +301,15 @@ describe('the band', () => {
     await pressAgain(ui, 'answer-106b')
     await w.clock.settle()
     expect([w.cliRuns().filter((r: any) => r.args[0] === 'answer').length, w.prompts.length]).toEqual([3, turns])
+    /* an answer that needs the user's words opens its card and saves nothing */
+    oneQuestion(w)
+    w.questions[0].kind = 'look'
+    w.marker += '+'
+    await w.clock.advance(15000)
+    await w.clock.settle()
+    await pressAgain(ui, 'answer-106b')
+    await w.clock.settle()
+    expect([w.cliRuns().filter((r: any) => r.args[0] === 'answer').length, w.prompts.length]).toEqual([3, turns])
     /* on a frozen band the press still saves, the closed line says so where the row was, and no turn starts */
     w.already = false
     oneQuestion(w)

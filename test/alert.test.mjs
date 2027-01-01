@@ -27,7 +27,7 @@ test('the request shape: kind and title are required, the rest has defaults', ()
   ]) {
     assert.ok(validateAlert(bad).error, JSON.stringify(bad));
   }
-  assert.equal(validateAlert({ kind: 'info', title: 'x'.repeat(300) }).value.title.length, 120);
+  assert.equal(validateAlert({ kind: 'info', title: 'x'.repeat(300) }).value.title.length, 300, 'the whole ask');
   assert.equal(validateAlert({ kind: 'info', title: 'x', where: 'w'.repeat(300) }).value.where.length, 80);
   const files = validateAlert({ kind: 'info', title: 'x', files: [3, 3, 0, 1, 2, 4, 5, 6] }).value.files;
   assert.deepEqual(files, [3, 0, 1, 2, 4], 'deduped and capped at five');

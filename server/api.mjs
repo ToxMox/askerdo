@@ -21,6 +21,9 @@ import { withWorkers } from './verbs/runs.mjs';
 import { shownWorkers } from './verbs/graph.mjs';
 import { boardCommit, boardVersion } from './version.mjs';
 import { createWeb } from './web/index.mjs';
+import { createNotify } from './notify/engine.mjs';
+import { openKeys } from './notify/keys.mjs';
+import { reachableLink } from './notify/message.mjs';
 import { ONCE_PER_CHANGE, createReadPool, dearRead } from './read-pool.mjs';
 
 const BODY_MAX = 2 * 1024 * 1024;
@@ -365,6 +368,14 @@ function statusOf(e) {
 /* the board's pages that read the whole board; settings, sign in and the assets stay on its thread */
 const isPage = (path) => path === '/' || ['/ws/', '/r/', '/override/'].some((p) => path.startsWith(p)) || ['/needs-you', '/activity', '/rulings', '/search'].includes(path);
 
+/* The address this request came to. A TLS proxy in front says so; the PCs put a link on the address they called anyway. */
+function originOf(req) {
+  const tls = req.socket.encrypted || /^https$/i.test(String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim());
+  return (tls ? 'https://' : 'http://') + (req.headers.host || 'board');
+}
+/* The same for a phone's link, '' where only this machine can open it. */
+const addressOf = (req) => (req.headers.host ? reachableLink(originOf(req)).replace(/\/$/, '') : '');
+
 const BUSY = 'the board is busy: this read took over 5 s; try again';
 
 /* A reply for a caller that draws no to do (KINDS_HEADER): each one reads as a general question */
@@ -387,8 +398,9 @@ export const CLOCK_HEADER = 'x-askerdo-now';
    `clock` lets a request set the verbs' clock (test boards only); `web(req, res,
    ctx)` serves the pages and returns true when it answered: the board's own web
    views (server/web) unless a caller passes another, or null for none; `readPool` stands in for
-   the read threads (null for none). */
-export function createApi({ db, dataDir = null, archiveDir, timingsFile, backupsDir, clock = false, web, adminSecret = secret(), readPool, container } = {}) {
+   the read threads (null for none); `notify` is the notifications' { keyFile, key }, where their unlocking
+   key may be kept, and its sender's seams. */
+export function createApi({ db, dataDir = null, archiveDir, timingsFile, backupsDir, clock = false, web, adminSecret = secret(), readPool, container, notify: notifying = {} } = {}) {
   if (!db) throw new TypeError('createApi needs the database');
   /* the board's own pages can be drawn on a read thread; a caller's own web cannot */
   const ownWeb = web === undefined;
@@ -418,6 +430,19 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
   }
   const pool = readPool !== undefined ? readPool : createReadPool(file);
 
+  const { keyFile, key: unlockKey, ...seams } = notifying;
+  const notify = createNotify({
+    db, keys: openKeys({ dir: dataDir ? join(dataDir, 'private') : null, file: keyFile, setting: unlockKey }),
+    log: dataDir ? (line) => process.stderr.write(line + '\n') : () => {},
+    ...seams,
+    pcs: () => new Set([...clients].map((c) => c.device)),
+    /* no id, so it moves no cursor; an older PC ignores the frame */
+    push(data, device) {
+      const text = frame('notify', data);
+      for (const c of clients) if (device === undefined || c.device === device) c.res.write(text);
+    },
+  });
+
   function refreshed() {
     optimizedAt = sent;
     pool?.refresh?.();
@@ -445,6 +470,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
         for (const f of frames) if (f.seq > c.cursor) { c.res.write(f.text); c.cursor = f.seq; }
       }
     }
+    notify.rows(rows);
     return rows.length;
   }
 
@@ -565,11 +591,19 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     return undefined;
   }
 
+  /* A verb that waits (a Test's send) is answered when it is done, and holds no other call. */
   function timed(label, res, fn) {
     const t = performance.now();
+    let out;
+    try { out = fn(); } catch (e) { return answered(label, res, t, () => { throw e; }); }
+    if (out && typeof out.then === 'function') return out.then((v) => answered(label, res, t, () => v), (e) => answered(label, res, t, () => { throw e; }));
+    return answered(label, res, t, () => out);
+  }
+
+  function answered(label, res, t, result) {
     let status = 200;
     try {
-      const out = fn();
+      const out = result();
       send(res, 200, { ok: true, result: out === undefined ? null : out });
     } catch (e) {
       status = statusOf(e);
@@ -720,13 +754,12 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
             // also needs the heard frame, since it did not make the call.
             if (name === 'leasedWrite' && body.input?.operation === 'trackHeartbeat')
               return timed(name, res, () => told(call(name, body, device), null));
+            if (name === 'notifyView' && body.input?.here) notify.address(addressOf(req));
             return timed(name, res, () => call(name, body, device));
           }
           if (rest === 'login-link') {
             const l = newLoginLink(db, device, body.next);
-            /* a TLS proxy in front says so; the PCs put the link on the address they called anyway */
-            const tls = req.socket.encrypted || /^https$/i.test(String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim());
-            return send(res, 200, { ok: true, result: { url: (tls ? 'https://' : 'http://') + (req.headers.host || 'board') + l.path, expires: l.expires } });
+            return send(res, 200, { ok: true, result: { url: originOf(req) + l.path, expires: l.expires } });
           }
           if (rest === 'join-code') return send(res, 200, { ok: true, result: newJoinCode(db, device, body.device, nowOf(body)) });
         }
@@ -780,6 +813,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     server,
     pool,
     pump,
+    notify,
     clients,
     adminSecret,
     listen(port = 0, host = '127.0.0.1') {
@@ -801,6 +835,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     close() {
       closed = true;
       clearInterval(beat);
+      notify.close();
       if (pool) pool.close();
       if (web && web.close) web.close();
       for (const c of clients) c.res.end();

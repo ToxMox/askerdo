@@ -14,7 +14,7 @@ import type { PanelData, RecordSource } from "./panelContext";
 import { usePickup, type Pickup } from "./pickup";
 import { computerWith } from "./system";
 import { ComposerQuestion } from "./QuestionCard";
-import { deskStore, tellLate, type Desk } from "./questionDesk";
+import { deskStore, drafted, tellLate, type Desk } from "./questionDesk";
 import { hasQueuedReply, replyActivity, type ReplyProviders, type ReplyRoute, type SavedSubmission } from "./replyTrail";
 import { reviewSelection, type ReviewEligibility } from "./reviewSelection";
 import { finishSetup, type Read } from "./finishSetup";
@@ -222,7 +222,7 @@ export function useAskerDoView(selection: Scope | null, primary: boolean, getCom
     if (!composer.insertTextAtEnd((draft.trim() ? "\n\n" : "") + text, { ensureLeadingBoundary: false }))
       return "The composer is busy. Try again.";
     focusComposer?.();
-    return "Added to the draft. Review before sending.";
+    return drafted;
   }
 
   const box = host?.box;

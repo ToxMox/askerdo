@@ -59,7 +59,7 @@ Each record the import writes carries the label `import:<project>` and a ref to 
 - rule lines on a profile named for the project, held on the project. If that name is taken, Claude picks a free one and tells you which;
 - one history pointer per workstream: a knowledge record naming each folder that leaves the tree and the commit that holds it, with the `git show` command that reads it. A session reading a path under one of those folders is pointed at it. A later onboarding run that takes more folders out of the same workstream adds their lines to its pointer, with the commit that holds them.
 
-The write pauses this PC's notifications while it runs, an hour at a time and renewed for as long as it runs, and lifts the pause when it ends; a pause you change meanwhile stays as you set it. If the lift fails, Claude tells you; use Resume now on the tray menu or the notifications page.
+The write pauses notifications while it runs, for every PC on the board, an hour at a time and renewed for as long as it runs, and lifts the pause when it ends; a pause you change meanwhile stays as you set it. If the lift fails, Claude tells you; use Resume now on the tray menu or the notifications page.
 
 When the write is done, the import's tracks wait on the shelf for you to resume (`/askerdo resume`).
 

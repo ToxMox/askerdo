@@ -140,9 +140,9 @@ fn make(app: &Arc<App>, mtm: MainThreadMarker) {
     });
 }
 
-/* the drawn cards' label lines, the only text that changes with time */
+/* the drawn cards' ages, the only text that changes with time */
 fn labels(p: &Pop, now: SystemTime) -> Vec<String> {
-    p.layout.cards.iter().filter_map(|c| p.stack.get(c.key)).map(|a| popup::label_line(a, now)).collect()
+    p.layout.cards.iter().filter_map(|c| p.stack.get(c.key)).map(|a| popup::age(a, now)).collect()
 }
 
 /* Newest first, since the stack hangs from the top here: the shared layout picks what fits

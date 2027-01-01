@@ -9,6 +9,7 @@ import { UsageError, loadEntry, resolveRecord, theRecord } from './labels.mjs';
 import { WORK_KINDS, amendedStampFor, editKnowledge, editRecord, isImportFact, normalize, orderFront, sectionsOf, startedBy, withSection, withdrawnWhy } from './work.mjs';
 import { addHistory, historyRef, usedBy } from './history.mjs';
 import { closeOf, closeText, inScope } from './upkeep.mjs';
+import { TITLE_MAX } from '../notify/places.mjs';
 
 export const OVERRIDE_KINDS = Object.freeze(['fix', 'withdraw', 'scrub']);
 const SUMMARY_MAX = 200;
@@ -31,6 +32,7 @@ export const UNREACHED = Object.freeze([
   "other records' own text that quotes it (scrub each of them too)",
   "each PC's local caches and inbox files",
   'the transcripts of the sessions that saw it',
+  'the notifications already sent to a phone or a chat',
 ]);
 
 const hashOf = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -53,15 +55,17 @@ function cutterOf(text) {
   const flat = flatOf(text);
   const forms = [...new Set([text, flat])].filter((t) => t.trim().length >= SECRET_MIN);
   const whole = (s) => forms.reduce((x, t) => x.split(t).join(REMOVED), String(s));
-  const tail = (s) => {
-    if (!s.endsWith('...')) return s;
-    const head = s.slice(0, -3);
+  const tail = (s, dots) => {
+    if (!s.endsWith(dots)) return s;
+    const head = s.slice(0, s.length - dots.length);
     for (let n = Math.min(flat.length - 1, head.length); n >= SECRET_MIN; n--) {
-      if (head.endsWith(flat.slice(0, n))) return head.slice(0, -n) + REMOVED + '...';
+      if (head.endsWith(flat.slice(0, n))) return head.slice(0, -n) + REMOVED + dots;
     }
     return s;
   };
-  return { whole, line: (s) => tail(whole(s)), forms, flat };
+  /* a notification's own copy, cut with dots, with one dot sign, or at its full length with neither */
+  const told = (s) => { const w = whole(s); return tail(w, ['...', '\u2026'].find((d) => w.endsWith(d)) || (Array.from(w).length >= TITLE_MAX ? '' : '...')); };
+  return { whole, line: (s) => tail(whole(s), '...'), told, forms, flat };
 }
 
 function deepCut(v, f, skip) {
@@ -503,6 +507,18 @@ function bringBack(db, e, by, req, ctx) {
 /* Every live copy at once: the record, its journal, its history, its activity
    lines (the search index follows through the triggers). The originals are
    sealed SEAL_DAYS, and no line written here carries the text. */
+/* What was told or still waits to be, and a thread's name: copies nobody restores. The rows stay, since an alert
+   that waits is still to come and one that was sent is still taken back. */
+function scrubTold(db, c) {
+  const json = (s) => { const was = JSON.parse(s); const now = deepCut(was, c.told); return same(now, was) ? s : JSON.stringify(now); };
+  for (const r of db.stmt('SELECT id, title, outs FROM notify_sent').all()) {
+    const [title, outs] = [c.told(r.title), json(r.outs)];
+    if (title !== r.title || outs !== r.outs) db.stmt('UPDATE notify_sent SET title = ?, outs = ? WHERE id = ?').run(title, outs, r.id);
+  }
+  for (const r of db.stmt('SELECT id, seed FROM notify_due').all()) if (json(r.seed) !== r.seed) db.stmt('UPDATE notify_due SET seed = ? WHERE id = ?').run(json(r.seed), r.id);
+  for (const r of db.stmt('SELECT session, name FROM thread_names').all()) if (c.told(r.name) !== r.name) db.stmt('UPDATE thread_names SET name = ? WHERE session = ?').run(c.told(r.name), r.session);
+}
+
 function applyScrub(db, it, req, ctx) {
   const e = it.e;
   const rows = hitsOf(db, e, it.proposed.text);
@@ -513,6 +529,7 @@ function applyScrub(db, it, req, ctx) {
   for (const n of rows.notes) db.stmt('UPDATE notes SET body = ? WHERE id = ?').run(n.now, n.id);
   for (const h of rows.history) db.stmt('UPDATE history SET old = ?, new = ? WHERE id = ?').run(h.now.old, h.now.new, h.id);
   for (const a of rows.activity) db.stmt('UPDATE activity SET line = ? WHERE seq = ?').run(a.now, a.seq);
+  scrubTold(db, cutterOf(it.proposed.text));
   const fields = r ? r.now.fields : e.front;
   const until = stampNow(new Date(ctx.date.getTime() + SEAL_DAYS * DAY));
   const s = db.stmt('INSERT INTO seals (record, request, at, until, rows) VALUES (?, ?, ?, ?, ?)').run(e.key, req.id, ctx.at, until, JSON.stringify(rows));

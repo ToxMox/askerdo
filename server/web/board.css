@@ -283,7 +283,7 @@ details.asleep .hits li > div:first-child a { color: var(--ink); }
 .ba > div { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-tile); padding: 8px 10px; }
 @media (max-width: 640px) { .ba { grid-template-columns: minmax(0, 1fr); } }
 
-/* ---- the settings page, the approved mock's rules ---- */
+/* ---- the settings page ---- */
 .scope { margin: 0 0 20px; display: flex; flex-direction: column; gap: 8px; }
 .scopebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .scopebar .eyebrow { margin-right: 6px; }
@@ -436,6 +436,116 @@ button.chip.active:hover, .settings a.chip.active:hover { color: var(--sky-2); b
   .scopebar .eyebrow { flex: 1 1 100%; }
   .scopebar a { white-space: normal; border-radius: var(--r-ctl); }
   .sum { font-size: var(--fs-body); }
+}
+
+/* ---- the Notifications page ---- */
+.nt { max-width: 980px; margin: 0 auto; }
+.nt .lede { margin-bottom: 16px; }
+.nt .panel { margin: 0 0 16px; }
+.nt .panel h2 { margin-bottom: 4px; }
+.nt h3 { margin: 16px 0 2px; font-size: 14.5px; font-weight: 650; }
+.nt form { margin: 0; }
+.nt [hidden] { display: none; }
+.nt .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* with the script on a field saves as it is left, so its Save goes */
+.js .nt .nojs { display: none; }
+.nt .nf { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; max-width: 100%; }
+.nt .nf.wide { display: flex; flex: 1 1 100%; }
+.nt .nf.wide .fld { flex: 1 1 180px; max-width: 420px; }
+.nt .nf.wide textarea { flex: 1 1 100%; max-width: none; font-family: var(--font-mono); font-size: 13px; resize: vertical; }
+.nt select.fld { max-width: 100%; }
+.nt .fld option { background: #1c1c2c; color: #EAEDF5; }
+.nt b { font-weight: 600; color: var(--ink); }
+.nt a.gbtn { display: inline-block; line-height: inherit; }
+.nt a.gbtn[hidden] { display: none; }
+.nt .gbtn:disabled { opacity: 0.6; cursor: default; }
+.nt .nwarn { color: var(--red); border-color: var(--red-line); }
+.nt .note { margin: 10px 0 0; }
+.nt .note.ok { color: var(--sky-2); }
+.nt .nbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+.nt .nbar .tog { font-size: 15px; font-weight: 600; }
+.nt .nbar .bl { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); }
+.nt .nline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+.nt .nline .tog { color: var(--ink-2); text-align: left; }
+.nt .nnow { margin: 10px 0 0; font-size: 14px; color: var(--ink-2); }
+/* the table scrolls in its own box once the places outgrow a phone; what happened stays in view */
+.nt .mxw { overflow-x: auto; }
+.nt .mx { width: 100%; min-width: calc(120px + var(--n) * 54px); border-collapse: collapse; table-layout: fixed; }
+.nt .mx th { width: 84px; padding: 6px 4px 10px; vertical-align: bottom; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.nt .mx th > span:not(.sr) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt .mx th:first-child { width: auto; text-align: left; }
+.nt .mx svg, .nt .ic svg { display: block; margin: 0 auto 4px; width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nt .mx .off { opacity: 0.45; }
+.nt .mx td { border-top: 1px solid var(--line); padding: 8px 4px; text-align: center; }
+.nt .mx td:first-child { text-align: left; padding-left: 0; font-size: 14.5px; }
+.nt .mx td:first-child > span { display: block; font-size: 13px; color: var(--ink-2); }
+.nt .mx td:first-child > .eyebrow { display: inline; font-size: var(--fs-micro); color: var(--ink-3); }
+.nt .mx tr.grp td { border-top: 0; padding: 16px 0 5px; }
+.nt .mx tr.grp:first-child td { padding-top: 2px; }
+.nt .nck { position: relative; width: 22px; height: 22px; padding: 0; border-radius: 7px; border: 1px solid var(--line-2); background: var(--card); cursor: pointer; vertical-align: middle; }
+.nt .nck::before { content: ""; position: absolute; inset: -9px -12px; }
+.nt .nck:hover { border-color: var(--sky-line); }
+.nt .nck.on { background: var(--sky); border-color: var(--sky); }
+.nt .nck.on::after { content: ""; position: absolute; left: 7px; top: 3px; width: 5px; height: 10px; border: solid #04131d; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.nt :is(button, a, select, input, textarea):focus-visible { outline: 2px solid var(--sky-line); outline-offset: 2px; }
+.nt .npl { border: 1px solid var(--line); border-radius: var(--r-tile); background: var(--card); padding: 12px 14px; margin-top: 10px; }
+.nt .npl.open { border-color: var(--sky-line); }
+.nt .hd { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+.nt .ic { width: 34px; height: 34px; border-radius: 9px; background: var(--card-2); display: grid; place-items: center; }
+.nt .ic svg { margin: 0; }
+.nt .nm { font-weight: 650; overflow-wrap: anywhere; }
+.nt .nm small { font-weight: 500; font-size: 13px; color: var(--ink-3); margin-left: 4px; }
+.nt .sm { font-size: 13.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+.nt .ac { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nt .ac form { display: flex; }
+.nt .ft { font-size: 13px; color: var(--ink-3); margin: 8px 0 0; }
+.nt .npl > .ft { margin-left: 46px; }
+.nt .ft.ok b { color: var(--sky-2); }
+.nt .ft.bad { color: var(--red); }
+.nt .dimmed .ic, .nt .dimmed .tx { opacity: 0.5; }
+.nt .ned { margin-top: 12px; padding-top: 2px; border-top: 1px solid var(--line); }
+.nt .ner { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 6px 18px; padding: 11px 0; border-bottom: 1px solid var(--line); align-items: center; font-size: 14px; }
+.nt .ner:last-of-type { border-bottom: 0; }
+.nt .ner .k { font-weight: 600; }
+.nt .ner .k span { display: block; font-weight: 400; font-size: 13px; color: var(--ink-2); }
+.nt .ner .v { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); min-width: 0; }
+.nt .picks { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.nt .npk { font-size: 13px; font-weight: 600; padding: 3px 11px; border-radius: var(--r-chip); border: 1px solid var(--line); background: var(--card); color: var(--ink-2); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt .npk:hover { border-color: var(--line-2); color: var(--ink); }
+.nt .npk.on { color: var(--sky-2); border-color: var(--sky-line); background: var(--sky-bg); }
+.nt .npcr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.nt .npcr:first-child { border-top: 0; }
+.nt .npcr .w { min-width: 0; overflow-wrap: anywhere; }
+.nt .npcr small { color: var(--ink-3); font-size: 13px; margin-left: 8px; }
+.nt .npcr form { display: flex; gap: 20px; }
+.nt .npcr .tog { color: var(--ink-2); font-size: 13.5px; }
+.nt .nsnd { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px 28px; margin-top: 8px; font-size: 14px; }
+.nt .nsnd label { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.nt .nsnd label span { min-width: 0; }
+.nt .nsnd select { flex: 0 0 150px; }
+.nt .nsnd .gbtn { justify-self: start; }
+.nt .nmove { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 10px; padding: 10px 14px; border: 1px dashed var(--line-2); border-radius: var(--r-tile); font-size: 14px; color: var(--ink-2); }
+.nt .nmove > span:first-child { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.nt .nadd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--ink-2); }
+.nt .nlock { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0 0; font-size: 13.5px; color: var(--ink-2); }
+.nt .nlock > span { min-width: 0; overflow-wrap: anywhere; }
+.nt .nlock svg { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; stroke: var(--ink-2); fill: none; stroke-width: 1.8; }
+.nt .nlg { list-style: none; margin: 8px 0 0; padding: 0; }
+.nt .nlg li { display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(0, auto); gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.nt .nlg .w { overflow-wrap: anywhere; }
+.nt .nlg time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.nt .nlg .to { display: flex; flex-direction: column; align-items: flex-end; color: var(--sky-2); font-size: 13px; font-weight: 600; max-width: 320px; overflow-wrap: anywhere; }
+.nt .nlg .no { color: var(--ink-3); font-weight: 500; }
+@media (max-width: 640px) {
+  .nt .nbar .bl { margin-left: 0; }
+  .nt .mx th { width: 54px; font-size: 12px; padding-left: 2px; padding-right: 2px; }
+  .nt .mx td:first-child { padding-right: 8px; }
+  .nt .mx td:first-child, .nt .mx th:first-child { position: sticky; left: 0; z-index: 1; background: #1a1a25; }
+  .nt .hd { grid-template-columns: 34px minmax(0, 1fr); }
+  .nt .ac { grid-column: 2; }
+  .nt .ner { grid-template-columns: minmax(0, 1fr); }
+  .nt .nlg li { grid-template-columns: 68px minmax(0, 1fr); }
+  .nt .nlg .to { grid-column: 2; align-items: flex-start; max-width: none; }
 }
 
 /* ---- the settings map (#ad-focus): the approved settings-map demo on the house tokens ---- */

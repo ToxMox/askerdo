@@ -136,6 +136,10 @@ test('a press on Update starts one update, takes only the file the release promi
   // Screens that are not out end the update too, and it says so.
   builds({ state: 'waiting', waits: 1, again: Date.now() + 3600000 });
   assert.deepEqual([(await asked()).state, (await asked()).waits], ['installed', screens]);
+  const coming = (await asked()).says;
+  own({ done: Date.now() });
+  builds({ state: 'waiting', behind: true, waits: 1, again: Date.now() + 3600000 });
+  assert.deepEqual([(await asked()).state, (await asked()).says === coming, windowFollows(local).making], ['installed', false, undefined], 'screens that no builder makes are not promised');
   own({ done: Date.now() });
   writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.12.0', panel: { release: 'v' + screens } } }));
   assert.deepEqual([(await asked()).state, (await asked()).says], ['installed', undefined]);
@@ -405,6 +409,11 @@ test('a PC takes only a finished window the builder signed for its own AskerDo a
   assert.equal(await asked({ serves: ['b'.repeat(40)] }), 'older', 'it makes none for this AskerDo');
   assert.equal(await asked({ serves: [commit], making: { commit, t3: version, since: Date.now() } }), 'making');
   assert.equal(await asked({ serves: [commit], making: { commit, t3: version, since: Date.now() - 2 * 3600000 } }), null, 'that build was cut off');
+  const passed = { newest: t3(6746), older: [version], serves: [commit, 'b'.repeat(40)] };
+  assert.equal(await asked(passed), null, 'a T3 before the newest still gets one for the newest AskerDo');
+  assert.equal(await asked({ ...passed, older: [] }), 'behind');
+  assert.equal(await asked({ ...passed, serves: ['b'.repeat(40), commit] }), 'behind');
+  assert.equal(await asked({ ...passed, serves: ['b'.repeat(40)] }), 'older', 'it may not know this AskerDo yet');
   // The builder is still at it, so the PC waits for it.
   writeFileSync(join(web, 'builder.json'), JSON.stringify({ making: { commit, t3: version } }));
   setTimeout(() => offer(signed(facts, pem)), 100);
@@ -413,9 +422,9 @@ test('a PC takes only a finished window the builder signed for its own AskerDo a
   assert.equal(JSON.parse(readFileSync(list, 'utf8')).at(-1).release, release);
 });
 
-test('the builder makes the newest T3 once for each AskerDo it holds, and tries again only what can still work', async () => {
+test('the builder makes the newest T3 once for each AskerDo it holds, then the ones before it for the newest AskerDo, and tries again only what can still work', async () => {
   const now = 1e9, commit = 'a'.repeat(40), want = { commit, t3: t3(6733) }, older = 'b'.repeat(40);
-  const next = ({ failed, ...more } = {}) => nextWindow({ commits: [commit], t3: want.t3, made: [], failed: failed ? [failed] : [], ...more }, now);
+  const next = ({ failed, ...more } = {}) => nextWindow({ commits: [commit], t3s: [want.t3, t3(6720), t3(6710)], made: [], failed: failed ? [failed] : [], ...more }, now);
   assert.deepEqual(next(), want);
   assert.equal(next({ made: [windowName(commit, want.t3)] }), null);
   assert.equal(next({ failed: { ...want, again: now + 1 } }), null);
@@ -430,12 +439,18 @@ test('the builder makes the newest T3 once for each AskerDo it holds, and tries 
   assert.deepEqual(next(both), want, 'the newest AskerDo first');
   assert.deepEqual(next({ ...both, made: [windowName(commit, want.t3)] }), second, 'a PC may still run the one before');
   assert.deepEqual(next({ ...both, failed: { ...want, changed: true } }), second, 'one that fails holds no other');
-  const state = { serves: [commit, older] };
+  const before = { commit, t3: t3(6720) }, had = [windowName(older, before.t3)], all = [windowName(commit, want.t3), windowName(older, want.t3), ...had];
+  assert.deepEqual(next({ ...both, made: had }), want, 'the newest T3 comes before the older ones');
+  assert.deepEqual(next({ ...both, made: all }), before, 'an update takes no screens away, and 6710 had none');
+  assert.equal(next({ ...both, made: all, failed: { ...before, again: now + 1 } }), null);
+  assert.equal(next({ ...both, made: [...all.slice(0, 2), windowName(commit, before.t3)] }), null, 'only for the newest AskerDo');
+  const state = { serves: [commit, older], newest: want.t3 };
   assert.equal(tells(state, want), true, 'the newest AskerDo not made is worth a mail');
-  assert.equal(tells({ ...state, told: commit }, { ...want, t3: t3(6746) }), false, 'the next T3 fails for the same reason');
+  assert.equal(tells(state, before), false, 'a T3 before the newest is not');
+  assert.equal(tells({ ...state, newest: t3(6746), told: commit }, { ...want, t3: t3(6746) }), false, 'the next T3 fails for the same reason');
   assert.equal(tells(state, second), false, 'an older AskerDo is not');
   const day = 86400000, files = [[6700, 15], [6710, 13], [6733, 20]].flatMap(([one, days]) => ['json', 'tgz'].map(kind => ({ name: windowName(commit, t3(one)) + '.' + kind, created_at: new Date(30 * day - days * day).toISOString() })));
-  assert.deepEqual(outdated(files, want.t3, 30 * day), files.slice(0, 2), 'two weeks, and the one for the T3 of now stays');
+  assert.deepEqual(outdated(files, [want.t3], 30 * day), files.slice(0, 2), 'two weeks, and the one for the T3 of now stays');
 });
 
 test('a moment of trouble at GitHub does not end the run, and a real refusal does at once', async () => {

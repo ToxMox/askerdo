@@ -1,4 +1,4 @@
-import { ALargeSmall, AlarmClock, ArrowUpRight, Bot, CircleHelp, Copy, Ellipsis, GitBranch, History, Inbox, LoaderCircle, MessageCircleQuestion,
+import { ALargeSmall, AlarmClock, ArrowUpRight, Bell, Bot, CircleHelp, Copy, Ellipsis, GitBranch, History, Inbox, LayoutDashboard, LoaderCircle, MessageCircleQuestion,
   Milestone, Plug, Route, Search, SlidersHorizontal, X, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger, Popover, PopoverPopup, PopoverTrigger, ProjectIcon, useWindow } from "./t3Parts";
@@ -16,7 +16,7 @@ import { sys } from "./system";
 import { useBoardPage } from "./RecordLink";
 import { StateCard } from "./SessionCards";
 import type { Session } from "./sessionState";
-import { settingsPath, SETTINGS_COMMAND } from "./settingsMap";
+import { BOARD_COMMAND, NOTIFY_COMMAND, settingsPath, SETTINGS_COMMAND } from "./settingsMap";
 import { StateDot } from "./SharedParts";
 import type { WorkState } from "./stateColors";
 import { muted, pressable, rule } from "./styles";
@@ -96,33 +96,41 @@ function StateChip({ status, state, data }: { status: string; state: WorkState; 
 }
 
 
-// Settings live on the board's own page. A thread that cannot name its board gets the command that opens it.
-function useSettings() {
+// The pages of the board the header opens, each with the command that opens it signed in and what the notice calls it.
+const doors = { board: [BOARD_COMMAND, "Your board opens"], settings: [SETTINGS_COMMAND, "Settings open on your board"],
+  notifications: [NOTIFY_COMMAND, "Notifications are set on your board"] } as const;
+type Door = keyof typeof doors;
+
+// The board and its settings open in the browser. A thread that cannot name its board gets the command that opens the page.
+function useBoardDoor() {
   const data = usePanel();
   const { navigator } = useWindow();
   const page = useBoardPage(boardLocator(data));
   const [help, show] = useState<"command" | "copied" | "manual">();
-  async function open() {
+  const [to, aim] = useState<Door>("board");
+  const [command, opens] = doors[to];
+  async function open(next: Door) {
+    aim(next);
     if (!page.open) return show("command");
     show(undefined);
-    await page.open({ path: settingsPath(data.board?.panel.track.id) });
+    await page.open({ path: next === "board" ? "/" : next === "settings" ? settingsPath(data.board?.panel.track.id) : "/notifications" });
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(SETTINGS_COMMAND); show("copied"); } catch { show("manual"); }
+    try { await navigator.clipboard.writeText(command); show("copied"); } catch { show("manual"); }
   }
   const state = help ?? (page.state === "failed" ? "failed" : "ready");
   const text = { ready: "", failed: "The board did not answer. Try again, or run the command in " + sys.shell + ".",
-    command: "Settings open on your board. Run this command in " + sys.shell + " to open them signed in.",
+    command: opens + ", in the browser. Run this command in " + sys.shell + " to sign in.",
     copied: "Copied. Run it in " + sys.shell + ".", manual: "Copy this command and run it in " + sys.shell + "." }[state];
   const notice = text && <div role="status" data-askerdo-settings={state} className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-3 py-2">
     <span className="min-w-40 flex-1">{text}</span>
-    {state === "manual" && <code tabIndex={0} className="rounded bg-foreground/5 px-1.5 py-1 select-all wrap-anywhere">{SETTINGS_COMMAND}</code>}
-    {state === "failed" && <button type="button" className={pressable + " px-2 py-1 font-medium"} onClick={() => void open()}>Try again</button>}
+    {state === "manual" && <code tabIndex={0} className="rounded bg-foreground/5 px-1.5 py-1 select-all wrap-anywhere">{command}</code>}
+    {state === "failed" && <button type="button" className={pressable + " px-2 py-1 font-medium"} onClick={() => void open(to)}>Try again</button>}
     {state !== "copied" && state !== "manual" && <button type="button" className={pressable + " inline-flex items-center gap-1.5 px-2 py-1 font-medium"} onClick={() => void copy()}>
       <Copy aria-hidden="true" className="size-3" />Copy command</button>}
     <button type="button" aria-label="Dismiss" className={pressable + " p-1"} onClick={() => { show(undefined); page.dismiss(); }}><X aria-hidden="true" className="size-3.5" /></button>
   </div>;
-  return { open: () => void open(), opening: page.state === "opening", notice };
+  return { open: (next: Door) => void open(next), opening: page.state === "opening" ? to : undefined, notice };
 }
 
 export function PanelHeader({ name, track, project, status, state, data, count, blocking, band, page, turn, badge, showConnection, closeRef, close }: {
@@ -131,7 +139,7 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
   badge: ReactNode; showConnection: (() => void) | undefined; closeRef: RefObject<HTMLButtonElement | null>; close: () => void;
 }) {
   const { board, session, transition, sample, go, project: whole } = usePanel();
-  const settings = useSettings();
+  const door = useBoardDoor();
   const [timing, showTiming] = useState(false);
   const corner = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
@@ -166,6 +174,9 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
         <h2 className="sr-only">AskerDo</h2>
         <TrackSwitcher name={name} id={track} />
         <div ref={corner} className="flex shrink-0 items-center">
+          <Tooltip text="Open the board in your browser"><button type="button" data-askerdo-open-board="" aria-label="Open the board" aria-busy={door.opening === "board" || undefined}
+            className={iconButton + always} onClick={() => door.open("board")}>
+            {door.opening === "board" ? <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <LayoutDashboard aria-hidden="true" className="size-4" />}</button></Tooltip>
           {button("search", always)}
           {!sample && button("handoff")}
           <Popover open={timing && !!editor} onOpenChange={showTiming}>
@@ -178,9 +189,9 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
                 <TimingEditor key={kept.scope} controls={kept} context={session.context} compacting={session.compacting} /></Zoomed></div>}
             </PopoverPopup>
           </Popover>
-          <Tooltip text="Settings, on your board in the browser"><button type="button" aria-label="Settings" aria-busy={settings.opening || undefined}
-            className={iconButton + wideOnly} onClick={settings.open}>
-            {settings.opening ? <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <SlidersHorizontal aria-hidden="true" className="size-4" />}</button></Tooltip>
+          <Tooltip text="Settings, on your board in the browser"><button type="button" aria-label="Settings" aria-busy={door.opening === "settings" || undefined}
+            className={iconButton + wideOnly} onClick={() => door.open("settings")}>
+            {door.opening === "settings" ? <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" /> : <SlidersHorizontal aria-hidden="true" className="size-4" />}</button></Tooltip>
           <Menu>
             <Tooltip text={"Size of the text in this panel. " + sys.key + " and the wheel do it too"}><MenuTrigger ref={sizes} aria-label="Panel zoom" className={iconButton + wideOnly}>
               <ALargeSmall aria-hidden="true" className="size-4" /></MenuTrigger></Tooltip>
@@ -196,7 +207,8 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
               {!sample && <MenuSeparator />}
               <ZoomItems />
               <MenuSeparator />
-              <MenuItem onClick={settings.open}><SlidersHorizontal aria-hidden="true" />Settings<ArrowUpRight aria-hidden="true" className="ms-auto size-3.5" /></MenuItem>
+              <MenuItem onClick={() => door.open("settings")}><SlidersHorizontal aria-hidden="true" />Settings<ArrowUpRight aria-hidden="true" className="ms-auto size-3.5" /></MenuItem>
+              <MenuItem onClick={() => door.open("notifications")}><Bell aria-hidden="true" />Notifications<ArrowUpRight aria-hidden="true" className="ms-auto size-3.5" /></MenuItem>
               <MenuItem onClick={() => visit("help")}><CircleHelp aria-hidden="true" />Help</MenuItem>
             </MenuPopup>
           </Menu>
@@ -211,6 +223,6 @@ export function PanelHeader({ name, track, project, status, state, data, count, 
       </div>
       {!sample && <HealthChip project={whole} />}
     </div>
-    {settings.notice}
+    {door.notice}
   </>;
 }

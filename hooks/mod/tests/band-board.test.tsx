@@ -356,6 +356,24 @@ describe('toasts and the alert', () => {
     expect(w.toasts.length).toBe(1)
   })
 
-  /* spec, a session waiting on you: once a turn, never for an agent's turn, an onboarding run or a turn whose question alerted */
-
+  /* a session waiting on you: once a turn, in its own words, and over once the user types */
+  test('a turn that ends with a question to the user is told with its words, and taken back at the next prompt', COLD_START, async ($: any, on: any) => {
+    const w = world(on)
+    w.boardUrl = BOARD
+    await start($, w)
+    const alerts = () => w.fetches.filter((f: any) => f.body.kind === 'needs-you')
+    const settles = () => w.fetches.filter((f: any) => f.url.endsWith('/api/alert/settle'))
+    await $.turn.start({ text: 'work', turnId: 't1' })
+    await $.turn.complete({ answer: 'The poster is laid out.\n\n\u{1F64B} **Needs you:** May I order the matte paper?', durationMs: 5, isAborted: false, turnId: 't1', reason: 'answer' })
+    await w.clock.settle()
+    expect(alerts().map((f: any) => [f.body.session, f.body.says])).toEqual([['sess-1', 'May I order the matte paper?']])
+    expect(settles().length).toBe(0)
+    await $.prompt.submit({ text: 'yes, order it' })
+    await w.clock.settle()
+    expect(settles().map((f: any) => f.body)).toEqual([{ session: 'sess-1' }])
+    /* an agent's turn waits on the session, never on the user */
+    await $.turn.complete({ answer: '\u{1F64B} Needs you: more paper?', durationMs: 5, isAborted: false, turnId: 't2', reason: 'answer', agentId: 'ag-1' })
+    await w.clock.settle()
+    expect(alerts().length).toBe(1)
   })
+})

@@ -326,9 +326,14 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
 type Host = ReturnType<typeof useAskerDo>;
 const Open = createContext<Host | null>(null);
 
+// T3's message box has the color of the cards that scroll behind it. They fade into the page just before it, and a shadow and a
+// light edge lift it off them.
+const lifted = "[&_[data-slot=composer-shell]]:rounded-2xl [&_[data-slot=composer-shell]]:[--chat-composer-outline:color-mix(in_srgb,var(--foreground)_16%,transparent)]! " +
+  "[&_[data-slot=composer-shell]]:shadow-[0_0_0_1px_var(--background),0_0_22px_8px_var(--background),0_0_44px_6px_rgb(0_0_0/18%)] " +
+  "dark:[&_[data-slot=composer-shell]]:shadow-[0_0_0_1px_var(--background),0_0_22px_8px_var(--background),0_0_44px_6px_rgb(0_0_0/55%)]";
 // The chat and the panel beside it, inside T3's own row.
 export function AskerDoRoom({ on, children }: { on: Host; children: ReactNode }) {
-  return <div data-askerdo-room={on.room} className="relative flex min-h-0 min-w-0 flex-1 @container/ado">
+  return <div data-askerdo-room={on.room} className={"relative flex min-h-0 min-w-0 flex-1 @container/ado " + lifted}>
     <div className="relative flex min-h-0 min-w-0 flex-1">
       <Open value={on}><ChatRecords value={on.records}><Strip value={on.strip}><Rings value={on.rings}><Commands value={on.commands}>{children}</Commands></Rings></Strip></ChatRecords></Open>
       {on.panel}

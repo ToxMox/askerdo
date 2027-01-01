@@ -16,9 +16,14 @@ services:
       TZ: ${ASKERDO_TZ:-UTC}
       # the board reports its container's name, so each PC's docker exec hints name it
       ASKERDO_CONTAINER: askerdo
+      # the key that opens the board's saved notification keys, on a volume apart from the data
+      ASKERDO_NOTIFY_KEY_FILE: /key/notify-key
+    # makes that key when it is missing; the board starts either way
+    command: ["sh", "-c", "node /app/server/notify-key.mjs /key/notify-key; exec node /app/server/cli.mjs serve"]
     volumes:
       - askerdo-data:/data
       - askerdo-backups:/backups
+      - askerdo-key:/key
     restart: unless-stopped
     stop_grace_period: 10s
 
@@ -29,3 +34,5 @@ volumes:
     name: askerdo-data
   askerdo-backups:
     name: askerdo-backups
+  askerdo-key:
+    name: askerdo-key

@@ -17,7 +17,7 @@ let openDb, migrate, maint;
 const { timingRow, timingSummary } = await import('./timings.mjs');
 
 const USAGE = 'usage: cli.mjs <migrate | import <store> | export <dir> | backup [--dir <dir>] | check | serve [--host <h>] [--settings <file>]'
-  + ' | token new <device> | token list | token revoke <device> | setup-code | kit <dir> [--port <n>] [--tz <zone>]'
+  + ' | token new <device> | token list | token revoke <device> | setup-code | kit <dir> [--port <n>] [--tz <zone>] | kit <dir> --update'
   + ' | timings [--file <log>] | restore [<date | file>] | rehearse <store> [--kept <pc data dir>] [--pc <name>] | help> [--db <file>] [--port <n>]\n';
 
 const HELP = USAGE + [
@@ -26,6 +26,8 @@ const HELP = USAGE + [
   'setup-code   a fresh setup code from the running board while no PC is on it (the old one stops working)',
   'kit <dir>    write a folder a Docker host builds the board from: server/, compose.yaml, README.txt;',
   "             --port is the port PCs reach (17480), --tz the zone (this PC's); on the host: docker compose up -d --build",
+  'kit <dir> --update   bring a kit that is there to this release: its server/, and the unlocking key when it has none;',
+  '             its port, zone, folders and other settings stay',
   "token ...    a device token made, listed or revoked on the board itself (the first PC's fallback)",
   'backup, export, check   the upkeep, through the running board when one is up',
   'restore      put a dated backup (or a file) back as the database; the board must be stopped',
@@ -85,7 +87,7 @@ function backupsFrom(settings, backups) {
 async function serve(db, { port, host, dataDir, backups, settings }) {
   const { createApi, newSetupCode, setupCodeText } = await import('./api.mjs');
   const api = createApi({ db, dataDir, backupsDir: backupsFrom(settings, backups), archiveDir: process.env.ASKERDO_ARCHIVE || undefined,
-    container: process.env.ASKERDO_CONTAINER });
+    container: process.env.ASKERDO_CONTAINER, notify: { keyFile: process.env.ASKERDO_NOTIFY_KEY_FILE, key: process.env.ASKERDO_NOTIFY_KEY } });
   let at;
   try {
     at = await api.listen(port, host);
@@ -116,9 +118,18 @@ async function main(argv) {
   try { adminSecret = readFileSync(join(dataDir, ADMIN_SECRET_FILE), 'utf8').trim(); } catch {}
   if (cmd === 'help' || Object.hasOwn(a, 'help')) { process.stdout.write(HELP); return 0; }
   if (cmd === 'kit') {
-    if (!a._[1]) { process.stderr.write(USAGE); return 2; }
-    const { writeKit } = await import('./kit.mjs');
-    const k = writeKit(a._[1], { port: a.port || 17480, tz: a.tz });
+    const update = Object.hasOwn(a, 'update');
+    const dir = a._[1] || a.update;
+    if (!dir) { process.stderr.write(USAGE); return 2; }
+    const { updateKit, writeKit } = await import('./kit.mjs');
+    if (update) {
+      const u = updateKit(dir);
+      process.stdout.write('updated the board kit in ' + u.dir + '; its settings are as they were\n'
+        + (u.key ? '' : 'its compose.yaml has no ASKERDO_PORT line to put the unlocking key beside, so add this under environment and run this again: ' + u.line + '\n')
+        + 'on the Docker host, docker compose up -d --build in that folder starts it\n');
+      return 0;
+    }
+    const k = writeKit(dir, { port: a.port || 17480, tz: a.tz });
     process.stdout.write('wrote the board kit to ' + k.dir + ': port ' + k.port + ', time zone ' + k.tz
       + (k.zoneNamed ? '' : " (this PC's; --tz <Area/City> names another)") + '\n'
       + 'copy the folder to the Docker host and run docker compose up -d --build in it; docker compose logs board then shows the setup code for the first PC\n');

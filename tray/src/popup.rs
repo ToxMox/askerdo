@@ -55,6 +55,10 @@ const SMALL: Style = Style::new(12, 400);
 const PICK: Style = Style::new(13, 400);
 const PICK_NAME: Style = Style::new(13, 600);
 const PILL: Style = Style::new(13, 600);
+/* who asks, above the title of a card that was handed names, and a blocker's */
+const LEAD: (Style, i32) = (Style::new(14, 700), 20);
+const LEAD_BIG: (Style, i32) = (Style::new(16, 700), 22);
+const STRONG: Style = Style::new(12, 600);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -162,11 +166,54 @@ pub struct File {
     pub name: String,
 }
 
+/* Who an alert is from, in the names of the frame's `whereNames`; each may be empty. */
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Who {
+    pub thread: String,
+    /* the track's number, then its name */
+    pub track_id: String,
+    pub track: String,
+    pub project: String,
+    /* "T3" or "Claude", and the PC the thread runs on */
+    pub app: String,
+    pub pc: String,
+    /* what woke a snoozed question */
+    pub woken: String,
+}
+
+impl Who {
+    fn full_track(&self) -> String {
+        joined(&[&self.track_id, &self.track], " ")
+    }
+
+    /* the card's first line: the thread, else the track, else the project; empty draws the
+       card without names */
+    pub fn lead(&self) -> String {
+        [self.thread.clone(), self.full_track(), self.project.clone()].into_iter().find(|s| !s.is_empty()).unwrap_or_default()
+    }
+
+    /* the track's own line, where the track does not lead */
+    fn has_track_line(&self) -> bool {
+        !self.thread.is_empty() && !self.full_track().is_empty()
+    }
+
+    /* the project, where it does not lead, then the app and its PC */
+    fn from(&self) -> (&str, String) {
+        let leads = self.thread.is_empty() && self.full_track().is_empty();
+        (if leads { "" } else { &self.project }, joined(&[&self.app, &self.pc], " on "))
+    }
+}
+
+fn joined(parts: &[&str], with: &str) -> String {
+    parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(with)
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Alert {
     pub kind: Kind,
     pub title: String,
-    /* the context line: the sender's names where given, else its `where` */
+    pub who: Who,
+    /* the context line of a card without names: the sender's line, else its `where` */
     pub place: String,
     /* a question's recommended option, by name; empty for none */
     pub pick: String,
@@ -179,8 +226,13 @@ pub struct Alert {
     pub t3: bool,
     /* the local T3 chat's title, drawn only on a T3 card; empty for none */
     pub t3_title: String,
+    /* the link that opens the thread a card without a question is about, where this PC
+       runs it; empty for none */
+    pub chat: String,
     /* the question the card is about, empty for none: a retract names it */
     pub question: String,
+    /* the thread's wait the card is about, empty for none: a retract names it */
+    pub wait: String,
     pub files: Vec<File>,
     pub sound: String,
 }
@@ -261,12 +313,12 @@ impl Stack {
         Some(self.items.remove(at).alert)
     }
 
-    /* A question settled elsewhere takes every card about it, blockers too;
-       returns how many left. */
-    pub fn retract(&mut self, question: &str) -> usize {
+    /* A question settled elsewhere, or a wait that ended, takes every card about it,
+       blockers too; returns how many left. */
+    pub fn retract(&mut self, about: &str) -> usize {
         let before = self.items.len();
-        if !question.is_empty() {
-            self.items.retain(|i| i.alert.question != question);
+        if !about.is_empty() {
+            self.items.retain(|i| i.alert.question != about && i.alert.wait != about);
         }
         before - self.items.len()
     }
@@ -328,6 +380,11 @@ pub struct CardBox {
     /* the body with its outline; the tail hangs below it */
     pub card: Rect,
     pub tail: Rect,
+    /* who asks, the track, and the project, app and PC with the age: a card with names */
+    pub lead: Option<Rect>,
+    pub track: Option<Rect>,
+    pub from: Option<Rect>,
+    /* the kind of news: under the title on a card with names, else the first line */
     pub label: Rect,
     /* what happened, line by line */
     pub title: Vec<(Rect, String)>,
@@ -344,7 +401,7 @@ pub struct CardBox {
 impl CardBox {
     fn down(&mut self, by: i32) {
         let lines = self.title.iter_mut().map(|(r, _)| r);
-        let rows = [&mut self.names, &mut self.pick, &mut self.action, &mut self.board, &mut self.files].into_iter().flatten();
+        let rows = [&mut self.lead, &mut self.track, &mut self.from, &mut self.names, &mut self.pick, &mut self.action, &mut self.board, &mut self.files].into_iter().flatten();
         for r in [&mut self.card, &mut self.tail, &mut self.label, &mut self.close].into_iter().chain(lines).chain(rows) {
             r.t += by;
             r.b += by;
@@ -415,7 +472,24 @@ pub fn corner(work: Rect, gap: i32, wins: &[AppWin], zone: i32) -> (i32, i32, St
 /* the line of names: a T3 card's chat title, then where the alert is from */
 pub fn names_line(a: &Alert) -> String {
     let chat = if a.t3 { a.t3_title.as_str() } else { "" };
-    [chat, &a.place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(DOT)
+    joined(&[chat, &a.place], DOT)
+}
+
+/* the line under the title of a card with names: the kind of news, the question's number
+   and what woke it */
+pub fn state_line(a: &Alert) -> String {
+    let woken = if a.who.woken.is_empty() { String::new() } else { format!("woken by {}", a.who.woken) };
+    joined(&[a.kind.label(), &a.question, &woken], DOT)
+}
+
+/* a title's lines at most: the whole question where the card says who asks */
+fn lines_of(a: &Alert) -> usize {
+    match (!a.who.lead().is_empty(), a.blocking) {
+        (true, true) => 7,
+        (true, false) => 5,
+        (false, true) => 3,
+        (false, false) => 2,
+    }
 }
 
 /* One card with its top at 0, its title on `most` lines at most. */
@@ -429,7 +503,24 @@ fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBo
         let up = (reach * reach - (y - IN) * (y - IN)).max(0) as f32;
         TEXT_R.min(WIDTH - IN - up.sqrt() as i32 - 9)
     };
-    let mut y = PAD_T + LABEL_H + if a.blocking { 4 } else { 1 };
+    let named = !a.who.lead().is_empty();
+    let mut y = PAD_T;
+    let mut head = |there: bool, h: i32| {
+        there.then(|| {
+            y += h;
+            at(TEXT_X, y - h, end(y - h), h)
+        })
+    };
+    let lead = head(named, if a.blocking { LEAD_BIG.1 } else { LEAD.1 });
+    let track = head(named && a.who.has_track_line(), LABEL_H);
+    let from = head(named, LABEL_H);
+    let above = head(!named, LABEL_H);
+    y += match (named, a.blocking) {
+        (true, true) => 8,
+        (true, false) => 5,
+        (false, true) => 4,
+        (false, false) => 1,
+    };
     let mut right = end(y);
     let title = wrap(&a.title, px(right) - px(TEXT_X), px(TEXT_R) - px(TEXT_X), most, &|t: &str| m.width(t, style, s))
         .into_iter()
@@ -446,11 +537,12 @@ fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBo
             at(TEXT_X, y - h, TEXT_R, h)
         })
     };
-    let names = row(!names_line(a).is_empty(), LINE_H);
+    let below = row(named, LINE_H);
+    let names = row(!named && !names_line(a).is_empty(), LINE_H);
     let pick = row(!a.pick.is_empty(), LINE_H + 3);
 
     let (mut action, mut board, mut files) = (None, None, None);
-    if a.blocking || a.t3 || !a.files.is_empty() {
+    if a.blocking || in_t3(a) || !a.files.is_empty() {
         y += 10;
         let mut x = px(TEXT_X);
         /* the last one gives way when the row is full: a file's name */
@@ -460,7 +552,7 @@ fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBo
             Some(r)
         };
         action = pill(action_label(a));
-        if a.t3 {
+        if in_t3(a) {
             board = pill("Board");
         }
         if !a.files.is_empty() {
@@ -474,7 +566,10 @@ fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBo
         key,
         card,
         tail: at(TAIL_X, y, TAIL_X + TAIL_W, TAIL_H),
-        label: at(TEXT_X, PAD_T, end(PAD_T), LABEL_H),
+        lead,
+        track,
+        from,
+        label: above.or(below).unwrap_or_default(),
         title,
         names,
         pick,
@@ -490,8 +585,7 @@ fn card_box(key: u64, a: &Alert, most: usize, s: f32, m: &dyn Measure) -> CardBo
 pub fn layout(view: &[(u64, &Alert)], hidden: usize, dpi: u32, max_h: i32, m: &dyn Measure) -> Layout {
     let s = scale_of(dpi);
     let px = |n: i32| (n as f32 * s).round() as i32;
-    let lines = |a: &Alert| if a.blocking { 3 } else { 2 };
-    let mut keep: Vec<(&Alert, CardBox)> = view.iter().map(|(k, a)| (*a, card_box(*k, a, lines(a), s, m))).collect();
+    let mut keep: Vec<(&Alert, CardBox)> = view.iter().map(|(k, a)| (*a, card_box(*k, a, lines_of(a), s, m))).collect();
     let mut hidden = hidden;
     /* under the last body: its tail, or beside that the pill */
     let foot = |hidden: usize| if hidden > 0 { px(GAP - TAIL_H + MORE_H) } else { px(TAIL_H) };
@@ -504,7 +598,7 @@ pub fn layout(view: &[(u64, &Alert)], hidden: usize, dpi: u32, max_h: i32, m: &d
         hidden += 1;
     }
     if let [(a, c)] = keep.as_mut_slice() {
-        for most in (1..lines(a)).rev() {
+        for most in (1..lines_of(a)).rev() {
             if max_h > 0 && c.card.b + foot(hidden) > max_h {
                 *c = card_box(c.key, a, most, s, m);
             }
@@ -567,16 +661,27 @@ pub fn age_label(age: Duration) -> String {
     }
 }
 
-/* the label line in full, as the painter draws it and the timer compares it */
+/* a card's age in words, the only text on it that changes: the windows' timers compare it */
+pub fn age(a: &Alert, now: SystemTime) -> String {
+    age_label(now.duration_since(a.arrived).unwrap_or_default())
+}
+
+/* the first line of a card without names */
 pub fn label_line(a: &Alert, now: SystemTime) -> String {
-    format!("{}   {}", a.kind.label(), age_label(now.duration_since(a.arrived).unwrap_or_default()))
+    format!("{}   {}", a.kind.label(), age(a, now))
 }
 
 pub const DOT: &str = " \u{00B7} ";
 const PICK_HEAD: &str = "Suggested: ";
 
+/* a card whose click opens T3, so the board gets a press of its own */
+fn in_t3(a: &Alert) -> bool {
+    a.t3 || !a.chat.is_empty()
+}
+
 pub fn action_label(a: &Alert) -> &'static str {
     if a.t3 { return "Answer in T3"; }
+    if !a.chat.is_empty() { return "Open in T3"; }
     if a.card.is_empty() { "Open board" } else { a.kind.verb() }
 }
 
@@ -621,6 +726,12 @@ fn light_of(c: u32) -> f32 {
 /* words on a filled shape: dark or white, whichever stands out more */
 pub fn ink(on: u32) -> u32 {
     if (light_of(on) + 0.05).powi(2) > 1.05 * 0.0572 { 0x131321 } else { 0xFFFFFF }
+}
+
+/* who asks: the kind's own colour where it reads as text on the card (4.5 to 1), else the text's */
+pub fn lead_ink(own: u32, p: &Palette) -> u32 {
+    let (a, b) = (light_of(own) + 0.05, light_of(p.back) + 0.05);
+    if a.max(b) / a.min(b) >= 4.5 { own } else { p.text }
 }
 
 /* a sign in a filled corner: dark, or in light mode white wherever that is 3 to 1 */
@@ -716,6 +827,26 @@ fn pill(s: &mut Scene, r: Rect, label: &str, full: Option<u32>, hot: bool, p: &P
     s.text(label, Rect { l: r.l + pad, r: r.r - pad, ..r }, PILL, full.map_or(p.text, ink), Align::Center);
 }
 
+/* The project, then the app on its PC, then the age. A name too long for the line is cut
+   itself, so that the PC and the age always show. */
+fn from_line(s: &mut Scene, r: Rect, who: &Who, age: &str, color: u32, m: &dyn Measure) {
+    let (project, on) = who.from();
+    let (a, b) = (project.to_string(), if project.is_empty() || on.is_empty() { on } else { format!("{DOT}{on}") });
+    let last = if a.is_empty() && b.is_empty() { age.to_string() } else { format!("{DOT}{age}") };
+    let wide = |t: &str| if t.is_empty() { 0 } else { m.width(t, SMALL, s.scale) };
+    let room = (r.r - r.l - wide(&last)).max(0);
+    let (wa, wb) = (wide(&a), wide(&b));
+    let ends = if wa + wb <= room { (wa, wb) } else if wb <= room / 2 { (room - wb, wb) } else { (wa.min(room / 2), room - wa.min(room / 2)) };
+    let mut l = r.l;
+    for (text, width) in [(a, ends.0), (b, ends.1), (last, r.r)] {
+        let end = (l + width).min(r.r);
+        if !text.is_empty() {
+            s.text(&text, Rect { l, r: end, ..r }, SMALL, color, Align::Left);
+        }
+        l = end;
+    }
+}
+
 /* The whole stack at the layout's own scale, see-through between the bubbles. `hot` is what
    the pointer is over: its bubble is lifted a shade and its corner is the close button. `now` dates
    the label line's age. */
@@ -743,7 +874,19 @@ pub fn draw(view: &[(u64, &Alert)], l: &Layout, light: bool, hot: Option<Hit>, n
         if let Some(mark) = mark {
             corner_sign(&mut s, cb.close, mark, a.blocking, sign_ink(own, light));
         }
-        s.text(&label_line(a, now), cb.label, SMALL, p.muted, Align::Left);
+        if let Some(r) = cb.lead {
+            let style = if a.blocking { LEAD_BIG.0 } else { LEAD.0 };
+            s.text(&a.who.lead(), r, style, lead_ink(own, &p), Align::Left);
+        }
+        if let Some(r) = cb.track {
+            let gap = if a.who.track_id.is_empty() { "" } else { " " };
+            s.runs(&[(&a.who.track_id, STRONG, p.text), (gap, SMALL, p.muted), (&a.who.track, SMALL, p.muted)], r, m);
+        }
+        if let Some(r) = cb.from {
+            from_line(&mut s, r, &a.who, &age(a, now), p.muted, m);
+        }
+        let label = if cb.lead.is_some() { state_line(a) } else { label_line(a, now) };
+        s.text(&label, cb.label, SMALL, p.muted, Align::Left);
         let title = if a.blocking { TITLE_BIG.0 } else { TITLE.0 };
         for (r, words) in &cb.title {
             s.text(words, *r, title, p.text, Align::Left);
@@ -782,6 +925,7 @@ mod tests {
         Alert {
             kind,
             title: "t".into(),
+            who: Who::default(),
             place: String::new(),
             pick: String::new(),
             arrived: SystemTime::now(),
@@ -789,7 +933,9 @@ mod tests {
             card: card.into(),
             t3: false,
             t3_title: String::new(),
+            chat: String::new(),
             question: String::new(),
+            wait: String::new(),
             files: Vec::new(),
             sound: String::new(),
         }
@@ -857,6 +1003,8 @@ mod tests {
         assert_eq!(left, ["q13", "d"]);
         assert_eq!(s.retract("Q12"), 0, "a card already gone stays gone");
         assert_eq!(s.retract(""), 0, "a card about no question is never taken");
+        s.push(Alert { wait: "t3-1a".into(), ..alert(Kind::NeedsYou, false, "") });
+        assert_eq!(s.retract("t3-1a"), 1, "a wait that ended takes its own card");
     }
 
     #[test]
@@ -979,6 +1127,65 @@ mod tests {
         let t3 = Alert { t3: true, ..stray };
         assert!(names_line(&t3).starts_with("Gauge feeds") && names_line(&t3).ends_with(&a.place));
         assert_eq!(layout(&[(1, &t3)], 0, 96, 0, &Mono).height, l.height);
+    }
+
+    #[test]
+    fn a_card_with_names_says_who_asks_first_and_keeps_the_pc_and_the_age() {
+        let who = Who {
+            thread: "Spring poster layout".into(),
+            track_id: "TR-12".into(),
+            track: "Poster layout".into(),
+            project: "Poster shop".into(),
+            app: "T3".into(),
+            pc: "Studio PC".into(),
+            woken: String::new(),
+        };
+        let a = Alert { who: who.clone(), question: "Q41".into(), pick: "q".into(), ..alert(Kind::Blocker, true, "u") };
+        let words = |a: &Alert| {
+            let view = [(1, a)];
+            let l = layout(&view, 0, 96, 0, &Mono);
+            let s = draw(&view, &l, false, None, a.arrived, &Mono);
+            let drawn: Vec<(String, Rect)> = s.ops.into_iter().filter_map(|op| match op {
+                Op::Text { text, rect, .. } => Some((text, rect)),
+                _ => None,
+            }).collect();
+            (l.cards[0].clone(), drawn)
+        };
+        let (c, drawn) = words(&a);
+        let rows = [c.lead.unwrap(), c.track.unwrap(), c.from.unwrap(), c.title[0].0, c.label, c.pick.unwrap(), c.action.unwrap()];
+        assert!(rows.windows(2).all(|w| w[0].b <= w[1].t), "{rows:?}");
+        assert!(rows[..3].iter().all(|r| !in_corner(c.close, 1.0, r.r + 4, r.t)), "the lines beside the corner end before it");
+        let all = drawn.iter().map(|(t, _)| t.as_str()).collect::<String>();
+        for name in ["Spring poster layout", "TR-12", "Poster layout", "Poster shop", "T3 on Studio PC", "Q41"] {
+            assert!(all.contains(name), "{name} in {all}");
+        }
+
+        /* with no thread the track leads, then the project, and neither is said twice */
+        let track = Alert { who: Who { thread: String::new(), ..who.clone() }, ..a.clone() };
+        assert!(track.who.lead().contains("TR-12") && words(&track).0.track.is_none());
+        let project = Who { thread: String::new(), track_id: String::new(), track: String::new(), ..who.clone() };
+        assert_eq!((project.lead().as_str(), project.from().0), ("Poster shop", ""));
+
+        /* long names give way to what stands after them */
+        let long = Alert { who: Who { project: "p".repeat(60), pc: "c".repeat(60), ..who }, ..a.clone() };
+        let (c, drawn) = words(&long);
+        let (r, now) = (c.from.unwrap(), age(&long, long.arrived));
+        let line: Vec<&(String, Rect)> = drawn.iter().filter(|(_, at)| at.t == r.t).collect();
+        assert!(line.len() == 3 && line.windows(2).all(|w| w[0].1.r <= w[1].1.l && w[0].1.l < w[0].1.r));
+        let (text, at) = line[2];
+        assert!(text.ends_with(&now) && at.r <= r.r && at.r - at.l >= Mono.width(text, SMALL, 1.0), "the age is whole");
+    }
+
+    #[test]
+    fn who_asks_reads_as_text_in_light_and_dark() {
+        for light in [false, true] {
+            let p = palette(light);
+            for k in [Kind::Question, Kind::Blocker, Kind::Track, Kind::Handoff, Kind::Done, Kind::Dropped] {
+                let (a, b) = (light_of(lead_ink(k.colour(light), &p)) + 0.05, light_of(p.back) + 0.05);
+                assert!(a.max(b) / a.min(b) >= 4.5, "{k:?}, light {light}");
+            }
+        }
+        assert_eq!(lead_ink(Kind::Blocker.colour(false), &palette(false)), Kind::Blocker.colour(false));
     }
 
     #[test]

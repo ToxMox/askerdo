@@ -1,8 +1,9 @@
 /* A PREVIEW and not shipped code: draws the popup from canned alerts
  * into an offscreen bitmap and writes it as a PNG. No window, no identity, no
  * network, no store: popup.rs and the painter are included by path.
- * Run: cargo run --example popup_preview -- <out.png> [dark|light] [dpi] [all|long|few]
+ * Run: cargo run --example popup_preview -- <out.png> [dark|light] [dpi] [named] [all|long|few]
  *   [over|close|board]
+ * `named` draws alerts that say who asks; without it, the ones a sender gave no names.
  * `all` draws every kind, three to a stack as the cap allows: <out>-1.png and on; `long`
  * long titles, names and files in three languages; `few` the stack of the design's own
  * picture. The last word is where the pointer is: the last bubble, its corner, or the first Board pill. */
@@ -19,12 +20,13 @@ mod scene;
 
 use std::time::{Duration, SystemTime};
 
-use popup::{Alert, File, Hit, Kind, MAX_VISIBLE, Stack};
+use popup::{Alert, File, Hit, Kind, MAX_VISIBLE, Stack, Who};
 
 fn alert(now: SystemTime, kind: Kind, mins: u64, title: &str, place: &str, pick: &str, card: &str, files: Vec<File>) -> Alert {
     Alert {
         kind,
         title: title.into(),
+        who: Who::default(),
         place: place.into(),
         pick: pick.into(),
         arrived: now - Duration::from_secs(mins * 60 + 5),
@@ -32,6 +34,9 @@ fn alert(now: SystemTime, kind: Kind, mins: u64, title: &str, place: &str, pick:
         t3: card == "r/Q41",
         /* the one titled T3 card: the local chat's title on its own line */
         t3_title: if card == "r/Q41" { "Gauge feed sources".into() } else { String::new() },
+        /* a wait with no question, in a thread this PC runs */
+        chat: if kind == Kind::NeedsYou { "t3code://threads/env-1/thread-1".into() } else { String::new() },
+        wait: String::new(),
         card: if card.is_empty() { String::new() } else { format!("http://127.0.0.1:4321/s/{card}") },
         question: String::new(),
         files,
@@ -163,6 +168,74 @@ fn every_kind(now: SystemTime) -> Vec<Alert> {
     all
 }
 
+fn who(thread: &str, track: Option<(&str, &str)>, app: &str, pc: &str) -> Who {
+    let (id, name) = track.unwrap_or_default();
+    Who {
+        thread: thread.into(),
+        track_id: id.into(),
+        track: name.into(),
+        project: "Poster shop".into(),
+        app: app.into(),
+        pc: pc.into(),
+        woken: String::new(),
+    }
+}
+
+/* one of every kind with its names, the first three the ones drawn without `all` */
+fn named(now: SystemTime) -> Vec<Alert> {
+    let layout = Some(("TR-12", "Poster layout"));
+    let prints = Some(("TR-7", "Print runs"));
+    let a = |kind, mins, title: &str, who: Who, pick: &str, question: &str, files| {
+        let card = if question.is_empty() { String::new() } else { format!("r/{question}") };
+        Alert { who, question: question.into(), ..alert(now, kind, mins, title, "", pick, &card, files) }
+    };
+    let spring = || who("Spring poster layout", layout, "T3", "Studio PC");
+    vec![
+        a(Kind::Done, 9, "The proof sheets are finished", who("Proof sheets for the fair", prints, "Claude", "Studio PC"), "", "", vec![]),
+        a(Kind::NeedsYou, 0, "Asks for permission to use Bash", who("Paper stock prices", prints, "T3", "Laptop"), "", "", vec![]),
+        a(Kind::Blocker, 5, "May I send the poster to the printer?", spring(), "", "Q41", vec![]),
+        /* woken, with a pick and a file */
+        a(
+            Kind::Question,
+            14,
+            "Should the spring poster show the opening hours of both shops, or only the address?",
+            Who { woken: "Shop signs, done".into(), ..spring() },
+            "both shops, in a small line",
+            "Q52",
+            vec![f("Q52", 0, "poster-text.md")],
+        ),
+        a(Kind::Answer, 12, "Which red the summer poster uses", spring(), "", "Q38", vec![]),
+        /* no thread known: the track leads */
+        a(Kind::Track, 2, "Ready to go on: the paper has arrived", who("", prints, "", ""), "", "", vec![]),
+        a(Kind::Handoff, 2, "Handed off: next, cut the bleed marks", who("Bleed marks", prints, "Claude", "Laptop"), "", "", vec![]),
+        a(Kind::Dropped, 11, "Gold ink test dropped", who("", None, "", ""), "", "", vec![]),
+        a(Kind::Closed, 8, "The winter posters closed: every order printed", who("Winter orders", None, "T3", "Studio PC"), "", "", vec![]),
+        a(Kind::Depth, 3, "At 62 percent of its context: hand off at the next clean commit", spring(), "", "", vec![]),
+        a(Kind::Info, 1, "4 more changes on the board", who("", None, "", ""), "", "", vec![]),
+    ]
+}
+
+/* long names, which are cut at one line, and a long question, which is not */
+fn named_long(now: SystemTime) -> Vec<Alert> {
+    let mut all = named(now);
+    let mut done = all.remove(0);
+    done.who = Who {
+        project: "The poster shop on the harbor and its second shop in the old town".into(),
+        pc: "The big PC beside the large format printer".into(),
+        ..who("Proof sheets for the fair in the harbor halls, second round with the new paper", Some(("TR-1207", "Every print run of the spring and the summer season")), "Claude", "")
+    };
+    let mut asks = all.remove(1);
+    asks.who = Who { project: "Plakatwerkstatt am Hafen und in der Altstadt".into(), ..done.who.clone() };
+    asks.who.pc = "Laptop".into();
+    asks.who.thread = "Fr\u{00FC}hlingsplakat f\u{00FC}r die Hafenausstellung, zweite Fassung".into();
+    asks.title = "May I send the spring poster to the printer with the darker red and the heavier paper, or should the two proofs be hung in the shop window first, so that you can look at both in daylight before the whole run is paid for?".into();
+    asks.pick = "hang both proofs in the window first".into();
+    let mut wide = all.remove(1);
+    wide.title = "\u{6625}\u{5B63}\u{6D77}\u{62A5}\u{5E94}\u{8BE5}\u{7528}\u{6DF1}\u{7EA2}\u{8272}\u{8FD8}\u{662F}\u{6D45}\u{7EA2}\u{8272}\u{FF1F}".into();
+    wide.who.thread = "\u{6625}\u{5B63}\u{6D77}\u{62A5}\u{7684}\u{7248}\u{9762}".into();
+    vec![done, wide, asks]
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let out = args.first().cloned().unwrap_or_else(|| "popup.png".into());
@@ -174,7 +247,11 @@ fn main() {
 
     let now = SystemTime::now();
     if !has("all") {
-        let list = if has("long") { long(now) } else if has("few") { few(now) } else { canned(now) };
+        let list = if has("named") && has("long") {
+            named_long(now)
+        } else if has("named") {
+            named(now).into_iter().take(MAX_VISIBLE).collect()
+        } else if has("long") { long(now) } else if has("few") { few(now) } else { canned(now) };
         let mut stack = Stack::default();
         for a in list {
             stack.push(a);
@@ -183,7 +260,8 @@ fn main() {
         return;
     }
     let stem = out.strip_suffix(".png").unwrap_or(&out);
-    for (n, page) in every_kind(now).chunks(MAX_VISIBLE).enumerate() {
+    let every = if has("named") { named(now) } else { every_kind(now) };
+    for (n, page) in every.chunks(MAX_VISIBLE).enumerate() {
         /* pushed oldest first, as they would reach the tray */
         let mut page = page.to_vec();
         page.sort_by_key(|a| a.arrived);

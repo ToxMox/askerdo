@@ -1,11 +1,14 @@
 import { sys } from "./system.ts";
 
 export const SETTINGS_COMMAND = sys.run + " run login --next /settings";
+export const BOARD_COMMAND = sys.run + " run login --next /";
+export const NOTIFY_COMMAND = sys.run + " run login --next /notifications";
 
 // Supplied only by the host after it has verified this pane talks to the
 // user's real board. The pane never derives, guesses or discovers an origin.
 // `page` signs in once and lands on the page the press named. Nothing keeps it.
-export type SettingsBoard = { kind: "real" | "configured"; origin: string; page?: string };
+// `pc` is where this PC takes keys, which the Notifications page reads from the address's fragment.
+export type SettingsBoard = { kind: "real" | "configured"; origin: string; page?: string; pc?: string };
 type Place = { id?: string | undefined; path?: string | undefined };
 
 // Only the host's saved-board receipt allows non-loopback HTTP.
@@ -24,10 +27,11 @@ const signedIn = (page: unknown): page is string => typeof page === "string" && 
 // The helper's reply to one press for the board's address.
 export function settingsBoard(receipt: any): SettingsBoard | undefined {
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) return;
-  const { origin, configured, page, ...rest } = receipt;
-  if (Object.keys(rest).length || (configured !== undefined && configured !== true) || (page !== undefined && !signedIn(page))) return;
+  const { origin, configured, page, pc, ...rest } = receipt;
+  if (Object.keys(rest).length || (configured !== undefined && configured !== true) || (page !== undefined && !signedIn(page)) ||
+      (pc !== undefined && !(typeof pc === "string" && /^\d{1,5}\.[0-9a-f]{32}$/.test(pc)))) return;
   const url = rootOrigin(origin, configured);
-  return url && { kind: configured ? "configured" : "real", origin: url.origin, ...(page && { page }) };
+  return url && { kind: configured ? "configured" : "real", origin: url.origin, ...(page && { page }), ...(pc && { pc }) };
 }
 
 // Any record's page: from the path the helper sent, else from the record's number.
@@ -41,7 +45,7 @@ export function pagePath(to: Place) {
 export function pageHref(board: SettingsBoard | undefined, to: Place) {
   const url = board && ["real", "configured"].includes(board.kind) && rootOrigin(board.origin, board.kind === "configured");
   const path = pagePath(to);
-  if (url && path) return url.origin + (signedIn(board.page) ? board.page : path);
+  if (url && path) return url.origin + (signedIn(board.page) ? board.page : path) + (board.pc ? "#pc=" + board.pc : "");
 }
 
 // The board's settings page, opened on this chat's track when it has one.

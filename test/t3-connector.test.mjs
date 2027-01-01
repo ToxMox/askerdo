@@ -334,7 +334,12 @@ test('a connection comes back after offline and never after a refusal, and an ap
 
   const state = async () => (await chats.request({ op: 'connections', thread: CHAT })).connections.at(-1)?.state;
   await until(async () => await state() === 'paired');
+  /* a popup's click opens only a thread this PC runs */
+  assert.deepEqual([chats.at(T3), chats.at('t3-chat-far')], [{ environmentId: 'env-1', threadId: CHAT }, null]);
+  /* a thread no connector reads has its waits told by the PC itself */
+  assert.deepEqual([chats.tells(T3), chats.tells(T3.slice(0, 8)), chats.tells('t3-chat-far')], [true, true, false]);
   approved = false;
+  assert.equal(chats.tells(T3), false);
   chats.follow();
   assert.notEqual(await state(), 'paired');
   await until(() => s.stops() === 1);

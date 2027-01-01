@@ -10,17 +10,17 @@ use std::time::{Instant, SystemTime};
 
 use serde_json::Value;
 
-use crate::popup::{self, Alert, File, Hit, Kind, Stack};
+use crate::popup::{self, Alert, File, Hit, Kind, Stack, Who};
 use crate::sys::open_link;
 use crate::{App, net, sys, tray};
 
 /* the wire bounds, the server's own: a frame that says more is cut, not trusted */
-const TITLE_MAX: usize = 120;
+/* a question's whole ask, which the sender cuts at its own limit */
+const TITLE_MAX: usize = 300;
 const PLACE_MAX: usize = 80;
 const NAMES_MAX: usize = 120;
 const PICK_MAX: usize = 80;
 const NAME_MAX: usize = 120;
-const T3_TITLE_MAX: usize = 120;
 
 /* alerts and retracts share one queue, so a retract never overtakes the alert
    sent before it, nor clears one sent after it */
@@ -92,17 +92,26 @@ pub fn parse(data: &str, board: &str) -> Result<Alert, String> {
     if t3 {
         place = [place.as_str(), &question].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(popup::DOT);
     }
+    let chat = if t3 { plain(v.get("t3Title")) } else { String::new() };
+    let link = if question.is_empty() && matches!(kind, Kind::NeedsYou | Kind::Depth) {
+        v.get("t3Thread").and_then(net::thread_link).unwrap_or_default()
+    } else {
+        String::new()
+    };
     Ok(Alert {
         kind,
         title,
+        who: who_of(&v, &chat),
         place,
         pick: line("pick", PICK_MAX),
         arrived: SystemTime::now(),
         blocking: v.get("blocking").and_then(|x| x.as_bool()).unwrap_or(kind == Kind::Blocker),
         card,
-        t3_title: if t3 { t3_title_of(&v) } else { String::new() },
+        t3_title: chat,
         t3,
+        chat: link,
         question,
+        wait: wait_of(&v),
         files,
         sound: v.get("sound").and_then(|x| x.as_str()).unwrap_or("").to_string(),
     })
@@ -119,22 +128,49 @@ fn question_of(v: &Value) -> String {
     }
 }
 
-/* the local T3 chat's title under `t3Title`, plain text: one carrying a control
-   or a bidi override is dropped whole, since the PC's stream is not trusted */
-fn t3_title_of(v: &Value) -> String {
-    let t = v.get("t3Title").and_then(Value::as_str).unwrap_or("");
+/* a wait's key under `key`, or empty; a question's id is never one */
+fn wait_of(v: &Value) -> String {
+    let k = v.get("key").and_then(|x| x.as_str()).unwrap_or("");
+    let shaped = k.len() <= 64 && k.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if shaped && !k.starts_with('Q') { k.to_string() } else { String::new() }
+}
+
+/* The names under `whereNames`, none for a sender that gives none. The chat's title from this
+   PC's own T3 stands in for a thread the sender did not name. */
+fn who_of(v: &Value, chat: &str) -> Who {
+    let Some(names) = v.get("whereNames").filter(|n| n.is_object()) else {
+        return Who::default();
+    };
+    let of = |key: &str| plain(names.get(key));
+    let thread = of("thread");
+    Who {
+        thread: if thread.is_empty() { chat.to_string() } else { thread },
+        track_id: of("trackId"),
+        track: of("track"),
+        project: of("project"),
+        app: of("app"),
+        pc: of("pc"),
+        woken: of("woken"),
+    }
+}
+
+/* a name off the wire as plain text: one carrying a control or a bidi override is
+   dropped whole, since the PC's stream is not trusted */
+fn plain(v: Option<&Value>) -> String {
+    let t = v.and_then(Value::as_str).unwrap_or("");
     let bidi = |c: char| matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     if t.chars().any(|c| c.is_control() || bidi(c)) {
         return String::new();
     }
-    net::cut_chars(&flat(t), T3_TITLE_MAX)
+    net::cut_chars(&flat(t), NAME_MAX)
 }
 
-/* The retract frame: the question it names, or the reason it names none. */
+/* The retract frame: the question or the wait it names, or the reason it names none. */
 pub fn parse_retract(data: &str) -> Result<String, String> {
     let v: Value = serde_json::from_str(data).map_err(|_| "the frame was not JSON".to_string())?;
     let q = question_of(&v);
-    if q.is_empty() { Err("the retract named no question".into()) } else { Ok(q) }
+    let about = if q.is_empty() { wait_of(&v) } else { q };
+    if about.is_empty() { Err("the retract named no question and no wait".into()) } else { Ok(about) }
 }
 
 fn flat(s: &str) -> String {
@@ -244,6 +280,12 @@ pub fn press(app: &Arc<App>, hit: Hit, card: Option<Alert>) -> After {
             net::open_question_owner(app.clone(), a.question, a.card);
             After::Dismiss(k)
         }
+        (Hit::Action(k) | Hit::Body(k), Some(a)) if !a.chat.is_empty() => {
+            app.journal.line("popup chose the thread");
+            let board = if a.card.is_empty() { &app.args.board } else { &a.card };
+            net::open_owner_or_card(Some(a.chat), board, open_link);
+            After::Dismiss(k)
+        }
         (Hit::Action(k) | Hit::Body(k) | Hit::Board(k), Some(a)) => {
             let url = if a.card.is_empty() { &app.args.board } else { &a.card };
             app.journal.line("popup chose the board card");
@@ -325,7 +367,7 @@ mod tests {
         assert_eq!(ok.place, popup.place, "the board context stays as it was");
         assert_eq!((ok.title.as_str(), ok.card.as_str(), ok.question.as_str()), ("Size", popup.card.as_str(), "Q12"));
         let long = parse(&titled(&format!(r#""{}""#, "\u{00E9}".repeat(300))), BOARD).unwrap();
-        assert_eq!(long.t3_title.chars().count(), T3_TITLE_MAX);
+        assert_eq!(long.t3_title.chars().count(), NAME_MAX);
         for bad in [r#""a\nb""#, r#""a\u0007b""#, r#""a\u202Eb""#, "42", "null"] {
             let a = parse(&titled(bad), BOARD).unwrap();
             assert!(a.t3 && a.t3_title.is_empty(), "{bad} falls back to no chat title");
@@ -352,6 +394,16 @@ mod tests {
         assert!(bare.question.is_empty());
         assert_eq!(parse_retract(r#"{"question":"Q12"}"#).as_deref(), Ok("Q12"));
         assert!(parse_retract(r#"{"question":"T-3"}"#).is_err());
+
+        /* a wait has no question: its thread opens from the link, checked as the relay's answer is */
+        let wait = r#"{"kind":"needs-you","title":"Asks","key":"t3-1a","t3Thread":{"environmentId":"env-1","threadId":"mcp:1"}}"#;
+        let a = parse(wait, BOARD).unwrap();
+        assert_eq!((a.chat.as_str(), a.wait.as_str()), ("t3code://threads/env-1/mcp%3A1", "t3-1a"));
+        for other in [wait.replace("mcp:1", "../x"), wait.replace("needs-you", "info"), wait.replace(r#""key":"#, r#""question":"Q12","key":"#)] {
+            assert!(parse(&other, BOARD).unwrap().chat.is_empty(), "{other}");
+        }
+        assert_eq!(parse_retract(r#"{"key":"t3-1a"}"#).as_deref(), Ok("t3-1a"));
+        assert!(parse_retract(r#"{"key":"a b"}"#).is_err());
     }
 
     #[test]
@@ -369,6 +421,24 @@ mod tests {
         assert_eq!(old.pick, "");
         let long = parse(&format!(r#"{{"kind":"info","title":"x","place":"{}","pick":"{}"}}"#, "p".repeat(300), "q".repeat(300)), BOARD).unwrap();
         assert_eq!((long.place.chars().count(), long.pick.chars().count()), (NAMES_MAX, PICK_MAX));
+    }
+
+    #[test]
+    fn who_asks_is_read_from_the_names_and_a_frame_without_them_is_the_older_card() {
+        let frame = |names: &str| {
+            format!(r#"{{"kind":"blocker","title":"x","question":"Q12","t3":"codex","t3Title":"Gauge feeds","card":"{BOARD}r/Q12"{names}}}"#)
+        };
+        let old = parse(&frame(""), BOARD).unwrap();
+        assert!(old.who == Who::default() && old.t3_title == "Gauge feeds");
+        let all = r#","whereNames":{"thread":"Spring posters","trackId":"TR-12","track":"Poster layout","project":"Poster shop","app":"T3","pc":"Studio PC"}"#;
+        let who = parse(&frame(all), BOARD).unwrap().who;
+        assert_eq!(
+            [who.thread, who.track_id, who.track, who.project, who.app, who.pc],
+            ["Spring posters", "TR-12", "Poster layout", "Poster shop", "T3", "Studio PC"]
+        );
+        /* a name that is no plain text is no name, and this PC's own chat title stands in */
+        let bad = parse(&frame(r#","whereNames":{"thread":"a\u202Eb","track":7,"project":"Poster shop"}"#), BOARD).unwrap().who;
+        assert_eq!((bad.thread.as_str(), bad.track.as_str(), bad.project.as_str()), ("Gauge feeds", "", "Poster shop"));
     }
 
     #[test]

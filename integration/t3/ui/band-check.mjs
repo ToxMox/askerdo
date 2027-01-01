@@ -55,6 +55,9 @@ const fixture = `
       look: { ask: '', where: 'Above the message box', steps: steps('Hover the ring', 'Answer a question') } },
     general: { id: 'Q204', name: 'Name for the export', blocking: false, ask: 'What should the export file be called?', because: '', pick: null, options: [],
       review: { kind: 'general', ask: '', why: 'The name shows in every download.', steps: [] } },
+    four: { id: 'Q206', name: 'The size picker shows more at once', blocking: false, ask: 'How should the size picker show the poster sizes when it opens?', because: 'It hides most sizes now.', pick: 'a',
+      options: ['Every size at once, over the whole page', 'Every size in a narrow list, scrolling', 'Three sizes, and a button for more', 'Only the size in use'].map((option, i) =>
+        ({ type: 'abcd'[i], option, then: 'The next build has it.', ...(i === 1 && { catch: 'You scroll for the rest.' }) })) },
     many: { id: 'Q205', name: 'Where the recordings of every rehearsal should be kept from now on', blocking: true,
       ask: 'Which folder should hold the recordings of every rehearsal from now on?', because: 'They grow by 40 GB a month.', pick: 'd',
       options: ['The project folder', 'A folder on the second drive', 'The network share', 'An external disk', 'Do not keep them'].map((option, i) =>
@@ -96,6 +99,7 @@ const fixture = `
     task: { panel: () => panelOf() },
     longTask: { mine: ['many'], panel: () => { const p = panelOf(); return { ...p, track: { ...p.track, inHand: [{ ...p.track.inHand[0], name: long }, { id: 'T-1', name: 'Another' }] } }; } },
     choice: { mine: ['choice'] }, above: { mine: ['choice'], above: 'Q193' },
+    four: { mine: ['four'] }, many: { mine: ['many'] },
     several: { mine: ['choice', 'go', 'look', 'general'] }, go: { mine: ['go'] }, oneWay: { mine: ['oneWay'] }, look: { mine: ['look'] }, general: { mine: ['general'] },
     confirm: { mine: ['choice'], twice: true },
     approval: { mine: ['choice'], dock: { signal: { previous: false, open: 1, unfinished: false, waiting: 'approval', background: false } } },
@@ -180,6 +184,8 @@ ${standInBoard}
     base ??= createRoot(document.querySelector('main'));
     flushSync(() => base.render(<Gallery key={only ? 'only' + ++serial : 'all'} only={only} />));
   };
+  window.boardOfSeveral = () => boards.several.view().questions.at(-1).id;
+  window.change = (name, id, more) => { const board = boards[name]; board.next({ questions: board.view().questions.map(q => q.id === id ? { ...q, ...more } : q) }); board.draw(); };
   window.reset = name => { delete boards[name]; window.run = (window.run ?? 0) + 1; calls.length = 0; window.show(true, [name]); };
   window.popout = name => {
     const child = window.open('about:blank', '', 'width=420,height=640');
@@ -261,6 +267,52 @@ try {
     }));
     assert.deepEqual(faults, [], width + ' px');
   }
+
+  // A question costs one line of the screen, whatever its length, and none once it is folded away.
+  for (const [width, fit] of [[238, 'button'], [440, 'letters'], [760, 'letters'], [950, 'letters'], [1400, 'letters']]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const name of ['four', 'many', 'choice', 'several', 'go', 'look', 'general', 'oneWay']) {
+      await reset(name);
+      const high = async () => (await part(band(name), 'strip').boundingBox()).height;
+      assert.ok(await high() < 76, name + ' at ' + width + ' px: ' + await high());
+      if (name === 'four') assert.equal(await part(band(name), 'line-fit').getAttribute('data-askerdo-line-fit'), fit, width + ' px');
+      if (shots && name === 'four') await band(name).screenshot({ path: resolve(shots, 'four-' + width + '.png') });
+      await part(band(name), 'fold').click();
+      assert.ok(await high() < 46, name + ' folded at ' + width + ' px: ' + await high());
+      if (shots && name === 'four') await band(name).screenshot({ path: resolve(shots, 'four-folded-' + width + '.png') });
+      await part(band(name), 'unfold').click();
+      assert.equal(await part(band(name), 'line-fit').count(), 1);
+    }
+  }
+  // Folding with the keyboard keeps it at the same place, and a question that changed since comes back by itself.
+  const at = () => page.evaluate(() => document.activeElement.getAttributeNames().find(name => /^data-askerdo-(fold|unfold|line-answer)$/.test(name)));
+  await page.setViewportSize({ width: 950, height: 900 });
+  await reset('several');
+  await part(band('several'), 'next-question').click();
+  await part(band('several'), 'fold').press('Enter');
+  assert.equal(await at(), 'data-askerdo-unfold');
+  const last = await page.evaluate(() => window.boardOfSeveral());
+  await page.evaluate(id => window.change('several', id, { back: 'Back from a snooze' }), last);
+  await part(band('several'), 'line').waitFor();
+  assert.equal(await part(band('several'), 'line').getAttribute('data-askerdo-line'), last);
+  await part(band('several'), 'fold').press('Enter');
+  await part(band('several'), 'unfold').press('Enter');
+  assert.equal(await at(), 'data-askerdo-fold');
+  await reset('four');
+  await letter(band('four'), 'b').press('Enter');
+  await page.keyboard.press('Escape');
+  assert.equal(await at(), 'data-askerdo-line-answer');
+  // A letter shows its words first, and only Send saves it.
+  await page.setViewportSize({ width: 950, height: 900 });
+  await reset('four');
+  await letter(band('four'), 'b').click();
+  assert.equal((await calls('answer')).length, 0);
+  assert.ok(await band('four').getByText('Every size in a narrow list, scrolling').last().isVisible());
+  assert.ok((await part(band('four'), 'strip').boundingBox()).height < 76);
+  if (shots) await band('four').screenshot({ path: resolve(shots, 'four-armed-950.png') });
+  await part(band('four'), 'line-send').click();
+  await part(band('four'), 'line-notice').waitFor();
+  assert.deepEqual((await calls('answer')).map(call => call[1].pick), ['b']);
 
   // The provider limits: another model's limit counts for nothing, every number sits in the middle of its ring,
   // the row gives way before T3's controls do, and a press opens T3's Usage page.

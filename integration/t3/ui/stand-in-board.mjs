@@ -39,6 +39,6 @@ export const standInBoard = String.raw`  function boardOf(scene, seen) {
       next({ ...without(id), ...(route === 'drop' ? { dropped: [{ id, version: 2, name: had.name, kind: had.kind, ask: had.ask }] } : { asleep: [{ id, version: 2, name: had.name, kind: had.kind, ask: had.ask, wakes: 'When it is time' }] }) });
       return { status: 'saved', version: 2, view };
     }
-    return { call, view: () => view, others: () => others, client: threadClient({ call }, { thread: 't', environment: 'e' }, () => undefined, () => seen()) };
+    return { call, next, view: () => view, others: () => others, client: threadClient({ call }, { thread: 't', environment: 'e' }, () => undefined, () => seen()) };
   }
 `;

@@ -224,6 +224,7 @@ async function pageAt(addr) {
 
 /* the page's sections around the picture swapped in place; the picture's box stays, so a zoom in it plays on */
 function applyDoc(doc, addr, keepOpen) {
+  const back = notifyKeep();
   const next = doc.getElementById('view');
   const view = document.getElementById('view');
   const pic = document.getElementById('pic');
@@ -253,6 +254,8 @@ function applyDoc(doc, addr, keepOpen) {
   else G = null;
   drawn = null;
   settingsApply();
+  notifyApply();
+  back();
 }
 
 /* a step to another view: drawn at once when this page's data holds it, else after its page arrives */
@@ -500,6 +503,131 @@ function settingsInit() {
   settingsApply();
 }
 
+/* ---- the Notifications page: its forms saved and its cards opened in place, one at a time ---- */
+
+/* Where this PC's own page for keys is, as the local server's links hand it over in the address's fragment:
+   its port and a key that opens that page alone. Kept in this browser, since no key is typed here. */
+const PC_KEY = 'askerdo.pc';
+const handed = /^#pc=(\d{1,5})\.([0-9a-f]{32})$/.exec(location.hash);
+if (handed) {
+  try { localStorage.setItem(PC_KEY, handed[1] + '.' + handed[2]); } catch {}
+  history.replaceState(null, '', location.pathname + location.search);
+}
+function pcPage(query) {
+  let m = null;
+  try { m = /^(\d{1,5})\.([0-9a-f]{32})$/.exec(localStorage.getItem(PC_KEY) || ''); } catch {}
+  return m ? 'http://127.0.0.1:' + m[1] + '/keys/' + m[2] + '/' + (query ? '?' + query : '') : '';
+}
+
+const notifyView = () => document.querySelector('#view .nt');
+function notifyApply() {
+  const v = notifyView();
+  if (!v) return;
+  document.documentElement.classList.add('js');
+  const here = pcPage('');
+  all('[data-pc]', v).forEach((a) => { a.hidden = !here; if (here) a.href = pcPage(a.getAttribute('data-pc')); });
+  all('.nopc', v).forEach((n) => { n.hidden = !!here; });
+}
+
+/* What a swap must not lose: the focus, and words typed and not yet saved, a refused save's too. */
+let notifyRefused = false;
+function notifyKeep() {
+  const v = notifyView();
+  if (!v) return () => {};
+  const name = (f) => [f.form && f.form.elements.id ? f.form.elements.id.value : '', f.name].join(' ');
+  const typed = new Map(all('[data-drawn]', v).filter((f) => f.value !== f.getAttribute('data-drawn') && (notifyRefused || f.value !== f.getAttribute('data-sent')))
+    .map((f) => [name(f), f.value]));
+  const a = document.activeElement;
+  const fk = a && v.contains(a) ? a.getAttribute('data-fk') : null;
+  const card = fk && a.closest('.npl') ? '#' + a.closest('.npl').id : '';
+  const table = v.querySelector('.mxw').scrollLeft;
+  return () => {
+    const n = notifyView();
+    if (!n) return;
+    n.querySelector('.mxw').scrollLeft = table;
+    all('[data-drawn]', n).forEach((f) => { if (typed.has(name(f))) f.value = typed.get(name(f)); });
+    const to = fk && [...(card && n.querySelector(card) || n).querySelectorAll('[data-fk]')].find((x) => x.getAttribute('data-fk') === fk);
+    if (to) to.focus({ preventScroll: true });
+  };
+}
+
+/* A swap between a press and its release would take the button from under the pointer. */
+let down = false;
+document.addEventListener('pointerdown', () => { down = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { setTimeout(() => { down = false; }, 0); }, true);
+
+let notifyLine = Promise.resolve();
+let notifyWaiting = 0;
+/* ask() fetches a page; the last one waiting is drawn, each being the whole page after its own save */
+function notifyStep(ask, failed) {
+  notifyWaiting++;
+  navSeq++;
+  notifyLine = notifyLine.then(async () => {
+    try {
+      const res = await ask();
+      if (res.status === 401) { location.reload(); return; }
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+      if (!doc.querySelector('#view .nt')) { location.reload(); return; }
+      while (down) await sleep(20);
+      const refused = doc.querySelector('.nt .note.no');
+      if (notifyWaiting > 1 && !refused) return;
+      const to = doc.querySelector('.nt').getAttribute('data-back');
+      history.replaceState(null, '', to);
+      notifyRefused = !!refused;
+      applyDoc(doc, to);
+      notifyRefused = false;
+      if (refused) { const n = document.querySelector('.nt .note.no'); if (n) n.scrollIntoView({ block: 'nearest' }); }
+    } catch { failed(); }
+  }).finally(() => { notifyWaiting--; });
+}
+function notifyLost() {
+  const v = notifyView();
+  if (!v || v.querySelector('.note.lost')) return;
+  const n = document.createElement('div');
+  n.className = 'note no lost';
+  n.setAttribute('role', 'alert');
+  n.textContent = 'The board did not answer, so nothing was saved. Try again.';
+  v.querySelector('.lede').after(n);
+  n.scrollIntoView({ block: 'nearest' });
+}
+function notifyPost(form, fields) {
+  notifyStep(() => fetch(form.action, { method: 'POST', body: new URLSearchParams(fields), cache: 'no-store' }), notifyLost);
+}
+/* a field saved as it is left or picked: itself, with the form's hidden ones */
+function notifyField(f) {
+  const fields = all('input[type="hidden"]', f.form).map((h) => [h.name, h.value]);
+  fields.push([f.name, f.value]);
+  if (f.hasAttribute('data-drawn')) f.setAttribute('data-drawn', f.value);
+  notifyPost(f.form, fields);
+}
+document.addEventListener('submit', (e) => {
+  if (!e.target.closest('#view .nt')) return;
+  e.preventDefault();
+  const b = e.submitter;
+  const fields = [...new FormData(e.target)];
+  if (b && b.name) fields.push([b.name, b.value]);
+  if (b && b.hasAttribute('data-busy')) { b.textContent = b.getAttribute('data-busy'); b.disabled = true; }
+  all('[data-drawn]', e.target).forEach((f) => f.setAttribute('data-sent', f.value));
+  notifyPost(e.target, fields);
+});
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('#view .nt a[data-swap]');
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+  e.preventDefault();
+  notifyStep(() => fetch(a.href, { cache: 'no-store' }), () => { location.href = a.href; });
+});
+document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT' && e.target.matches('#view .nt [data-save]') && e.target.value) notifyField(e.target); });
+/* a time changes with each part typed, so it saves once it is left */
+document.addEventListener('focusout', (e) => { const f = e.target; if (f.matches && f.matches('#view .nt input[data-save]') && f.value !== f.getAttribute('data-drawn')) notifyField(f); });
+
+function notifyInit() {
+  const v = notifyView();
+  if (!v) return;
+  /* a Test's or a refused save's page stands at its form's address */
+  if (location.pathname !== '/notifications') history.replaceState(null, '', v.getAttribute('data-back'));
+  notifyApply();
+}
+
 /* ---- one held poll per browser ----
    A browser keeps six connections per host, so a poll per tab stalls the seventh tab.
    One visible tab polls (a Web Lock, else a BroadcastChannel claim) and tells the others
@@ -650,5 +778,6 @@ if (document.fonts && !document.fonts.check('600 15px Geist')) {
 // a link to a track's finished list opens it
 if (location.hash === '#done') { const d = document.getElementById('done'); if (d) d.open = true; }
 settingsInit();
+notifyInit();
 armTurn();
 lead();

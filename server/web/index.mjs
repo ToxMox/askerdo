@@ -21,8 +21,12 @@ import { HEARD_MS } from '../paths.mjs';
 import { settingsModel, settingsWrite } from './settings.mjs';
 import { SIGNED_OUT_LINE, settingsPage } from './settings-page.mjs';
 import { mapChange, mapModel } from './map-settings.mjs';
+import { notificationsView, notificationsWrite, pageHref, pageQuery } from './notifications.mjs';
+import { notificationsPage } from './notifications-page.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/* A send writes no activity row, so an open Notifications page reads again at this pace. */
+const NOTIFY_TURN_MS = 20000;
 /* A held poll answers empty after this long, under common proxy idle limits. */
 export const WAIT_MS = 25000;
 
@@ -114,8 +118,8 @@ export function createWeb({ db, clock = null } = {}) {
   const stamp = () => (last = Math.max(Date.now(), last + 1));
   let began = Date.now();
 
-  function page(view, title, main, { seq, ws, track, data, face, status, words } = {}) {
-    const live = { at: began, ...(words ? runWords(words, typeof words.now === 'number' ? words.now : Date.now()) : {}) };
+  function page(view, title, main, { seq, ws, track, data, face, status, words, turn } = {}) {
+    const live = { at: began, turn, ...(words ? runWords(words, typeof words.now === 'number' ? words.now : Date.now()) : {}) };
     return shell(kit, { title, view, main, seq: seq ?? lastSeq(db), face: face || faceNow(db, opts()), links: navLinks(db, ws, track), data, status, live });
   }
 
@@ -233,6 +237,40 @@ export function createWeb({ db, clock = null } = {}) {
     return true;
   }
 
+  /* the Notifications page, with a refusal's or a Test's line on the card it came from. */
+  function notificationsOut(st, view, status = 200) {
+    return page('notifications', 'Notifications', notificationsPage(view, { now: clockOf(opts()).getTime(), ...st }), { status, turn: NOTIFY_TURN_MS });
+  }
+
+  /* One of its forms: a save answers 303 to the page, a Test or a refusal draws it again with its line. */
+  async function notificationsPost(req, res, ctx, what) {
+    const device = ctx.session ? ctx.session() : null;
+    if (!device) {
+      html(res, shell(kit, { title: 'Sign in', view: '', main: signInPage(kit), seq: 0, status: 401, script: false }));
+      return true;
+    }
+    if (!sameOrigin(req)) {
+      html(res, page('notifications', 'Not saved', notFoundPage(kit, 'Not saved: notifications change only from a page this board served.'), { status: 403 }));
+      return true;
+    }
+    const form = await ctx.readForm();
+    const st = pageQuery(new URLSearchParams({ edit: form.open || '' }));
+    const at = pageQuery(new URLSearchParams({ edit: form.at || '' })).edit;
+    let out;
+    try {
+      out = await notificationsWrite(db, what, form, device);
+    } catch (e) {
+      if (!(e instanceof UsageError)) throw e;
+      html(res, notificationsOut({ ...st, refused: { id: form.at || '', why: e.message } }, notificationsView(db, device), 400));
+      return true;
+    }
+    if (ctx.wrote) ctx.wrote();
+    if (out.tested) { html(res, notificationsOut({ ...st, tested: out.tested }, out.view)); return true; }
+    res.writeHead(303, { location: pageHref(st) + (at ? '#p-' + at : ''), 'cache-control': 'no-store' });
+    res.end();
+    return true;
+  }
+
   function serveStatic(res, name) {
     const f = files[name];
     res.writeHead(200, { 'content-type': f.type, 'content-length': f.body.length, 'cache-control': 'public, max-age=31536000, immutable' });
@@ -247,6 +285,7 @@ export function createWeb({ db, clock = null } = {}) {
       return mapPost(req, res, ctx, path.endsWith('/save'));
     }
     if (req.method === 'POST' && ['/settings/set', '/settings/unset', '/settings/rule'].includes(path)) return settingsPost(req, res, ctx, path.slice(10));
+    if (req.method === 'POST' && /^\/notifications\/(?:set|place|key|test)$/.test(path)) return notificationsPost(req, res, ctx, path.slice(15));
     if (req.method !== 'GET' && req.method !== 'HEAD') return false;
     if (path.startsWith('/web/') && Object.hasOwn(files, path.slice(5))) { serveStatic(res, path.slice(5)); return true; }
     if (path === '/favicon.ico') { res.writeHead(204); res.end(); return true; }
@@ -310,6 +349,8 @@ export function createWeb({ db, clock = null } = {}) {
     } else if (path === '/settings') {
       const saved = String(url.searchParams.get('saved') || '');
       out = settingsView(req, ctx, url.searchParams, saved ? { saved } : {});
+    } else if (path === '/notifications') {
+      out = notificationsOut(pageQuery(url.searchParams), notificationsView(db, ctx.device));
     } else if (path === '/search') {
       const q = String(url.searchParams.get('q') || '').trim();
       /* a label typed into search opens its page */

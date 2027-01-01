@@ -1482,7 +1482,7 @@ test('a page write patches notify.json alone, and the answer is what was written
   /* the settings AS THEY NOW STAND, which is what the page repaints from, and
      still without the three the page may never see */
   assert.deepEqual(Object.keys(body.settings).sort(),
-    ['away', 'categories', 'destinationEvents', 'destinationKinds', 'destinations', 'editor', 'enabled', 'held', 'pauseLabel',
+    ['boardOld', 'boardSends', 'categories', 'destinationEvents', 'destinationKinds', 'destinations', 'editor', 'enabled', 'held', 'pauseLabel',
       'pausedUntil', 'quietFrom', 'quietTo', 'tray']);
   assert.equal(body.settings.categories.blocking.sound, 'Mail');
   assert.equal(body.settings.categories.blocking.show, true, 'the rest of the row stands');
@@ -1591,7 +1591,10 @@ test('the alert route draws the popup on a tray that announced one, and nothing 
     /* the sandbox leaves the channel off, and the alert keeps the notify gates */
     assert.deepEqual(await (await post(ask)).json(),
       { ok: true, via: 'held', reason: 'notifications are off' });
-    writeFileSync(join(sb.root, 'board', 'notify.json'), JSON.stringify({ enabled: true, tray: true }) + '\n');
+    /* the board took this PC's own settings, and what is set there holds here */
+    const until = (held) => pollUntil(async () => (await (await fetch(sb.base + '/api/notify')).json()).held === held);
+    await board.verb('notifySet', { on: true, ticks: { popup: { blocking: true } } });
+    await until('');
     const none = await post(ask);
     assert.equal(none.status, 503, 'no tray attached, and nothing behind it');
 
@@ -1636,8 +1639,38 @@ test('the alert route draws the popup on a tray that announced one, and nothing 
     assert.equal((await fetch(sb.base + '/api/alert')).status, 404, 'a GET is the flat 404');
 
     /* the pause holds an alert like any other, and says so */
-    writeFileSync(join(sb.root, 'board', 'notify.json'),
-      JSON.stringify({ enabled: true, tray: true, pausedUntil: 'until-resume' }) + '\n');
+    await board.verb('notifySet', { pause: 'until-resume' });
+    await until('paused');
     assert.deepEqual(await (await post(ask)).json(), { ok: true, via: 'held', reason: 'paused' });
     assert.equal(es.of('alert').length, 2);
   });
+
+test('on a board that sends, a question draws one popup from the board and none from its row, and the tray\'s page is the board\'s with a key that opens the keys page alone', async (t) => {
+  const board = await onBoard(t);
+  const sb = await mint();
+  await startOn(t, sb, board, {}, [...trayNoSpawn()]);
+  assert.ok(await pollUntil(async () => (await board.verb('notifyView', {})).popup.pcs[0]?.connected));
+  await board.verb('notifySet', { on: true, ticks: { popup: { blocking: true } }, popup: { pcs: { test: { on: true } } } });
+  const es = stream(t, sb, '/api/events', { 'x-askerdo-tray': await instanceOf(sb), 'x-askerdo-popup': '1' });
+  assert.ok(await es.waitFor(() => es.of('hello')[0]));
+  await board.verb('register', asked(), { session: 'sess-a', pc: 'test' });
+  const frame = await es.waitFor(() => es.of('alert')[0]);
+  assert.ok(frame.title.includes('One file'), 'the whole ask');
+  await sleep(300);
+  assert.equal(es.of('alert').length, 1);
+
+  const page = await fetch(sb.base + '/notifications', { redirect: 'manual' });
+  const to = decodeURIComponent(page.headers.get('location'));
+  const [, port, key] = /#pc=(\d+)\.(\w+)/.exec(to);
+  assert.equal(Number(port), sb.port);
+  assert.ok(!to.includes(sb.secret));
+  const at = (path) => fetch('http://127.0.0.1:' + sb.port + path).then((r) => r.status);
+  assert.deepEqual([await at('/keys/' + key + '/'), await at('/' + key + '/api/notify'), await at('/keys/' + key + '/local/state')], [200, 404, 404]);
+
+  /* with the board away a wait draws here, and goes when its session goes on */
+  await board.b.close();
+  const post = (path, body) => fetch(sb.base + '/api/' + path, { method: 'POST', body: JSON.stringify(body) });
+  assert.equal((await (await post('alert', { kind: 'needs-you', title: 'Shall I print it?', session: 'sess-a', key: 'wait-1' })).json()).via, 'popup');
+  await post('alert/settle', { session: 'sess-a' });
+  assert.ok(await es.waitFor(() => es.of('retract').find((r) => r.key === 'wait-1')));
+});

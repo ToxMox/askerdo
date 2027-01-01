@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.14.0 - 2027-01-01
+
+- **The board sends your notifications, set up once for every PC.** Each PC had its own list of phones and channels, and one that was off sent nothing. A new **Notifications** page on the board says what goes where: the popup on your PCs, Pushover, ntfy, Slack, Discord or a webhook. Each can wait some minutes for your answer first, take only some projects or tracks, and keep its own quiet times. The page lists the last notifications, with why one was held back. What a PC sends by itself today moves over when you press **Move them here** ([guide](docs/guide/troubleshooting.md#where-notifications-go)).
+- **Keys stay yours.** You type a key on one of your PCs, which seals it for the board. The board keeps it in a private file that is in no backup, and shows it to nobody. The key that opens that file is kept apart from it, for a board on a PC, in Docker and on Unraid ([guide](docs/guide/board-setup.md#the-unlocking-key-for-notification-keys)).
+- **A notification says who asks.** The thread's name comes first, then the track's number and name, the project, the app and the PC, then the question whole with its number. It is the same in the popup, on the phone and in a channel. A place can leave the names out.
+- **A thread in T3 that waits on you tells you.** For a question, a permission or a step only you can do you get one notification. It goes away when the thread goes on, and pressing it opens the thread.
+- **You say where notifications go, and nothing guesses whether you are there.** The choice that sent some only while you were away is gone, and the tray no longer reads how long a PC was idle.
+- **The AskerDo panel in T3 has a button that opens the board,** and its menu opens the Notifications page.
+- **A question in T3 takes one line above the message box, and folds away.** One with several long answers took three lines and could not be put aside. Answers that fit stand there in words. Longer ones are letters: point at one to read it, press it to see its words with Send. The arrow at the end folds the line away, and a new question, or one that changed, brings it back. On a wide window the question shares the line with the track.
+- **T3's message box starts at one line and stands off the chat.** T3 keeps a second, empty line in it. It now grows only as you type. What scrolls behind it fades out just before it, and a shadow and a light edge set it apart.
+- **Updating AskerDo keeps ready-made screens for earlier T3 versions.** AskerDo's panel in T3 is made for each T3 version. A computer that had not updated T3 yet got the one in the package, which could be older than the one it had. GitHub now makes it for the newest T3 version and the twelve before, about three days of them. On an earlier version AskerDo says that its panel comes with T3's next update.
+- **The panel no longer calls a finished install interrupted.** When its half-hourly check fell inside an install, the warning stayed until the next check. Only an install that was really cut off is now a fault.
+- **"Something is off" opens the question in the Claude app, so you can say what.** With the setting that answers in one press, it asked for your words and had no place to write them.
+
 ## 0.13.0 - 2026-12-31
 
 - **A question can ask you to do something.** A To do says where and lists the steps, with two answers: **Done** lets waiting work go on, **Something went wrong** takes your words and keeps it waiting. Before, such a request came as a question with nothing but an answer field. A board from before this version gets it as a general question with the same two answers.

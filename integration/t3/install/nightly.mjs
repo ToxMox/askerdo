@@ -64,7 +64,8 @@ export async function adopt(version, { cache, node, say }) {
   if (!/^v\d+\.\d+\.\d+-nightly\.\d{8}\.\d+$/.test(release)) throw new Error('Name one Nightly, for example 0.1.18-nightly.20261223.6656.');
   const known = JSON.parse(readFileSync(pins, 'utf8')), target = known.at(-1).release;
   if (release === target) return null;
-  if (!later(release, target)) throw new Error('The panel is already built for ' + target.slice(1) + ', which is newer.');
+  // Waiting does not change that, so the builder does not try it again.
+  if (!later(release, target)) throw Object.assign(new Error('The panel is already built for ' + target.slice(1) + ', which is newer.'), { changed: true });
   const commit = await tagCommit(release);
   mkdirSync(cache, { recursive: true });
   say('Reading the source of T3 ' + release.slice(1) + ', commit ' + commit.slice(0, 8));

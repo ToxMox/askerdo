@@ -108,3 +108,25 @@ export function agentContext({ session, root = transcriptsDir(), now = () => Dat
     return latest;
   };
 }
+
+// The tool one call of a thread's Claude session is for, from the end of its transcript. T3 keeps no name for a command.
+export async function toolCalled({ session, call, root = transcriptsDir() }) {
+  if (!safe(session) || !safe(call)) return;
+  for (const name of await readdir(root)) {
+    const path = join(root, name, session + '.jsonl'), size = await stat(path).then(s => s.size, () => -1);
+    if (size < 0) continue;
+    const file = await open(path, 'r');
+    try {
+      const bytes = Buffer.alloc(Math.min(size, MOST));
+      await file.read(bytes, 0, bytes.length, size - bytes.length);
+      for (const line of bytes.toString('utf8').split('\n')) {
+        if (!line.includes(call) || !line.includes('"tool_use"')) continue;
+        let row;
+        try { row = JSON.parse(line); } catch { continue; }
+        const found = Array.isArray(row?.message?.content) && row.message.content.find(part => part?.type === 'tool_use' && part.id === call)?.name;
+        if (typeof found === 'string' && /^[\w.-]{1,128}$/.test(found)) return found;
+      }
+    } finally { await file.close(); }
+    return;
+  }
+}

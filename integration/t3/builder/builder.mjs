@@ -11,19 +11,23 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { newKey, nightly, publicOf, sha256, signed, windowName } from './window.mjs';
 
 const DATA = process.env.BUILDER_DATA ?? '/data', PORT = Number(process.env.BUILDER_PORT ?? 17490), USER = 17490, MINUTE = 60000;
-export const KEEP = 12;
+// Four T3 versions for three AskerDo releases and the one that is new.
+export const KEEP = 16;
 export const RELEASES = 'https://api.github.com/repos/pingdotgg/t3code/releases?per_page=30';
 const work = join(DATA, 'work'), out = join(DATA, 'out'), sources = join(DATA, 'askerdo'), keyFile = join(DATA, 'key/private.pem');
 const say = text => console.log(new Date().toISOString().slice(0, 19) + 'Z ' + text);
 const age = t3 => t3.split('-nightly.').flatMap(part => part.split('.').map(Number));
 const newer = (a, b) => { const x = age(a), y = age(b), i = x.findIndex((n, at) => n !== y[at]); return i >= 0 && x[i] > y[i]; };
 
+// The T3 versions behind the newest that have a window of any AskerDo, so PCs may run them with its screens.
+export const olderT3 = (t3s, made) => t3s.slice(1).filter(t3 => made.some(name => name.endsWith('-' + t3)));
 // The next window to make: the newest T3 for each AskerDo here, the one that came last first, since a PC may still run the
-// one before. A failure waits longer each time, and one that only a newer AskerDo can end is not tried again.
-export function nextWindow({ commits, t3, made, failed }, now = Date.now()) {
-  const held = commit => failed.some(one => one.commit === commit && one.t3 === t3 && (one.changed || one.again > now));
-  const commit = t3 && commits.find(one => !made.includes(windowName(one, t3)) && !held(one));
-  return commit ? { commit, t3 } : null;
+// one before. Then the older T3 versions for the newest AskerDo, so updating to it takes no PC's screens away.
+// A failure waits longer each time, and one that only a newer AskerDo can end is not tried again.
+export function nextWindow({ commits, t3s, made, failed }, now = Date.now()) {
+  const held = ({ commit, t3 }) => failed.some(one => one.commit === commit && one.t3 === t3 && (one.changed || one.again > now));
+  const wanted = [...commits.map(commit => ({ commit, t3: t3s[0] })), ...olderT3(t3s, made).map(t3 => ({ commit: commits[0], t3 }))];
+  return wanted.find(one => one.commit && one.t3 && !made.includes(windowName(one.commit, one.t3)) && !held(one)) ?? null;
 }
 
 // `why` is what the build left behind, if it came that far.
@@ -32,7 +36,9 @@ export function notMade(before, { commit, t3 }, why, otherwise, now = Date.now()
   return { commit, t3, tries, changed: !!why?.changed, again: now + Math.min(360, 10 * 2 ** tries) * MINUTE, text: String(why?.failed ?? otherwise).slice(0, 2000) };
 }
 
-export const newestT3 = releases => releases.filter(one => !one.draft).map(one => nightly(one.tag_name)).filter(Boolean).reduce((best, one) => !best || newer(one, best) ? one : best, null);
+// The newest T3 and the ones before it, the newest first. T3 has about four a day. A server keeps few windows, so it makes
+// fewer of them than GitHub does.
+export const recentT3 = (releases, before = 3) => releases.filter(one => !one.draft).map(one => nightly(one.tag_name)).filter(Boolean).sort((a, b) => newer(a, b) ? -1 : 1).slice(0, before + 1);
 // The commits of the newest three, the newest first.
 function newestSources() {
   const named = readdirSync(sources).map(name => ({ name, commit: /^source-([a-f0-9]{40})\.tgz$/.exec(name)?.[1] })).filter(one => one.commit)
@@ -76,7 +82,7 @@ const run = (command, args, log, minutes = 25) => new Promise((done, stop) => {
 async function make({ commit, t3 }, pem) {
   const name = windowName(commit, t3), log = openSync(join(DATA, 'build.log'), 'w'), file = name + '.tgz', part = join(out, file + '.part');
   const maker = join(work, 'askerdo/integration/t3/builder/make.mjs'), started = Date.now();
-  const before = state.failed.find(one => one.commit === commit && one.t3 === t3), others = state.failed.filter(one => one !== before && one.t3 === t3);
+  const before = state.failed.find(one => one.commit === commit && one.t3 === t3), others = state.failed.filter(one => one !== before);
   say('Making ' + name);
   tell({ making: { commit, t3, since: started } });
   try {
@@ -128,21 +134,23 @@ if (import.meta.main) {
   tell({ making: null, key: publicOf(pem) });
   web().listen(PORT, () => say('The setting for each PC: t3Builder http://<this server>:' + PORT + '#' + publicOf(pem)));
   for (const end of ['SIGTERM', 'SIGINT']) process.on(end, () => process.exit(0));
-  let t3 = null, asked = 0;
+  let t3s = [], asked = 0;
   for (;;) {
     if (Date.now() - asked >= 5 * MINUTE) {
       asked = Date.now();
       try {
         const answer = await fetch(RELEASES, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'window-builder' }, signal: AbortSignal.timeout(30000) });
         if (!answer.ok) throw new Error('GitHub answered ' + answer.status);
-        t3 = newestT3(await answer.json()) ?? t3;
-        tell({ looked: Date.now(), newest: t3 });
+        const found = recentT3(await answer.json());
+        if (found.length) t3s = found;
+        // What failed for a T3 that is no longer made says nothing any more.
+        tell({ looked: Date.now(), newest: t3s[0] ?? null, failed: state.failed.filter(one => t3s.includes(one.t3)) });
       } catch (error) { say('Could not look for a new T3: ' + error.message); }
     }
-    const serves = newestSources();
-    // A PC with another AskerDo learns that waiting brings it nothing.
-    if (serves.join() !== state.serves?.join()) tell({ serves });
-    const next = nextWindow({ commits: serves, t3, made: windows(), failed: state.failed });
+    const serves = newestSources(), older = olderT3(t3s, windows());
+    // A PC with another AskerDo, or with a T3 that gets none, learns that waiting brings it nothing.
+    if (serves.join() !== state.serves?.join() || older.join() !== state.older?.join()) tell({ serves, older });
+    const next = nextWindow({ commits: serves, t3s, made: windows(), failed: state.failed });
     if (next) await make(next, pem);
     await wait(15000);
   }

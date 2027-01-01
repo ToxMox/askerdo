@@ -4,7 +4,7 @@ export const nativeBoardFiles = Object.freeze([
   ...files('integration/t3', 'mjs', 'agent-context board-session companion-replies companion contract delegate-reminders desktop drift ended-view ' +
     'gemini-resets host identity invocation-notice linked-return linked-sends local-reminders native-board owner-depth ' +
     'owner-events owner-rules owner-work paired-guard paired-workers panel private-publications ' +
-    'project-connection project-news project-view questions reminder-reading reminder-text serve system-words thread-extras ' +
+    'project-connection project-news project-view questions reminder-reading reminder-text serve system-words thread-extras thread-waits ' +
     'typed-answers worker-notices worker-waits workers'),
   ...files('integration/t3/rpc', 'mjs', 'reader'),
   ...files('integration/t3/ui', 'ts', 'linkedCommits linkedDispatch requestText transcript'),

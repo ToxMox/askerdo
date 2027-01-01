@@ -3,7 +3,6 @@
  * and the scheduled task's action. main.rs names this folder `sys`, so the shared files
  * ask `sys` and mac/mod.rs answers the same questions there.
  */
-pub mod away;
 pub mod console_window;
 pub mod icon;
 pub mod opener;

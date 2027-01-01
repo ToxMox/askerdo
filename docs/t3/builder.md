@@ -6,6 +6,13 @@
 
 [A workflow](../../.github/workflows/t3-windows.yml) makes a window for each new Nightly. [A timer](#the-timer) on a server starts it when T3 has one. Its own schedule, every 10 minutes, is the backup, because GitHub starts it hours late or not at all. For the newest three AskerDo releases it makes the window with the [same checks](auto-build.md#what-it-proves) a PC makes, signs it and offers it as files of the [T3 windows release](https://github.com/ToxMox/askerdo/releases/tag/t3-windows). They stay there for two weeks.
 
+Each run makes one window, in this order:
+
+1. The newest T3, for each of the three releases, the newest release first.
+2. The twelve T3 versions before it, about three days of them, for the newest release alone. It makes only those that have a window of an earlier release, so a PC that updates AskerDo before T3 keeps its screens.
+
+A PC on any other T3 before the newest finds no window for it. The panel then says that the new screens come after T3's next update.
+
 It works in three jobs, because T3's packages run programs of their own during a build:
 
 |Job|What runs in it|The key|May change the repository|
@@ -20,11 +27,11 @@ A PC with an older release, or with an AskerDo you changed, finds no window ther
 
 A PC sends GitHub nothing but the request for the file.
 
-When a window cannot be made, the run says why. Only the newest AskerDo release ends it red, which GitHub mails to whoever started it, and only once until a window of that release is made again. For the other releases, and for the same release on later Nightlies, the run ends green with a warning.
+When a window cannot be made, the run says why. Only the newest AskerDo release on the newest T3 ends it red, which GitHub mails to whoever started it, and only once until such a window is made again. For the other releases and T3 versions, and for the same release on later Nightlies, the run ends green with a warning.
 
 ### The timer
 
-[timer.mjs](../../integration/t3/builder/timer.mjs) looks every 2 minutes whether T3 has a Nightly for which the workflow would make a window, and only then starts it. It builds nothing. It needs a server that is always on and a GitHub key of the repository's owner: a fine-grained token for this one repository with **Actions: Read and write**. Such a key starts and stops jobs and cannot change code or read secrets.
+[timer.mjs](../../integration/t3/builder/timer.mjs) looks every 2 minutes whether there is a window the workflow would make, by the workflow's own rule, and only then starts it. When that rule changes, run its setup again from the new AskerDo. It builds nothing. It needs a server that is always on and a GitHub key of the repository's owner: a fine-grained token for this one repository with **Actions: Read and write**. Such a key starts and stops jobs and cannot change code or read secrets.
 
 On Unraid, put the key in `/mnt/cache/appdata/askerdo-t3-timer/key`, then as root, from a copy of AskerDo:
 
@@ -41,7 +48,7 @@ A server of yours can do the same for your PCs, for example for an AskerDo you c
 ### What it does
 
 1. Every 5 minutes it looks whether T3 published a new Nightly.
-2. It makes the window for that version, for the newest three AskerDo versions it was given, the newest first, with the [same checks](auto-build.md#what-it-proves) a PC makes.
+2. It makes the window for that version, for the newest three AskerDo versions it was given, the newest first, with the [same checks](auto-build.md#what-it-proves) a PC makes. Then it makes the three T3 versions before it for the newest AskerDo, [as GitHub does](#on-github) for twelve.
 3. It signs the window with its own key and offers it on your home network, port 17490.
 
 After T3 updated, a PC asks the builder first. It takes a window only when all of this fits:
@@ -59,7 +66,7 @@ The signature is no Windows code signing. It is how your PCs know that a window 
 
 ### Set it up on Unraid
 
-Measured on 2026-12-25 with 8 of the server's 16 processor threads: 84 seconds for a first window with every download, and about 9 GB of memory at its height, the files Linux keeps in memory included. It may use 12 GB and 8 threads, and keeps the 12 newest windows.
+Measured with 8 of a server's 16 processor threads: 84 seconds for a first window with every download, and about 9 GB of memory at its height, the files Linux keeps in memory included. It may use 12 GB and 8 threads, and keeps the 16 newest windows.
 
 As root on the server, from a copy of AskerDo:
 

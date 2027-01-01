@@ -279,12 +279,15 @@ test('a local question popup finds its live T3 owner only until the pairing clos
       return JSON.parse(match[1]);
     }
     if (process.platform === 'win32') {
-      writeFileSync(join(root,'board','notify.json'),JSON.stringify({enabled:true,categories:{blocking:{show:true,sound:'silent'}}}));
+      // the board sends, so what comes up here is set there
+      await config.call('notifySet',{on:true,ticks:{popup:{blocking:true}},popup:{sounds:{blocking:'silent'}}},{});
       const {requestId, ...fields} = choice, input = {...fields,name:'Second sample'};
       const filed = await config.call('register',{kind:'choice',...input,track:config.track,session,projectRepo:'demo'},{session});
-      const popup = await nextAlert();
+      let popup = await nextAlert();
+      // the first question can still wait on the board for its thread's name when the popups go on
+      if (popup.question === id) popup = await nextAlert();
       assert.equal(popup.kind,'blocker');
-      assert.equal(popup.title,input.name);
+      assert.equal(popup.title,input.ask);
       assert.equal(popup.question,filed.id);
       assert.equal(popup.sound,'silent');
       assert.equal(popup.t3,'codex');

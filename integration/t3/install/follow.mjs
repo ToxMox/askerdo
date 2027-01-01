@@ -61,6 +61,7 @@ export function followLines(at, running, data) {
   const from = own() ? own().split('#')[0] : 'GitHub';
   if (!was || was.t3 !== running || was.state === 'again') return [{ state: 'ok', text: mode() === 'on' ? 'AskerDo makes the window for a new T3 version by itself, and takes it ready made from ' + from + ' when it is there' : 'AskerDo takes the window for a new T3 version from ' + from + ' by itself' }];
   if (was.state === 'waiting' && was.older) return [{ state: 'note', text: 'There is no window for T3 ' + was.t3 + ' at ' + from + ' for this AskerDo, so the one from ' + data.current.panel.release.slice(1) + ' stays.', next: 'Install the newest AskerDo.' }];
+  if (was.state === 'waiting' && was.behind) return [{ state: 'ok', text: 'There is no window for T3 ' + was.t3 + ' at ' + from + ', because a newer T3 is out. The one from ' + data.current.panel.release.slice(1) + ' stays until T3 updates' }];
   if (was.state === 'waiting') return [{ state: 'ok', text: 'The window for T3 ' + was.t3 + ' is not at ' + from + ' yet. AskerDo looks again by itself, and the one from ' + data.current.panel.release.slice(1) + ' stays until then' }];
   if (was.state === 'making') return [{ state: 'ok', text: 'AskerDo is making the window for T3 ' + was.t3 + ' now' }];
   if (was.state === 'made') return [];
@@ -103,7 +104,7 @@ export async function follow(at, data, running) {
   const failed = text => note({ state: 'failed', text, tries: tries + 1, again: Date.now() + Math.min(24, 2 ** tries) * HOUR });
   if (was?.package && (was.t3 === data.current.panel.release.slice(1) || was.id !== id)) rmSync(was.package, { force: true });
   // The build names the part it is at, for the notice in T3.
-  let ended = '', child, got, own, doing = same && was.state === 'waiting' && !was.older ? 'waiting' : 'look', output;
+  let ended = '', child, got, own, doing = same && was.state === 'waiting' && !was.older && !was.behind ? 'waiting' : 'look', output;
   note({ state: 'making', step: doing });
   const stop = () => endTree(child.pid), makes = wanted === 'on', from = builder();
   const copy = join(root, 'askerdo'), log = join(root, 'build.log');
@@ -113,7 +114,7 @@ export async function follow(at, data, running) {
     // A finished window is mostly minutes away, and making one here is heavy, so this PC makes its own only after a while.
     if (has !== 'here' && (!makes || has === null && Date.now() - since < GRACE)) return note(has === 'changed' ? { state: 'changed', text: 'T3 changed code this AskerDo relies on.' }
       // Looking again is no failure, so it has a count of its own.
-      : { state: 'waiting', older: has === 'older', waits: has === 'making' ? waits : waits + 1, again: Date.now() + (has === 'making' ? 1 : Math.min(60, 5 * 2 ** Math.max(0, waits - 3))) * MINUTE });
+      : { state: 'waiting', older: has === 'older', behind: has === 'behind', waits: has === 'making' ? waits : waits + 1, again: Date.now() + (has === 'making' ? 1 : Math.min(60, 5 * 2 ** Math.max(0, waits - 3))) * MINUTE });
     note({ state: 'making', step: doing = has === 'here' || has === 'making' ? 'ready' : 'source' });
     tidy(root, was?.t3 === running);
     mkdirSync(root, { recursive: true });

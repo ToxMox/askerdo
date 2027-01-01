@@ -46,24 +46,6 @@ server serving another instance answers `409`. The ping answers with
 `x-askerdo-board` (the server's version), `x-askerdo-instance` and
 `x-askerdo-dot`, which the exe reads.
 
-THE AWAY REPORT rides the ping route as two request headers:
-`x-askerdo-idle: <n>`, whole seconds since the last keyboard or mouse input
-(`GetLastInputInfo` against `GetTickCount`, wraparound included), and
-`x-askerdo-locked: 1` while the session is locked, else `0`. When the idle
-time cannot be read the exe sends neither header, so the server's last report
-ages out and the state reads unknown; a locked session still sends
-`x-askerdo-locked: 1` with idle `0`, since locked is away whatever the idle.
-The ping itself
-runs only while the stream is down, so while the stream is attached the exe
-POSTs the same report to the ping route every 10 s on a short-lived thread and
-does not read the answer (the stream is the word on the dot and the instance);
-a failing report is one journal line when it starts failing and one when it
-recovers. The lock comes from `WTSRegisterSessionNotification` on the tray's
-hidden window, which exists under `--no-icon` as well, and its
-`WM_WTSSESSION_CHANGE` lock and unlock codes; the value at start is read from
-the session's own flags (`WTSQuerySessionInformationW`, `WTSSessionInfoEx`), so
-a tray started on a locked session says so.
-
 Exit codes: `0` normal, `2` bad arguments, `3` `--register` or `--unregister` failed,
 `4` a different server instance is serving the port, `5` the tray could not be
 shown (the window or the shell's icon slot refused),
@@ -359,10 +341,17 @@ session waiting), an exclamation mark in a larger corner stops work until it is
 answered, a check is finished or answered. A bubble with a plain corner is news. While
 the pointer is on a bubble its corner is filled and has a cross, the close button.
 
-From the top a bubble says what kind of news it is and its age since it reached the
-tray, kept current while it shows; what happened, on up to two lines, or three larger
-ones for a blocker; the names on one line (the chat, the sender's names or else its
-`where`, the question's number); and "Suggested: ..." for a question that has a pick.
+FROM THE TOP A BUBBLE SAYS WHO ASKS: the thread's name in bold, in the kind's color where
+that reads as text on the card (4.5 to 1), else in the text's own; the track's number and
+name; the project, the app and the PC the thread runs on, and the age since the alert
+reached the tray, kept current while it shows. Then the question or what happened, on up
+to five lines, or seven larger ones for a blocker; the kind of news, the question's
+number and what woke it; and "Suggested: ..." for a question that has a pick. Each name
+is cut at one line, and a long project or PC gives way so that the age still shows. With
+no thread known the track leads, else the project. They are the frame's `whereNames`; a
+frame without them draws the plain card: the kind and the age, what happened on two lines
+or a blocker's three, then the names on one line (the chat, the sender's names or else its
+`where`, the question's number).
 Then the presses as pills: the obvious one filled (the card, or the board when the
 alert names none), and the card's files through the opener's own route, one
 file by its name and more by their count. A bubble that does not block and has a
@@ -380,17 +369,23 @@ Windows' animation effects off. The stack sits at the primary work area's
 corner; while the Claude desktop app's window is in front and covers that
 corner, it stands above the app's own toast zone.
 
-An open question with a connected local T3 owner has its number in the names
-line, after the chat title when the local helper supplies one. Its body and
+An open question with a connected local T3 owner opens in its chat. Its body and
 **Answer in T3** go to the owning conversation.
 **Board** opens the question page directly. The file action stays separate.
 The local relay adds the optional `t3` provider label and `t3Title` chat
 title after checking the owner. The title stays on this PC and is used
-only for display. A click asks the same relay for the current destination
+only for display: it stands in where `whereNames` has no `thread`. A question whose
+thread runs on another PC says **Answer** and opens the board; the card names that PC. A click asks the same relay for the current destination
 with `POST api/question-target/<question>`. The tray constructs the desktop
 link from the environment and thread identifiers. An absent owner, a failed
 lookup or a Windows launch error sends the click to the board card. An
 older tray ignores the extra field and opens the board.
+
+A thread that waits with no question (a permission, a reply that ends by asking) carries
+`t3Thread`, `{"environmentId","threadId"}`, where this PC runs the thread. Both ids are
+checked as the relay's answer is, and only a `needs-you` or `depth` alert with no
+`question` takes them. Its body and **Open in T3** open the thread, **Board** opens the card,
+and a launch error sends the click to the card, or to the board with no card.
 
 THE REQUEST, the one the mod's lanes call. `POST <board>api/alert`, where
 `<board>` is `http://127.0.0.1:<port>/<secret>/` off the store's `board/port`
@@ -400,7 +395,7 @@ and `board/secret`, with a JSON body:
 {
   "kind": "blocker",          required: question, blocker, answer, track, handoff,
                               done, dropped, closed, depth, info, needs-you
-  "title": "Q512 needs you",  required: one line, cut at 120 characters
+  "title": "Q512 needs you",  required: one line, cut at 2000 characters
   "where": "WS-11, T-307",    optional: one line, cut at 80
   "blocking": true,           optional: default true for blocker, false otherwise
   "card": "Q512",             optional: a record id (Q, WS, P, T, TR, TR-n.m, K), a path under the
@@ -411,7 +406,7 @@ and `board/secret`, with a JSON body:
   "sound": "Default",         optional: silent or a notify.json sound name; default
                               the kind's notify.json row
   "whereNames": {             optional: the context line in names, each part
-    "woken": "mod core, done",       optional, cut at 60; drawn joined by a middle
+    "woken": "mod core, done",       optional, cut at 200; drawn joined by a middle
     "project": "Tidewatch",          dot as "woken by mod core, done . Tidewatch
     "workstream": "the board",       . the board . track mod core . holds up the
     "track": "mod core",             tray cards", and preferred over where, which
@@ -419,8 +414,19 @@ and `board/secret`, with a JSON body:
   },                                 snoozed question, its name and ending
   "pick": "the output style"  optional: a question's recommended option by
                               name, drawn as "Suggested: ...", cut at 80
+  "session": "...",           optional: the session that waits, for a board that sends
+  "key": "...",               optional: that one wait, `[A-Za-z0-9_.-]`, 64 at most
+  "says": "...",              optional: the wait in the thread's own words
+  "permission": true,         optional: the wait is a permission prompt
+  "project": "...",           optional: the project's shared name or its folder
+  "board": true               optional: only for a board that sends, else answered held
 }
 ```
+
+On a board that sends, a needs-you or depth alert goes to the board, which decides where it
+draws, and a handoff or track alert is the board's own already: both answer `via: "board"`.
+`POST api/alert/settle` with `{"session", "key"}` says the wait is over, every one of the
+session's where `key` is left out.
 
 ANSWERS: `200 {"ok":true,"via":"popup","files":n}` drawn by the popup;
 `200 {"ok":true,"via":"held","reason":...}` held by notify.json
@@ -434,14 +440,17 @@ are never switched off.
 
 THE WIRE. An exe that draws the popup sends `x-askerdo-popup: 1` on its
 stream attach, and only such a stream is sent the `alert` event:
-`{kind, title, where, blocking, card, files, sound}` plus `place` (the names
-joined), `pick` and `question` (the id of the question the card names, `Q12`)
-only when set, where `card` is an absolute URL under the
+`{kind, title, where, blocking, card, files, sound}` plus `whereNames` (an object,
+each key optional: `thread`, `trackId` as "TR-12", `track`, `project`, `app` as "T3" or
+"Claude", `pc`, and `woken`, drawn as "woken by ..."), `place` (the names
+joined), `pick`, `question` (the id of the question the card names, `Q12`), `key` (the
+thread's wait, 64 characters of `[A-Za-z0-9_.-]` at most) and `t3Thread` only when set, where `card` is an absolute URL under the
 board root (empty when the alert names none) and `files` is `[{id, index,
 name}]` (never a path, exactly as `tray.recent`). When a question is answered, dropped
 or snoozed, the same stream is sent `event: retract` with `{"question":"Q12"}`,
 ahead of any alert that row raises, and the exe drops every card whose
-`question` it names; a retract never starts the exe, and an exe built before it
+`question` it names; a wait that ended is `{"key":"..."}` and drops the cards with that
+`key` in the same way; a retract never starts the exe, and an exe built before it
 ignores the event. A stream that did not
 announce the popup is sent nothing: the server writes one log line and refuses
 the alert with its reason. Every sender rides the same frame: the mod through
@@ -455,7 +464,7 @@ buttons, rather than dropped; only one with no title is refused.
 THE EXE RE-CHECKS AND DRAWS. A card that does not start with its own
 `--board` root, a file id that fails the store's shapes, or an index past 9999
 is refused or dropped on arrival. Every alert that arrives is drawn in the
-popup, whether the person is at the desk, presenting, full screen, away or in
+popup, whether the person is at the desk, presenting, full screen or in
 quiet time: AskerDo's own settings (the master switch, the pause, the quiet
 hours, each kind's show and sound) are the gates, applied before the frame is
 sent, and Windows' notification switches are not consulted. A popup window that
@@ -463,8 +472,8 @@ will not open is one journal line. The sound is the row's cue played as the
 `Notification.<name>` system sound alias, one per batch.
 
 THE PREVIEW: `cargo run --example popup_preview -- <out.png> [dark|light]
-[dpi] [all|long|few] [over|close|board]` draws canned alerts into an offscreen bitmap
-and writes a PNG over a plain desktop color. With `all` it draws every kind, three to a
+[dpi] [named] [all|long|few] [over|close|board]` draws canned alerts into an offscreen bitmap
+and writes a PNG over a plain desktop color. `named` draws alerts that say who asks. With `all` it draws every kind, three to a
 stack as the popup's cap allows, into `<out>-1.png` through `<out>-4.png`; `long` has
 long titles in three languages and many files, `few` a stack with nothing waiting. The
 last word puts the pointer on a bubble, its close button or its Board pill. It includes `src/popup.rs`, the drawing
@@ -753,8 +762,7 @@ exe that ships is always the script's.
 
 `cargo test --bin askerdo-tray` inside `tray/` runs the crate's own unit tests (the argv parser,
 the URL splitter, the SSE frame reader, the icon parser, the taskbar theme
-pick, the frame the tray wears, and the away report's idle seconds and header
-values). They touch no network and no registry.
+pick and the frame the tray wears). They touch no network and no registry.
 
 ## On a Mac
 
@@ -780,8 +788,6 @@ Tried in real windows on an Intel Mac with macOS 15. What each part is made of:
   the app that had it.
 - **Light and dark** follow each window's own appearance, and a move to another screen or
   scale lays the content out again.
-- **The away report** (`away.rs`): idle seconds from Core Graphics. Apple documents no way
-  to read the lock, so `x-askerdo-locked` is always 0.
 - **Start and end** are Windows' own: the server spawns it, a closed pipe or `stop` ends
   it, and exit 5 says nobody is logged in at the screen. It holds App Nap off, or an
   alert would come late. `--register`, `--unregister` and `--serve` do not exist here.
@@ -834,10 +840,7 @@ are named one by one on a Mac: `foreground_probe` is Windows' own.
   the ping fallback, the self-reap, the `open` event's dispatch as a value, the
   recent list checked on arrival, and the TWO writes this exe makes anywhere:
   the pause verb the menu POSTs to the board server's notify route, and the
-  Recent files line's own POST to the open route. The away report's
-  POST to the ping route while the stream is attached writes nothing.
-- `src/away.rs` the away report's two headers; `src/windows/away.rs` the idle seconds
-  from the last input and the session lock from the window's session-change notifications.
+  Recent files line's own POST to the open route.
 - `src/opener.rs` the open frame's three shapes and the refusals; `src/windows/opener.rs`
   how each is run (the section above says what it runs and what it will never parse).
 - `src/scene.rs` the drawing list, its shapes and text styles, and the line breaking.

@@ -2,7 +2,6 @@
  * draws in them, and the system's opens. It answers what windows/mod.rs does, since the
  * shared files ask `sys` (docs/t3/mac.md, "The menu bar app").
  */
-pub mod away;
 mod canvas;
 pub mod console_window;
 mod install;

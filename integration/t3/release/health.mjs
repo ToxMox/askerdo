@@ -2,7 +2,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative } from 'node:path';
 import { distribution, parseRelease, release } from './store.mjs';
-import { readReceipt } from './live.mjs';
+import { installing, readReceipt } from './live.mjs';
 import { watchedPins } from './support-release.mjs';
 import { checkInstalledNative } from './native.mjs';
 import { newerNightly } from '../ui/localVersion.ts';
@@ -122,6 +122,12 @@ export function t3Health(env, project) {
       check('Provider hooks','Could not verify hook locations.','Check the selected provider directories.');
     }
   }
+  // The panel keeps what this finds for a while, so an installation that still runs is no fault.
+  const lock = () => {
+    const path = join(root, '.installing');
+    if (!stat(path)) return null;
+    try { return installing(path) ? 'running' : 'interrupted'; } catch { return 'interrupted'; }
+  };
   let root;
   if (!installed) {
     check('Frontend', place ? 'AskerDo for T3 is not installed on this ' + its.pc + '.' : 'No local application folder to check. The watched frontend is for Windows and Mac only.',
@@ -139,11 +145,13 @@ export function t3Health(env, project) {
     check('Frontend', 'Watched files match the install receipt for ' + report.selected + ' (' + receipt.release + ').');
     report.pins = watchedPins(target);
     // A killed installer leaves its lock, which refuses every later install.
-    if (stat(join(root, '.installing'))) check('Installer', 'An installation is running or was interrupted. The watched files match their receipt.',
-      'Wait for a running installation. If none is running, remove the leftover .installing folder in ' + root + '.');
+    const state = lock();
+    if (state === 'running') check('Installer', 'An installation is running.', null, true);
+    else if (state) check('Installer', 'An installation was interrupted. The watched files match their receipt.', packed || 'Remove the leftover .installing folder in ' + root + '.');
   } catch {
-    if (root && !report.selected && stat(join(root, '.installing'))) check('Frontend', 'An installation is running or was interrupted.',
-      'Wait for a running installation and check again. If none is running, remove the leftover .installing folder and restore the matching saved frontend.');
+    const state = root && !report.selected && lock();
+    if (state === 'running') check('Frontend', 'An installation is running.', null, true);
+    else if (state) check('Frontend', 'An installation was interrupted.', packed || 'Remove the leftover .installing folder and restore the matching saved frontend.');
     else check(report.selected ? 'AskerDo connector' : 'Frontend', report.selected
       ? 'Cannot tell which AskerDo connector this panel needs.' : 'Watched folder incomplete or different from its receipt.',
     packed || 'Check the selected development folder and restore the matching saved frontend if needed.');

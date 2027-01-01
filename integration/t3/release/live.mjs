@@ -132,6 +132,13 @@ const alive = pid => {
 };
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 
+// Whether the installer that left this lock still works.
+// Other installers here take the same lock as an empty folder and name no process.
+export function installing(lock, running = alive) {
+  const file = join(lock, 'owner.json'), owner = exists(file) ? json(file).pid : null;
+  return owner !== process.pid && (owner ? running(owner) : Date.now() - exists(lock).mtimeMs < 600000);
+}
+
 // Undo an install that was stopped part way. The journal names every file it
 // was about to add or replace and holds the replaced ones, so no package is needed.
 export function recover(parent, running = alive) {
@@ -142,9 +149,7 @@ export function recover(parent, running = alive) {
   if (!exists(lock)) return 'clean';
   realDirectory(lock);
   const names = readdirSync(lock);
-  // Other installers here take the same lock as an empty folder and name no process.
-  const owner = names.includes('owner.json') ? json(join(lock, 'owner.json')).pid : null;
-  if (owner !== process.pid && (owner ? running(owner) : Date.now() - exists(lock).mtimeMs < 600000)) return 'busy';
+  if (installing(lock, running)) return 'busy';
   const stamp = join(root, 'installed.json');
   let state = 'undone';
   if (names.includes('plan.json')) {

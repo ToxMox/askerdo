@@ -25,7 +25,7 @@ import {
 } from '../../lib/mod-core.mjs'
 import { NOW_KEY_ROW, clashText, toldClash } from '../../lib/mod-core.mjs'
 import { closedFinished, inboxWaiting, withWaiting } from '../../lib/mod-core.mjs'
-import { forecastWaits, needsYouAlert } from '../../lib/mod-core.mjs'
+import { depthAlert, forecastWaits, needsYouAlert, replyAsk } from '../../lib/mod-core.mjs'
 import { withColumns } from '../../lib/mod-core.mjs'
 import { cellPx, fontReadLine, paneFontOf, setPaneFont } from '../../lib/mod-core.mjs'
 import { bandDropFacts, cutFact } from '../../lib/mod-core.mjs'
@@ -1971,8 +1971,32 @@ async function waitingOnUser($: any, e: any, asked: boolean): Promise<void> {
   const mine = band.mine && band.mine.held ? band.mine : null
   const names = await alertNames($, mine ? mine.workstream : null)
   /* one key a wait: a new wait after the person typed sends again, a handback's turn inside it folds */
-  const key = 'wait-' + String((await sessionId($)) || '').slice(0, 8) + '-' + LOADED + '-' + typedSeq
-  await sendAlert($, needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, key }))
+  const sid = String((await sessionId($)) || '')
+  const key = 'wait-' + sid.slice(0, 8) + '-' + LOADED + '-' + typedSeq
+  const at = typedSeq
+  userWaits.told.set(key, '')
+  await sendAlert($, { ...needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, key, session: sid, says: replyAsk(e.answer) }), ...inProject() })
+  /* typed while it was on its way: taken back after it landed */
+  if (typedSeq !== at && userWaits.told.has(key)) waitsOver($, () => true)
+}
+/* What this session told of and has not taken back: key to '' for a turn's end, DEPTH, or the tool a permission prompt names.
+   A reload forgets them, so the first typed prompt after one takes back whatever the session left. */
+const DEPTH = '#depth'
+const userWaits: { told: Map<string, string>; whole: boolean } = { told: new Map(), whole: true }
+const inProject = () => (band.scope?.repo ? { project: String(band.scope.repo) } : {})
+/* The session went on: a board that sends takes the notification down on every PC, and any other hears nothing of it. */
+function waitsOver($: any, over: (tool: string) => boolean, whole = false): void {
+  const url = alertUrl(band.local)
+  const keys = [...userWaits.told].filter(([, t]) => over(t)).map(([k]) => k)
+  if (!url || (!keys.length && !(whole && userWaits.whole))) return
+  for (const k of keys) userWaits.told.delete(k)
+  if (whole) userWaits.whole = false
+  void (async () => {
+    const session = String((await sessionId($)) || '')
+    for (const body of whole ? [{ session }] : keys.map((key) => ({ session, key }))) {
+      await $.http.fetch(url + '/settle', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    }
+  })().catch(() => {})
 }
 const LOADED = Date.now().toString(36)
 /* A permission prompt still unanswered (the engine's Notification, once per prompt) alerts as
@@ -1985,7 +2009,8 @@ async function waitingOnPermission($: any, message: string): Promise<void> {
   const mine = band.mine && band.mine.held ? band.mine : null
   const names = await alertNames($, mine ? mine.workstream : null)
   const key = 'permission-' + String(sid || '').slice(0, 8) + '-' + Date.now().toString(36) + '-' + (++permissionSeq)
-  await sendAlert($, needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, permission: message, key }))
+  userWaits.told.set(key, (/permission to use (.+?)\.?$/.exec(message) || [])[1] || '?')
+  await sendAlert($, { ...needsYouAlert({ track: mine ? mine.track : '', name: mine ? mine.name : '', names, permission: message, key, session: sid }), ...inProject() })
 }
 /* this turn's asks that filed a new board question (not a local one, a reword or an override request) */
 const askedThisTurn = (): boolean => thisTurn().asks.some((u) => {
@@ -4071,6 +4096,8 @@ function bandBuild($: any): BandParts {
     })(),
     fold: { open: callFold.open, toggle: pressed($, () => { callFold.open = !callFold.open }, BAND_VIEW) },
     answer: (q: any, a: any) => {
+      /* an answer that needs the user's words opens its card in the pane, where the note field is */
+      if (!qpane.confirm && wordsNeeded(q.kind, a.letter)) return pressed($, () => { void openPane($, 'questions', q.id).catch(() => {}) })()
       if (!qpane.confirm) return pressed($, () => { void bandAnswer($, q, a) })()
       drawCause('strip', token(q.id, a.letter))
       pressed($, () => { bandStrips[q.id] = a.letter; noteSeed(q.id) }, BAND_VIEW)()
@@ -6933,12 +6960,13 @@ const userWords: { at: number; text: string; own: string; theirs: boolean | Prom
 /* the person's typed prompts so far, which name the wait a turn's end leaves them */
 let typedSeq = 0
 /* `theirs`: fromUser's word on it. A message still asked about waits here and counts only once it is known to be theirs */
-function userSaid(e: any, theirs: boolean | Promise<boolean>): void {
+function userSaid($: any, e: any, theirs: boolean | Promise<boolean>): void {
   if (!theirs) return
   const w = { at: Date.now(), text: (theirs === true ? String(e.text || '') : typedText(e.text)).slice(0, 4000), own: ownWords(String(e.text || '').slice(0, 20000)), theirs }
   userWords.push(w)
-  if (theirs === true) typedSeq++
-  else w.theirs = theirs.then((yes) => { w.theirs = yes; if (yes) typedSeq++; return yes })
+  const went = () => { typedSeq++; waitsOver($, () => true, true) }
+  if (theirs === true) went()
+  else w.theirs = theirs.then((yes) => { w.theirs = yes; if (yes) went(); return yes })
   if (userWords.length > 40) userWords.shift()
 }
 const keptGo = (q: any) => Array.isArray(q.payload && q.payload.options) && q.payload.options.some((o: any) => o && o.go === true)
@@ -7360,6 +7388,10 @@ async function depthOnce($: any, r: any): Promise<void> {
   await saveMarks($, sid, marks.told)
   if (guard.state?.main?.on !== false && guard.state?.main?.strategy === main?.strategy && marks.sid === sid)
     queueLater({ text: mainDepthNote(r, won, mem.track, runningHere()), depth: main?.strategy || 'handoff' })
+  const top = won[won.length - 1]
+  const key = 'depth-' + String(sid).slice(0, 8) + '-' + top.kind + '-' + Date.now().toString(36)
+  userWaits.told.set(key, DEPTH)
+  void sendAlert($, { ...depthAlert({ session: sid, percent: wholePercent(r), key, track: band.mine && band.mine.held ? band.mine : null }), ...inProject() }).catch(() => {})
 }
 
 /* Queue behind older readings. Only a compact on the same main session can
@@ -11049,6 +11081,8 @@ export const register: Register = (on: any) => {
       await placeTelling($, loose, t.last, t.lastKey).catch(() => {})
       /* the reply's checks */
       await replyCheck($, e).catch(() => {})
+      /* a turn that ends has no permission prompt left open */
+      if (userWaits.told.size) waitsOver($, (t) => t !== '' && t !== DEPTH)
       void waitingOnUser($, e, askedThisTurn()).catch(() => {})
       mem.turn = undefined
       inbox.prompted = false
@@ -11270,6 +11304,7 @@ export const register: Register = (on: any) => {
     const fg = e.agentId === undefined && COMMAND_TOOLS.includes(e.tool) && !toolInput(e).run_in_background ? fgStart($, e) : undefined
     try { res = await next(e) } finally {
       nowEnded($, nowWho, res)
+      if (userWaits.told.size) waitsOver($, (t) => t === String(e.tool))
       if (fg) fgEnd($, fg)
       if (hub) engage($)
       if (ran.length) procRecord($, e, res, ran)
@@ -11394,7 +11429,7 @@ export const register: Register = (on: any) => {
     const kind = e.origin && e.origin.kind
     if (!e.command && !e.isMeta && kind !== 'task-notification' && kind !== 'peer') { await linkedWorker($, e.text); delegated?.brief(e.text) }
     const theirs = fromUser($, e)
-    userSaid(e, theirs)
+    userSaid($, e, theirs)
     /* a background task's end delivered into a running turn draws no notification row until later */
     /* its arrival stands in for the end until the notification row brings the engine's run length */
     if (kind === 'task-notification') for (const t of taskEnds(e.text)) if (bgTasks.has(t.id)) bgEnd($, t.id, t.status, undefined, true, 'prompt')

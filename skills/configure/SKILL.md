@@ -58,7 +58,7 @@ For a user with no board, options pasted as JSON (another PC's `config.json`, so
 
    `node "${CLAUDE_PLUGIN_ROOT}/server/cli.mjs" kit "<folder>" --port <port> --tz <zone>`
 
-   and report what it printed. Tell the user to copy the folder to a local disk of the Docker host (never a network share, nor Unraid's `/mnt/user`), run `docker compose up -d --build` in it, and then `docker compose logs board` for the setup code; on an Unraid host, also `chown -R 99:100 data backups` in that folder after the first start, so the appdata share can edit them. The kit's `README.txt` says the same. Ask for the board's address (`http://<host>:<port>`) and the code, check it answers with `node -e "fetch('<board address>/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"` (exit 1: a wrong address, or the board is not up yet), then run:
+   and report what it printed. Tell the user to copy the folder to a local disk of the Docker host (never a network share, nor Unraid's `/mnt/user`), with its hidden `.env`, which holds the key for the notification keys saved on the board, run `docker compose up -d --build` in it, and then `docker compose logs board` for the setup code; on an Unraid host, also `chown -R 99:100 data backups` in that folder after the first start, so the appdata share can edit them. The kit's `README.txt` says the same. Ask for the board's address (`http://<host>:<port>`) and the code, check it answers with `node -e "fetch('<board address>/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"` (exit 1: a wrong address, or the board is not up yet), then run:
 
    `node "${CLAUDE_PLUGIN_ROOT}/bin/askerdo.mjs" join <board address> <code>`
 

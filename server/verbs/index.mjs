@@ -42,6 +42,7 @@ import { taskBlock } from './task-block.mjs';
 import { rightNow } from './right-now.mjs';
 import { leasedWrite } from './leased-write.mjs';
 import { savedRecords, undoSaved } from './saved.mjs';
+import { notifyKey, notifyPlace, notifySet, notifyTest, notifyView, raiseAlert, settleAlert, threadName } from './notify.mjs';
 
 /* A legacy brain id, { id, project, cwd } in: { key, entry } out, `entry.label` its record's label now. */
 const resolveLegacy = (db, input) => {
@@ -95,6 +96,8 @@ const GROUPS = [
   { savedRecords, undoSaved },
   /* the placement bypass: the tray's presses, and a session's end or start */
   { bypassPress, bypassRead, bypassEnded },
+  /* the board's own notifications */
+  { notifyView, notifySet, notifyPlace, notifyKey, notifyTest, raiseAlert, settleAlert, threadName },
 ];
 
 /* two groups adding the same name would shadow one verb silently */

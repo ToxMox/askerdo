@@ -134,7 +134,7 @@ async function drawn(view) {
   const src = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
   const ids = {};
   for (const id of ['nf-err', 'nf-enabled', 'nf-from', 'nf-to', 'nf-pause-now', 'nf-resume',
-    'nf-ed-file', 'nf-ed-folder', 'nf-away-state', 'nf-away-min', 'nf-dest-list', 'nf-dest-add',
+    'nf-ed-file', 'nf-ed-folder', 'nf-old', 'nf-dest-list', 'nf-dest-add',
     'nf-dest-form']) ids[id] = node('div');
   const on = {};
   const posts = [];
@@ -168,7 +168,7 @@ async function drawn(view) {
         ...Object.values(e.attrs || {}));
       e.children.forEach(walk);
     };
-    for (const id of ['nf-dest-list', 'nf-dest-add', 'nf-dest-form', 'nf-away-state']) walk(ids[id]);
+    for (const id of ['nf-dest-list', 'nf-dest-add', 'nf-dest-form']) walk(ids[id]);
     return out.join('\n');
   };
   return { html, ids, posts, press, change, strings };
@@ -179,12 +179,11 @@ const VIEW = () => ({
   categories: {},
   destinations: [{
     id: 'd-4f2a1c', kind: 'pushover', name: 'Phone', enabled: true,
-    events: ['blocking', 'open'], when: 'away', detail: 'full',
+    events: ['blocking', 'open'], detail: 'full',
     token: { set: true }, user: { set: false }, device: '', blockers: 'high', failing: null,
   }],
-  away: { state: 'here', afterMin: 3 },
   destinationKinds: [{
-    kind: 'pushover', label: 'Pushover', when: 'away',
+    kind: 'pushover', label: 'Pushover',
     fields: [
       { key: 'token', label: 'Application token', type: 'text', required: true, secret: true, hint: '' },
       { key: 'user', label: 'User key', type: 'text', required: true, secret: true, hint: '' },
@@ -214,8 +213,6 @@ test('the section draws each destination from the view, and a change is one set 
   assert.deepEqual(evs.map((i) => i.value), ['blocking', 'open', 'closed'], 'one box per event in the table');
   assert.deepEqual(evs.filter((i) => i.checked).map((i) => i.value), ['blocking', 'open']);
   for (const act of ['d-edit', 'd-test', 'd-remove']) assert.ok(byDo(card, act), act);
-  assert.equal(p.ids['nf-away-min'].value, '3');
-  assert.ok(p.ids['nf-away-state'].textContent.length > 0, 'this PC\'s state');
 
   evs[2].checked = true;
   await p.change(evs[2]);
@@ -225,7 +222,7 @@ test('the section draws each destination from the view, and a change is one set 
   assert.equal(body.op, 'set');
   assert.equal(body.id, 'd-4f2a1c');
   assert.deepEqual(body.destination.events, ['blocking', 'open', 'closed']);
-  assert.equal(body.destination.when, 'away', 'the rest of the flat fields ride along');
+  assert.equal(body.destination.detail, 'full', 'the rest of the flat fields ride along');
   for (const k of ['token', 'user', 'id', 'failing']) assert.ok(!(k in body.destination), k + ' is not sent back');
 });
 

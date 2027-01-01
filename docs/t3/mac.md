@@ -127,13 +127,13 @@ macOS also lists a connection under its server only once the server has accepted
 
 |File in `tray/src`|Shared|Windows only|
 |-|-|-|
-|`net.rs`, `http.rs`, `sse.rs`, `url.rs`, `open.rs`|All of it: the stream, state, away report, links|Nothing|
+|`net.rs`, `http.rs`, `sse.rs`, `url.rs`, `open.rs`|All of it: the stream, state, links|Nothing|
 |`main.rs`, `tray.rs`|All of it: arguments, threads, exit codes, the menu's lines, tooltip, which icon, what a click does|Nothing|
 |`scene.rs`|All of it: the drawing list, shapes, text styles, line breaking|Nothing|
 |`alert.rs`, `popup.rs`|All of it: reading an alert, queue, timing, words, layout, hit test, colors, drawing list|Nothing|
 |`console.rs`, `console_view.rs`|All of it: the feed, lines, filter, layout, colors, drawing list|Nothing|
-|`opener.rs`, `away.rs`, `journal.rs`|Reading an open, the report, the log|Nothing|
-|`windows/`|Nothing|All: the icon and its art, the drawn menu, the painter, both windows, running an open, idle time, lock state, the clock, registry, shortcut, `--serve`. A Mac needs none of the last three|
+|`opener.rs`, `journal.rs`|Reading an open, the log|Nothing|
+|`windows/`|Nothing|All: the icon and its art, the drawn menu, the painter, both windows, running an open, the clock, registry, shortcut, `--serve`. A Mac needs none of the last three|
 
 `main.rs` names the system's folder `sys`: `windows/mod.rs` or `mac/mod.rs`, which answer the same names. The painter implements `scene::Measure` and draws each `scene::Op`; nothing else is asked of it.
 
@@ -154,7 +154,6 @@ All in `tray/src/mac/`:
 - **Popup:** a panel that [does not take the focus](https://developer.apple.com/documentation/appkit/nswindow/stylemask-swift.struct/nonactivatingpanel), at the top right under the menu bar, also over a full screen app.
 - **Activity window:** a real window with its title bar hidden under AskerDo's own outline, and the native search field.
 - **Notification settings:** the same web page as on Windows.
-- **Away report:** idle time from [Core Graphics](https://developer.apple.com/documentation/coregraphics/cgeventsource/secondssincelasteventtype(_:eventtype:)). Apple documents no plain way to read the lock state, so a locked Mac counts as away once it is idle.
 
 The local server starts it and owns it through its input pipe, as on Windows.
 

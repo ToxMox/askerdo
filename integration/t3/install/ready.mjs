@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { ADDRESS, readSigned, windowName } from '../builder/window.mjs';
 import { wordsFor } from '../system-words.mjs';
+import { newerNightly } from '../ui/localVersion.ts';
 
 const its = wordsFor(process.platform);
 const LIMIT = 1e9, PATIENCE = 15 * 60000, STILL = 60000;
@@ -15,8 +16,12 @@ const get = (url, seconds) => fetch(url, { signal: AbortSignal.timeout(seconds *
 // No build takes an hour, so one that says so was cut off.
 const makes = (said, { commit, t3 }) => said?.making?.commit === commit && said.making.t3 === t3 && !(Date.now() - said.making.since > 4 * PATIENCE);
 
-// Whether the builder has it, is making it, or says that only a newer AskerDo can have it: T3 'changed', or this AskerDo is
-// 'older' than the ones it makes windows for. Asked before anything is copied.
+// A T3 that is no longer the newest gets a window only where the builder names it, and only for the newest AskerDo. A builder
+// that does not know this AskerDo yet may make it next.
+const behind = ({ newest, older, serves }, { commit, t3 }) => newerNightly(t3, String(newest)) && !(older?.includes?.(t3) && (serves?.[0] === commit || !serves?.includes?.(commit)));
+
+// Whether the builder has it, is making it, or says what has to come first: a newer AskerDo, because T3 'changed' or this
+// AskerDo is 'older' than the ones it makes windows for, or a newer T3, because this one is 'behind'. Asked before anything is copied.
 export async function offered(builder, want) {
   const [, address] = ADDRESS.exec(builder) ?? [];
   if (!address) return null;
@@ -25,7 +30,7 @@ export async function offered(builder, want) {
     if ((await get(base + '/' + windowName(commit, t3) + '.json', 15)).ok) return 'here';
     const said = await get(base + '/builder.json', 15).then(one => one.ok ? one.json() : null);
     return makes(said, want) ? 'making' : said?.failed?.some?.(one => one.commit === commit && one.t3 === t3 && one.changed) ? 'changed'
-      : said?.serves?.includes && !said.serves.includes(commit) ? 'older' : null;
+      : said && behind(said, want) ? 'behind' : said?.serves?.includes && !said.serves.includes(commit) ? 'older' : null;
   } catch { return null; }
 }
 

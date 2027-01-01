@@ -16,7 +16,7 @@ What the user settled for AskerDo in T3.
 
 - **T3 agent board access** Separate T3 agent threads keep their existing permissions. Keep direct notes, renames and normal closes of unstarted tasks available where they already work. A normal close cannot end another session's active run. Do not require every update to go through the main thread. The paired owner's authority and the installed project tools stay unchanged. Claude's own agents have the same access to the task they were sent on. This decision grants no new access.
 
-- **The title in Windows question popups** Show the thread's title on this PC beside the provider and board context. Resolve the title locally for an open question in a paired thread. Keep it out of the shared board. Clicking still checks the current destination. This settles the display only.
+- **The title in Windows question popups** Show the thread's title on this PC beside the provider and board context. Clicking still checks the current destination. The board keeps each thread's name, so a notification on any PC, phone or chat names the thread that asks.
 
 - **Home and board history** The panel opens on the current work, and search widens across projects by itself. Direct links still open their targets. Board history stays apart from the thread's own activity.
 

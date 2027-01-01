@@ -27,6 +27,10 @@ A thread's track, questions and saves go through this PC's local server and need
 - It remembers the thread, its track and session ids, for up to 200 threads. Never a token, a grant or message text.
 - An archived or deleted thread is forgotten. Its track stays with it until it is handed on.
 
+## What it tells the board
+
+For the board's notifications ([thread-waits.mjs](../../integration/t3/thread-waits.mjs)) the reader sends the thread's name, and its changes, and one line for each wait on the user: the question a finished reply ends with, T3's own question, or the permission asked for. A permission names the tool, which for a Claude thread is read from the end of its transcript, and never the command or the path. A wait that ends is taken back. Nothing else of the conversation goes there. A board without the verbs gets none of it.
+
 ## How it ends
 
 |Last line|When|What the local server does|

@@ -7,7 +7,7 @@ The board is AskerDo's own server: one Node process and one SQLite file that hol
 |Where the board runs|For|Who reaches it|Kept running by|Where its data lives|
 |-|-|-|-|-|
 |[This PC](#a-board-on-this-pc)|One PC|This PC only (`127.0.0.1`)|This PC's local server|`~/.claude/askerdo/board-host/`|
-|[Docker on this PC](#run-it-with-docker)|Several PCs, with this PC as the server|Every PC on your network|Docker (`restart: unless-stopped`)|The Docker volumes `askerdo-data` and `askerdo-backups`|
+|[Docker on this PC](#run-it-with-docker)|Several PCs, with this PC as the server|Every PC on your network|Docker (`restart: unless-stopped`)|The Docker volumes `askerdo-data` and `askerdo-backups`, and `askerdo-key` for the [unlocking key](#the-unlocking-key-for-notification-keys)|
 |[Docker on another machine](#a-docker-host-without-claude-code)|Several PCs, with a home server, NAS or VM as the server|Every PC on your network|Docker on that machine|`data/` and `backups/` in the kit folder there|
 
 A board on this PC moves onto a server later with [`askerdo board move`](#move-to-a-server), so starting on one PC costs nothing if you add a second.
@@ -52,6 +52,8 @@ Everything the board keeps is under the AskerDo store folder, outside the plugin
 |`host.json`|The board's port and database file. The port is `17480`, or one the OS picks when that is taken, chosen once and kept, since every link names it.|
 |`board.log`|The board server's own output.|
 |`before-restore/<stamp>/`|The files a restore replaced.|
+
+The [unlocking key](#the-unlocking-key-for-notification-keys) for the notification keys saved on the board is kept beside that folder, in `~/.claude/askerdo/notify-key`, so a copy of the folder alone opens none of them.
 
 `askerdo board` adds a line for it: `this PC hosts the board at http://127.0.0.1:<port>; its database and backups are in <folder>`, or `not answering: its log is <board.log>`.
 
@@ -144,7 +146,7 @@ $env:ASKERDO_PORT = '17480'; $env:ASKERDO_TZ = 'Europe/Berlin'; docker compose -
 |`ASKERDO_PORT`|`17480`|The port the board listens on, inside the container and on the host. Every PC uses it in the board address.|
 |`ASKERDO_TZ`|`UTC`|The board's time zone, an IANA name such as `America/Chicago`: every stamp it writes and every day boundary (a backup's date, a snooze until tomorrow) falls in it. Configure offers this PC's.|
 
-The container is `askerdo`, the image `askerdo-board`, and it restarts with Docker. The database and backups live on the named volumes `askerdo-data` and `askerdo-backups`, inside Docker's own storage, so they outlive the plugin folder an update replaces. A rebuild after a plugin update is the same line, with the same port and zone: without them it falls back to `17480` and `UTC`.
+The container is `askerdo`, the image `askerdo-board`, and it restarts with Docker. The database and backups live on the named volumes `askerdo-data` and `askerdo-backups`, inside Docker's own storage, so they outlive the plugin folder an update replaces. The volume `askerdo-key` holds only the [unlocking key](#the-unlocking-key-for-notification-keys), which the container makes at its first start. A rebuild after a plugin update is the same line, with the same port and zone: without them it falls back to `17480` and `UTC`.
 
 Configure joins this PC at its network name (`http://<this PC's name>:<port>`), the address `join-code` and the tray's Add a PC print for the next PC, and saves the container's name as the `boardContainer` setting. The first session start of each day then backs the board up inside the container, as `docker exec askerdo node /app/server/cli.mjs backup` does, into the `askerdo-backups` volume with the newest 30 kept, and logs `docker board backup: <file>` to `~/.claude/askerdo/log`. A day Docker or the container is not running goes without a copy, with a line in the log saying so. For a board you started by hand, `node "$HOME/.claude/askerdo/cli.mjs" settings set boardContainer askerdo` turns the daily copy on, and `settings unset boardContainer` turns it off.
 
@@ -180,6 +182,8 @@ Keep `/data` on a local disk. SQLite runs in WAL mode and wants a real filesyste
 |`ASKERDO_HOST`|`0.0.0.0`|The address it listens on inside the container.|
 |`ASKERDO_ARCHIVE`|`archive/` beside the database|Not set by the image: with no value the server uses the `archive/` folder next to `ASKERDO_DB`. An optional folder of older files the board's web pages serve under `/archive`; set it only to serve another folder.|
 |`ASKERDO_CONTAINER`|none|Not set by the image: compose and the kit set `askerdo`, the Unraid template the app's name. The board reports it on `/health`, so the `docker exec` lines a PC prints (`askerdo backup` on a PC that does not host the board) name the container. Unset, they name `askerdo`; on a container you named otherwise by hand, set it to that name (`-e ASKERDO_CONTAINER=<name>`).|
+|`ASKERDO_NOTIFY_KEY_FILE`|none|Not set by the image: compose sets `/key/notify-key`. A file holding the [unlocking key](#the-unlocking-key-for-notification-keys).|
+|`ASKERDO_NOTIFY_KEY`|none|Not set by the image: the kit and the Unraid template set it. The unlocking key itself, 32 random bytes in base64. The file wins when both are set.|
 
 ### Without compose
 
@@ -211,7 +215,7 @@ docker run -d --name askerdo `
   askerdo-board:1
 ```
 
-Tag each build (`:1`, `:2`, or the release number) so an upgrade can go back to the image before it. To publish the board on another host port, change only the left side of `-p` (`-p 18080:17480`); every PC then uses that port in its board address.
+Tag each build (`:1`, `:2`, or the release number) so an upgrade can go back to the image before it. To publish the board on another host port, change only the left side of `-p` (`-p 18080:17480`); every PC then uses that port in its board address. To keep the unlocking key apart from the data, as compose does, add the volume and the setting from [the unlocking key](#the-unlocking-key-for-notification-keys).
 
 ## The first PC
 
@@ -253,7 +257,7 @@ From here, add each further PC with a join code: `node "$HOME/.claude/askerdo/cl
 
 ## A Docker host without Claude Code
 
-For a board on a home server, NAS or VM that runs Docker but not Claude Code, configure's **A Docker board** answer, on another machine, writes a kit: a folder holding the board's `server/` code, a `compose.yaml` with your port and zone written in, and a `README.txt`. By hand, from a PC with the plugin:
+For a board on a home server, NAS or VM that runs Docker but not Claude Code, configure's **A Docker board** answer, on another machine, writes a kit: a folder holding the board's `server/` code, a `compose.yaml` with your port and zone written in, a `.env` with the board's [unlocking key](#the-unlocking-key-for-notification-keys), and a `README.txt`. By hand, from a PC with the plugin:
 
 ```sh
 node <plugin>/server/cli.mjs kit ~/askerdo-board --port 17480 --tz Europe/Berlin
@@ -261,7 +265,7 @@ node <plugin>/server/cli.mjs kit ~/askerdo-board --port 17480 --tz Europe/Berlin
 
 The folder must be new or empty. With no `--tz` the kit takes this PC's zone and says so; a zone Node does not know is refused. Then:
 
-1. Copy the folder to a local disk of the Docker host: never a network share, nor a FUSE path such as Unraid's `/mnt/user`.
+1. Copy the folder to a local disk of the Docker host: never a network share, nor a FUSE path such as Unraid's `/mnt/user`. Copy `.env` with it: its name starts with a dot, so some tools hide it.
 2. In that folder on the host, start the board and read its setup code:
 
    ```sh
@@ -353,8 +357,20 @@ The board and the plugin on your PCs speak a protocol version, which a release m
    |How the board runs|Rebuild|
    |-|-|
    |Compose on this PC|Update the plugin, then run the compose line from [Run it with Docker](#run-it-with-docker) again from the new plugin folder, with the same `ASKERDO_PORT` and `ASKERDO_TZ`.|
-   |A kit|Replace the kit's `server/` folder with the new release's (from the updated plugin folder, or a new kit), then `docker compose up -d --build` in the kit folder.|
+   |A kit|Replace the kit's `server/` folder with the new release's (from the updated plugin folder, or a new kit), then run the [three lines below](#update-a-kit) in the kit folder.|
    |`docker run`|Build a new tag from the new plugin folder (`docker build -f server/Dockerfile -t askerdo-board:2 .`), then `docker stop askerdo && docker rm askerdo` and the run line from [Without compose](#without-compose) with the new tag.|
+
+### Update a kit
+
+With the new `server/` in place, run these in the kit folder on the Docker host, in a shell or in PowerShell:
+
+```sh
+docker compose build
+docker run --rm -v "${PWD}:/kit" askerdo-board node /app/server/cli.mjs kit /kit --update
+docker compose up -d
+```
+
+The second line gives a kit what it lacks: the [unlocking key](#the-unlocking-key-for-notification-keys) in `.env` and its line in `compose.yaml`. A key that is there stays, and so do the port, the time zone, the folders and every other line of yours. On a PC that reaches the kit's folder, `node <plugin>/server/cli.mjs kit <folder> --update` does the same and replaces `server/` as well.
 
 On start the server migrates the database. When a release changes the schema, it first writes `askerdo-pre-schema-<n>-<date>.db` to `/backups`, so a failed upgrade goes back on that copy: restore it with the [steps above](#restore-a-backup), its file name in place of the date, and start the board from the release before.
 
@@ -397,12 +413,13 @@ What the script sets up:
 |Board data (`/data`)|`/mnt/cache/appdata/askerdo`|`ASKERDO_DATA_DIR`|
 |Backups (`/backups`)|`/mnt/user/backups/askerdo`|`ASKERDO_BACKUP_DIR`|
 |Time zone (`TZ`)|`UTC`|`ASKERDO_TZ`, or the app's Time zone field in the Docker tab (advanced view)|
+|Unlocking key (`ASKERDO_NOTIFY_KEY`)|made by the script, never printed ([what it is for](#the-unlocking-key-for-notification-keys))|`ASKERDO_NOTIFY_KEY`, or the app's Unlocking key field in the Docker tab (advanced view)|
 |Runs as|user 99, group 100 (`nobody:users`), restart unless stopped|fixed|
 |Autostart|on, so the board starts with the array|the Docker tab|
 
 Keep the data folder on a pool path such as `/mnt/cache/...`, never under `/mnt/user`: SQLite on Unraid's FUSE layer is not safe. Without `--new`, the script stops when the data folder holds no `askerdo.db`, so a mistyped path never starts an empty board beside your real one. A restore mounts the two folders in the table, and uses the image the script built (`docker images askerdo-board` lists it).
 
-**Upgrade on Unraid.** Copy the new release's `server/` folder over the source folder's and run the script again with no flags. A rerun keeps the port, folders and time zone the app's template holds (a variable you set wins), replaces the container and leaves the data alone. The Docker tab's own update check reads "not available" because the image is built locally; the script is the update. A tag ending in the commit the `server/` folder came from (`bash server/unraid/install.sh 0.8.16-<commit>`), or `ASKERDO_COMMIT=<commit>` before the command, stamps that commit into the image: the board's `/health` reports it and `askerdo board` prints it beside the version. Any other tag builds a board that reports its server commit as unknown.
+**Upgrade on Unraid.** Copy the new release's `server/` folder over the source folder's and run the script again with no flags. A rerun keeps the port, folders, time zone and unlocking key the app's template holds (a variable you set wins), makes an unlocking key when there is none, replaces the container and leaves the data alone. The Docker tab's own update check reads "not available" because the image is built locally; the script is the update. A tag ending in the commit the `server/` folder came from (`bash server/unraid/install.sh 0.8.16-<commit>`), or `ASKERDO_COMMIT=<commit>` before the command, stamps that commit into the image: the board's `/health` reports it and `askerdo board` prints it beside the version. Any other tag builds a board that reports its server commit as unknown.
 
 **A staging board.** `bash server/unraid/install.sh --staging` makes a second app, `AskerDo-staging`, on port `17481` with its own folders (`/mnt/cache/appdata/askerdo-staging` by default) and autostart off. Copy a backup into its data folder as `askerdo.db` first, or pass `--new` as well for an empty one.
 
@@ -422,6 +439,35 @@ $env:ASKERDO_DB = 'D:/askerdo/askerdo.db'; $env:ASKERDO_BACKUPS = 'D:/askerdo-ba
 ```
 
 Outside Docker the host defaults to `127.0.0.1` (this PC only), so `--host` or `ASKERDO_HOST` opens it to the network. Keep it running with your system's service manager. The upkeep commands are the same without the `docker exec askerdo` prefix: `node server/cli.mjs backup`, `node server/cli.mjs restore`, and so on, with the same `ASKERDO_DB`. `node server/cli.mjs help` lists every command.
+
+## The unlocking key for notification keys
+
+The board can send notifications through services such as Pushover, ntfy or Slack. The keys for those services are saved encrypted on the board, in one private file in its data folder, and the unlocking key opens that file. AskerDo's own installs make one for you, and an update adds it where it is missing:
+
+|The board runs|Where its unlocking key is|Made by|
+|-|-|-|
+|On this PC|`~/.claude/askerdo/notify-key`, outside the board's data folder|this PC's local server, when it starts the board|
+|Docker with the plugin's `compose.yaml`|the Docker volume `askerdo-key`, apart from the data|the container, at its start|
+|Docker with a kit|`.env` in the kit folder, handed to the container as `ASKERDO_NOTIFY_KEY`|the kit, or [its update](#update-a-kit)|
+|Unraid's Docker tab|the app's Unlocking key setting|`install.sh`|
+|Docker by hand, another host's app page, or plain Node|the board's data folder, until you give it a better place|the board|
+
+It protects the saved keys in a copied or shared data folder, in a backup and in a log, and from another account on the same machine. It does not protect them from someone with full rights on the machine the board runs on, since the board has to open the file by itself to send.
+
+In the last row both files sit in the data folder, so a copy of that whole folder holds both. To keep the key elsewhere, set one of these. The board then moves its saved keys over by itself:
+
+- **Docker by hand:** make the key once on a volume of its own. The line prints where the key is, never the key:
+
+  ```sh
+  docker run --rm -v askerdo-key:/key askerdo-board:1 node /app/server/notify-key.mjs /key/notify-key
+  ```
+
+  Then add `-v askerdo-key:/key -e ASKERDO_NOTIFY_KEY_FILE=/key/notify-key` to the `docker run` line of the board.
+- **A Docker secret:** set `ASKERDO_NOTIFY_KEY_FILE` to the secret's path, such as `/run/secrets/askerdo_notify_key`.
+- **Another host's app page:** add a setting named `ASKERDO_NOTIFY_KEY` holding 32 random bytes in base64, which `openssl rand -base64 32` prints.
+- **Plain Node:** run `node server/notify-key.mjs <file>` once, with a file outside the board's data folder, and start the board with `ASKERDO_NOTIFY_KEY_FILE=<file>`.
+
+Keep the key when you rebuild or move the container. With a new one the board and its places stay, and each place asks for its key again.
 
 ## Where the board keeps things
 

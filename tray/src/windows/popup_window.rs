@@ -398,13 +398,13 @@ fn come_in(hwnd: HWND) {
     }
 }
 
-/* the drawn cards' label lines, the only text that changes with time */
+/* the drawn cards' ages, the only text that changes with time */
 fn labels(p: &Pop, now: SystemTime) -> Vec<String> {
     p.layout
         .cards
         .iter()
         .filter_map(|c| p.stack.get(c.key))
-        .map(|a| popup::label_line(a, now))
+        .map(|a| popup::age(a, now))
         .collect()
 }
 

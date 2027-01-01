@@ -1,10 +1,10 @@
-// Starts this repository's window job on GitHub when T3 has a Nightly without a window (docs/t3/builder.md), since GitHub
+// Starts this repository's window job on GitHub when there is a window to make (docs/t3/builder.md), since GitHub
 // starts the job's own schedule hours late or not at all. It builds nothing and holds one key, which may only start jobs.
 // node timer.mjs, with REPO and the key's file in KEY_FILE.
 import { readFileSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
-import { RELEASES, newestT3, nextWindow } from './builder.mjs';
-import { TAG, filesOf, releasesOf } from './github.mjs';
+import { RELEASES, nextWindow, recentT3 } from './builder.mjs';
+import { BEFORE, TAG, filesOf, releasesOf } from './github.mjs';
 import { windowName } from './window.mjs';
 
 const MINUTE = 60000, EVERY = 2 * MINUTE, JOB = '/actions/workflows/t3-windows.yml';
@@ -19,11 +19,11 @@ async function ask(repo, key, path, body) {
 
 // The window the job would make now, by the job's own rule, or null. While the job is at work there is none to start.
 export async function missing(repo, key) {
-  const [t3, tags, { id }, { workflow_runs: [last] }] = await Promise.all([RELEASES, '/tags?per_page=100', '/releases/tags/' + TAG, JOB + '/runs?per_page=1'].map(path => ask(repo, key, path)));
+  const [releases, tags, { id }, { workflow_runs: [last] }] = await Promise.all([RELEASES, '/tags?per_page=100', '/releases/tags/' + TAG, JOB + '/runs?per_page=1'].map(path => ask(repo, key, path)));
   if (last && last.status !== 'completed') return null;
   const assets = await filesOf(path => ask(repo, key, path), id);
   const state = assets.find(one => one.name === 'builder.json'), said = state && await fetch(state.browser_download_url, { signal: AbortSignal.timeout(30000) }).then(one => one.ok ? one.json() : null);
-  return nextWindow({ commits: releasesOf(tags.map(one => ({ name: one.name, commit: one.commit.sha }))), t3: newestT3(t3), failed: said?.failed ?? [],
+  return nextWindow({ commits: releasesOf(tags.map(one => ({ name: one.name, commit: one.commit.sha }))), t3s: recentT3(releases, BEFORE), failed: said?.failed ?? [],
     made: assets.filter(one => /^window-.+\.json$/.test(one.name)).map(one => one.name.slice(0, -5)) });
 }
 

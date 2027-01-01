@@ -1,6 +1,6 @@
 // First use and diagnosis through the real CLI in a home Claude never started in.
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -386,7 +386,11 @@ test('frontend diagnosis separates never installed, interrupted and altered fold
   assert.match(frontend(other), /No local application folder/);
   assert.match(frontend(), /not installed/);
   const watched = join(LOCALAPPDATA, 'AskerDo-T3-Development');
-  mkdirSync(join(watched, '.installing'), { recursive:true });
+  const lock = join(watched, '.installing'), owner = pid => writeFileSync(join(lock, 'owner.json'), JSON.stringify({ pid }));
+  mkdirSync(lock, { recursive:true });
+  owner(process.ppid);
+  assert.ok(!t3Health(env, home).problems.some(row => row.key === 'Frontend'), 'one that still runs is no fault');
+  owner(spawnSync(process.execPath, ['-e', '']).pid);
   assert.match(frontend(), /interrupted/);
   rmSync(join(watched, '.installing'), { recursive:true });
   assert.match(frontend(), /different from its receipt/);

@@ -42,6 +42,8 @@ export type Outcome = {
   check?: (() => Promise<void>) | undefined;
 };
 export const NOTE_MAX = 8000;
+// What the message box says once words are in the draft. Anything else is why they are not.
+export const drafted = "Added to the draft. Review before sending.";
 
 const empty: Draft = { note: "" };
 export type DeskStore = ReturnType<typeof createDeskStore>;
@@ -50,11 +52,11 @@ export type DeskState = ReturnType<DeskStore["snapshot"]>;
 export function createDeskStore(chat = "") {
   const listeners = new Set<() => void>(), sought = new Set<string>();
   let drafts: Map<string, Draft & { id: string }> = chat ? readDrafts(chat) : new Map(), stored: Drafts = drafts, outcomes = new Map<string, Outcome>();
-  let held: readonly string[] = [], hidden: ReadonlySet<string> = new Set(), above: string | undefined;
-  let current = { drafts, outcomes, held, hidden, above };
+  let held: readonly string[] = [], hidden: ReadonlySet<string> = new Set(), above: string | undefined, folded: ReadonlySet<string> = new Set();
+  let current = { drafts, outcomes, held, hidden, above, folded };
   const publish = () => {
     if (chat) { keepDrafts(chat, stored, drafts); stored = drafts; }
-    current = { drafts, outcomes, held, hidden, above }; for (const listener of listeners) listener();
+    current = { drafts, outcomes, held, hidden, above, folded }; for (const listener of listeners) listener();
   };
   const bounded = <T>(map: Map<string, T>) => { if (map.size > 200) map.delete(map.keys().next().value!); return map; };
   return {
@@ -78,6 +80,8 @@ export function createDeskStore(chat = "") {
     hide(receipt: string) { hidden = new Set([...hidden, receipt]); publish(); },
     // The question drawn above the message box now, so the line in the band need not repeat it.
     raise(id: string | undefined) { if (above !== id) { above = id; publish(); } },
+    // The questions the user folded away in the band, each as it stood then. Any other one brings the line back.
+    fold(keys: readonly string[]) { folded = new Set(keys); publish(); },
     settle(outcome: Outcome) {
       outcomes = bounded(new Map(outcomes).set(outcome.id, { ...outcome, here: outcomes.get(outcome.id)?.here ?? !outcome.receipt.startsWith(outcome.id + "@") }));
       if (outcome.state === "saved") {

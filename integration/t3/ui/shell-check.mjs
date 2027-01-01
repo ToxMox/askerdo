@@ -190,11 +190,20 @@ try {
 
   // Settings opens the board's page once, and says how to go on when the board is gone.
   await page.evaluate(() => { window.log.length = 0; window.open = href => { window.log.push(href); return null; }; });
+  // The board has its own button at every width.
+  await page.getByRole('button', { name: 'Open the board', exact: true }).click();
+  await page.waitForFunction(() => window.log.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.log.splice(0)), ['locate', 'https://board.invalid/']);
   // At the usual width the track's name has the room and these wait under More.
   const settings = async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Settings', exact: true }).click(); };
   await settings();
   await page.waitForFunction(() => window.log.length === 2);
   assert.deepEqual(await page.evaluate(() => window.log), ['locate', 'https://board.invalid/settings?scope=track&record=TR-35']);
+  await page.evaluate(() => { window.log.length = 0; });
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Notifications', exact: true }).click();
+  await page.waitForFunction(() => window.log.length === 2);
+  assert.equal(await page.evaluate(() => window.log[1]), 'https://board.invalid/notifications');
   await page.evaluate(() => { window.boardGone = true; });
   await settings();
   await page.locator('[data-askerdo-settings=failed]').getByRole('button', { name: 'Try again' }).waitFor();

@@ -81,7 +81,7 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |In T3's chat|Holds|
 |-|-|
 |[ChatHost.tsx](../../integration/t3/ui/ChatHost.tsx)|The one place the open chat is read, and the parts that stand in T3's chat view|
-|[chatSlots.tsx](../../integration/t3/ui/chatSlots.tsx)|What T3's message box shows of AskerDo, without loading the panel|
+|[chatSlots.tsx](../../integration/t3/ui/chatSlots.tsx)|What T3's message box shows of AskerDo, and the one line it starts with, without loading the panel|
 |[LimitRings.tsx](../../integration/t3/ui/LimitRings.tsx), [LimitRing.tsx](../../integration/t3/ui/LimitRing.tsx)|The provider limits in the message box's bottom row, a ring for every account on every linked machine, and one ring with its percent|
 |[TimelineAnswers.tsx](../../integration/t3/ui/TimelineAnswers.tsx)|Questions and answers in the timeline's rows|
 |[StyleDetails.tsx](../../integration/t3/ui/StyleDetails.tsx)|The header of a reply-style chip|
@@ -147,7 +147,7 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 
 [Band.tsx](../../integration/t3/ui/Band.tsx) places these cards on the strip, [BandAgents.tsx](../../integration/t3/ui/BandAgents.tsx) draws its agents and [`useAskerDoBand.tsx`](../../integration/t3/ui/useAskerDoBand.tsx) supplies the readings. [`sessionState.ts`](../../integration/t3/ui/sessionState.ts) names the session's state and [`format.ts`](../../integration/t3/ui/format.ts) formats numbers, clocks and ages. A card with something to press uses `pin`. Any other card shows no action.
 
-[QuestionLine.tsx](../../integration/t3/ui/QuestionLine.tsx) answers one question on one line, from this thread or another track. Its header lists its inputs. A question that needs its full text first opens instead of offering answers. The [band check](../../integration/t3/ui/band-check.mjs) presses all of it in a mounted checkout: `node integration/t3/ui/band-check.mjs $checkout <shots folder>`.
+[QuestionLine.tsx](../../integration/t3/ui/QuestionLine.tsx) answers one question on one line, from this thread or another track. Its header lists its inputs. In the band it is one line high at every width: the answers stand there in words where all of them fit, else as letters, and a press on a letter shows its words with **Send**. A question that needs its full text first opens instead of offering answers. The [band check](../../integration/t3/ui/band-check.mjs) presses all of it in a mounted checkout: `node integration/t3/ui/band-check.mjs $checkout <shots folder>`.
 
 [QuestionCard.tsx](../../integration/t3/ui/QuestionCard.tsx) draws one whole question wherever it can be answered: in the reply that asked, above the message box and in [QuestionsView.tsx](../../integration/t3/ui/QuestionsView.tsx). [questionDesk.ts](../../integration/t3/ui/questionDesk.ts) holds one thread's drafts, queued answers and receipts, saves an answer and then tells the thread once. Every surface reads the same desk, so an answer given in one place shows in all of them. The [question check](../../integration/t3/ui/questions-check.mjs) presses every kind in a mounted checkout: `node integration/t3/ui/questions-check.mjs $checkout <shots folder>`.
 

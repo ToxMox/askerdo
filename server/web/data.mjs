@@ -358,6 +358,8 @@ export function recordModel(db, key) {
     const refs = {};
     for (const v of Object.values(e.front)) for (const x of [].concat(v && typeof v === 'object' && !Array.isArray(v) ? v.on : v)) if (isKey(x)) refs[labelOf(db, x)] = x;
     const out = { kind: e.kind, key: e.key, label: e.label, status: front.status || '', title: front.name || front.focus || '', front, refs, body: e.body || '', notes };
+    /* a thread or session by the name its PC told, where one did */
+    out.named = Object.fromEntries(['session', 'inHand', 'fromSession', 'resumedBy'].map((k) => [k, typeof front[k] === 'string' ? (db.stmt('SELECT name FROM thread_names WHERE session = ?').get(front[k]) || {}).name : '']).filter(([, n]) => n));
     /* the record's old texts, and an override waiting on it */
     out.history = db.stmt('SELECT id, at, actor, field, old, new, why FROM history WHERE record = ? ORDER BY id').all(e.key);
     const pending = db.stmt('SELECT i.request, o.kind FROM override_items i LEFT JOIN overrides o ON o.id = i.request WHERE i.record = ?').get(e.key);

@@ -1382,7 +1382,7 @@ Works with no board.
 
 ```text
 askerdo notify list
-  this PC's notification destinations, whether this PC is away, and whether the switch, a pause or the quiet hours hold every send back; a secret shows as set or not set, never its value
+  the places your board sends notifications to, this PC's own not yet moved there, and whether the switch, a pause or the quiet hours hold every send back; a key shows as set or not set, never its value. On no board, or one from before it sent notifications, this PC's own
   --json: print JSON
 ```
 
@@ -1392,8 +1392,9 @@ Works with no board.
 
 ```text
 askerdo notify add
-  add a notification destination on this PC; the JSON comes on stdin, so a key never sits in the shell's history
-  stdin: the destination as JSON: kind (pushover, ntfy, slack, discord or webhook), its fields, and optionally name, enabled, events, when (always or away) and detail (full or discreet)
+  add a place notifications go to; the JSON comes on stdin, so a key never sits in the shell's history, and its keys are sealed on this PC before they go to the board
+  stdin: the place as JSON: kind (pushover, ntfy, slack, discord or webhook), its fields, and optionally name, enabled, events and detail (full or discreet); on the board also wait (0, 2, 5 or 15 minutes), only and quiet
+  --accept <value>: the fingerprint of the board's own key, once it changed and you know why (the refusal names it)
   --json: print JSON
 ```
 
@@ -1402,9 +1403,10 @@ askerdo notify add
 Works with no board.
 
 ```text
-askerdo notify set <destination id>
-  change a notification destination on this PC; a change ends its failure pause
-  stdin: the fields to change as JSON; a secret left out or empty keeps the stored one, and an optional secret given as null is cleared
+askerdo notify set <place id>
+  change a place notifications go to; a change ends its failure pause
+  stdin: the fields to change as JSON; a key left out or empty keeps the stored one, and an optional key given as null is cleared
+  --accept <value>: the fingerprint of the board's own key, once it changed and you know why (the refusal names it)
   --json: print JSON
 ```
 
@@ -1413,8 +1415,8 @@ askerdo notify set <destination id>
 Works with no board.
 
 ```text
-askerdo notify remove <destination id>
-  remove a notification destination from this PC
+askerdo notify remove <place id>
+  remove a place notifications go to, with its keys
   --json: print JSON
 ```
 
@@ -1423,8 +1425,8 @@ askerdo notify remove <destination id>
 Works with no board.
 
 ```text
-askerdo notify test <destination id>
-  send one sample message to a destination with no gate; a pass ends its failure pause
+askerdo notify test <place id>
+  send one sample message to a place, past the switch, a pause and the quiet hours; a pass ends its failure pause
   --json: print JSON
 ```
 

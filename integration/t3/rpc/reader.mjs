@@ -628,7 +628,7 @@ export function createOwnerReader({ threadId, far = linkedAgents(), ...options }
   if (!valid(threadId)) throw new Error('Expected a selected conversation');
   const read = scopedReader({ ...options, far }, { threadId, owner: true, guidedBoard: true });
   const reset = scopedReader(options, { threadId, reset: true, guidedBoard: true });
-  const owner = signal => read(method, { threadId, fields: ownerFields }, signal);
+  const owner = (signal, onWaits) => read(method, { threadId, fields: ownerFields }, signal, onWaits);
   owner.reset = signal => reset(method, { threadId, fields: resetFields }, signal);
   // The agents named here, or every agent the thread ever sent, whatever turn sent them.
   const agents = scopedReader({ ...options, far }, { threadId, agents: true });
@@ -768,7 +768,7 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000)
     throw new Error('Expected a loopback T3 origin, environment ID, scoped session and deadline');
   const base = new URL(url.replace(/^ws:/, 'http:')).origin;
-  return async function read(name, input, cancellation, onPopupTitle) {
+  return async function read(name, input, cancellation, onText) {
     const threadId = input?.threadId;
     const requested = input?.fields;
     const allowed = selected?.agents ? agentFields : selected?.reset ? resetFields : selected?.owner ? ownerFields : selected?.delegates ? delegateFields : selected?.reminder ? reminderFields : selected?.review ? reviewFields : fields;
@@ -846,8 +846,11 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
         for (const [id, agent] of dispatchIds(value)) far.ids.set(id, agent);
         const assignments = [];
         const waits = await childWaits(base, token, signal, threadId, value, far, environmentId);
+        const workers = [...ownerWorkers(value, assignments, waits), ...sentWorkers(threadId, waits.sent ?? [], waits)];
+        // The thread's name and what it asks the user are for the board's notifications alone, so neither is in the row.
+        if (onText) onText((await import('../thread-waits.mjs')).waitsOf(value, workers));
         return { ...observed, idle, events: ownerEvents(value), said: { at: began, typed: typedHere(value) },
-          workers: [...ownerWorkers(value, assignments, waits), ...sentWorkers(threadId, waits.sent ?? [], waits)],
+          workers,
           dispatched: dispatchedTasks(value),
           ...(assignments.length && { assignments }), ...(replies.length && { replies }),
           ...selection, compactedAt: lastOwnerCompaction(value) };
@@ -855,7 +858,7 @@ function scopedReader({ url, token, environmentId, timeoutMs = 8000, far } = {},
       if (allowed === fields) {
         // Only the paired popup lookup may read the title alongside identity.
         // Keep the label out of saved projections and all owner events.
-        if (selected?.guidedBoard && onPopupTitle) onPopupTitle(value.thread.title);
+        if (selected?.guidedBoard && onText) onText(value.thread.title);
         return observed;
       }
       const turn = turnSlice(value, observed, selected.runId, true);

@@ -1,6 +1,6 @@
 import { Tooltip } from "@base-ui/react/tooltip";
-import { ArrowRightLeft, CheckCheck, ChevronRight, Clock3, CloudOff, Layers, Route } from "lucide-react";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowRightLeft, CheckCheck, ChevronDown, ChevronRight, ChevronUp, Clock3, CloudOff, Layers, Route } from "lucide-react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ProjectIcon, type T3Project } from "./t3Parts";
 import { AgentsPart, feedOf } from "./BandAgents";
 import { chip, press } from "./bandGround";
@@ -123,27 +123,35 @@ const nothing = { subscribe: () => () => {}, snapshot: () => undefined };
 // The one drawn above the message box is not repeated here.
 function useLine(questions: readonly Ask[], desk: Desk | undefined) {
   const [note, setNote] = useState<AnswerNote>(), [missed, miss] = useState<AnswerNote>();
-  const store = desk?.host.store ?? nothing;
-  const above = useSyncExternalStore<{ above?: string | undefined } | undefined>(store.subscribe, store.snapshot, store.snapshot)?.above;
-  return { rows: lineup(questions).filter(q => !above || q.id !== above), miss,
+  const store = desk?.host.store ?? nothing, keys = useRef(false);
+  const { above, folded } = useSyncExternalStore<{ above?: string | undefined; folded?: ReadonlySet<string> } | undefined>(store.subscribe, store.snapshot, store.snapshot) ?? {};
+  const rows = lineup(questions).filter(q => !above || q.id !== above),
+    // One that is reworded, holds up work or comes back from a snooze is no longer the one folded away.
+    asIs = (q: Ask) => keyOf(q) + q.blocking + !!desk?.cards.find(card => card.id === q.id)?.back, away = (q: Ask) => !!folded?.has(asIs(q));
+  return { rows, miss, away, folded: rows.length > 0 && rows.every(away),
+    fold: desk && ((on: boolean, byKey: boolean) => { keys.current = byKey; desk.host.store.fold(on ? rows.map(asIs) : []); }),
+    // The button that takes the place of the one pressed takes the keyboard with it.
+    land(button: HTMLButtonElement | null) { if (button && keys.current) { keys.current = false; button.focus({ preventScroll: true }); } },
     note: note ?? (questions.some(q => q.id === missed?.id) ? undefined : missed), setNote(next: AnswerNote | undefined) { setNote(next); miss(undefined); } };
 }
-function Questions({ line: { rows, note, setNote, miss }, desk, go, wide }: { line: ReturnType<typeof useLine>; desk: Desk | undefined; go: PanelData["go"]; wide: string }) {
+function Questions({ line: { rows, note, setNote, miss, away, folded, fold, land }, desk, go, wide }: { line: ReturnType<typeof useLine>; desk: Desk | undefined; go: PanelData["go"]; wide: string }) {
   const [picked, pick] = useState<string>();
-  const at = Math.max(0, rows.findIndex(q => keyOf(q) === picked));
-  const q = rows[at];
+  const chosen = rows.findIndex(q => keyOf(q) === picked), at = Math.max(0, chosen < 0 ? rows.findIndex(q => !away(q)) : chosen);
+  const q = folded ? undefined : rows[at];
   if (note) return <div className={wide}><AnswerNotice note={note} dismiss={() => setNote(undefined)} /></div>;
   if (!q) return null;
   const card = desk?.cards.find(row => row.id === q.id);
   const source: LineSource = (card && lineOf(desk!.host, card)) || { from: "title", question: { id: q.id, name: q.name, ask: q.ask, blocking: q.blocking }, action: "Answer" };
   const next = rows[(at + 1) % rows.length]!;
-  const pager = rows.length > 1 && <Tip text={"Show the next one: " + next.name}>
+  const pager = <>{rows.length > 1 && <Tip text={"Show the next one: " + next.name}>
     <button type="button" aria-label={"Question " + (at + 1) + " of " + rows.length + ". Show the next one"} data-askerdo-next-question=""
       onClick={() => pick(keyOf(next))} className={chip + " gap-0.5 text-[0.75rem] " + muted}>
       {at + 1} of {rows.length}<ChevronRight aria-hidden="true" className="size-3" /></button>
-  </Tip>;
+  </Tip>}{fold && <Tip text="Fold this away. It stays open and waits, and a new question brings the line back.">
+    <button type="button" aria-label="Fold the question away" data-askerdo-fold="" ref={land} onClick={event => { pick(undefined); fold(true, !event.detail); }} className={chip + " " + muted}>
+      <ChevronUp aria-hidden="true" className="size-3.5" /></button></Tip>}</>;
   return <div className={wide + (q.blocking ? " rounded-lg bg-amber-500/10" : "")}>
-    <DeskAway away={desk?.away}><QuestionLine source={source} discuss={desk?.host.draft} answered={setNote} missed={miss} after={pager}
+    <DeskAway away={desk?.away}><QuestionLine slim source={source} discuss={desk?.host.draft} answered={setNote} missed={miss} after={pager}
       open={() => go("Questions", q.id ? { record: q.id } : undefined)} /></DeskAway>
   </div>;
 }
@@ -266,8 +274,11 @@ function Band({ dock, sample, panel, questions, blocking, arrivals, project, des
             {mode && <span className="shrink-0 rounded bg-[#7521e4] px-1.5 text-[0.75rem] leading-4 font-semibold text-white">{mode}</span>}
           </button>
         </HoverCard>
+        {line.folded && !line.note && <Tip text={line.rows.length > 1 ? "Show the questions" : "Show the question: " + line.rows[0]!.name}>
+          <button type="button" aria-label="Show the question again" data-askerdo-unfold="" ref={line.land} onClick={event => line.fold?.(false, !event.detail)} className={chip + " " + (blocking ? warn : vio)}>
+            <ChevronDown aria-hidden="true" className="size-3.5" /></button></Tip>}
         <Questions line={line} desk={desk} go={dock.go} wide={fit.question} />
-        <Work dock={dock} panel={panel} sample={sample} beside={line.rows.length || line.note ? fit : undefined} dense={dense} />
+        <Work dock={dock} panel={panel} sample={sample} beside={line.rows.length && !line.folded || line.note ? fit : undefined} dense={dense} />
         <span className="ms-auto flex min-w-0 shrink-0 items-center gap-0.5">
           {link?.warning && <Trouble link={link} at={desk?.away?.at} recheck={dock.recheck} />}
           {queue && <HoverCard pin label="Your replies" card={<PendingReplyCard queue={queue} now={link?.sendNow} open={() => dock.go("Questions", { section: "replies" })} />}>

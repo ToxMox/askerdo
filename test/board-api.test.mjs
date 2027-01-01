@@ -338,14 +338,18 @@ test('the admin route takes the secret the board wrote beside its database, and 
 });
 
 test('the kit holds the Dockerfile and a compose file with the chosen port and zone on host folders, and refuses a folder in use', async () => {
-  const { writeKit } = await import('../server/kit.mjs');
+  const { updateKit, writeKit } = await import('../server/kit.mjs');
   const dir = join(tempDir('askerdo-store-'), 'kit');
   writeKit(dir, { port: 18999, tz: 'Europe/Berlin' });
   assert.ok(existsSync(join(dir, 'server', 'Dockerfile')));
   const compose = readFileSync(join(dir, 'compose.yaml'), 'utf8');
   assert.match(compose, /"18999:18999"/);
   assert.match(compose, /TZ: Europe\/Berlin/);
-  assert.doesNotMatch(compose, /\$\{/, 'the port and zone are written in, never read from the shell');
+  assert.doesNotMatch(compose.replace('${ASKERDO_NOTIFY_KEY:-}', ''), /\$\{|askerdo-key|command:/, 'the port and zone are written in, never read from the shell');
+  const env = () => readFileSync(join(dir, '.env'), 'utf8');
+  const keyIn = (t) => Buffer.from(/^ASKERDO_NOTIFY_KEY=(.+)$/m.exec(t)[1], 'base64').length;
+  assert.equal(keyIn(env()), 32);
+  assert.match(compose, /^ {6}ASKERDO_NOTIFY_KEY: /m, 'the container is handed the key');
   assert.match(compose, /\.\/data:\/data/);
   assert.doesNotMatch(compose, /^volumes:/m, 'no named volumes in a kit');
   const readme = readFileSync(join(dir, 'README.txt'), 'utf8');
@@ -353,4 +357,17 @@ test('the kit holds the Dockerfile and a compose file with the chosen port and z
   assert.match(readme, /not on this host:\n\n {2}node bin\/askerdo\.mjs join http:\/\/<this host>:18999 <code>/);
   assert.throws(() => writeKit(dir, { port: 17480 }));
   assert.match(readFileSync(join(dir, 'compose.yaml'), 'utf8'), /"18999:18999"/, 'the refused write left the kit alone');
+  /* an update keeps the key there is, and gives a kit from before the key one, every other line as it was */
+  const first = env();
+  updateKit(dir);
+  assert.equal(env(), first);
+  const older = compose.replace(/^ +#[^\n]*\n +ASKERDO_NOTIFY_KEY: .*\n/m, '').replace('18999:18999', '20000:18999');
+  writeFileSync(join(dir, 'compose.yaml'), older);
+  writeFileSync(join(dir, '.env'), 'SHOP=poster');
+  updateKit(dir);
+  const now = readFileSync(join(dir, 'compose.yaml'), 'utf8');
+  assert.match(now, /^ {6}ASKERDO_NOTIFY_KEY: \$\{ASKERDO_NOTIFY_KEY:-\}$/m);
+  assert.equal(now.replace(/^ +ASKERDO_NOTIFY_KEY: .*\n/m, ''), older);
+  assert.match(env(), /^SHOP=poster$/m);
+  assert.equal(keyIn(env()), 32);
 });

@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { tempDir } from './helpers/sandbox.mjs';
-import { changeDestinations, createDestinations, destinationsView, readAway, readDestinations } from '../lib/destinations.mjs';
+import { changeDestinations, createDestinations, destinationsView, readDestinations } from '../lib/destinations.mjs';
 import { saveSettings } from '../lib/notify.mjs';
 
 /* The fake: each route answers as its service does; every request is recorded. */
@@ -80,7 +80,7 @@ test('each kind sends the request its service takes', async (t) => {
   add({ kind: 'slack', url: fake.base + '/slack/ok' });
   add({ kind: 'discord', url: fake.base + '/webhooks/1/tok', mention: '42' });
   add({ kind: 'webhook', url: fake.base + '/hook', headers: { 'X-Key': 'hdr-secret' } });
-  const out = await d.offer(FRAME, { event: 'blocking', id: 'Q12', away: 'unknown' });
+  const out = await d.offer(FRAME, { event: 'blocking', id: 'Q12' });
   assert.equal(out.length, 5);
   assert.ok(out.every((r) => r.ok), JSON.stringify(out));
 
@@ -116,7 +116,7 @@ test('each kind sends the request its service takes', async (t) => {
 
   /* a template fills each value escaped for its content type; a loopback card is no link */
   const id = add({ kind: 'webhook', url: fake.base + '/tpl', body: '{"t":"{title}","u":"{url}"}' });
-  await d.offer({ ...FRAME, title: 'say "hi"', card: 'http://127.0.0.1:9/r/Q13' }, { event: 'open', id: 'Q13', away: 'here' });
+  await d.offer({ ...FRAME, title: 'say "hi"', card: 'http://127.0.0.1:9/r/Q13' }, { event: 'open', id: 'Q13' });
   const tj = JSON.parse(fake.seen.find((r) => r.url === '/tpl').body);
   assert.ok(tj.t.includes('say "hi"'));
   assert.equal(tj.u, '');
@@ -124,42 +124,38 @@ test('each kind sends the request its service takes', async (t) => {
 
   /* Slack text is escaped, so a title cannot ping the channel */
   const before = fake.seen.length;
-  await d.offer({ ...FRAME, title: '<!here> a & b' }, { event: 'open', id: 'Q14', away: 'here' });
+  await d.offer({ ...FRAME, title: '<!here> a & b' }, { event: 'open', id: 'Q14' });
   const st = JSON.parse(fake.seen.slice(before).find((r) => r.url === '/slack/ok').body).text;
   assert.ok(!st.includes('<!here>') && st.includes('&lt;!here&gt;') && st.includes('<' + FRAME.card + '|'));
 });
 
-test('the gates: the event list, away against here and unknown, the failure pause', async (t) => {
+test('the gates: the event list, one send for one event, the failure pause', async (t) => {
   const fake = await fakeServices(t);
   const { d, add, root } = rig(t, fake);
-  const phone = add({ kind: 'ntfy', server: fake.base + '/ntfy', topic: 'phone' });
+  add({ kind: 'ntfy', server: fake.base + '/ntfy', topic: 'phone' });
   const chat = add({ kind: 'slack', url: fake.base + '/slack/ok', events: ['handoff'] });
-  assert.equal(readDestinations(root).find((x) => x.id === phone).when, 'away', 'a phone kind defaults to away');
   const hits = (since) => fake.seen.slice(since).map((r) => r.url);
 
   let n = fake.seen.length;
-  await d.offer(FRAME, { event: 'blocking', id: 'Q1', away: 'here' });
-  assert.deepEqual(hits(n), [], 'here: the phone waits, and blocking is not in the chat list');
+  await d.offer(FRAME, { event: 'blocking', id: 'Q1' });
+  assert.deepEqual(hits(n), ['/ntfy/'], 'blocking is not in the chat list');
   n = fake.seen.length;
-  await d.offer(FRAME, { event: 'blocking', id: 'Q2', away: 'unknown' });
-  assert.deepEqual(hits(n), ['/ntfy/'], 'a PC that cannot tell sends');
-  n = fake.seen.length;
-  await d.offer(FRAME, { event: 'blocking', id: 'Q2', away: 'away' });
+  await d.offer(FRAME, { event: 'blocking', id: 'Q1' });
   assert.deepEqual(hits(n), [], 'the same event for the same record is not sent twice');
   n = fake.seen.length;
-  await d.offer({ ...FRAME, kind: 'handoff', blocking: false }, { event: 'handoff', id: 'TR-1', away: 'here' });
-  assert.deepEqual(hits(n), ['/slack/ok']);
+  await d.offer({ ...FRAME, kind: 'handoff', blocking: false }, { event: 'handoff', id: 'TR-1' });
+  assert.deepEqual(hits(n), ['/ntfy/', '/slack/ok']);
 
   changeDestinations(root, { op: 'set', id: chat, destination: { url: fake.base + '/slack/gone' } });
-  await d.offer({ ...FRAME, kind: 'handoff' }, { event: 'handoff', id: 'TR-2', away: 'here' });
+  await d.offer({ ...FRAME, kind: 'handoff' }, { event: 'handoff', id: 'TR-2' });
   n = fake.seen.length;
-  await d.offer({ ...FRAME, kind: 'handoff' }, { event: 'handoff', id: 'TR-3', away: 'here' });
-  assert.deepEqual(hits(n), [], 'a paused destination sends nothing');
+  await d.offer({ ...FRAME, kind: 'handoff' }, { event: 'handoff', id: 'TR-3' });
+  assert.deepEqual(hits(n), ['/ntfy/'], 'a paused destination sends nothing');
 
   /* the burst: five at most, the fifth a summary */
   n = fake.seen.length;
   const items = ['Q20', 'Q21', 'Q22', 'Q23', 'Q24', 'Q25', 'Q26'].map((id) => ({ frame: FRAME, event: 'open', id }));
-  await d.offerTick(items, { away: 'away' });
+  await d.offerTick(items);
   const sent = fake.seen.slice(n).map((r) => JSON.parse(r.body));
   assert.equal(sent.length, 5);
   assert.ok(sent[4].message.includes('3 more'));
@@ -170,9 +166,9 @@ test('the view carries no secret, a set without one keeps it, and the files stay
   const { add, root } = rig(t, fake);
   const id = add({ kind: 'pushover', name: 'Phone', token: 'apptoken9', user: 'userkey9', blockers: 'emergency' });
   const hook = add({ kind: 'webhook', url: fake.base + '/hook', headers: { Authorization: 'Bearer zzz' } });
-  const view = JSON.stringify(destinationsView(root, 'away'));
+  const view = JSON.stringify(destinationsView(root));
   for (const s of ['apptoken9', 'userkey9', 'zzz', fake.base]) assert.ok(!view.includes(s), s);
-  const v = destinationsView(root, 'away');
+  const v = destinationsView(root);
   assert.deepEqual(v.destinations[0].token, { set: true });
   assert.ok(v.destinationKinds.length === 5 && v.destinationEvents.length === ALL.length);
 
@@ -182,15 +178,14 @@ test('the view carries no secret, a set without one keeps it, and the files stay
   assert.equal(kept.name, 'Pocket');
   /* null clears an optional secret and is refused for a required one */
   assert.ok(changeDestinations(root, { op: 'set', id: hook, destination: { headers: null } }).ok);
-  assert.deepEqual(destinationsView(root, 'away').destinations.find((x) => x.id === hook).headers, { set: false });
+  assert.deepEqual(destinationsView(root).destinations.find((x) => x.id === hook).headers, { set: false });
   assert.ok(changeDestinations(root, { op: 'set', id, destination: { token: null } }).error);
   assert.ok(changeDestinations(root, { op: 'set', id, destination: { blockers: 'loud' } }).error);
   assert.ok(changeDestinations(root, { op: 'add', destination: { kind: 'slack' } }).error, 'a required field');
 
-  /* a settings write keeps the destinations, and carries the away minutes */
-  saveSettings(root, { enabled: false, away: { afterMin: 7 } });
+  /* a settings write keeps the destinations */
+  saveSettings(root, { enabled: false });
   assert.equal(readDestinations(root).length, 2);
-  assert.equal(readAway(root).afterMin, 7);
   assert.deepEqual(readdirSync(root).sort(), ['board']);
   assert.ok(readFileSync(join(root, 'board', 'notify.json'), 'utf8').includes('apptoken9'));
 });

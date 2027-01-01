@@ -12,6 +12,8 @@ for look in dark light; do
   run popup_preview "$out/popup-$look.png" "$look" 192 over
   run popup_preview "$out/kinds-$look.png" "$look" 192 all
   run popup_preview "$out/long-$look.png" "$look" 192 long
+  run popup_preview "$out/named-$look.png" "$look" 192 named all
+  run popup_preview "$out/named-long-$look.png" "$look" 192 named long
   run console_preview "$out/activity-$look.png" "$look" 192
   run console_preview "$out/filtered-$look.png" "$look" 192 harbor
 done

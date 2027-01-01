@@ -18,7 +18,11 @@ import {
   pauseLabel, pauseUntil, saveSettings, SOUNDS,
 } from '../lib/notify.mjs';
 import { renderNotify, sampleAlert, sampleShape } from '../lib/notify-page.mjs';
-import { changeDestinations, checkAway, createDestinations, destinationsView, readAway, readDestinations } from '../lib/destinations.mjs';
+import { changeDestinations, createDestinations, destinationsView, markMoved, readDestinations } from '../lib/destinations.mjs';
+import { createBoardNotify } from '../lib/board-notify.mjs';
+import { boardKeysFile, keyEntry, keptBoardFile, keysPageKey, keysRoutes, rememberedIn } from '../lib/notify-keys.mjs';
+import { renderNotifyKeys } from '../lib/notify-keys-page.mjs';
+import { createSessionNames } from '../lib/session-name.mjs';
 import { renderAddPc } from '../lib/add-pc-page.mjs';
 import { noBoardYet } from '../lib/launcher.mjs';
 import { atWords } from '../server/web/feed.mjs';
@@ -35,15 +39,15 @@ import { isFullStamp, stampNow } from '../lib/stamps.mjs';
 import { isKey } from '../lib/record-ids.mjs';
 import { answerToken } from '../lib/answer-token.mjs';
 import { bypassTray } from '../lib/bypass-words.mjs';
-import { BoardCallError, boardCall, boardJoinCode, boardLoginLink, boardToken, boardUrl as boardServerUrl, checkoutJoinLine, joinLine, loginUrl, reachableUrl, useSavedOptions } from '../lib/board-call.mjs';
+import { BoardCallError, boardCall, boardRequest, boardJoinCode, boardLoginLink, boardToken, boardUrl as boardServerUrl, checkoutJoinLine, joinLine, loginUrl, reachableUrl, useSavedOptions } from '../lib/board-call.mjs';
 import { accountHome, boardIdentity, boardUrl, codeFresh, ensureRoot, isLiveRoot, mergeUnderway, probe } from '../lib/board-ensure.mjs';
 import { codeLoads, hostOnly, hostedHere, readHost, restartLocalServer, superviseHost } from '../lib/board-host.mjs';
-import { WEB } from '../server/paths.mjs';
+import { API, WEB } from '../server/paths.mjs';
 import { BoardOffline, createLocalBoard } from '../lib/local-board.mjs';
 import { handleCli, handleLocal, handleT3, localTimings, loopRan } from '../lib/local-route.mjs';
 import { createT3Connector, localEnvironment } from '../lib/t3-connector.mjs';
 import { hasT3, isMachineName, machinesHere, machineStamp, ownMachine, t3Home } from '../lib/t3-machines.mjs';
-import { ownerOf } from '../lib/t3-owner.mjs';
+import { isOwner, ownerOf } from '../lib/t3-owner.mjs';
 import { callerIn, ownEnv, settle } from '../lib/t3-owner-move.mjs';
 import { followedHere, startUpdateWatch } from '../lib/t3-update.mjs';
 import { newReleases } from '../lib/t3-release.mjs';
@@ -145,6 +149,8 @@ let kickAgain = false;
 /* the board half (lib/local-board.mjs), only when boardUrl names a board
    server; every read this server makes goes through it. */
 let localBoard = null;
+/* this PC's side of the board's notifications, beside the board half */
+let boardNotify = null;
 let localTiming = () => {};
 /* the rehearsal rig's clock (--rig-clock[=ms], passed by the rig alone): the cache reads time at the rig's
    moment, as the rig's board does; a real server never takes it and runs on real time */
@@ -365,7 +371,8 @@ function watchLag() {
 const t3Dir = () => t3DirOf(root);
 function threadsHere() {
   return createThreads({ later: () => t3Later, board: () => localBoard, dir: threadsDir(root), own: () => machinesHere(t3Home()),
-    box: async (owner, line) => localBoard.box(owner, line), follows: () => followedHere(root), releases: () => t3Releases, taken: (thread) => void t3Chats.joined(thread),
+    box: async (owner, line) => localBoard.box(owner, line), follows: () => followedHere(root), releases: () => t3Releases,
+    keysPlace: () => (boardNotify?.on ? port + '.' + keysPageKey(secret) : undefined), taken: (thread) => void t3Chats.joined(thread),
     reader: (thread) => t3Chats?.state(thread), health: (body) => t3Chats.request({ op: 'health', ...body }), log: (s) => appendLog(root, s) });
 }
 
@@ -394,7 +401,10 @@ function followConfig() {
   if (trim(url) !== trim(boardOn.url)) {
     restarting = (async () => {
       const old = localBoard;
+      const oldNotify = boardNotify;
       localBoard = null;
+      boardNotify = null;
+      if (oldNotify) await oldNotify.stop();
       if (old) await old.stop();
       appendLog(root, 'board: the board address in the config changed: ' + (/^https?:/i.test(url) ? url : 'none'));
       boardReady(startLocalBoard());
@@ -748,6 +758,7 @@ function startLocalBoard() {
   boardOn = { url, token };
   if (!/^https?:/i.test(url)) return '';
   const base = localBase();
+  boardNotify = notifyOn(url);
   localBoard = createLocalBoard({
     url,
     token,
@@ -755,6 +766,7 @@ function startLocalBoard() {
     inboxDir: join(root, 'inbox'),
     alert: localAlerts,
     retract: retractTray,
+    notify: boardNotify,
     log: (s) => appendLog(root, s),
     timing: (...a) => localTiming(...a),
     config: () => saved.full,
@@ -767,6 +779,8 @@ function startLocalBoard() {
     rows.push(streamLine(ev));
     if (rows.length > STREAM_LINES_MAX) { rows = rows.slice(-STREAM_LINES_MAX); rowsMore = true; }
     rowAt = ev.at || rowAt;
+    const by = /^session:(.+)$/.exec(String(ev.by || ''));
+    if (by && ev.pc && ev.pc === localBoard?.device()) boardNotify?.heard(by[1]);
     kickTick();
   });
   localBoard.start();
@@ -774,6 +788,40 @@ function startLocalBoard() {
   followPeers();
   return url;
 }
+
+/* ---- the board's notifications on this PC --------------------------- */
+
+let sessionNames = null;
+const keysKnown = () => rememberedIn(boardKeysFile(root));
+/* a notification verb, asked as this PC straight from the board */
+const notifyVerb = (name, input) => boardRequest('POST', API + '/verbs/' + name, { input }, { url: boardOn.url, token: boardOn.token });
+function notifyOn(url) {
+  return createBoardNotify({
+    board: url, file: keptBoardFile(root), call: notifyVerb, remembered: keysKnown(),
+    me: () => localBoard?.device() || '',
+    here() {
+      const s = loadSettings(root);
+      return {
+        version: version(), popup: !!notifier && notifier.available, mac: process.platform === 'darwin',
+        places: readDestinations(root).filter((d) => !d.movedTo).map((d) => ({ name: d.name, kind: d.kind, away: d.when === 'away' })),
+        settings: { on: s.enabled, quietFrom: s.quietFrom, quietTo: s.quietTo, categories: s.categories },
+      };
+    },
+    own: {
+      list: () => readDestinations(root), moved: (id, to) => markMoved(root, id, to), back: (id) => markMoved(root, id, null),
+      drop: (id) => changeDestinations(root, { op: 'remove', id }),
+    },
+    nameOf: (session) => (sessionNames ||= createSessionNames())(session),
+    draw: (alert) => pushAlert(alert), gone: retractWaits,
+    say: (title, where) => { notifier?.show({ kind: 'info', title, where, blocking: false }).catch(() => {}); },
+    changed: () => kickTick(), log: (s) => appendLog(root, s),
+  });
+}
+
+/* This PC's own file, with the board's settings over it on a board that sends. */
+const settingsNow = () => { const s = loadSettings(root); return boardNotify ? boardNotify.over(s, notifyNow()) : s; };
+/* The tray runs where this PC's own file or the board's page wants it: a PC muted on the page keeps its icon. */
+const traySettings = () => { const s = loadSettings(root); return { ...s, enabled: s.enabled || !!boardNotify?.popups }; };
 
 /* A live row in the console's line shape (server/verbs/activity.mjs): `at` is the
    row's sequence, as the board's own activity pages give it. */
@@ -793,11 +841,11 @@ function streamLine(ev) {
 const STREAM_LINES_MAX = 200;
 
 /* Alerts from the board's rows, through the same gates as the store's watcher; the
-   destinations after the popup, on every platform. */
+   destinations after the popup, on every platform. A board that sends draws its own popups here. */
 async function localAlerts(batch) {
   const { questions, work } = batch;
   try {
-    if (!notifier || !notifier.available) return;
+    if (!notifier || !notifier.available || boardNotify?.on) return;
     const settings = notifier.loadSettings();
     if (!settings.enabled) return;
     if (questions.length) await notifier.raise(questions, settings);
@@ -807,7 +855,7 @@ async function localAlerts(batch) {
   }
 }
 
-/* ---- the destinations: this PC's own, never the board's ----------- */
+/* ---- the destinations: this PC's own, for a board that does not send ------------ */
 
 let dest = null;
 const destinations = () => (dest ||= createDestinations({ root, onPause: pausedCard }));
@@ -853,15 +901,12 @@ const DEST_TICK_MS = 250;
 let destWindow = null;
 /* true when a destination on this PC takes one of the items past the gates it knows now */
 function offerDest(items) {
-  if (!items.length || masterGate(loadSettings(root), notifyNow())) return false;
+  if (!items.length || (boardNotify && !boardNotify.sendsItself) || masterGate(settingsNow(), notifyNow())) return false;
   const events = new Set(items.map((it) => it.event));
   const any = readDestinations(root).some((d) => d.enabled && d.events.some((e) => events.has(e)));
   if (!any) return false;
-  /* away as each alert arrives: a change of state closes the window it would share */
-  const away = awayState();
-  if (destWindow && destWindow.away !== away) flushDest();
   if (!destWindow) {
-    destWindow = { away, items: [], timer: setTimeout(flushDest, DEST_TICK_MS) };
+    destWindow = { items: [], timer: setTimeout(flushDest, DEST_TICK_MS) };
     if (destWindow.timer.unref) destWindow.timer.unref();
   }
   destWindow.items.push(...items);
@@ -873,30 +918,13 @@ function flushDest() {
   destWindow = null;
   if (!w) return;
   clearTimeout(w.timer);
-  destinations().offerTick(w.items, { away: w.away }).catch(() => {});
+  destinations().offerTick(w.items).catch(() => {});
 }
 
 /* A destination paused by its failure says so once in the popup. */
 function pausedCard(d, reason) {
   if (!notifier || !notifier.available) return;
   notifier.show({ kind: 'info', title: 'Notifications to ' + d.name + ' are paused', where: reason, blocking: false }).catch(() => {});
-}
-
-/* THE AWAY REPORT: the tray's two headers on its POST to the ping route, kept as last heard. */
-const AWAY_FRESH_MS = 30000;
-let awayReport = null;
-function noteAway(req) {
-  const idle = String(req.headers['x-askerdo-idle'] || '');
-  const locked = String(req.headers['x-askerdo-locked'] || '');
-  if (!/^\d{1,10}$/.test(idle) || (locked !== '0' && locked !== '1')) return;
-  awayReport = { at: Date.now(), idle: Number(idle), locked: locked === '1' };
-}
-
-/* away, here, or unknown when no report is fresh (no tray, an older exe, not Windows) */
-function awayState() {
-  if (!awayReport || Date.now() - awayReport.at >= AWAY_FRESH_MS) return 'unknown';
-  if (awayReport.locked) return 'away';
-  return awayReport.idle >= readAway(root).afterMin * 60 ? 'away' : 'here';
 }
 
 /* The tray's dot, counts and cards off the board's cache once it is loaded; before
@@ -922,7 +950,7 @@ function startChannel() {
   notifier = createNotifier({ root, port, secret, instance, pushAlert });
   if (!notifier.available) return;
   notifier.ensureSettings();
-  const settings = notifier.loadSettings();
+  const settings = traySettings();
   trayOff = !settings.enabled;
   /* The faces are compiled into the exe, so this half resolves no icon path. */
   tray = createTray({
@@ -1006,8 +1034,8 @@ function kickTick() {
    that would be sent. The two pause fields come off notify.json, because a
    pause is not a fact about the store: it lapses on a clock. */
 function trayPayload() {
-  const settings = loadSettings(root);
-  trayOff = !settings.enabled;
+  const settings = settingsNow();
+  trayOff = !traySettings().enabled;
   const at = notifyNow();
   const bypass = bypassTray(bypassCache, at);
   return {
@@ -1117,6 +1145,7 @@ const refused = (reason, logged) => ({ reason, logged: logged === true });
 async function pushAlert(alert) {
   const frame = await alertWire(alert);
   if (!frame) return refused('the alert carried no title', true);
+  ofThread(frame, alert);
   if (frame.question && ['question', 'blocker'].includes(frame.kind)) {
     const owner = await popupOwner(frame.question, true);
     // The popup carries no conversation identifier. Resolve it again on click.
@@ -1125,6 +1154,17 @@ async function pushAlert(alert) {
   }
   const via = await relayTray(frame);
   return typeof via === 'string' ? true : via;
+}
+
+const waitKey = (a) => (a && typeof a.key === 'string' && /^[\w.-]{1,64}$/.test(a.key) ? a.key : '');
+/* A wait's own key, which takes its popup down, and the T3 thread on this PC a click opens; validateAlert
+   keeps neither. */
+function ofThread(frame, alert) {
+  const key = waitKey(alert);
+  if (key) frame.key = key;
+  const at = !frame.question && alert.session && t3Chats ? t3Chats.at(alert.session) : null;
+  if (at) frame.t3Thread = at;
+  return frame;
 }
 
 async function popupOwner(id, forPopup = false) {
@@ -1150,7 +1190,7 @@ async function relayTray(frame) {
         appendLog(root, 'tray: the tray was exited by the person; alerts wait for the next session start');
         return refused('the tray was exited by the person', true);
       }
-      const up = await tray.ensureRunning(notifier ? notifier.loadSettings() : null);
+      const up = await tray.ensureRunning(traySettings());
       if (!up || !trayStream) return refused('no tray attached');
     }
     const st = trayStream;
@@ -1178,19 +1218,29 @@ async function relayTray(frame) {
    is not up holds no card, and an older one ignores the event. */
 function retractTray(id) {
   if (!/^Q\d+$/.test(String(id))) return;
-  /* kept, so a popup that attaches later (a catch-up before the tray is back) drops it too */
-  recentRetracts.delete(id);
-  recentRetracts.add(id);
-  if (recentRetracts.size > RETRACT_CAP) recentRetracts.delete(recentRetracts.values().next().value);
-  writeRetracts(trayStream, [id]);
+  takeDown([id]);
   destinations().retract(id).catch(() => {});
+}
+/* a thread's waits that ended, each by its key */
+const KEY = 'key:';
+function retractWaits(keys) {
+  takeDown(keys.map((k) => KEY + k));
+}
+function takeDown(ids) {
+  /* kept, so a popup that attaches later (a catch-up before the tray is back) drops it too */
+  for (const id of ids) {
+    recentRetracts.delete(id);
+    recentRetracts.add(id);
+    if (recentRetracts.size > RETRACT_CAP) recentRetracts.delete(recentRetracts.values().next().value);
+  }
+  writeRetracts(trayStream, ids);
 }
 const RETRACT_CAP = 64;
 const recentRetracts = new Set();
 function writeRetracts(st, ids) {
   if (!st || !st.popup || st.res.destroyed || st.res.writableEnded) return;
   try {
-    for (const id of ids) st.res.write('event: retract\ndata: ' + JSON.stringify({ question: id }) + '\n\n');
+    for (const id of ids) st.res.write('event: retract\ndata: ' + JSON.stringify(id.startsWith(KEY) ? { key: id.slice(KEY.length) } : { question: id }) + '\n\n');
   } catch {
     dropStream(st);
   }
@@ -1265,7 +1315,7 @@ async function alertWire(request) {
     appendLog(root, 'alert: drawn plain: ' + (v.error || 'the card is not on this board'));
     v = validateAlert(plainAlert(request));
     if (v.error) return null;
-    return alertFrame(v.value, { base, settings: loadSettings(root), card: alertCard('', base), files: [] });
+    return alertFrame(v.value, { base, settings: settingsNow(), card: alertCard('', base), files: [] });
   }
   const files = await alertFiles(card.id, v.value.files);
   /* a work ending sends no names (no store read on the verb's exit
@@ -1273,7 +1323,7 @@ async function alertWire(request) {
   if (!Object.keys(v.value.whereNames).length && /^(?:WS|P|T|TH|TR)-\d+(?:\.\d+)?$/.test(card.id)) {
     v.value.whereNames = await cachedWhereNames(card.id);
   }
-  return alertFrame(v.value, { base, settings: loadSettings(root), card, files });
+  return alertFrame(v.value, { base, settings: settingsNow(), card, files });
 }
 
 /* The plain card a broken request still makes: its title and its `where` line,
@@ -1299,7 +1349,7 @@ async function pushOpen(frame) {
       demanded = true;
       /* A CLICK IS A DEMAND FROM THE PERSON: neither the notification master
          switch nor an earlier Exit refuses it. */
-      const up = await tray.ensureForOpen(notifier ? notifier.loadSettings() : loadSettings(root));
+      const up = await tray.ensureForOpen(traySettings());
       if (!up || !trayStream) return { reason: 'the tray did not attach, so the open was not sent' };
     }
     const st = trayStream;
@@ -1507,6 +1557,8 @@ function handle(req, res) {
   }
   if (pathname === '/t3-rules' && t3Rules) return counted(() => t3Rules.handle(req, res, localTiming));
   if (t3Threads && pathname.startsWith('/t3/')) return counted(() => handlePanel(t3Threads, req, res, { op: pathname.slice(4), keys: panelKeys, timing: localTiming }));
+  const keysBase = '/keys/' + keysPageKey(secret);
+  if (pathname.startsWith(keysBase + '/')) return keysHandle(req, res, keysBase, pathname.slice(keysBase.length + 1));
   const base = '/' + secret;
   if (pathname !== base && !pathname.startsWith(base + '/')) return notFound(res);
   const rest = pathname === base ? '' : pathname.slice(base.length + 1);
@@ -1546,10 +1598,11 @@ function handle(req, res) {
   if (req.method === 'POST' && rest === 'api/relay') return relayApi(req, res);
   /* THE ALERT ENTRY POINT, the mod's native channel: writes nothing either */
   if (req.method === 'POST' && rest === 'api/alert') return alertApi(req, res);
+  if (req.method === 'POST' && rest === 'api/alert/settle') return settleApi(req, res);
   /* THE NOTIFICATIONS PAGE and its three routes: the two settings routes
      write board/notify.json and nothing else, and the test route writes nothing
      at all. */
-  if (req.method === 'GET' && rest === 'notifications') return notifyPage(res);
+  if (req.method === 'GET' && rest === 'notifications') return boardNotify?.on ? toWeb(res, boardNotifications(req.url)) : notifyPage(res);
   if (req.method === 'GET' && rest === 'api/notify') return notifyGet(res);
   if (req.method === 'POST' && rest === 'api/notify') return notifyApi(req, res);
   if (req.method === 'POST' && rest === 'api/notify/test') return notifyTest(req, res);
@@ -1575,7 +1628,6 @@ function handle(req, res) {
   if (rest.startsWith('local/') && req.method !== 'GET') return counted(() => handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming, enterThread));
   if (rest.startsWith('local/')) return handleLocal(localBoard, req, res, rest.slice('local/'.length), localTiming, enterThread);
   if (req.method === 'POST' && rest === 'ping') {
-    noteAway(req);
     return ping(res);
   }
   /* the ensure's call at a session start, which brings back a tray the person closed */
@@ -1645,7 +1697,7 @@ function trayApi(res) {
   if (!tray || !notifier) return sendJson(res, 200, { tray: trayState(), started: false });
   const was = trayState();
   const running = !!tray.running();
-  if (!running) spawnTray(notifier.loadSettings(), dotCache);
+  if (!running) spawnTray(traySettings(), dotCache);
   const started = !running && !!tray.running();
   if (started && was === 'closed') appendLog(root, 'tray: started again by a session start after the person chose Exit');
   return sendJson(res, 200, { tray: trayState(), started });
@@ -1705,16 +1757,19 @@ function mapPage(rawUrl) {
    refused or the board away, the page itself (a browser signed in before still reads it). */
 async function toWeb(res, page) {
   const url = boardServerUrl();
+  /* where the board's page finds this PC's page for keys, in a fragment, which never goes over the network; the
+     map reads the fragment as its own */
+  const here = !boardNotify?.on || page.startsWith('/settings/map') ? '' : '#pc=' + port + '.' + keysPageKey(secret);
   let timer;
   try {
     /* a click waits 3 s at most, under boardRequest's own 10 s */
     const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('no answer in 3 s')), WEB_LINK_MS); });
     const l = await Promise.race([boardLoginLink(page, { url, token: boardToken() }), late]);
-    if (l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url)) return redirect(res, loginUrl(url, l.url));
+    if (l && typeof l.url === 'string' && /^https?:\/\//i.test(l.url)) return redirect(res, loginUrl(url, l.url) + here);
   } catch (e) {
     appendLog(root, 'board: no login link for ' + page + ': ' + ((e && e.message) || e));
   } finally { clearTimeout(timer); }
-  return redirect(res, url.replace(/\/+$/, '') + page);
+  return redirect(res, url.replace(/\/+$/, '') + page + here);
 }
 const WEB_LINK_MS = 3000;
 
@@ -2381,6 +2436,46 @@ function relayApi(req, res) {
   });
 }
 
+/* What a session's mod posts that a board that sends raises itself (a handoff, a track that waits) or is told. */
+const BOARD_ALERTS = Object.freeze(['handoff', 'track', 'needs-you', 'depth']);
+/* a T3 thread's wait is its connector's to raise, where one reads that thread */
+const connectorTells = (session) => isOwner(session) && !!t3Chats && t3Chats.tells(session);
+/* The board's answer, or null where it could not be told. */
+async function toldBoard(a, body, card) {
+  if (a.kind === 'handoff' || a.kind === 'track') return { raised: true };
+  /* a mod from before the update names its session only in the key, by its first eight letters */
+  const session = typeof body.session === 'string' && body.session ? body.session : (/^(?:wait|permission)-(t3-.{5}|[^-]+)-/.exec(body.key) || [])[1] || '';
+  if (a.kind === 'needs-you' && connectorTells(session)) return { raised: false, why: 'the T3 connector tells it' };
+  if (!session || !body.key) return { raised: false, why: 'the alert names no session or no key' };
+  const text = (v) => (typeof v === 'string' ? v : '');
+  return boardNotify.raise({
+    event: a.kind, session, key: body.key, says: text(body.says) || a.title, permission: body.permission === true || body.key.startsWith('permission-'), app: isOwner(session) ? 'T3' : 'Claude',
+    ...(/^TR-/.test(card.id) ? { track: card.id } : {}), project: text(body.project) || a.whereNames.project || '',
+  });
+}
+
+/* the waits this PC drew by itself, by session: no board takes those down */
+const drawnHere = new Map();
+function settleHere(session, key) {
+  const keys = (drawnHere.get(session) || []).filter((k) => !key || k === key);
+  if (!keys.length) return;
+  drawnHere.set(session, drawnHere.get(session).filter((k) => !keys.includes(k)));
+  if (!drawnHere.get(session).length) drawnHere.delete(session);
+  retractWaits(keys);
+}
+
+/* A session went on, so its waits are over: every one of them, or the one `key` names. */
+function settleApi(req, res) {
+  readBody(req, res, (parsed) => {
+    const session = parsed && typeof parsed.session === 'string' ? parsed.session : '';
+    if (!session) return sendJson(res, 400, { error: 'session is required' });
+    const key = waitKey(parsed);
+    settleHere(session, key);
+    if (!boardNotify?.on || connectorTells(session)) return sendJson(res, 200, { ok: true, settled: 0 });
+    return boardNotify.settle({ session, ...(key ? { key } : {}) }).then((r) => (r ? sendJson(res, 200, { ok: true, settled: r.settled }) : sendJson(res, 503, { error: 'the board did not answer' })));
+  });
+}
+
 /* THE ALERT ROUTE: the notify gates, then the popup. tray/README.md pins
    the request shape. */
 function alertApi(req, res) {
@@ -2392,25 +2487,26 @@ function alertApi(req, res) {
     if (!card) return sendJson(res, 400, { error: 'card must be a record id or a URL on this board' });
     const askFiles = v.value.files === true || v.value.files.length > 0;
     if (askFiles && !card.id) return sendJson(res, 400, { error: 'files need a card that names a record' });
+    /* news for a board that sends alone: any other PC never heard of it */
+    if (parsed.board === true && !boardNotify?.on) return sendJson(res, 200, { ok: true, via: 'held', reason: 'the board does not send' });
     const settings = loadSettings(root);
-    /* the PC this mod runs on sends what it posts, whatever the popup does; a wait's own key
-       (a permission prompt, a turn's end) is the ten-minute record and ntfy's sequence, the card the message's */
+    /* this PC sends what its mod posts, whatever the popup does; a wait's own key (a permission prompt, a turn's
+       end) is the ten-minute record and ntfy's sequence, the card the message's */
     const event = DEST_ALERTS[v.value.kind];
-    const key = typeof parsed.key === 'string' && /^[\w.-]{1,64}$/.test(parsed.key) ? parsed.key : '';
+    const key = waitKey(parsed);
     const took = !!event && offerDest([{ frame: destFrame(v.value), event, id: card.id, key, link: boardLink(card.id), project: v.value.whereNames.project || '' }]);
-    const held = alertGate(settings, notifyNow(), v.value.kind);
-    if (held) return sendJson(res, 200, { ok: true, via: 'held', reason: held });
-    return alertFiles(card.id, v.value.files)
-      .then((files) => {
-        const frame = alertFrame(v.value, { base, settings, card, files });
-        return relayTray(frame).then((via) => {
-          if (typeof via !== 'string') {
-            return took ? sendJson(res, 200, { ok: true, via: 'destinations' }) : sendJson(res, 503, { error: via.reason || 'no tray attached' });
-          }
-          return sendJson(res, 200, { ok: true, via, files: files.length });
-        });
-      })
-      .catch((e) => apiFail(res, e));
+    const draw = () => {
+      const settings = settingsNow();
+      const held = alertGate(settings, notifyNow(), v.value.kind);
+      if (held) return sendJson(res, 200, { ok: true, via: 'held', reason: held });
+      if (key && v.value.kind === 'needs-you' && typeof parsed.session === 'string') drawnHere.set(parsed.session, [...(drawnHere.get(parsed.session) || []), key]);
+      return alertFiles(card.id, v.value.files).then((files) => relayTray(ofThread(alertFrame(v.value, { base, settings, card, files }), parsed))
+        .then((via) => (typeof via === 'string' ? sendJson(res, 200, { ok: true, via, files: files.length })
+          : took ? sendJson(res, 200, { ok: true, via: 'destinations' }) : sendJson(res, 503, { error: via.reason || 'no tray attached' }))));
+    };
+    if (!boardNotify?.on || !BOARD_ALERTS.includes(v.value.kind)) return Promise.resolve(draw()).catch((e) => apiFail(res, e));
+    return toldBoard(v.value, { ...parsed, key }, card).then((r) => (r ? sendJson(res, 200, { ok: true, via: 'board', ...(r.why ? { reason: r.why } : {}) })
+      : v.value.kind === 'needs-you' ? draw() : sendJson(res, 503, { error: 'the board did not answer' }))).catch((e) => apiFail(res, e));
   });
 }
 
@@ -2431,6 +2527,33 @@ function notifyPage(res) {
     mac: process.platform === 'darwin',
     version: version(),
   }));
+}
+
+/* On a board that sends, the tray's link opens its page; a card's address there rides on. */
+function boardNotifications(rawUrl) {
+  const edit = new URL(rawUrl, 'http://127.0.0.1').searchParams.get('edit') || '';
+  return '/notifications' + (/^(?:popup|d-[0-9a-f]{1,16})$/.test(edit) ? '?edit=' + edit : '');
+}
+
+/* THE PAGE FOR KEYS, under a key of its own (keysPageKey), since the board's page knows its address: typed here,
+   sealed here, and only the sealed value leaves this PC. */
+function keysHandle(req, res, base, rest) {
+  if (req.method === 'GET' && rest.startsWith('assets/')) return sendAsset(req, res, rest.slice('assets/'.length));
+  if (!boardNotify?.on) return req.method === 'GET' && rest === '' ? sendText(res, 200, 'AskerDo: this PC is on no board that sends notifications.\n') : notFound(res);
+  const board = boardOn.url.replace(/\/+$/, '');
+  if (req.method === 'GET' && rest === '') return sendHtml(res, 200, renderNotifyKeys({ base, boardPage: board + '/notifications', mac: process.platform === 'darwin', version: version() }));
+  const routes = keysRoutes({
+    entry: keyEntry({ board, remembered: keysKnown(), call: notifyVerb }),
+    pc: async () => ({ editor: loadSettings(root).editor, alertsMuted: process.platform === 'darwin' && await macAlertsMuted() }),
+    saveEditor(editor) {
+      const v = validateNotify({ editor });
+      if (v.error) throw new Error(v.error);
+      return { editor: saveSettings(root, v.patch).editor };
+    },
+  });
+  const ask = (body) => routes({ method: req.method, path: rest, origin: req.headers.origin, host: req.headers.host, body })
+    .then((r) => (r ? sendJson(res, r.status, r.body) : notFound(res)), (e) => apiFail(res, e));
+  return req.method === 'POST' ? readBody(req, res, ask) : ask();
 }
 
 /* ---- the Add a PC page ------------------------------------------ */
@@ -2480,11 +2603,13 @@ function notifyView(s) {
 
 /* the settings and the destinations' view, which holds no secret (lib/destinations.mjs) */
 function notifyBody(s) {
-  return { ...notifyView(s), ...destinationsView(root, awayState()) };
+  return { ...notifyView(s), ...destinationsView(root), boardSends: !!boardNotify?.on,
+    /* on a board from before its own notifications, which the page says */
+    boardOld: !!boardNotify && !boardNotify.on && !!localBoard && localBoard.status().loaded };
 }
 
 function notifyGet(res) {
-  const body = notifyBody(loadSettings(root));
+  const body = notifyBody(settingsNow());
   if (process.platform !== 'darwin') return sendJson(res, 200, body);
   return macAlertsMuted().then((alertsMuted) => sendJson(res, 200, { ...body, alertsMuted }));
 }
@@ -2558,10 +2683,6 @@ function validateNotify(raw) {
         cats[cat] = out;
       }
       patch.categories = cats;
-    } else if (key === 'away') {
-      const why = checkAway(raw.away);
-      if (why) return { error: why };
-      patch.away = { afterMin: raw.away.afterMin };
     } else if (key === 'editor') {
       /* two templates and no third key, each a string this file will
          hold. The exe runs it, so the length is the only other thing to say. */
@@ -2600,19 +2721,29 @@ function notifyApi(req, res) {
   readBody(req, res, (parsed) => {
     const v = validateNotify(parsed);
     if (v.error) return sendJson(res, 400, { error: v.error });
+    if (boardNotify?.on && Object.keys(parsed).some((k) => k !== 'editor' && k !== 'tray')) return notifyToBoard(res, parsed);
     try {
-      const settings = saveSettings(root, v.patch,
+      saveSettings(root, v.patch,
         () => appendLog(root, 'board notify: the settings file was malformed; it was replaced'));
       /* THE IDIOM EVERY WRITING API ROUTE KEEPS: the tick goes on the next turn
          rather than at the watcher's next period, which is what puts a pause on the
          tray menu and on every open page in the same breath as the click. */
       kickTick();
-      return sendJson(res, 200, { ok: true, settings: notifyBody(settings) });
+      return sendJson(res, 200, { ok: true, settings: notifyBody(settingsNow()) });
     } catch (e) {
       appendLog(root, 'board notify failed: ' + ((e && e.message) || e));
       return sendJson(res, 500, { error: 'the notification setting could not be written' });
     }
   });
+}
+
+/* The tray's pause is the board's, for every PC; the rest is set on the board's page. */
+function notifyToBoard(res, parsed) {
+  if (Object.keys(parsed).length !== 1 || parsed.pause === undefined) return sendJson(res, 409, { error: 'this is set on the board\'s Notifications page, for every PC' });
+  return boardNotify.set({ pause: parsed.pause }).then(() => {
+    kickTick();
+    return sendJson(res, 200, { ok: true, settings: notifyBody(settingsNow()) });
+  }, (e) => apiFail(res, e));
 }
 
 /* A destination added, changed or removed, validated whole; the answer is the page's whole
@@ -2627,7 +2758,8 @@ function destinationsApi(req, res) {
     }
     if (r.error) return sendJson(res, 400, { error: r.error });
     appendLog(root, 'destinations: ' + parsed.op + ' ' + (r.destination || parsed.id));
-    return sendJson(res, 200, { ok: true, ...(r.destination ? { id: r.destination } : {}), settings: notifyBody(loadSettings(root)) });
+    if (boardNotify?.on) boardNotify.sync();
+    return sendJson(res, 200, { ok: true, ...(r.destination ? { id: r.destination } : {}), settings: notifyBody(settingsNow()) });
   });
 }
 
@@ -2771,6 +2903,7 @@ function shutdown(why, { log = true } = {}) {
   const until = Date.now() + DRAIN_MS;
   const close = () => {
     if ((inFlight > 0 || helpers) && Date.now() < until) return void setTimeout(close, 25);
+    if (boardNotify) boardNotify.stop();
     if (localBoard) localBoard.stop();
     if (hostBoard) hostBoard.stop();
     if (server.closeAllConnections) server.closeAllConnections();

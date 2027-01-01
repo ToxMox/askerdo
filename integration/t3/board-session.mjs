@@ -10,7 +10,9 @@ import { openCompanion } from './companion.mjs';
 import { sessionFor } from './identity.mjs';
 import { threadBox } from '../../lib/local-inbox.mjs';
 import { moveOver, oldOwnerOf } from '../../lib/t3-owner-move.mjs';
-import { agentContext } from './agent-context.mjs';
+import { agentContext, toolCalled } from './agent-context.mjs';
+import { threadTeller } from './thread-waits.mjs';
+import { sharedName } from '../../lib/project-id.mjs';
 import { companionBoard } from './companion-replies.mjs';
 import { openProject } from './project-connection.mjs';
 import { createGuidedBoardReader, createOwnerReader, createT3ReviewReader, createT3ReminderReader, linkedAgents } from './rpc/reader.mjs';
@@ -85,7 +87,7 @@ export async function withBoardReader({ cli, endpoint, selection, signal, direct
   // The latest owner read's assignments. A guard reads only these children.
   let pending = Promise.resolve(), assigned = [];
   const far = linkedAgents(linkedSends(directory && join(directory, 'linked', stateName(selection.threadId))));
-  function enqueue(method, input, cancellation, events, onPopupTitle) {
+  function enqueue(method, input, cancellation, events, onText) {
     const result = pending.then(async () => {
       active();
       check(events || (method === 'orchestration.getThreadProjection' && input?.threadId === selection.threadId &&
@@ -104,7 +106,7 @@ export async function withBoardReader({ cli, endpoint, selection, signal, direct
         const explained = read => read.catch(async error => {
           throw cancellation?.aborted ? error : await unlessRevoked(error);
         });
-        if (!events) return explained(reader(access)(method, input, cancellation ?? signal, onPopupTitle));
+        if (!events) return explained(reader(access)(method, input, cancellation ?? signal, onText));
         if (events?.worker) {
           const stop = AbortSignal.any([signal, cancellation]);
           stop.throwIfAborted();
@@ -123,7 +125,7 @@ export async function withBoardReader({ cli, endpoint, selection, signal, direct
         });
         if (events === 'reset' && owner.reset) return owner.reset(signal);
         if (events.agents) return explained(owner.agents?.(events.agents.ids, signal) ?? Promise.resolve([]));
-        return explained(owner(signal)).then(parent => { assigned = parent.assignments ?? []; return parent; });
+        return explained(owner(signal, onText)).then(parent => { assigned = parent.assignments ?? []; return parent; });
       };
       if (!current || current.deadline - Date.now() <= 2 * 60000) {
         // Verify that the old grant still works on this endpoint before renewing.
@@ -142,14 +144,14 @@ export async function withBoardReader({ cli, endpoint, selection, signal, direct
     return result;
   }
   try {
-    const owner = () => enqueue(null, null, signal, true);
+    const owner = (_, onText) => enqueue(null, null, signal, true, onText);
     owner.reset = () => enqueue(null, null, signal, 'reset');
     owner.agents = ids => enqueue(null, null, signal, { agents: { ids } });
     owner.review = review => (method, input, cancellation) => enqueue(method, input, cancellation, { review });
     owner.child = (child, assignment) => enqueue(null,null,signal,{child,assignment});
     owner.guard = { worker: (id, assignment, cancellation) => enqueue(null, null, cancellation, { worker:id, assignment }) };
-    return await use((method, input, cancellation, onPopupTitle) =>
-      enqueue(method, input, cancellation, false, onPopupTitle), owner);
+    return await use((method, input, cancellation, onText) =>
+      enqueue(method, input, cancellation, false, onText), owner);
   } finally {
     stopped = true;
     await pending;
@@ -230,7 +232,18 @@ export async function followThread({ board, selection, signal, read, readOwner, 
     const dispatched = (row.dispatched ?? []).map(({ dispatch, task }) => ({ dispatch, task }));
     telling = contexts().catch(() => undefined).then(read => local({ folder: owner.cwd, provider: owner.provider, busy: !row.idle, agents, ...(away.length && { away }), notices, unsure, ...(row.said && { said: row.said }), ...(dispatched.length && { dispatched }), ...(read && { contexts: read }), ...(depth && { context: depth }) })).catch(() => {}).finally(() => { telling = undefined; });
   };
-  const heard = Object.assign(async (...args) => { const row = await readOwner(...args); tell(row); return row; }, readOwner,
+  // The board's notifications: what the thread waits for, and its name. Never waited for.
+  let held, place;
+  const teller = threadTeller({ call: (...args) => board.call(...args), session: ownerOf(selection.threadId),
+    toolName: async id => owner.provider === 'claudeAgent' ? toolCalled({ session: owner.nativeId, call: id }) : undefined });
+  const project = () => { if (place?.cwd !== owner.cwd) place = { cwd: owner.cwd, name: sharedName(owner.cwd) }; return place.name; };
+  const heard = Object.assign(async cancel => {
+    let news;
+    const row = await readOwner(cancel, found => { news = found; });
+    tell(row);
+    if (news) void teller.heard(news, { track: held, project: project() });
+    return row;
+  }, readOwner,
     readOwner.reset && { reset: async (...args) => { const row = await readOwner.reset(...args); depth = row?.depth; return row; } });
 
   async function track(session, id, paired) {
@@ -271,10 +284,12 @@ export async function followThread({ board, selection, signal, read, readOwner, 
       depth = undefined;
       const session = sessionFor({ ...owner, board: companionBoard(board.boardOrigin) });
       const id = await heldBy(session) ?? (owner.provider === 'claudeAgent' ? await heldBy(owner.nativeId) : null);
+      held = id;
       const paired = () => { wait = T.first; onPaired?.(pairingOf(owner, board, selection)); };
       ({ error } = await (id ? track(session, id, paired) : page(session, paired)));
     } catch (cause) { error = cause; }
     if (signal.aborted) break;
+    if (error?.withdrawn || error?.end === 'refused') await teller.over();
     if (error?.withdrawn) throw error;
     const follows = !error || error.end === 'follow', offline = error?.code === 'T3_OFFLINE' || error?.status === 0;
     if (!follows) log(error.tell ?? error.advice ?? (offline ? 'T3 or the board does not answer. AskerDo keeps trying.' : 'AskerDo could not read this thread just now. It tries again.'));

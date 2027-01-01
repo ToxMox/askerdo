@@ -124,7 +124,7 @@ After the press the same notice shows the whole update: the step and how many th
 3. Where this PC has AskerDo's plugin for Claude Code, it updates that first, with `claude plugin update askerdo@askerdo`.
 4. It installs, within the list of files you approved at the first setup. T3's window reloads, and your threads keep running. If your T3 is newer than the screens in that file, AskerDo then takes the [finished window](builder.md) for it as the last step, and T3's window reloads a second time.
 
-At the end the notice says once that the version is installed, and goes away by itself. When the newest T3 screens are not out yet, it says that too, and they come in later by themselves.
+At the end the notice says once that the version is installed, and goes away by itself. When the newest T3 screens are not out yet, it says that too, and they come in later by themselves. When none are made for your T3 version, because a newer T3 is out, it says that they come after T3's next update.
 
 When a step fails, the notice says what happened and offers **Try again**. The version you have keeps working. An install that was cut off, by a restart for one, is put back or finished by itself within a minute of AskerDo's local server running. Some things need you first:
 

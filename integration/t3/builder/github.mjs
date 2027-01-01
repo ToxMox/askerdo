@@ -6,11 +6,11 @@ import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { RELEASES, newestT3, nextWindow, notMade } from './builder.mjs';
+import { RELEASES, nextWindow, notMade, olderT3, recentT3 } from './builder.mjs';
 import { ADDRESS, WINDOWS, publicOf, sha256, signed, windowName } from './window.mjs';
 
 const { GITHUB_REPOSITORY: repo, GITHUB_TOKEN: token, GITHUB_API_URL: api = 'https://api.github.com' } = process.env;
-export const TAG = 't3-windows', FIRST = [0, 10, 1], KEPT = 14 * 86400000;
+export const TAG = 't3-windows', FIRST = [0, 10, 1], BEFORE = 12, KEPT = 14 * 86400000;
 const ABOUT = 'AskerDo\'s window for each new T3 Code Nightly, made and signed by [this repository\'s workflow](https://github.com/' + repo + '/actions/workflows/t3-windows.yml). '
   + 'AskerDo takes the right one by itself after T3 updates, so there is nothing to download here. To install AskerDo, take the [latest release](https://github.com/' + repo + '/releases/latest).';
 
@@ -55,9 +55,9 @@ export async function filesOf(read, id) {
     if (more.length < 100) return files;
   }
 }
-// The files of windows older than two weeks. Those for the T3 of now stay, since the job would only make them again.
-export function outdated(files, t3, now = Date.now()) {
-  const old = new Set(files.filter(one => /^window-.+\.json$/.test(one.name) && !one.name.endsWith('-' + t3 + '.json') && now - Date.parse(one.created_at) > KEPT).map(one => one.name.slice(0, -5)));
+// The files of windows older than two weeks. Those for the T3 versions of now stay, since the job would only make them again.
+export function outdated(files, t3s, now = Date.now()) {
+  const old = new Set(files.filter(one => /^window-.+\.json$/.test(one.name) && !t3s.some(t3 => one.name.endsWith('-' + t3 + '.json')) && now - Date.parse(one.created_at) > KEPT).map(one => one.name.slice(0, -5)));
   return files.filter(one => old.has(one.name.replace(/\.(json|tgz)$/, '')));
 }
 
@@ -87,22 +87,23 @@ const windows = files => files.filter(one => /^window-.+\.json$/.test(one.name))
 async function look() {
   // GitHub stops a schedule 60 days after the last change to the repository. This counts as asking for it again.
   await ask('/actions/workflows/t3-windows.yml/enable', { method: 'PUT' }).catch(error => console.log('::warning::' + error.message));
-  const t3 = newestT3(await json(RELEASES)), at = await folder(), wanted = process.env.WANTED?.trim(), serves = releasesOf(tagged());
-  const next = nextWindow({ commits: wanted ? [wanted] : serves, t3, made: windows(at.files), failed: wanted ? [] : at.state.failed ?? [] });
-  console.log(next ? 'To make: ' + windowName(next.commit, next.t3) : 'Nothing to make for T3 ' + t3);
+  const t3s = recentT3(await json(RELEASES), BEFORE), at = await folder(), wanted = process.env.WANTED?.trim(), serves = releasesOf(tagged()), made = windows(at.files);
+  const next = nextWindow({ commits: wanted ? [wanted] : serves, t3s, made, failed: wanted ? [] : at.state.failed ?? [] });
+  console.log(next ? 'To make: ' + windowName(next.commit, next.t3) : 'Nothing to make for T3 ' + t3s.join(', '));
   if (!next) return;
-  await at.tell({ newest: t3, serves, making: { ...next, since: Date.now() } });
+  // What failed for a T3 that is no longer made says nothing any more.
+  await at.tell({ newest: t3s[0], older: olderT3(t3s, made), serves, failed: (at.state.failed ?? []).filter(one => t3s.includes(one.t3)), making: { ...next, since: Date.now() } });
   appendFileSync(process.env.GITHUB_OUTPUT, 'commit=' + next.commit + '\nt3=' + next.t3 + '\n');
 }
 
 // Whether a window that was not made ends the job red, which GitHub mails to the owner. T3 changes four times a day and each
-// time three releases can fail for one reason, so only the newest release does, once until a window of it is made again.
-export const tells = ({ serves, told }, { commit }) => (serves?.[0] ?? commit) === commit && told !== commit;
+// time three releases can fail for one reason, so only the newest release on the newest T3 does, once until that is made again.
+export const tells = ({ serves, told, newest }, { commit, t3 }) => (serves?.[0] ?? commit) === commit && (newest ?? t3) === t3 && told !== commit;
 
 async function offer(made) {
   const { COMMIT: commit, T3: t3, WINDOW_KEY: pem } = process.env, name = windowName(commit, t3), at = await folder(), file = join(made, 'window.tgz');
   const result = (() => { try { return JSON.parse(readFileSync(join(made, 'result.json'), 'utf8')); } catch { return {}; } })();
-  const before = at.state.failed?.find(one => one.commit === commit && one.t3 === t3), others = (at.state.failed ?? []).filter(one => one !== before && one.t3 === t3);
+  const before = at.state.failed?.find(one => one.commit === commit && one.t3 === t3), others = (at.state.failed ?? []).filter(one => one !== before), { newest = t3, older = [] } = at.state;
   // PCs refuse what any other key signs, so a run with one must not end well.
   const right = (() => { try { return publicOf(pem) === ADDRESS.exec(WINDOWS)[2]; } catch { return false; } })();
   if (!right || !result.selected || !existsSync(file)) {
@@ -116,8 +117,8 @@ async function offer(made) {
   // What a PC reads first comes last.
   await at.put(name + '.tgz', readFileSync(file), 'application/gzip');
   await at.put(name + '.json', signed(facts, pem), 'application/json');
-  await at.tell({ making: null, failed: others, key: publicOf(pem), ...(at.state.told === commit && { told: null }) });
-  for (const one of outdated(at.files, t3)) await at.drop(one);
+  await at.tell({ making: null, failed: others, key: publicOf(pem), ...(at.state.told === commit && t3 === newest && { told: null }) });
+  for (const one of outdated(at.files, [newest, ...older])) await at.drop(one);
   console.log('Offered ' + name + ', ' + Math.round(facts.size / 1e6) + ' MB');
 }
 

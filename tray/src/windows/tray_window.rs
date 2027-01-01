@@ -34,11 +34,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
     SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu,
     TranslateMessage, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK,
-    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSW,
 };
 
 use super::registry::{self, wide};
-use super::{ALERT, CONSOLE, QUIT, UPDATE, away, console_window, icon, open_link, paint, popup_window};
+use super::{ALERT, CONSOLE, QUIT, UPDATE, console_window, icon, open_link, paint, popup_window};
 use crate::App;
 use crate::tray::{Frozen, Line, TIP_MAX, art_index, command, open_menu, tooltip};
 
@@ -145,14 +145,6 @@ impl Window {
                     frozen: Frozen::default(),
                 });
             });
-            /* the away report's lock: this window exists under --no-icon too */
-            if !away::register(hwnd) {
-                STATE.with(|c| {
-                    if let Some(s) = c.borrow().as_ref() {
-                        s.app.journal.line("session-change registration refused: locked reads 0");
-                    }
-                });
-            }
             add_icon();
             refresh(true);
             Ok(Window { hwnd })
@@ -207,14 +199,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
-        WM_WTSSESSION_CHANGE => {
-            if let Some(locked) = away::session_change(wp as u32) {
-                away::set_locked(locked);
-            }
-            0
-        }
         QUIT => {
-            away::unregister(hwnd);
             remove_icon();
             unsafe { PostQuitMessage(0) };
             0

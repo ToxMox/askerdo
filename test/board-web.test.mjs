@@ -15,6 +15,8 @@ const pf = await import('../server/verbs/profiles.mjs');
 const { writeHandoff } = await import('../server/verbs/handoffs.mjs');
 const { needsYouModel, overviewModel, workstreamKey, workstreamModel } = await import('../server/web/data.mjs');
 const { freshBoard } = await import('./helpers/board-db.mjs');
+const { seal } = await import('../server/notify/seal.mjs');
+const { runVerb } = await import('../server/verbs/index.mjs');
 
 process.env.ASKERDO_SANDBOX_HOME = tempDir('askerdo-store-');
 
@@ -123,6 +125,32 @@ test('a settings post from another origin, with no origin, or with no web sessio
     assert.equal((await settingsPost(b, { authorization: 'Bearer ' + b.token, origin: b.url }, '25')).status, 401);
     assert.equal(windowNow(b), before);
     assert.equal(b.db.prepare('SELECT max(seq) AS s FROM activity').get().s, seq);
+  } finally { await b.close(); }
+});
+
+test('the Notifications page saves from the signed-in board alone, comes back to the open card, and shows no key', async () => {
+  const b = await startBoard();
+  try {
+    const cookie = await signIn(b);
+    const run = (verb, input) => runVerb(b.db, verb, input, { pc: 'test' });
+    const view = () => run('notifyView', {});
+    const key = 'https://hooks.example.net/posters';
+    const { id } = run('notifyPlace', { op: 'add', place: { kind: 'slack', name: 'Posters' }, keys: { url: seal(view().sealing.publicKey, 'slack', 'url', key) } });
+    const post = (what, form, headers) => fetch(b.url + '/notifications/' + what, {
+      method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(form).toString(),
+    });
+    const own = { cookie, origin: b.url };
+    for (const [headers, status] of [[{ cookie, origin: 'http://evil.example' }, 403], [{ cookie }, 403], [{ origin: b.url }, 401]]) {
+      assert.equal((await post('set', { on: 'off' }, headers)).status, status);
+    }
+    assert.equal(view().on, true);
+    const saved = await post('place', { id, at: id, open: id, wait: '5' }, own);
+    assert.deepEqual([saved.status, saved.headers.get('location')], [303, '/notifications?edit=' + id + '#p-' + id]);
+    assert.equal(view().places[0].wait, 5);
+    assert.equal((await post('place', { id, at: id, open: id, wait: '7' }, own)).status, 400);
+    assert.equal(view().places[0].wait, 5);
+    const page = await (await fetch(b.url + '/notifications?edit=' + id, { headers: { cookie } })).text();
+    assert.ok(page.includes('id="p-' + id + '"') && !page.includes('hooks.example.net'));
   } finally { await b.close(); }
 });
 

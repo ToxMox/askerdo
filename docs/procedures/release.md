@@ -59,7 +59,7 @@ node scripts/build-tray.mjs
 
 **Try the release first.** Nothing is signed before the new version ran in real threads, since a fault found later means signing again. Make the T3 package without `--sign` (step 10) and install it on one of the maintainer's computers. On the maintainer's go, the board and the live checkout move to the same commit first. Then go through every flow the release changed in a real thread, and fix what comes up.
 
-Whenever the release would ship an unsigned `assets/askerdo-tray.exe`: step 3 rebuilt it, or the preconditions' check refused the committed one (a rebuild committed between releases). Every rebuild writes it unsigned, and the release ships it signed. The maintainer signs `assets/askerdo-tray.exe` by hand with a code-signing tool. Ask for it and wait; the session never signs. The check below reads the signature on disk, before the release commit carries it: it prints `Valid`, or nothing is committed.
+Whenever the release would ship an unsigned `assets/askerdo-tray.exe`: step 3 rebuilt it, or the preconditions' check refused the committed one (a rebuild committed between releases). Every rebuild writes it unsigned, and the release ships it signed. The maintainer signs `assets/askerdo-tray.exe` by hand with a code-signing tool. Ask for it with a To do and wait, and close it with `take-back --done` once the signatures are there; the session never signs. The check below reads the signature on disk, before the release commit carries it: it prints `Valid`, or nothing is committed.
 
 ```sh
 pwsh -NoProfile -Command "(Get-AuthenticodeSignature assets/askerdo-tray.exe).Status"

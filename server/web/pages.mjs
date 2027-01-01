@@ -48,8 +48,8 @@ const holdsHtml = (gates, open = '', close = '') => gates.map((g, n) => '<span c
 
 /* ---- the shell ------------------------------------------------------------------ */
 
-const NAV = [['overview', 'Overview'], ['ws', 'Workstream'], ['track', 'Track'], ['needs', 'Needs you'], ['activity', 'Activity'], ['rulings', 'Rulings'], ['settings', 'Settings']];
-const FIXED = { overview: '/', needs: '/needs-you', activity: '/activity', rulings: '/rulings', settings: '/settings' };
+const NAV = [['overview', 'Overview'], ['ws', 'Workstream'], ['track', 'Track'], ['needs', 'Needs you'], ['activity', 'Activity'], ['rulings', 'Rulings'], ['settings', 'Settings'], ['notifications', 'Notifications']];
+const FIXED = { overview: '/', needs: '/needs-you', activity: '/activity', rulings: '/rulings', settings: '/settings', notifications: '/notifications' };
 
 export function shell(kit, { title, view, main, seq, face = 'app', links = {}, data = null, status = 200, script = true, live = {} }) {
   const nav = NAV.map(([v, name]) => {
@@ -538,13 +538,13 @@ const evidenceHtml = (list) => (Array.isArray(list) && list.length ? '<section c
   + list.map((e) => { const v = String(e); return '<li>' + (/^https?:\/\/\S+$/.test(v) ? '<a class="link" href="' + esc(v) + '" rel="noreferrer">' + esc(v) + '</a>' : '<code>' + esc(v) + '</code>') + '</li>'; }).join('')
   + '</ul></section>' : '');
 
-/* a session reads as "a session", never its raw id, as the track page says it */
+/* a session reads as its name, else "a session", never its raw id, as the track page says it */
 const SESSION_FACTS = new Set(['inHand', 'session', 'fromSession', 'resumedBy']);
 const SKIP_FACTS = new Set(['id', 'key', 'name', 'status', 'labelHistory', 'subscribers', 'legacyId', 'focus', 'evidence', 'growth', 'depthAtHandoff', 'kind', 'shape', 'reworded', 'placement', 'stuck']);
 
-function factValue(k, v, at, keys) {
+function factValue(k, v, at, keys, named = {}) {
   if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return '';
-  if (SESSION_FACTS.has(k)) return 'a session';
+  if (SESSION_FACTS.has(k)) return named[k] ? esc(named[k]) : 'a session';
   if (k === 'claimants') return [].concat(v).length === 1 ? 'a session' : [].concat(v).length + ' sessions';
   if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? esc(JSON.stringify(x)) : linkLabels(esc(String(x)), at, keys))).join(', ');
   if (typeof v === 'object') return esc(JSON.stringify(v));
@@ -594,7 +594,7 @@ export function recordPage(kit, m, found) {
   const facts = m.facts || Object.entries(m.front || {}).filter(([k]) => !SKIP_FACTS.has(k) && !(m.shape && k === 'ask'));
   // labels in prose as they stood when written: a note on its day, the body on the record's first
   const at = dayOf(m.created || (m.front && m.front.created));
-  const rows = facts.map(([k, v]) => [k, factValue(k, v, dayOf(m.front && m.front.updated) || at, m.refs)]).filter(([, v]) => v);
+  const rows = facts.map(([k, v]) => [k, factValue(k, v, dayOf(m.front && m.front.updated) || at, m.refs, m.named)]).filter(([, v]) => v);
   const also = found && found.holders.length
     ? '<p class="also">' + esc(found.label) + ' also named: ' + found.holders.map((h) => '<a class="link" href="' + r(h.key) + '">' + esc(h.kind) + ' ' + esc(h.name)
       + (h.now && h.now !== found.label ? ' (now ' + esc(h.now) + ')' : '') + '</a> <span class="dim3">' + esc(h.from) + (h.to ? ' to ' + esc(h.to) : ' on') + '</span>').join(' &middot; ') + '</p>'

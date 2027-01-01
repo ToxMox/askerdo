@@ -3,11 +3,11 @@
  * no child_process and no environment read. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TASK_DESCRIPTION, TASK_NAME, actionMatches, parseAction, taskXml } from '../lib/board-task.mjs';
 import { dataDir, pluginRoot } from '../lib/node-helpers.mjs';
-import { hostStart, hostedHere, prepareHost } from '../lib/board-host.mjs';
+import { hostStart, hostedHere, notifyKeyEnv, prepareHost } from '../lib/board-host.mjs';
 import { dailyBackup, moveCopy } from '../lib/board-backup.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 import { TRAY_EXE } from '../lib/tray.mjs';
@@ -104,6 +104,12 @@ test('the hosted board starts from the current plugin folder with its database o
   assert.equal(s.args[s.args.indexOf('--settings') + 1], join(dataDir(), 'config.json'), 'the boardBackups setting reaches the running board');
   /* the port is kept once chosen */
   assert.equal((await prepareHost(root)).port, host.port);
+  /* the unlocking key is made once, outside the folder the board's data is in, and kept */
+  const key = notifyKeyEnv(root).ASKERDO_NOTIFY_KEY_FILE;
+  const made = readFileSync(key, 'utf8');
+  assert.equal(Buffer.from(made.trim(), 'base64').length, 32);
+  assert.ok(!key.startsWith(host.dir), key);
+  assert.equal(readFileSync(notifyKeyEnv(root).ASKERDO_NOTIFY_KEY_FILE, 'utf8'), made);
   /* it answers 127.0.0.1 alone, so join-code and the tray's Add a PC refuse for it */
   assert.ok(hostedHere(root, host.url) && hostedHere(root, 'http://localhost:' + host.port + '/'));
   assert.ok(!hostedHere(root, 'http://nas:' + host.port) && !hostedHere(tempDir('askerdo-store-'), host.url));
