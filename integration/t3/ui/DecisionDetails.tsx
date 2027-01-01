@@ -17,7 +17,7 @@ export function ReviewSteps({ kind, detail, checklist }: {
   const [ticks, setTicks] = useState<number[]>([]);
   const { steps, checked, unverified } = detail;
   const irreversible = steps.filter(step => step.oneWay).length;
-  const label = kind === "look" ? "What to try" : kind === "go" ? "What would run" : "Before answering";
+  const label = kind === "look" ? "What to try" : kind === "go" ? "What would run" : kind === "todo" ? "What to do" : "Before answering";
   const sequence = (
     <ol className="mt-1.5 space-y-2">
       {steps.map((step, index) => {

@@ -11,12 +11,13 @@ import {
   mintKey, pcOfCall, putNotes, putRecord, setMeta, snoozeFlat, stampDay, stampNow, unguardHeadings,
 } from '../records.mjs';
 import { longAsk } from '../ask-text.mjs';
-import { LOOK_ANSWERS, checkShape, gistOf, goWords, storedShape } from '../ask-shape.mjs';
+import { NO_GO, asksGo, checkShape, endedWord, fixedAnswers, gistOf, goWords, storedShape, wordsNeeded } from '../ask-shape.mjs';
 import {
-  ENDED, UsageError, alsoNamed, canonLabel, datedLabel, heldOn, isAwaiting, pickLabel, questionNamed, recordDay, refsFor, resolveRecord, shownFront, strList, theQuestion, theRecord,
+  ENDED, UsageError, alsoNamed, canonLabel, datedLabel, heldOn, holdsSql, isAwaiting, namedLabel, pickLabel, questionNamed, recordDay, refsFor, resolveRecord, shownFront, strList, theQuestion, theRecord,
 } from './labels.mjs';
 import { noteRead } from './history.mjs';
-import { onEnding, unparkWhenOf } from './upkeep.mjs';
+import { BY as UPKEEP, onEnding, unparkWhenOf } from './upkeep.mjs';
+import { setStatus } from './tracks.mjs';
 import { spelledWake } from '../web/draw.mjs';
 import { isRelease, releaseLine } from './found.mjs';
 import { endSessionRuns, openRunSql } from './runs.mjs';
@@ -60,7 +61,7 @@ const listOf = (front, key) => (Array.isArray(front[key]) ? front[key].slice() :
 /* ---- the front in today's key order (the old store's serializeFront) ---- */
 
 export const KEY_ORDER = KEY_ORDERS.question;
-const FRONT_LISTS = ['subscribers', 'evidence', 'gates', 'revisits', 'cites', 'labels', 'refs', 'labelHistory'];
+const FRONT_LISTS = ['subscribers', 'evidence', 'gates', 'revisits', 'cites', 'labels', 'refs', 'stuck', 'labelHistory'];
 const SNOOZE_KEYS = ['until', 'trigger', 'wakeOn', 'wakeStatus', 'next'];
 
 /* Known keys first, an empty list or value left out as today's writer leaves it
@@ -512,7 +513,7 @@ function validatePayload(raw, strict, gated) {
   p.blocking = raw.blocking;
   p.topic = optStr('topic');
   p.mission = optStr('mission');
-  p.pickless = raw.pick === null || raw.kind === 'look';
+  p.pickless = raw.pick === null || !!fixedAnswers(raw.kind);
   p.pick = p.pickless ? undefined : optStr('pick');
   if (raw.created !== undefined) {
     if (typeof raw.created !== 'string' || !(DAY_RE.test(raw.created) || isFullStamp(raw.created))) {
@@ -622,9 +623,10 @@ function validatePayload(raw, strict, gated) {
   return p;
 }
 
-/* a kind's answers into today's table columns: then in gets you, catch in costs you; a look's are the board's two */
+/* a kind's answers into today's table columns: then in gets you, catch in costs you; a look's and a to do's are the board's two */
 function shapedOptions(raw) {
-  if (raw.kind === 'look') return LOOK_ANSWERS.map((a) => ({ type: a.type, option: a.option, getsYou: a.then, costsYou: '' }));
+  const fixed = fixedAnswers(raw.kind);
+  if (fixed) return fixed.map((a) => ({ type: a.type, option: a.option, getsYou: a.then, costsYou: '' }));
   return (Array.isArray(raw.options) ? raw.options : []).map((o) => ({
     type: o.type, option: oneLineOf(o.option), getsYou: typeof o.then === 'string' ? oneLineOf(o.then) : '',
     costsYou: typeof o.catch === 'string' ? oneLineOf(o.catch) : '', ...(o.go === true ? { go: true } : {}),
@@ -983,11 +985,17 @@ function recordedPick(qid, answerText, options) {
   return hit ? String(hit.type ?? '').trim() : null;
 }
 
-/* a journal paragraph on each task an ended question gates. */
-function noteGated(db, front, words, at, actor, d) {
-  for (const g of listOf(front, 'gates')) {
+/* "Something is off" and "Something went wrong" say nothing without the user's words. */
+function needsWords(q, chosen, note) {
+  const say = note ? '' : wordsNeeded(q.front.kind, chosen);
+  if (say) throw new UsageError(answerToken(q.front.id, chosen) + ' needs words with it: ' + say + ' in the note. Nothing was saved');
+}
+
+/* a journal paragraph on each task an ended question gates, and on `more`, the tracks and tasks that waited for it. */
+function noteGated(db, front, words, at, actor, d, more = []) {
+  for (const g of new Set([...listOf(front, 'gates'), ...more])) {
     /* a gate written before keys is a label: the task that held it when the question was made */
-    const e = resolve(db, isKey(g) ? g : heldOn(db, g, stampDay(front.created)), ['task'], d);
+    const e = resolve(db, isKey(g) ? g : heldOn(db, g, stampDay(front.created)), ['task', 'track'], d);
     if (!e) continue;
     const rec = readRec(db, e.key);
     if (Object.hasOwn(rec.fields, 'updated')) rec.fields.updated = at;
@@ -997,6 +1005,53 @@ function noteGated(db, front, words, at, actor, d) {
     log(db, actor, { at, verb: 'note', kind: rec.kind, front: rec.fields, note: words });
   }
 }
+
+/* Only Done lets go of what a to do holds. Any other answer keeps its open tasks waiting (`stuck`), and Done here ends
+   that on each of those tasks for a to do that had gone wrong before this one was asked. Answers with the labels still held. */
+function settleTodo(db, q, chosen, { at, actor }) {
+  if (q.front.kind !== 'todo') return [];
+  const gates = listOf(q.front, 'gates');
+  if (chosen !== 'a') {
+    const { gates: open } = heldBy(db, q);
+    if (open.length) q.front.stuck = open; else delete q.front.stuck;
+    return open.map((k) => labelOf(db, k));
+  }
+  delete q.front.stuck;
+  letGo(db, gates, q, { at, actor });
+  return [];
+}
+/* `q` asks again for what went wrong in `key`: it was asked after the answer that left tasks waiting, not beside it */
+const askedSince = (db, q, key) => Boolean(db.stmt(`SELECT 1 FROM activity WHERE record = ?1 AND verb = 'create' AND seq > (SELECT max(seq) FROM activity
+  WHERE record = ?2 AND verb IN ('answer', 'amend') AND json_extract(diff, '$.stuck[0]') IS NULL AND json_extract(diff, '$.stuck[1]') IS NOT NULL)`).get(q.key, key));
+/* Answers with what it let go: { a to do that had gone wrong: the tasks it held }. */
+function letGo(db, gates, q, { at, actor }) {
+  const gone = {};
+  if (!gates.length) return gone;
+  for (const { key } of db.stmt(`SELECT key FROM records r WHERE kind = 'question' AND key != ? AND EXISTS (SELECT 1 FROM json_each(r.fields, '$.stuck') WHERE value IN (SELECT value FROM json_each(?)))`).all(q.key, JSON.stringify(gates))) {
+    if (!askedSince(db, q, key)) continue;
+    const old = readRec(db, key), was = snapFront(old.fields), left = listOf(old.fields, 'stuck').filter((g) => !gates.includes(g));
+    gone[key] = was.stuck.filter((g) => gates.includes(g));
+    if (left.length) old.fields.stuck = left; else delete old.fields.stuck;
+    saveQ(db, old);
+    log(db, actor, { at, verb: 'edit', front: old.fields, changes: changesOf(was, old.fields), note: q.front.id + ' was done' });
+  }
+  return gone;
+}
+/* A to do seen done is open again, so each one it settled holds its tasks again, unless the user changed that answer since. */
+function stickAgain(db, q, { at, actor }) {
+  const end = db.stmt("SELECT seq FROM activity WHERE record = ? AND verb = 'take-back' ORDER BY seq DESC LIMIT 1").get(q.key);
+  for (const [key, gone] of Object.entries(q.front.takenBack.settled || {})) {
+    const old = readRec(db, key);
+    if (!old || !end || db.stmt("SELECT 1 FROM activity WHERE record = ? AND seq > ? AND verb IN ('answer', 'amend') AND json_extract(diff, '$.chosen[1]') IS NOT NULL").get(key, end.seq)) continue;
+    const was = snapFront(old.fields), again = gone.filter((g) => listOf(old.fields, 'gates').includes(g));
+    if (!again.length) continue;
+    old.fields.stuck = [...new Set([...listOf(old.fields, 'stuck'), ...again])];
+    saveQ(db, old);
+    log(db, actor, { at, verb: 'edit', front: old.fields, changes: changesOf(was, old.fields), note: q.front.id + ' was brought back' });
+  }
+}
+const stuckWords = (id, held) => (held.length ? ' It still waits, since only Done on ' + id + ' lets it go on, or a new To do that gates it.' : '');
+const stuckOf = (held) => (held.length ? { stuck: held } : {});
 
 const WAKE_ENDINGS = { workstream: ENDED.workstream, task: ENDED.task, track: ENDED.track, question: ENDED.question };
 
@@ -1075,6 +1130,7 @@ export function answer(db, input = {}, actor, opts = {}) {
           : q.front.id + ' is not answered yet; answer it without --amend');
       }
       const chosen = resolvePick(q.front.id, pick, options);
+      needsWords(q, chosen, note);
       const line = answerLine(q.front.id, chosen, note, options);
       const rows = answerRows(db, q.key);
       const split = splitAnswer({ ...q.front, answer: q.sections['Answer'] }, rows);
@@ -1086,13 +1142,15 @@ export function answer(db, input = {}, actor, opts = {}) {
       const was = snapFront(q.front);
       const wasChosen = recordedPick(q.front.id, current, options);
       q.front.updated = at;
+      /* words added alone change nothing about what waits */
+      const held = chosen ? settleTodo(db, q, chosen, { at, actor: who }) : listOf(q.front, 'stuck').map((k) => labelOf(db, k));
       const placed = placementAnswered(db, q, { pick: chosen, note, line, words: input.words, amend: true }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
       saveQ(db, q, (current ? [line, earlierAnswer(gaveAt, at, current), ...kept] : [line, ...kept]).join('\n\n'));
       const changes = { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) };
       if (wasChosen || chosen) changes.chosen = [wasChosen, chosen || null];
       /* a leased correction names the asker it keeps quiet; only the board's own caller sets opts */
       log(db, who, { at, verb: 'amend', front: q.front, changes, note, for: opts.quiet });
-      return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', amended: true, owner, ...placedOf(placed) };
+      return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', amended: true, owner, ...stuckOf(held), ...placedOf(placed) };
     }
     /* a pressed answer run again with the pick it stored stands, named; another pick still refuses */
     if (q.front.status === 'answered' && pick) {
@@ -1104,13 +1162,17 @@ export function answer(db, input = {}, actor, opts = {}) {
     }
     if (!isAwaiting(q.front)) throw new UsageError(q.front.id + ' is already ' + q.front.status + (doubled ? '. ' + doubled : ''));
     const chosen = resolvePick(q.front.id, pick, options);
+    needsWords(q, chosen, note);
     const at = stamp(opts);
     const was = snapFront(q.front);
     q.front.status = 'answered';
     q.front.answered = at;
     delete q.front.snooze;
     delete q.front.wokeBy;
+    const held = settleTodo(db, q, chosen, { at, actor: who });
     const line = answerLine(q.front.id, chosen, note, options);
+    /* only a placement's answer can be undone (undoAnswer) */
+    if (isPlacement(q.front)) keepFreed(db, q, heldBy(db, q).on);
     /* a placement question's press creates the task before the answer's row, which says so */
     const placed = placementAnswered(db, q, { pick: chosen, note, line, words: input.words }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
     saveQ(db, q, line);
@@ -1120,8 +1182,8 @@ export function answer(db, input = {}, actor, opts = {}) {
     log(db, who, { at, verb: 'answer', front: q.front, changes, note, for: opts.quiet });
     wakeLinked(db, q.front, 'answered', { at, by: byOf(who), pc: who && who.pc });
     noteGated(db, q.front, q.front.id + ' (' + q.front.name + ') was answered'
-      + (chosen ? ': ' + answerToken(q.front.id, chosen) : '') + (note ? (chosen ? '. ' : ': ') + note : '.'), at, who, d);
-    return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', owner, ...placedOf(placed) };
+      + (chosen ? ': ' + answerToken(q.front.id, chosen) : '') + (note ? (chosen ? '. ' : ': ') + note : '.') + stuckWords(q.front.id, held), at, who, d);
+    return { id: q.front.id, key: q.key, name: q.front.name, status: 'answered', owner, ...stuckOf(held), ...placedOf(placed) };
   });
 }
 
@@ -1141,6 +1203,7 @@ export function drop(db, input = {}, actor, opts = {}) {
     q.front.answered = at;
     delete q.front.snooze;
     delete q.front.wokeBy;
+    keepFreed(db, q, heldBy(db, q).on);
     const placed = placementAnswered(db, q, { drop: true, note }, { at, actor: who, pc: who && who.pc, now: clockNow(opts) });
     saveQ(db, q, 'Dropped.' + (note ? ' ' + note : ''));
     log(db, who, { at, verb: 'drop', front: q.front, changes: { ...changesOf(was, q.front), ...(placed ? placed.changes : {}) }, note });
@@ -1152,15 +1215,13 @@ export function drop(db, input = {}, actor, opts = {}) {
 
 /* ---- taken back by the thread that asked it ---- */
 
-const endedWord = (front) => (front.takenBack && front.status === 'dropped' ? 'taken back' : front.status);
-
-/* What only this question's end lets go: `gates` the open tasks no other open question holds, and `on` the parked
+/* What only this question's end lets go: `gates` the open tasks no other question holds, and `on` the parked
    tracks, inbox tasks and snoozed questions waiting for it. */
 const WAITS_FOR = { track: ['unparkWhen', 'on'], task: ['wake', 'on'], question: ['snooze', 'wakeOn'] };
 function heldBy(db, q) {
   const gates = listOf(q.front, 'gates').filter((g) => db.stmt("SELECT 1 FROM records WHERE key = ? AND coalesce(status, '') NOT IN ('done', 'dropped')").get(g));
   const alone = gates.filter((g) => !db.stmt(`SELECT 1 FROM links l JOIN records o ON o.key = l."from" AND o.kind = 'question'
-    WHERE l.type = 'gates' AND l."to" = ? AND o.key != ? AND o.status IN ('open', 'snoozed')`).get(g, q.key));
+    WHERE l.type = 'gates' AND l."to" = ?1 AND o.key != ?2 AND ${holdsSql('o', '?1')}`).get(g, q.key));
   const on = db.stmt(`SELECT key FROM records WHERE (kind = 'track' AND status = 'parked' AND json_extract(fields, '$.unparkWhen.on') = ?1)
     OR (kind = 'task' AND coalesce(status, '') NOT IN ('done', 'dropped') AND json_extract(fields, '$.wake.on') = ?1)
     OR (kind = 'question' AND status = 'snoozed' AND json_extract(fields, '$.snooze.wakeOn') = ?1)`).all(q.key).map((r) => r.key);
@@ -1188,8 +1249,10 @@ function setGates(db, q, gates, { at, actor, note }) {
   log(db, actor, { at, verb: 'edit', front: q.front, changes: changesOf(was, q.front), note });
 }
 
-/* takeBack(db, { id, reason, stands? }, actor): the asking session's own act on its own unanswered question, never the
-   user's answer. What waits on the question goes on waiting: `stands`, another open question of that session, takes it. */
+/* takeBack(db, { id, reason, stands?, done? }, actor): the asking session's own act on its own unanswered question, never the
+   user's answer. What waited on it waits on `stands`, another open question of that session, or else waits no longer.
+   `done`: a to do the session saw done, which settles one that had gone wrong before, as the user's Done does.
+   A go taken back is no go: only an answer grants one (goOf reads answered questions alone), and its tasks are told so. */
 export function takeBack(db, input = {}, actor, opts = {}) {
   const who = actingAs(actor, input);
   const session = sessionOfBy(byOf(who));
@@ -1204,13 +1267,13 @@ export function takeBack(db, input = {}, actor, opts = {}) {
     if (!isAwaiting(q.front)) throw new UsageError(id + ' is already ' + endedWord(q.front) + (q.front.status === 'answered' ? ': the user\'s answer stands' : '') + '. Nothing was written');
     if (!reason) throw new UsageError('taking back ' + id + ' needs one line saying why (--reason): the user reads it. Nothing was written');
     if (reason.length > 300) throw new UsageError('the reason is one line of 300 characters or fewer. Nothing was written');
-    const { gates, alone, on } = heldBy(db, q);
-    const held = [...alone, ...on].map((k) => labelOf(db, k));
+    const done = input.done === true && q.front.kind === 'todo';
+    if (done && String(input.stands ?? '').trim()) throw new UsageError('a to do seen done leaves nothing to wait for, so it names no question that stands. Nothing was written');
+    const { gates, on } = heldBy(db, q);
+    const noGo = asksGo(q.front);
     let s = String(input.stands ?? '').trim() ? writeQuestion(db, input.stands, d) : null;
-    if (!s && held.length) {
-      throw new UsageError(held.join(', ') + (held.length > 1 ? ' wait' : ' waits') + ' on ' + id + ', so taking it back would let ' + (held.length > 1 ? 'them' : 'it')
-        + ' go on without the user. Reword ' + id + ' instead (edits), or name your open question that stands in its place (stands). Nothing was written');
-    }
+    /* with one that stands only that one wakes: the rest wait on it */
+    keepFreed(db, q, s ? on.filter((k) => k === s.key) : on);
     const at = stamp(opts);
     const moved = { gates: [], on: [] };
     if (s) {
@@ -1240,12 +1303,66 @@ export function takeBack(db, input = {}, actor, opts = {}) {
     delete q.front.snooze;
     delete q.front.wokeBy;
     q.front.takenBack = { by: session, at, reason, ...(s ? { stands: s.key } : {}), was, moved };
-    saveQ(db, q, 'Taken back: ' + reason + (s ? ' (' + s.front.id + ' stands)' : ''));
+    if (done) q.front.takenBack.settled = letGo(db, listOf(q.front, 'gates'), q, { at, actor: who });
+    saveQ(db, q, (noGo ? NO_GO[0].toUpperCase() + NO_GO.slice(1) : 'Taken back') + ': ' + reason + (s ? ' (' + s.front.id + ' stands)' : ''));
     log(db, who, { at, verb: 'take-back', front: q.front, changes: { status: [was.status, 'dropped'], takenBack: [null, reason], ...(s ? { stands: [null, s.key] } : {}) }, note: reason });
-    return { id, key: q.key, name: q.front.name, status: 'dropped', takenBack: { reason, ...(s ? { stands: { id: s.front.id, name: s.front.name } } : {}) },
-      ...(moved.gates.length || moved.on.length ? { moved: [...moved.gates, ...moved.on].map((k) => labelOf(db, k)) } : {}), owner: ownerReport(db, q.front) };
+    const freed = s ? [] : [...heldBy(db, q).alone, ...on].map((k) => labelOf(db, k));
+    if (!s) wakeLinked(db, q.front, 'dropped', { at, by: byOf(who), pc: who && who.pc });
+    if (!s || noGo) {
+      noteGated(db, q.front, id + ' (' + q.front.name + ') was taken back by the thread that asked it' + (noGo ? ', so no go was given: ask anew before any step that needs one' : '') + '. Why: ' + reason, at, who, d, noGo ? on : []);
+    }
+    return { id, key: q.key, name: q.front.name, status: 'dropped', takenBack: { reason, ...(noGo ? { noGo } : {}), ...(s ? { stands: { id: s.front.id, name: s.front.name } } : {}) },
+      ...(freed.length ? { freed } : {}), ...(moved.gates.length || moved.on.length ? { moved: [...moved.gates, ...moved.on].map((k) => labelOf(db, k)) } : {}), owner: ownerReport(db, q.front) };
   });
 }
+
+/* What a question's end wakes or unparks, kept on it as each waited, so bringing the question back can undo it. */
+function keepFreed(db, q, keys) {
+  const freed = {};
+  for (const key of keys) {
+    const { kind, fields: f } = readRec(db, key);
+    if (kind === 'track') freed[key] = { parkReason: f.parkReason, unparkWhen: f.unparkWhen };
+    else if (kind === 'question') freed[key] = { snooze: f.snooze };
+  }
+  if (Object.keys(freed).length) q.front.freed = freed; else delete q.front.freed;
+}
+
+/* Whether anyone acted on a freed record since the end: on it, on a track's tasks, or moving work or a handoff on or off it.
+   The end's own wake and notes and the board's upkeep are nobody's act. */
+const actedSince = (db, rec, q, end) => Boolean(db.stmt(`SELECT 1 FROM activity WHERE seq > ?1 AND verb != 'subscribe' AND actor IS NOT ?2
+  AND NOT (at = ?3 AND (instr(coalesce(json_extract(line, '$.note'), ''), 'woken by ' || ?4 || ' ') = 1 OR instr(coalesce(json_extract(line, '$.note'), ''), ?4 || ' (') = 1))
+  AND (record = ?5 OR record IN (SELECT task FROM track_items WHERE track = ?5) OR json_extract(diff, '$.track[0]') = ?6 OR json_extract(diff, '$.track[1]') = ?6) LIMIT 1`)
+  .get(end.seq, UPKEEP, end.at, q.front.id, rec.key, rec.fields.id));
+
+/* A question open again parks and puts back to sleep what its end freed, except where someone acted since. It runs before the
+   undo's other writes, which would read as such an act. Answers with { again, left }, each by label and name. */
+function holdAgain(db, q, { at, actor }) {
+  const freed = q.front.freed || {};
+  delete q.front.freed;
+  const end = db.stmt("SELECT seq, at FROM activity WHERE record = ? AND verb IN ('answer', 'drop', 'take-back') ORDER BY seq DESC LIMIT 1").get(q.key);
+  const again = [], left = [];
+  const note = q.front.id + ' was brought back';
+  for (const [key, was] of Object.entries(freed)) {
+    const rec = readRec(db, key);
+    if (!rec) continue;
+    const [field, prop] = WAITS_FOR[rec.kind];
+    /* never freed: the board's upkeep was off */
+    if ((rec.fields[field] || {})[prop] === q.key) continue;
+    if (rec.fields.status !== 'open' || !end || actedSince(db, rec, q, end)) { left.push(namedLabel(db, key)); continue; }
+    if (rec.kind === 'track') setStatus(db, rec, 'parked', was, { at, by: byOf(actor), pc: actor && actor.pc }, 'edit', note);
+    else {
+      const before = snapFront(rec.fields);
+      rec.fields.status = 'snoozed';
+      rec.fields.snooze = was.snooze;
+      delete rec.fields.wokeBy;
+      saveQ(db, rec);
+      log(db, actor, { at, verb: 'snooze', front: rec.fields, changes: changesOf(before, rec.fields), note });
+    }
+    again.push(namedLabel(db, key));
+  }
+  return { ...(again.length ? { again } : {}), ...(left.length ? { left } : {}) };
+}
+const leftNote = (held) => (held.left ? 'left as it is, since someone acted on it meanwhile: ' + held.left.join(', ') : undefined);
 
 /* A question taken back is as it was: what the standing one took over waits on it again. */
 function takeOverBack(db, q, t, ctx) {
@@ -1265,6 +1382,7 @@ export function undoAnswer(db, key, session, actor, opts = {}) {
     if (session !== q.front.session && String((last || {}).actor || '').replace(/^[a-z]+:/, '') !== session) throw new UsageError(q.front.id + ' was not asked or answered in this session; the user can correct it on the board');
     if (!isPlacement(q.front)) throw new UsageError(q.front.id + ' is answered: record the corrected answer with the answer tool instead');
     const at = stamp(opts);
+    const held = holdAgain(db, q, { at, actor });
     const undone = undoPlaced(db, q, { at, actor, pc: actor && actor.pc, now: clockNow(opts) });
     const was = snapFront(q.front);
     q.front.status = 'open';
@@ -1274,8 +1392,8 @@ export function undoAnswer(db, key, session, actor, opts = {}) {
     q.front.placement = rest;
     saveQ(db, q);
     putNotes(db, q.key, []);
-    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { status: [was.status, 'open'], undone: [created || outcome || null, null] }, note: 'the user undid the answer' });
-    return { id: q.front.id, key: q.key, kind: 'answer', name: q.front.name, state: 'undone', ...(undone ? { undone } : {}) };
+    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { status: [was.status, 'open'], undone: [created || outcome || null, null] }, note: ['the user undid the answer', leftNote(held)].filter(Boolean).join('; ') });
+    return { id: q.front.id, key: q.key, kind: 'answer', name: q.front.name, state: 'undone', ...(undone ? { undone } : {}), ...held };
   });
 }
 
@@ -1403,8 +1521,9 @@ export function reopenQuestion(db, input = {}, actor, opts = {}) {
     const at = stamp(opts);
     const slept = back && !w && (back.was || {}).snooze;
     const snoozed = w ? snoozeOf(db, q, w, d) : slept && !(slept.wakeOn && endingOf(db, slept, d).ending) ? slept : null;
-    const stands = back ? null : dropStands(db, q);
-    if (back) takeOverBack(db, q, back, { at, actor });
+    const stands = dropStands(db, q);
+    const held = holdAgain(db, q, { at, actor });
+    if (back) { takeOverBack(db, q, back, { at, actor }); stickAgain(db, q, { at, actor }); }
     const was = snapFront(q.front);
     q.front.status = snoozed ? 'snoozed' : 'open';
     if (snoozed) q.front.snooze = snoozed;
@@ -1416,23 +1535,24 @@ export function reopenQuestion(db, input = {}, actor, opts = {}) {
     }
     saveQ(db, q);
     putNotes(db, q.key, []);
-    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { ...changesOf(was, q.front), ...(back ? { takenBack: [back.reason, null] } : {}) } });
-    return { id: q.front.id, status: q.front.status, ...(back ? { broughtBack: true } : {}), ...(snoozed ? { snooze: shownFront(db, q.front).snooze } : {}), ...(stands ? { stands } : {}) };
+    log(db, actor, { at, verb: 'reopen', front: q.front, changes: { ...changesOf(was, q.front), ...(back ? { takenBack: [back.reason, null] } : {}) }, note: leftNote(held) });
+    return { id: q.front.id, status: q.front.status, ...held, ...(back ? { broughtBack: true } : {}), ...(snoozed ? { snooze: shownFront(db, q.front).snooze } : {}), ...(stands ? { stands } : {}) };
   });
 }
 
-/* What the drop's own transaction did to other records, which a reopen leaves standing:
-   the questions it woke, the lines it unparked, the tasks it gated that got its note. */
+/* What the drop's own transaction did to other records, which a reopen leaves standing: the tasks it gated that got its
+   note, and what an end from before `freed` was kept woke and unparked. */
 function dropStands(db, q) {
-  const drop = db.stmt("SELECT seq, at FROM activity WHERE record = ? AND verb = 'drop' ORDER BY seq DESC LIMIT 1").get(q.key);
+  const drop = db.stmt("SELECT seq, at FROM activity WHERE record = ? AND verb IN ('drop', 'take-back') ORDER BY seq DESC LIMIT 1").get(q.key);
   if (!drop) return null;
   const cause = q.front.id + ' dropped';
-  const rows = db.stmt("SELECT label, kind, verb, json_extract(line, '$.note') AS note FROM activity WHERE seq > ? AND at = ? ORDER BY seq").all(drop.seq, drop.at);
+  const rows = db.stmt("SELECT record, label, kind, verb, json_extract(line, '$.note') AS note FROM activity WHERE seq > ? AND at = ? ORDER BY seq").all(drop.seq, drop.at)
+    .filter((r) => !Object.hasOwn(q.front.freed || {}, r.record));
   const pick = (hit) => [...new Set(rows.filter(hit).map((r) => r.label))];
   const out = {
     woken: pick((r) => r.verb === 'wake' && r.note === 'woken by ' + cause),
     unparked: pick((r) => r.kind === 'track' && r.note === 'unparked: ' + cause),
-    noted: pick((r) => r.verb === 'note' && r.kind === 'task' && String(r.note).startsWith(q.front.id + ' (') && String(r.note).includes(') was dropped')),
+    noted: pick((r) => r.verb === 'note' && ['task', 'track'].includes(r.kind) && String(r.note).startsWith(q.front.id + ' (') && /\) was (?:dropped|taken back)/.test(r.note)),
   };
   return Object.values(out).some((l) => l.length) ? out : null;
 }
@@ -1829,6 +1949,7 @@ export function editQuestion(db, input = {}, actor, opts = {}) {
       gained = addRefs.filter((g) => !cur.includes(g) && !removeRefs.includes(g));
       const next = cur.concat(addRefs.filter((g) => !cur.includes(g))).filter((g) => !removeRefs.includes(g));
       if (next.length !== cur.length || next.some((g, i) => g !== cur[i])) { q.front.gates = next; changed.push('gates'); }
+      if (q.front.stuck) { q.front.stuck = q.front.stuck.filter((g) => next.includes(g)); if (!q.front.stuck.length) delete q.front.stuck; }
       if (q.front.goOption && changed.includes('gates')) {
         /* the user's yes covers the tasks it named: a gate added after it would widen what it frees */
         if (gained.length && !['open', 'snoozed'].includes(q.front.status)) throw new UsageError(q.front.id + ' is ' + q.front.status + ', and its go covers only the tasks it named when the user answered: ask a new question for ' + gained.map((g) => labelOf(db, g)).join(', '));

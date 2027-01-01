@@ -55,6 +55,11 @@ const LOOK = { id: 'Q120', name: 'the new cards', kind: 'look', ask: 'Do the new
     checked: ['four widths'], offscreen: ['the amber border'], board: ['**Found this arc:** 2 tasks. `askerdo track found TR-3` lists each.'] },
   options: [{ type: 'a', option: 'Looks right', getsYou: 'Nothing more to do.', costsYou: '' }, { type: 'b', option: 'Something is off', getsYou: 'Write what is off, and the work goes on with it.', costsYou: '' }] }
 
+/* a to do as the board stores it, its two answers the board's own */
+const TODO = { id: 'Q121', name: 'the store sign-in', kind: 'todo', ask: 'Can you sign in to the store?', blocking: false, subscribers: ['sess-1'], pick: null,
+  shape: { where: 'the store page', steps: ['Sign in as the owner', 'Accept the terms'], why: 'Only the owner can.' },
+  options: [{ type: 'a', option: 'Done', getsYou: 'What waited goes on.', costsYou: '' }, { type: 'b', option: 'Something went wrong', getsYou: 'Write what went wrong. What waits goes on waiting.', costsYou: '' }] }
+
 const keysWith = async (ui: any, prefix: string) =>
   (await ui.findAll({ type: 'Box' })).map((b: any) => String(b.key)).filter((k: string) => k.startsWith(prefix))
 
@@ -71,16 +76,16 @@ describe('the Questions pane', () => {
     Object.assign(w.questions[0], { track: 'TR-20', trackName: 'Settings in the pane', pc: 'desk PC' })
     Object.assign(w.questions[2], { track: 'TR-21', pc: 'laptop' })
     w.questions.push({ id: 'Q600', name: 'port for the board', ask: 'Which port?', blocking: false, session: 'sess-9', track: 'TR-22', pc: 'laptop',
-      subscribers: [], options: [{ type: 'a', option: 'last port' }, { type: 'b', option: 'any port' }] }, LOOK)
+      subscribers: [], options: [{ type: 'a', option: 'last port' }, { type: 'b', option: 'any port' }] }, LOOK, TODO)
     const bandOf = w.near
     w.near = (...a: any[]) => ({ ...bandOf(...a), here: { pc: 'desk PC' } })
     await start($, w)
     for (const surface of SURFACES) {
       const ui = await mountPane($, surface)
       /* its own two counted, the band's blocker from another track and Q600 from elsewhere apart */
-      expect((await ui.find({ key: 'questions-head' }))?.text).toMatch(/^3 \D*1 blocking\D*2 from elsewhere/)
+      expect((await ui.find({ key: 'questions-head' }))?.text).toMatch(/^4 \D*1 blocking\D*2 from elsewhere/)
       const boxes = await keysWith(ui, 'q')
-      expect(boxes.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q106', 'qline-Q107', 'qline-Q120', 'qline-Q503', 'qline-Q600'])
+      expect(boxes.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q106', 'qline-Q107', 'qline-Q120', 'qline-Q121', 'qline-Q503', 'qline-Q600'])
       const card = await ui.find({ key: 'qcard-Q106' })
       expect([card?.props.borderStyle, card?.props.borderDimColor, card?.props.paddingX]).toEqual(['round', true, 1])
       expect(card?.text).not.toContain('command names')
@@ -121,7 +126,7 @@ describe('the Questions pane', () => {
     const ui = await mountPane($, 'terminal')
     await pressAgain(ui, 'qrow-Q107')
     const pinned = await keysWith(ui, 'q')
-    expect(pinned.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q107', 'qline-Q106', 'qline-Q120', 'qline-Q503', 'qline-Q600'])
+    expect(pinned.filter((k: string) => /^q(card|line)-/.test(k))).toEqual(['qcard-Q107', 'qline-Q106', 'qline-Q120', 'qline-Q121', 'qline-Q503', 'qline-Q600'])
     /* a record from before the ask: its name rides the foot line, and no ask line draws */
     expect((await ui.find({ key: 'qmeta-Q107' }))?.text).toContain('mine, not blocking')
     expect(await ui.find({ key: 'qask-Q107' })).toBeUndefined()
@@ -150,6 +155,13 @@ describe('the Questions pane', () => {
     expect(JSON.stringify(await desk.find({ key: 'qtick-Q120-1' }))).toContain(tickPicture(true).alt)
     expect(JSON.stringify(await desk.find({ key: 'qtick-Q120-0' }))).toContain(tickPicture(false).alt)
     await desk.unmount()
+    /* a to do draws where and its steps in order, and Done answers it */
+    const todo = await mountPane($, 'terminal')
+    await pressAgain(todo, 'qrow-Q121')
+    expect([await keysWith(todo, 'qtick-Q121-'), (await todo.find({ key: 'qwhere-Q121' }))?.text.includes('the store page'), !!(await todo.find({ key: 'qwhytext-Q121' }))]).toEqual([['qtick-Q121-0', 'qtick-Q121-1'], true, true])
+    await pressAgain(todo, 'pick-121a')
+    expect(w.last('answer').args.slice(0, 4)).toEqual(['answer', 'Q121', '--pick', 'a'])
+    await todo.unmount()
     /* a draw that throws keeps the last good one, so a card per kind could fail unseen */
     expect(w.debugLogs.filter((l: string) => l.includes('a draw threw'))).toEqual([])
   })

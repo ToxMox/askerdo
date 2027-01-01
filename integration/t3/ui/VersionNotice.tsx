@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Info, TriangleAlert, X } from "lucide-react";
 import { versionState, type LocalVersion } from "./localVersion";
-import type { ThreadView } from "./thread";
+import { usePcNews } from "./pcNews";
 import { amber, sky, success } from "./palette";
 import { sys } from "./system";
 
@@ -9,11 +9,12 @@ const SEEN = "askerdo:t3-version-seen";
 const seen = () => { try { return localStorage.getItem(SEEN); } catch { return null; } };
 
 // Later T3 versions keep working under these screens, so that is said once for each of them. Where this PC makes the
-// matching window by itself, it is said only when that could not be done. null: not known yet.
-export function VersionNotice({ version, follows }: { version: LocalVersion | undefined; follows?: ThreadView["follows"] | null }) {
+// matching window by itself, it is said only when that could not be done, and an update at work brings its own.
+export function VersionNotice({ version }: { version: LocalVersion | undefined }) {
+  const { follows, release } = usePcNews();
   const [closed, setClosed] = useState(seen);
   const state = version && versionState(version);
-  if (!version || (state !== "different" && (state !== "newer" || closed === version.observed || follows === null || (follows && follows.t3 !== version.observed)))) return null;
+  if (!version || (state !== "different" && (state !== "newer" || release?.state === "working" || closed === version.observed || follows === null || (follows && follows.t3 !== version.observed)))) return null;
   const quiet = state === "newer";
   const close = () => {
     try { localStorage.setItem(SEEN, version.observed ?? ""); } catch { /* closed for this window */ }

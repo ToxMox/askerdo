@@ -4,7 +4,7 @@
    stored: only park, finish and drop are written (folded stays on old tracks). */
 import { tx } from '../db.mjs';
 import { KEY_ORDERS, actorOf, addNote, clockOf, dayOf, getMeta, isKey, kebab, labelOf, logVerb, mintKey, pcOfCall, putHandoff, putRecord, sessionWords, unguardHeadings } from '../records.mjs';
-import { namedLabel, pickLabel, refsFor, resolveRecord, strList, theQuestion, theRecord } from './labels.mjs';
+import { holdsSql, namedLabel, pickLabel, refsFor, resolveRecord, strList, theQuestion, theRecord } from './labels.mjs';
 import { sharesProject, shownByKey, standingAnswer, wakeLinked, wakeNext } from './questions.mjs';
 import { trackPlacement } from '../track-action.mjs';
 import { createRecord, editRecord } from './work.mjs';
@@ -1749,7 +1749,7 @@ export function projectInbox(db, wsKey, day = dayOf(new Date())) {
   if (!own) return [];
   const out = [];
   /* an open question gating a task, beside it: the user is asked, so it owes nothing more */
-  const asked = new Map(db.stmt(`SELECT g.value AS task, r.label FROM records r, json_each(r.fields, '$.gates') g WHERE r.kind = 'question' AND r.status IN ('open', 'snoozed')`)
+  const asked = new Map(db.stmt(`SELECT g.value AS task, r.label FROM records r, json_each(r.fields, '$.gates') g WHERE r.kind = 'question' AND ${holdsSql('r', 'g.value')}`)
     .all().map((x) => [x.task, x.label]));
   for (const w of db.stmt("SELECT key, label, fields FROM records WHERE kind = 'workstream' AND (status = 'open' OR key = ?) ORDER BY id").all(wsKey)) {
     const f = JSON.parse(w.fields);

@@ -53,6 +53,9 @@ const fixture = `
     look: base('Q203', 'The new question card', 'look', { ask: 'Does the question card look right to you?',
       options: [yes('a', 'Looks right', 'The task closes.'), yes('b', 'Something is off', 'The task opens again with your words.')],
       detail: { ask: '', where: 'This chat, above the message box', steps: [{ text: 'Press a letter key on the card', note: 'The answer with that letter is selected' }, { text: 'Hover the number' }] } }),
+    todo: base('Q210', 'Store sign-in', 'todo', { blocking: true, ask: 'Can you sign in to the store on this PC?', waiting: [{ id: 'T-690', name: 'Plan the Mac build' }],
+      options: [yes('a', 'Done', 'What waited goes on.'), yes('b', 'Something went wrong', 'Write what went wrong. What waits goes on waiting.')],
+      detail: { ask: '', why: 'The upload needs the owner of the store account.', where: 'The browser window that just opened on this PC', steps: [{ text: 'Sign in with the owner account' }, { text: 'Type the code from your phone' }, { text: 'Press Accept on the terms page and leave the window open' }] } }),
     general: base('Q204', 'Name for the export', 'general', { ask: 'What should the export file be called?', detail: { ask: '', why: 'The name shows in every download. See D:/work/exports/README.md and https://example.com/names for the ones in use.', steps: [] } }),
     placement: base('Q205', 'field-bug: the second screen draws its meters one shade darker than the first, so two screens never match', 'general', { title: 'The second screen draws its meters one shade darker', placement: true, pick: 'a',
       ask: 'Can this go on TR-21 (Mixer layout) in Northwind instead of TR-19 (Panel rebuild) in Studio?', files: { name: 'Match the colors on the second screen', about: 'Seen today.' },
@@ -76,6 +79,8 @@ const fixture = `
   const scenes = {
     normal: { mine: [ask.choice, ask.look], others: [other(0)], answered: [answeredRow('Q180', 'Default size', 'a', ''), answeredRow('Q171', 'Export folder', 'b', 'Use D:/out\\nand keep the old one.')], saved, typed, asleep: true },
     kinds: { mine: [ask.go, ask.general, ask.placement], others: [] }, placement: { mine: [{ ...ask.placement, grants: undefined }], others: [] },
+    todo: { mine: [ask.todo], others: [], takenBack: [{ id: 'Q211', version: 2, name: 'Phone pairing', kind: 'todo', ask: 'Can you press Allow on the phone?', takenBack: { reason: 'The phone shows up as paired.', at: now - 4 * min } },
+      { id: 'Q212', version: 2, name: 'Publish version 2.4', kind: 'go', ask: 'Shall I publish version 2.4 now?', takenBack: { reason: 'The build changed, so I ask again later.', noGo: true, at: now - 9 * min } }] },
     reversal: { mine: [ask.reversal], others: [] },
     long: { mine: [ask.long], others: [other(0, { name: longName })] },
     crowded: { mine: [ask.choice, ask.go, ask.look, ask.general, ask.placement, ask.reversal, ask.long], others: Array.from({ length: 14 }, (_, i) => other(i)), answered: [answeredRow('Q180', 'Default size', 'a', '')], asleep: true },
@@ -236,6 +241,22 @@ try {
     await drop.send('Q203').waitFor();
     assert.deepEqual((await drop.calls()).map(row => row[0]), ['drop', 'undo']);
     await drop.page.close();
+  });
+  await scenario('A to do says what to do, needs words when it went wrong, and a go-ahead taken back gave no go', async () => {
+    const { page, card, calls, send, settled } = await open('todo');
+    assert.match(await card('Q210').innerText(), /browser window[^]*owner account[^]*Done[^]*Something went wrong/);
+    await card('Q210').locator('[data-askerdo-option=b]').click();
+    await send('Q210').click({ force: true });
+    await card('Q210').getByRole('alert').waitFor();
+    assert.equal((await calls('answer')).length, 0);
+    await card('Q210').locator('[data-askerdo-option=a]').click();
+    await send('Q210').click();
+    await settled('Q210');
+    assert.deepEqual(chosen(await calls('answer')), [['Q210', 'a']]);
+    await page.locator('[data-askerdo-question-row=Q212] > button').click();
+    assert.match(await card('Q212').innerText(), /no go given/);
+    if (shots) await page.screenshot({ path: resolve(shots, 'no-go-given.png') });
+    await page.close();
   });
   await scenario('One the thread took back says why and comes back', async () => {
     const { page, card, calls, send } = await open('back');
@@ -420,7 +441,7 @@ try {
     await page.close();
   });
 
-  const scenes = [...['normal', 'kinds', 'reversal', 'long', 'crowded', 'empty', 'loading', 'offline', 'alone', 'back', 'sample'].map(name => [name, 'panel']), ['normal', 'chat'], ['normal', 'composer'], ['long', 'composer']];
+  const scenes = [...['normal', 'kinds', 'todo', 'reversal', 'long', 'crowded', 'empty', 'loading', 'offline', 'alone', 'back', 'sample'].map(name => [name, 'panel']), ['normal', 'chat'], ['normal', 'composer'], ['todo', 'composer'], ['long', 'composer']];
   for (const [name, place] of scenes) for (const dark of shots ? [true, false] : [true]) {
     const { page } = await open(name, place);
     await page.evaluate(([n, p, d]) => window.show(n, p, d), [name, place, dark]);

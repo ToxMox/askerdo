@@ -13,7 +13,7 @@
 //
 // The line owns no draft. A question that needs its full text first, or that already has a
 // note of the user's, opens in place of offering answers: see readFirst.
-import { Check, CornerDownRight, Eye, GitFork, LoaderCircle, MessageCircleQuestion, MessagesSquare, Play, Send, Star, TriangleAlert, X } from "lucide-react";
+import { Check, CornerDownRight, Eye, GitFork, Hand, LoaderCircle, MessageCircleQuestion, MessagesSquare, Play, Send, Star, TriangleAlert, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useAway } from "./Away";
 import { wholeFlags } from "./format";
@@ -21,6 +21,7 @@ import { HoverCard, Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, violet } from "./palette";
 import type { ProjectData } from "./panelContext";
 import type { ProjectDetail, ProjectOption, ProjectQuestion } from "./project";
+import { saysWhat } from "./questionDesk";
 import { RecordNumber, WithNumbers } from "./RecordLink";
 import { focusRing, muted, rule } from "./styles";
 
@@ -51,7 +52,7 @@ type Facts = {
   track?: string | undefined; waiting: { id: string; name?: string }[]; reopens: boolean; grants: boolean; unread: boolean;
 };
 const kinds = { choice: { icon: GitFork, word: "Choice" }, go: { icon: Play, word: "Go-ahead" },
-  look: { icon: Eye, word: "Something to look at" }, general: { icon: MessageCircleQuestion, word: "Question" } };
+  look: { icon: Eye, word: "Something to look at" }, todo: { icon: Hand, word: "To do" }, general: { icon: MessageCircleQuestion, word: "Question" } };
 
 function factsOf(source: LineSource): Facts {
   if (source.from === "title") {
@@ -83,8 +84,8 @@ export function readFirst(source: LineSource): string | undefined {
   if (source.from === "project" && source.noted?.()) return started;
 }
 
-// Something is off needs the user's words, so that press opens the question too.
-const needsWords = (facts: Facts, option: ProjectOption) => facts.kind === "look" && option.type === "b";
+// Something is off and Something went wrong need the user's words, so that press opens the question too.
+const needsWords = (facts: Facts, option: ProjectOption) => option.type === "b" && saysWhat[facts.kind];
 const letter = (id: string | undefined, type: string) => (id?.replace(/^Q/, "") ?? "") + type;
 
 // check: the board did not say whether it has the answer. Reads it again and says what stands.
@@ -144,7 +145,7 @@ function Details({ facts, reason }: { facts: Facts; reason: string | undefined }
       why && <bdi className={"line-clamp-4 " + muted}>{why}</bdi>}
     {detail?.where && <p><span className={muted}>Where{" "}</span><bdi>{detail.where}</bdi></p>}
     {steps.length > 0 && <div className={rule}>
-      <p className={muted}>{facts.kind === "go" ? "What would run" : facts.kind === "look" ? "What to try" : "Before you answer"}</p>
+      <p className={muted}>{facts.kind === "go" ? "What would run" : facts.kind === "look" ? "What to try" : facts.kind === "todo" ? "What to do" : "Before you answer"}</p>
       <ol className="list-decimal space-y-0.5 ps-4">{steps.slice(0, 5).map((step, i) => <li key={i}><bdi><WithNumbers look="">{step.text}</WithNumbers></bdi>
         {step.oneWay && <span className={"ms-1 font-medium " + amber}>can't be undone</span>}</li>)}</ol>
       {steps.length > 5 && <p className={muted}>and {steps.length - 5} more</p>}
@@ -239,7 +240,7 @@ function Line({ source, open, discuss, answered, missed, after }: Props) {
   else controls = <div role="group" aria-label={"Answers to " + name} className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
     {options.map(option => {
       const star = pick === option.type;
-      const says = needsWords(facts, option) ? "Opens the question so you can say what is off." : blocked ?? effect(source);
+      const says = needsWords(facts, option) ? "Opens the question. " + saysWhat[facts.kind] : blocked ?? effect(source);
       return <HoverCard key={option.type} card={<OptionCard option={option} facts={facts} note={says} sends={!twice && !blocked && !needsWords(facts, option)} />}>
         <button type="button" data-askerdo-line-answer={option.type} aria-disabled={busy || !!blocked}
           aria-label={(twice || needsWords(facts, option) ? "" : "Send ") + option.type + ", " + option.option + (star ? ", recommended" : "")}

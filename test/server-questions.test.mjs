@@ -265,8 +265,7 @@ test('a due snooze date wakes on a read, a trigger stays until woken by hand, an
   /* a dropped question reopens, snoozed again on the conditions given (the doctor's undo of a drop) */
   q.snooze(db, { id: 'Q1', wakeOn: 'Q2' }, null, on('2026-11-30'));
   q.drop(db, { id: 'Q2', note: 'stale' }, null, on('2026-11-30'));
-  /* the drop woke Q1, which the reopen leaves standing and names */
-  assert.deepEqual(w.reopenRecord(db, { id: 'Q2', trigger: 'the build lands' }, null, on('2026-11-30')).stands.woken, ['Q1']);
+  w.reopenRecord(db, { id: 'Q2', trigger: 'the build lands' }, null, on('2026-11-30'));
   const back = q.show(db, 'Q2', null, on('2026-11-30'));
   assert.deepEqual([back.status, back.snooze && back.snooze.trigger, back.answered], ['snoozed', 'the build lands', undefined]);
 
@@ -448,7 +447,7 @@ test('a placement question\'s answer creates the task at the place pressed, once
   assert.ok(String(w.readRecord(db, again.id).journal).includes('put it after the export'));
 });
 
-/* its own act, never the user's answer, and nothing that waited on the question goes on because of it */
+/* its own act, never the user's answer; with a question that stands in its place, what waited waits on that one */
 test('a session takes back its own open question: what waited on it waits on the one that stands, and bringing it back or an answer restores it', () => {
   const db = freshBoard();
   const on = (hm) => at('2026-12-28T' + hm + ':00');
@@ -468,7 +467,6 @@ test('a session takes back its own open question: what waited on it waits on the
   assert.throws(() => take({ id: other }), refused(/another session/));
   assert.throws(() => take({ id: first }, user), refused(/drops/));
   assert.throws(() => take({ id: twin, reason: ' ' }), refused(/reason/));
-  assert.throws(() => take({ id: first }), refused(/T-1.*TR-1|TR-1.*T-1/s));
   assert.throws(() => take({ id: first, stands: other }), refused(/another session/));
   assert.equal(q.show(db, first, null, on('09:11')).status, 'open');
 
@@ -487,4 +485,94 @@ test('a session takes back its own open question: what waited on it waits on the
   q.answer(db, { id: first, pick: 'a' }, user, on('09:30'));
   assert.deepEqual([q.show(db, first, null, on('09:31')).status, waits(twin)], ['answered', [0, 0]]);
   assert.throws(() => take({ id: first }), refused(/answered/));
+});
+
+/* the board is as it was, however the question had ended */
+test('a question brought back parks the track and puts to sleep the question its end let go, unless someone acted on them since', () => {
+  const me = { session: 's-a' }, user = { by: 'user:s-a' };
+  const PLACE = { labels: [seam.PLACEMENT_LABEL], [seam.BOARD_ASKS]: true, options: ['here', 'there', 'talk', 'drop'].map((option, i) => ({ type: 'abcd'[i], option })),
+    placement: { session: 's-a', track: 'TR-2', draft: { name: 'fix it', description: 'd' }, here: {}, asked: { tier: 3, track: 'TR-1', whyElsewhere: 'x' }, from: { via: 'place' } } };
+  const ways = {
+    dropped: { end: (db, id, on) => q.drop(db, { id }, user, on), back: (db, id) => w.reopenRecord(db, { id }, user) },
+    'taken back': { end: (db, id, on) => q.takeBack(db, { id, reason: 'asked twice' }, me, on), back: (db, id) => verbs.VERBS.undoSaved(db, { id }, user) },
+    'answered, then undone': { ask: PLACE, end: (db, id, on) => q.answer(db, { id, pick: 'b' }, user, on), back: (db, id) => verbs.VERBS.undoSaved(db, { id }, user) },
+  };
+  for (const [name, way] of Object.entries(ways)) for (const begun of [false, true]) {
+    const db = freshBoard(), on = at('2026-12-28T09:00:00'), as = { ...me, now: new Date('2026-12-28T09:00:00') };
+    verbs.VERBS.upkeepSwitch(db, { on: true }, 'cli');
+    w.createRecord(db, { kind: 'workstream', name: 'the board', description: 'd' }, as);
+    for (const line of ['later', 'the line']) tracks.newTrack(db, { name: line, workstream: 'WS-1' }, 'cli');
+    w.createRecord(db, { name: 'its step', description: 'd', track: 'TR-1' }, as);
+    const id = q.register(db, { ...payload({ gates: way.ask ? undefined : ['T-1'] }), ...way.ask }, way.ask ? null : me, on).id;
+    const sleeper = q.register(db, payload({ name: 'the sleeper' }), me, on).id;
+    tracks.parkTrack(db, { track: 'TR-1', reason: 'waits for the word', unparkWhen: 'question-answered ' + id }, 'cli');
+    q.snooze(db, { id: sleeper, wakeOn: id, trigger: 'then ask' }, me, on);
+    const state = () => ['TR-1', sleeper].map((l) => { const f = JSON.parse(db.prepare('SELECT fields FROM records WHERE label = ?').get(l).fields); return [f.status, f.parkReason, f.unparkWhen, f.snooze, f.wokeBy]; });
+    const before = state();
+
+    way.end(db, id, on);
+    assert.deepEqual(state().map(([s]) => s), ['open', 'open'], name);
+    if (begun) {
+      verbs.VERBS.openRun(db, { tasks: ['T-1'], worker: 'session' }, as);
+      q.surface(db, { id: sleeper, session: 's-a' }, me, on);
+    }
+    const freed = state(), said = way.back(db, id);
+    assert.equal(q.show(db, id).status, 'open', name);
+    assert.deepEqual(state(), begun ? freed : before, name);
+    assert.deepEqual((begun ? said.left : said.again).map((x) => x.split(' ')[0]), ['TR-1', sleeper], name);
+    assert.equal(begun ? said.again : said.left, undefined, name);
+    if (begun) continue;
+    /* its next end lets both go again */
+    q.drop(db, { id }, user, on);
+    assert.deepEqual(state().map(([s]) => s), ['open', 'open'], name);
+  }
+});
+
+test('a to do has the board\'s two answers, only Done lets its task go on, and the thread that asked can take it back once it saw it done', () => {
+  const db = freshBoard();
+  const on = (hm) => at('2026-12-28T' + hm + ':00', { strict: true });
+  const me = { session: 's-a' }, user = { by: 'user:s-a' };
+  w.createRecord(db, { kind: 'workstream', name: 'the store', description: 'd' }, me);
+  w.createRecord(db, { kind: 'task', name: 'the upload', description: 'd', workstream: 'WS-1' }, me);
+  const todo = { kind: 'todo', name: 'store sign-in', ask: 'Can you sign in to the store?', projectDir: 'C:/repos/my-app', session: 's-a', blocking: true, gates: ['T-1'], where: 'The store page', steps: ['Sign in', 'Accept the terms'] };
+  const ask = (over) => q.register(db, { ...todo, ...over }, me, on('09:00')).id;
+  const holding = () => JSON.stringify(w.waitsOn(db, 'T-1')).match(/Q\d+/g) || [];
+  const close = (id, over) => q.takeBack(db, { id, reason: 'the store shows the owner signed in', ...over }, me, on('09:10'));
+
+  const first = ask();
+  /* neither says anything without the user's words */
+  for (const id of [first, q.register(db, { kind: 'look', name: 'the page', ask: 'Does it look right?', projectDir: 'C:/r', session: 's-a', blocking: false, where: 'The store page', try: [{ do: 'Open it', expect: 'the page' }] }, me, on('09:00')).id]) {
+    assert.throws(() => q.answer(db, { id, pick: 'b' }, user, on('09:01')), refused(/say what/));
+    assert.equal(q.show(db, id, null, on('09:01')).status, 'open');
+  }
+  assert.deepEqual([q.show(db, first, null, on('09:01')).options.map((o) => o.type), holding()], [['a', 'b'], [first]]);
+  assert.deepEqual(q.answer(db, { id: first, pick: 'b', note: 'it wants a code' }, user, on('09:02')).stuck, ['T-1']);
+  assert.deepEqual([q.show(db, first, null, on('09:03')).status, holding()], ['answered', [first]]);
+  q.answer(db, { id: first, pick: 'a', amend: true }, user, on('09:04'));
+  assert.deepEqual(holding(), []);
+  assert.throws(() => q.answer(db, { id: first, pick: 'b', amend: true }, user, on('09:04')), refused(/say what/));
+
+  /* one that went wrong still holds after another that was asked beside it is done, and lets go when one asked since is */
+  const second = ask(), beside = ask({ name: 'the upload form' }), wrong = (id) => q.answer(db, { id, pick: 'b', note: 'no code came' }, user, on('09:05'));
+  wrong(second);
+  q.answer(db, { id: beside, pick: 'a' }, user, on('09:05'));
+  assert.deepEqual(holding(), [second]);
+  const third = ask();
+  q.answer(db, { id: second, note: 'no code came by phone either', amend: true }, user, on('09:06'));
+  assert.deepEqual(holding().sort(), [second, third]);
+  assert.throws(() => close(third, { reason: '' }), refused(/reason/));
+  /* taken back as a mistake it settles nothing; seen done it does, until it is brought back */
+  assert.deepEqual([close(third).freed, holding()], [undefined, [second]]);
+  w.reopenRecord(db, { id: third }, user, on('09:11'));
+  const seen = close(third, { done: true });
+  assert.deepEqual([seen.freed, holding(), q.show(db, third, null, on('09:11')).status], [['T-1'], [], 'dropped']);
+  assert.ok(!lines(db).some((l) => l.id === third && l.verb === 'answer'), 'never the user\'s answer');
+  w.reopenRecord(db, { id: third }, user, on('09:12'));
+  assert.deepEqual(holding().sort(), [second, third]);
+  q.answer(db, { id: third, pick: 'a' }, user, on('09:12'));
+  assert.deepEqual(holding(), []);
+
+  /* the same way for another kind a task waits on */
+  const other = q.register(db, payload({ gates: ['T-1'] }), me, at('2026-12-28T09:13:00')).id;
+  assert.deepEqual([holding(), close(other).freed, holding()], [[other], ['T-1'], []]);
 });

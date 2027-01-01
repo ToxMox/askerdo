@@ -10,7 +10,7 @@ export const PANEL = 1;
 export type ThreadRef = { thread: string; environment: string };
 type Who = { by: "thread" | "agent" | "other"; app?: "T3" | "Claude"; pc?: string; job?: string; agent?: string; since?: number; heard?: number };
 export type QuestionRow = {
-  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean; path?: string;
+  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "todo" | "general"; blocking: boolean; path?: string;
   ask?: string; because?: string; pick?: string | null; options?: ProjectOption[]; detail?: ProjectDetail; readOnly?: true;
   prior?: { why: string; rulings: { id: string; name: string; quote: string; declined: string[] }[] };
   grants?: { pick: string; effects: string[] }; placement?: boolean; files?: { task?: string; name: string; about?: string };
@@ -35,19 +35,19 @@ export type SavedRow = { id: string; kind: "decision" | "fact" | "note"; title: 
 // A handoff, a park or a pickup that waits for these agents. failed: why one that waited could not be done.
 export type Letting = { action: "handoff" | "park" | "pickup"; track?: string; agents: string[]; failed?: string };
 // takenBack: the thread that asked it closed it itself, and why. stands: the question that takes its place.
-export type DroppedRow = { id: string; version: number; name: string; kind?: QuestionRow["kind"]; ask?: string; takenBack?: { reason: string; at?: number; stands?: { id: string; name?: string } } };
+export type DroppedRow = { id: string; version: number; name: string; kind?: QuestionRow["kind"]; ask?: string; takenBack?: { reason: string; noGo?: true; at?: number; stands?: { id: string; name?: string } } };
 export type Over = { reason: "taken" | "finished" | "dropped" | "handed" | "released"; track: string; name?: string; at?: number; by?: Who; parked?: boolean };
 type Track = Omit<Panel["track"], "inHand"> & { version: number; since?: number; workstream?: string; workstreamName?: string; path: string };
-// A newer AskerDo than the one installed on this PC, or the update to it at work. `at`: when it failed.
-export type Release = { version: string; state: "available" | "working" | "failed" | "board" | "owner"; notes?: string[]; page?: string; step?: string; had?: number; total?: number;
-  says?: string; at?: number; board?: { at: string; runs: string; needs: string } };
+// A newer AskerDo than the one installed on this PC, the update to it at work, or its end. `at`: when it ended. `steps`: the ones
+// this PC needs, in their order. `part` of `of`: how far the step at work is. `waits`: the T3 whose screens come later.
+export type Release = { version: string; state: "available" | "working" | "installed" | "failed" | "board" | "owner"; notes?: string[]; page?: string; step?: string; steps?: string[];
+  part?: number; of?: number; had?: number; total?: number; says?: string; at?: number; waits?: string; board?: { at: string; runs: string; needs: string } };
 export type ThreadView = {
   v: number; thread: string; owner?: string; live: boolean; now: number; at: { board?: number; t3?: number };
   board: "ready" | "away" | "none"; host: { here?: boolean; pc?: string; known?: boolean };
   // What is in the way, and what the user can do about it.
   notice?: { is: string; says: string }; saved?: SavedRow[];
-  // This PC makes the window for a new T3 by itself. says: why the one for that T3 is not here.
-  follows?: { t3?: string; says?: string }; letting?: Letting; release?: Release;
+  letting?: Letting;
   track: Track | null; working: { id: string; name: string; state: "running" | "unconfirmed"; who: Who; elsewhere?: true }[];
   questions: QuestionRow[]; asleep: SleepRow[]; answers: AnswerRow[]; dropped: DroppedRow[]; typed: TypedRow[];
   agents: (Who & { state: string; ended?: number; tasks: { id: string; name: string }[] })[];
@@ -89,7 +89,7 @@ export function createDoor(readText: ReadText, send: typeof fetch = (...args) =>
   }
   return {
     async call<T>(route: string, { thread, environment }: ThreadRef, body: object = {}, { press = false, signal }: { press?: boolean; signal?: AbortSignal } = {}): Promise<T> {
-      const text = JSON.stringify({ v: PANEL, thread, environment, ...body });
+      const text = JSON.stringify({ v: PANEL, thread, environment, draws: ["todo"], ...body });
       for (let again = false; ; again = true) {
         const { port, key } = (!again && door && Date.now() < door.until && door) || await find(signal);
         let response: Response;

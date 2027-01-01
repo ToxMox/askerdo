@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { LOOK_ANSWERS, goWords, lookAnswers, pointsOf, titled } from '../../server/ask-shape.mjs';
+import { fixedAnswers, goWords, hasFixedAnswers, pointsOf, titled, wordsNeeded } from '../../server/ask-shape.mjs';
 import { WEB } from '../../server/paths.mjs';
 import { NAME_DEFAULT, fillName, legAfter } from '../../server/session-name.mjs';
 import { isKey } from '../../lib/record-ids.mjs';
@@ -28,13 +28,13 @@ function runner(holder) {
     ...(holder.pc && { pc: line(holder.pc, 64) }), ...(stamp(holder.seen) && { seenAt: stamp(holder.seen) }) };
 }
 
-const KINDS = ['choice', 'go', 'look', 'general'];
+const KINDS = ['choice', 'go', 'look', 'todo', 'general'];
 function detailOf(kind, ask, shape) {
   const steps = kind === 'look' ? list(shape.try).slice(0, 10).map(s => ({ text: words(s?.do), note: words(s?.expect) })) :
     kind === 'go' ? list(shape.runs).slice(0, 12).map(s => ({ text: words(s?.step), note: words(s?.note), ...(s?.oneWay && { oneWay: true }) })) :
       lines(shape.steps, 10).map(text => ({ text }));
   const checked = lines(shape.checked, 6), unverified = lines(kind === 'look' ? shape.offscreen : shape.unchecked, 6);
-  const facts = Object.entries({ waits: shape.waits, undo: shape.undo, where: kind === 'look' && shape.where, why: kind === 'general' && shape.why })
+  const facts = Object.entries({ waits: shape.waits, undo: shape.undo, where: ['look', 'todo'].includes(kind) && shape.where, why: ['general', 'todo'].includes(kind) && shape.why })
     .flatMap(([key, value]) => typeof value === 'string' && value.trim() ? [[key, words(value)]] : []);
   const points = kind === 'general' ? pointsOf(words(shape.why)) : [];
   return { ask, ...Object.fromEntries(facts), ...(points.length && { points }), steps: steps.filter(s => s.text).map(({ note, ...s }) => ({ ...s, ...(note && { note }) })),
@@ -47,8 +47,8 @@ export function describe(row, filed) {
   const kind = KINDS.includes(row.kind) ? row.kind : list(row.options).length ? 'choice' : 'general';
   const shape = row.shape ?? {}, ask = words(row.ask) || words(row.gist) || oneLine(row.name);
   const seen = new Set();
-  const look = kind === 'look' && lookAnswers(row.options);
-  const options = list(look ? LOOK_ANSWERS.map(({ then, ...a }) => ({ ...a, getsYou: then })) : row.options).flatMap(o => {
+  const fixed = hasFixedAnswers(kind, row.options) && fixedAnswers(kind);
+  const options = list(fixed ? fixed.map(({ then, ...a }) => ({ ...a, getsYou: then })) : row.options).flatMap(o => {
     const { type, option, getsYou, costsYou } = o ?? {};
     if (typeof type !== 'string' || !/^[a-z]$/.test(type) || seen.has(type) || !words(option)) return [];
     seen.add(type);
@@ -329,7 +329,7 @@ export function createProjectView({ call, project, projectRepo, session, native,
     // The board keeps whole seconds, so an edit in the same second counts as later.
     if (stamp(q.created) > at || stamp(q.reworded?.at) + 999 >= at) return told(event, 'changed', name);
     if (!list(q.options).some(o => o?.type === pick)) return told(event, 'missing-option', name);
-    if (q.kind === 'look' && pick === 'b' && !note) return told(event, 'needs-words', name);
+    if (wordsNeeded(q.kind, pick) && !note) return told(event, 'needs-words', name);
     const save = () => call('answer', { id: q.key, pick, ...(note && { note }), shown: q.version }, { user: session });
     let result;
     try { result = near && track && q.track === track && saveHeld ? await saveHeld(q.key, save, !event.notifyOwner) : await save(); }

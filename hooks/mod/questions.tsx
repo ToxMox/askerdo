@@ -405,6 +405,11 @@ export function cardTree(els: any, c: any, view: QuestionsView, act: QuestionsAc
     groups.push(duo(els, c, desk, [
       { id: 'checked', label: 'I already checked', glyph: 'check', tone: 'greenEdge', ink: { color: green(desk) }, lines: s.checked || [] },
       { id: 'offscreen', label: 'Not on screen', glyph: 'lock', tone: 'dim', ink: { dimColor: true }, lines: s.offscreen || [], dim: true }]), board, tiles)
+  } else if (c.kind === 'todo') {
+    if ((s.why || []).length) groups.push(labelLine(els, 'qwhytext-' + c.id, '', 'Why:', s.why.join(' ')))
+    if (s.where) groups.push(labelLine(els, 'qwhere-' + c.id, desk ? 'pin' : '', 'Where:', s.where))
+    if ((s.steps || []).length) groups.push(tickList(els, c, 'qsteps-' + c.id, 'Steps', s.steps.map((t: string, i: number) => ({ lead: '', rest: (i + 1) + '. ' + t })), view, act, opts, tickable, desk))
+    groups.push(board, tiles)
   } else if (c.kind === 'choice') {
     groups.push(board, tiles)
     if (s.because) groups.push(labelLine(els, 'qbecause-' + c.id, '', 'Why my pick:', s.because))

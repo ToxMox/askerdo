@@ -3,23 +3,22 @@
    and newest linked commit. Reads only. */
 import { readTx } from '../db.mjs';
 import { clockOf } from '../records.mjs';
-import { labelGates, resolveRecord } from './labels.mjs';
+import { holdsSql, labelGates, resolveRecord } from './labels.mjs';
 import { itemsOf, keyOf, loadRecord, wordsOf } from './graph.mjs';
 import { shownSectionsOf } from './work.mjs';
 import { isReview } from './found.mjs';
 import { workSummary } from '../placement-work.mjs';
 import { trackReview } from './coverage.mjs';
 
-const ENDED_QUESTION = ['answered', 'dropped'];
 const CARDS_MAX = 12;
 const labelsOf = (f) => (Array.isArray(f.labels) ? f.labels.map((l) => String(l).toLowerCase()) : []);
 
-/* the first open question that gates the task, by a link or by a label */
+/* the first question that holds the task, by a link or by a label */
 function openGate(db, key) {
   const byLabel = labelGates(db, [key]).map((x) => x.from);
-  const q = db.stmt(`SELECT q.label, q.title, json_extract(q.fields, '$.ask') AS ask FROM records q WHERE q.kind = 'question' AND coalesce(q.status, '') NOT IN (${ENDED_QUESTION.map(() => '?').join(', ')})
-    AND (EXISTS (SELECT 1 FROM links l WHERE l."from" = q.key AND l.type = 'gates' AND l."to" = ?) OR q.key IN (SELECT value FROM json_each(?)))
-    ORDER BY q.id LIMIT 1`).get(...ENDED_QUESTION, key, JSON.stringify(byLabel));
+  const q = db.stmt(`SELECT q.label, q.title, json_extract(q.fields, '$.ask') AS ask FROM records q WHERE q.kind = 'question' AND ${holdsSql('q', '?1')}
+    AND (EXISTS (SELECT 1 FROM links l WHERE l."from" = q.key AND l.type = 'gates' AND l."to" = ?1) OR q.key IN (SELECT value FROM json_each(?2)))
+    ORDER BY q.id LIMIT 1`).get(key, JSON.stringify(byLabel));
   return q ? { id: q.label, name: q.title, ...(q.ask && { ask: q.ask }) } : null;
 }
 

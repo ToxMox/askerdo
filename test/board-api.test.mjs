@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { join } from 'node:path';
 import { childEnv, tempDir } from './helpers/sandbox.mjs';
 import { runCli } from './helpers/cli.mjs';
+import { createBoardTools } from '../lib/board-tools.mjs';
 
 process.removeAllListeners('warning');
 const { boardCall, boardEvents, boardJoin, boardJoinCode, boardLoginLink, boardRequest, lanAddresses, loginUrl, phoneUrl, reachableUrl, startBoard } = await import('../lib/board-call.mjs');
@@ -84,6 +85,50 @@ test('a PC on another protocol is refused with words naming the side to update a
     assert.doesNotMatch(newer.raw + older.raw, /at .*\.mjs/, 'never a stack');
     assert.equal(JSON.parse((await raw(b.url + '/health')).body).protocol, PROTOCOL, 'askerdo status compares this');
   } finally { await b.close(); }
+});
+
+test('a to do still reaches the user through a board, and to a caller, from before the kind: a general question with its two answers', async () => {
+  const b = await startBoard();
+  const before = { 'content-type': 'application/json', 'x-askerdo-protocol': String(PROTOCOL) };
+  /* the board as it was: the same one behind a door that refuses the kind in the older board's words */
+  const old = createServer(async (req, res) => {
+    let body = '';
+    for await (const c of req) body += c;
+    if (/"kind":"todo"/.test(body)) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'kind is one of look, choice, go or general', name: 'UsageError' })); }
+    if (/takeBack/.test(req.url) && /held/.test(body)) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: 'T-1 waits on Q1, so taking it back would let it start', name: 'UsageError' })); }
+    const up = await fetch(b.url + req.url, { method: req.method, headers: { ...before, authorization: req.headers.authorization }, ...(body && { body }) });
+    res.writeHead(up.status, { 'content-type': 'application/json' });
+    res.end((await up.text()).replaceAll(/,?"noGo":true/g, ''));
+  });
+  await new Promise((r) => old.listen(0, '127.0.0.1', r));
+  try {
+    const todo = { kind: 'todo', name: 'store sign-in', ask: 'Can you sign in to the store?', blocking: false, projectDir: '/r', session: 's1', where: 'The store page', steps: ['Sign in', 'Accept the terms'] };
+    const env = { ...childEnv(), ASKERDO_BOARD_URL: 'http://127.0.0.1:' + old.address().port, ASKERDO_BOARD_TOKEN: b.token };
+    /* asked with the ask tool, so its pasted block is read too */
+    let run;
+    const tools = createBoardTools({ sid: async () => 's1', held: async () => null, project: async () => ({ projectDir: '/r' }), cli: async (argv, input) => { run = await runCli(argv, { input, env }); return { ...run, ok: run.code === 0, json: run.code ? null : JSON.parse(run.out) }; } });
+    const { session, projectDir, ...asked } = todo;
+    const told = await tools.ask(asked);
+    assert.equal(run.code, 0, run.err);
+    useBoard(b);
+    const read = (q) => [q.kind, q.options.map((o) => o.type), q.shape.steps.length], kept = await boardCall('show', { id: JSON.parse(run.out).id });
+    assert.deepEqual(read(kept), ['general', ['a', 'b'], 2]);
+    /* there any answer lets go, so neither the card nor the block says that it goes on waiting */
+    const wrong = kept.options[1].then ?? kept.options[1].getsYou;
+    assert.doesNotMatch(wrong, /goes on waiting/);
+    assert.ok(told.result.includes(wrong), told.result);
+
+    /* taking back there: a go gives no go, and one seen done that work waits on says who can let it go on */
+    const go = await boardCall('register', { kind: 'go', name: 'publish it', ask: 'Shall I publish it?', blocking: false, projectDir: '/r', session: 's1', pick: null, runs: [{ step: 'Publish' }],
+      options: [{ type: 'a', option: 'Go', then: 'it goes out' }, { type: 'b', option: 'Hold', then: 'nothing happens' }] }, { session: 's1' }, { strict: true });
+    const back = (id, reason, ...more) => runCli(['take-back', id, '--reason', reason, '--session', 's1', ...more], { env });
+    assert.match((await back(go.id, 'the plan changed')).out, /no go was given/);
+    assert.match((await back(kept.id, 'held', '--done')).err, /only the user's answer lets it go on/);
+
+    const { id } = await boardCall('register', todo, { session: 's1' }, { strict: true });
+    const plain = await (await fetch(b.url + '/api/v1/verbs/show', { method: 'POST', headers: { ...before, authorization: 'Bearer ' + b.token }, body: JSON.stringify({ input: { id } }) })).json();
+    assert.deepEqual([read(await boardCall('show', { id })), read(plain.result || plain)], [['todo', ['a', 'b'], 2], ['general', ['a', 'b'], 2]]);
+  } finally { old.closeAllConnections(); old.close(); await b.close(); }
 });
 
 test('a PC resuming from its cursor gets exactly the missing events, in order, once, then each commit live', async () => {

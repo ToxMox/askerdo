@@ -20,6 +20,7 @@ const KIND_ASKS = {
   go: { kind: 'go', name: 'the release', ask: 'May I run the release?', blocking: true, pick: 'a', gates: ['T-9'],
     runs: [{ step: 'update the box' }, { step: 'push the public copy', oneWay: true }], unchecked: ['the late fixes'],
     options: [{ type: 'a', option: 'Go', then: 'it all runs' }, { type: 'b', option: 'Hold', then: 'nothing runs' }] },
+  todo: { kind: 'todo', name: 'the store account', ask: 'Can you sign in to the store?', blocking: true, gates: ['T-9'], where: 'The store page', steps: ['Sign in', 'Accept the terms'], why: 'Only the owner can.' },
   general: { kind: 'general', name: 'a free one', ask: 'What should the row be called?', blocking: false, why: 'The name shows on every row.', steps: ['read the row'] },
 };
 
@@ -52,6 +53,7 @@ test('ask: a whole payload passes, and a composed pick token is stored as its le
   assert.ok(['402', 'edits: "L2"'].every((w) => localResult('L2', choice({ ask: long })).includes(w)) && !localResult('L2', choice()).includes('Note:'));
   /* each kind's payload passes as sent; a long spoken ask passes with a note, which the result carries once */
   for (const p of Object.values(KIND_ASKS)) assert.deepEqual(validateAsk(p).payload, p, p.kind);
+  assert.match(validateAsk({ ...KIND_ASKS.todo, options: KIND_ASKS.choice.options }).error, /options/, 'the board supplies a to do\'s answers');
   const wordy = validateAsk({ ...KIND_ASKS.general, ask: 'word '.repeat(30) + '?' });
   assert.equal(wordy.notes.length, 1);
   assert.equal(askResult({ id: 'Q5', name: 'n', warnings: wordy.notes }, { notes: wordy.notes }).split('Note:').length, 2);

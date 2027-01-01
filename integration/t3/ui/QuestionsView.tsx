@@ -110,7 +110,7 @@ function DeskQuestions({ desk, history, readAnswers }: { desk: Desk; history?: R
     {back.length > 0 && <section aria-label="Taken back" className="space-y-2">
       <SectionHeading title="Taken back" note={<span className={"text-[0.75rem] " + muted}>{many(back.length, "question")}</span>} />
       <ul className={list}>{backShown.map(row => <Row key={row.id} desk={desk} id={row.id} name={row.name} open={open(row.id)} toggle={toggle(row.id, open(row.id))}
-        lead={<Undo2 aria-hidden="true" className={"size-3.5 shrink-0 " + muted} />} note={<QuestionAge at={row.takenBack!.at} />} sub={<bdi className="truncate">{row.takenBack!.reason}</bdi>} />)}</ul>
+        lead={<Undo2 aria-hidden="true" className={"size-3.5 shrink-0 " + muted} />} note={<QuestionAge at={row.takenBack!.at} />} sub={<bdi className="truncate">{(row.takenBack!.noGo ? "No go given. " : "") + row.takenBack!.reason}</bdi>} />)}</ul>
       {backShown.length < back.length && <button type="button" className={pressable + " px-2 py-1 font-medium"} onClick={() => showBack(true)}>Show {back.length - backShown.length} more</button>}
     </section>}
     {(answered.length > 0 || !!history) && <section aria-label="Answered" className="space-y-2">

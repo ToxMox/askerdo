@@ -9,16 +9,17 @@ import { versionBehind } from '../../../lib/mod-core.mjs';
 import { claudeHome, sandboxHome, storeRoot } from '../../../lib/node-helpers.mjs';
 import { pluginHere } from '../../../lib/plugin-updates.mjs';
 import { writeAtomic } from '../../../lib/store-io.mjs';
-import { boardFirst, installedHere, lookForRelease, newerRelease, ownedHere, releaseFile, releaseFolder, updateDone, updateFile } from '../../../lib/t3-release.mjs';
+import { boardFirst, installedHere, lookForRelease, newerRelease, ownedHere, releaseFile, releaseFolder, stepsOf, updateDone, updateFile } from '../../../lib/t3-release.mjs';
 import { findProgram } from '../codex-program.mjs';
 import { nodeOnPath } from '../hook-node.mjs';
 import { nativeProgram } from '../release/native.mjs';
 import { watchedPins } from '../release/support-release.mjs';
+import { screensFollow } from './progress.mjs';
 import { ASKERDO_PUBLISHER, panelReceipt, programs, T3_PUBLISHER } from './check.mjs';
 import { endTree, inWords, its, mac } from './system.mjs';
 import { appAround, packagesIn, runsOn, versionOf } from './updates.mjs';
 
-const HOUR = 3600000, STILL = 60000, BEAT = 3000, ROOM = 2.5e9;
+const HOUR = 3600000, STILL = 60000, BEAT = 1000, ROOM = 2.5e9;
 const COMMAND = 'claude plugin update askerdo@askerdo';
 const read = file => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
@@ -89,14 +90,16 @@ export function findClaude(home, env = process.env, onMac = mac) {
 }
 
 // AskerDo's plugin for Claude, where this PC has one that is older. Its own first step then moves the local server along.
-async function plugin(version, home) {
-  const env = process.env, was = pluginHere(env);
-  if (!was || !versionBehind(was.version, version)) return;
+const olderPlugin = version => { const was = pluginHere(process.env); return !!was && versionBehind(was.version, version); };
+async function plugin(version, home, part) {
+  const env = process.env;
+  part(1);
   const by = ' Run ' + COMMAND + ' in a terminal, start Claude once, then try again here.', claude = findClaude(home, env);
   if (!claude) throw new Error('AskerDo\'s plugin for Claude has to be updated first, and the claude program was not found. If you use Claude\'s app alone, open it and start a Code session there once, so the app fetches its own claude. Then try again here. Or run ' + COMMAND + ' in a terminal that has claude.');
   const { said } = await run(claude, ['plugin', 'update', 'askerdo@askerdo'], { env: { ...env, ...sandboxHome(env) && { CLAUDE_CONFIG_DIR: claudeHome(env) } } });
   const now = pluginHere(env);
   if (!now || versionBehind(now.version, version)) throw new Error('AskerDo\'s plugin for Claude could not be updated' + (lastLine(said) ? ': ' + lastLine(said) : '.') + by);
+  part(2);
   const sync = await run(nodeOnPath(env) ?? process.execPath, [join(now.dir, 'hooks', 'sync.mjs')], { minutes: 3 });
   if (sync.code !== 0) console.log('The plugin is updated. Its first step ended with ' + sync.code + ', and Claude repeats it at its next start.');
 }
@@ -113,13 +116,14 @@ export async function installNewest(at, setup) {
   const { local } = at, file = updateFile(local), claim = read(file);
   if (claim?.state !== 'working') return;
   const { version } = claim;
-  let doing = { step: 'look' };
+  // The steps this PC needs, once they are known. The screens' is sure when the file is here.
+  let doing = { step: 'look' }, steps;
   // Windows refuses a write while another program reads the file, so how it ended is worth a few tries.
   const note = (more, left = 20) => {
     try { writeAtomic(file, JSON.stringify({ version, pid: process.pid, at: Date.now(), ...more })); }
     catch (error) { if (!left) throw error; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250); note(more, left - 1); }
   };
-  const beat = () => { try { note({ state: 'working', ...doing }, 0); } catch { /* the next one */ } };
+  const beat = () => { try { note({ state: 'working', ...steps && { steps }, ...doing }, 0); } catch { /* the next one */ } };
   const step = (name, more) => { doing = { step: name, ...more }; console.log(new Date().toISOString() + ' ' + name); beat(); };
   const timer = setInterval(beat, BEAT);
   try {
@@ -133,8 +137,11 @@ export async function installNewest(at, setup) {
     if (board === undefined) throw new Error('Your board at ' + new URL(boardUrl()).host + ' does not answer, so AskerDo cannot tell whether it is ready for ' + version + '.');
     if (board) throw new Error('Update your board at ' + board.at + ' first. It runs AskerDo ' + board.runs + ', and ' + version + ' needs ' + board.needs + ' or later.');
     const pins = watchedPins(join(at.root, panelReceipt(at).folder)), connector = ['board', 'finish'].map(kind => nativeProgram(at.native, pins[kind]));
+    const now = programs([at.app, ...connector]), withPlugin = olderPlugin(version), { approved } = read(at.state) ?? {};
+    const plan = (has, runs) => { steps = stepsOf({ plugin: withPlugin, screens: screensFollow(has, runs, approved, at) }); };
+    plan(found.t3, now.of(at.app)?.version);
     // Nothing downloaded could match a Mac's own build, so it is told before the download.
-    if (mac) { const { of } = programs(connector); if (!wanted(connector.map(of))) throw new Error('The AskerDo on this Mac was built without a maker\'s name, so no download can be matched to it. Choose All changes, take the file for your Mac there and install it yourself once. After that Update works here.'); }
+    if (mac) { if (!wanted(connector.map(now.of))) throw new Error('The AskerDo on this Mac was built without a maker\'s name, so no download can be matched to it. Choose All changes, take the file for your Mac there and install it yourself once. After that Update works here.'); }
     // `update` looks in the folder itself, so a file lies one deeper until it is proven.
     const folder = releaseFolder(local), fresh = join(folder, 'new'), path = join(fresh, found.file.name), kept = join(folder, found.file.name);
     mkdirSync(fresh, { recursive: true });
@@ -157,11 +164,11 @@ export async function installNewest(at, setup) {
     }
     if (!t3?.valid || !t3.who?.includes(T3_PUBLISHER)) throw new Error(its.system + ' could not confirm the T3 Code on this ' + its.pc + '.');
     if (!runsOn(pack, t3.version)) throw new Error('AskerDo ' + version + ' needs T3 Code ' + pack.t3 + ' or later, and this is ' + t3.version + '. Update T3 Code first.');
+    plan(pack.t3, t3.version);
     const proven = file => join(folder, relative(fresh, file));
     renameSync(signed, proven(signed));
 
-    step('plugin');
-    await plugin(version, at.home);
+    if (withPlugin) { step('plugin'); await plugin(version, at.home, part => { Object.assign(doing, { part, of: 2 }); beat(); }); }
 
     step('install');
     // Another setup at work ends first, and one that was cut off is put right.

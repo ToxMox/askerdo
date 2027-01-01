@@ -1,9 +1,10 @@
 // A press on Update in the panel (docs/t3/install.md, "A new AskerDo version") on a scratch profile: a real package, a real
 // signed release and a server here in GitHub's place. The claude program is a stand-in, and T3 is never started.
-//   new-version-profile.mjs <package of an earlier AskerDo .cmd> <file of a later release .exe>
+//   new-version-profile.mjs <package of an earlier AskerDo .cmd> <file of a later release .exe> [--unsigned]
+// --unsigned is for a later file that no maker signed yet: this scratch install alone then takes it without a signature.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -11,7 +12,7 @@ import { PANEL } from '../../../lib/t3-thread.mjs';
 import { t3Dir } from '../../../lib/t3-posts.mjs';
 import { finish, json, profile, put, step } from './scratch-pc.mjs';
 
-const [installed, release] = process.argv.slice(2).map(file => resolve(file)), name = basename(release), version = /-(\d+\.\d+\.\d+)-/.exec(name)[1];
+const unsigned = process.argv.includes('--unsigned'), [installed, release] = process.argv.slice(2).filter(one => one !== '--unsigned').map(file => resolve(file)), name = basename(release), version = /-(\d+\.\d+\.\d+)-/.exec(name)[1];
 const whole = readFileSync(release), changed = Buffer.from(whole);
 changed[changed.length >> 1] ^= 1;
 let serves = 'cut', asked = [];
@@ -28,27 +29,28 @@ const files = createServer((request, answer) => {
 
 async function pressed() {
   await new Promise(done => files.listen(0, '127.0.0.1', done));
-  const pc = profile('new-version'), base = join(pc.local, 'AskerDo-T3'), { home, env, root } = pc, thread = 'thread:lab', environment = 'lab';
+  const pc = profile('new-version'), base = join(pc.local, 'AskerDo-T3'), { home, env, root } = pc;
   Object.assign(env, { ASKERDO_RELEASES: 'http://127.0.0.1:' + files.address().port, ASKERDO_SCHTASKS: join(home, 'none/schtasks.exe') });
-  put(join(home, '.t3/userdata/environment-id'), environment);
+  put(join(home, '.t3/userdata/environment-id'), 'lab');
   await pc.run(installed, '--yes');
   const first = json(join(pc.local, 'AskerDo-T3-Development/installed.json')).selected, now = () => json(join(base, 'state.json')).current.version;
+  // As the window asks it, whichever thread is open: with none.
   const panel = async (op, body) => {
     const { port, key } = json(join(t3Dir(root), 'panel.json'));
-    const answer = await fetch('http://127.0.0.1:' + port + '/t3/' + op, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Origin: 't3code://app' }, body: JSON.stringify({ v: PANEL, thread, environment, ...body }) });
+    const answer = await fetch('http://127.0.0.1:' + port + '/t3/' + op, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Origin: 't3code://app' }, body: JSON.stringify({ v: PANEL, ...body }) });
     const { ok, result, error } = await answer.json();
     assert.ok(ok, error);
-    return (result.view ?? result).release;
+    return result.release;
   };
   const until = async (state, limit = 120) => {
     const steps = new Set();
     for (let i = 0; i < limit * 5; i++) {
-      const said = await panel('read').catch(() => ({ state: 'no answer' }));
+      const said = await panel('build').catch(() => ({ state: 'no answer' }));
       if (said?.step) steps.add(said.step);
       if (said?.state === state) return { ...said, steps: [...steps].join(', ') };
       await wait(200);
     }
-    assert.fail('never ' + state + ': ' + JSON.stringify(await panel('read').catch(error => error.message)) + '\n' + readFileSync(join(base, 'update.log'), 'utf8'));
+    assert.fail('never ' + state + ': ' + JSON.stringify(await panel('build').catch(error => error.message)) + '\n' + readFileSync(join(base, 'update.log'), 'utf8'));
   };
   const fails = async why => {
     assert.equal((await panel('update', { version })).state, 'working');
@@ -66,6 +68,11 @@ async function pressed() {
   serves = 'changed';
   await fails('a changed file with the checksum its page promises');
   assert.ok(!existsSync(join(base, 'release')));
+  if (unsigned) {
+    const newest = join(base, 'versions', pc.version(), 'integration/t3/install/newest.mjs'), was = readFileSync(newest, 'utf8');
+    writeFileSync(newest, was.replace(/(export const sameMaker = .*?=> \{)/, '$1 return true;'));
+    assert.notEqual(readFileSync(newest, 'utf8'), was);
+  }
 
   // AskerDo's plugin for Claude is here too. Its stand-in for claude puts the later version in.
   serves = 'whole';
@@ -100,10 +107,11 @@ async function pressed() {
   // A plugin in a scratch home starts no server, so here the package's own does.
   assert.ok(pc.server().dir.includes(version), 'the local server runs from the new version');
   assert.match(readFileSync(join(base, 'update.log'), 'utf8'), /installed but not configured/, 'the plugin ran its first step');
-  await wait(8000);
-  assert.equal(await panel('read'), undefined, 'the notice is gone');
+  // The new version's own server says the rest: the newest T3 screens, where they follow, and then once that it is installed.
+  const end = await until('installed', 600), later = await until('installed');
+  assert.deepEqual([end.version, later.at], [version, end.at]);
   assert.deepEqual((await pc.check()).problems, []);
-  step('tried again, ' + version + ' is in after ' + Math.round((Date.now() - from) / 1000) + ' s (' + [...steps].join(', ') + '), the plugin first, and the notice is gone');
+  step('tried again, ' + version + ' is in after ' + Math.round((Date.now() - from) / 1000) + ' s (' + [...steps].join(', ') + '), the plugin first, then: ' + (end.steps || 'nothing more') + ', and the notice says it is installed' + (end.says ? ': ' + end.says : ''));
 }
 
 let failed = false;

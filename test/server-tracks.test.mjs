@@ -734,6 +734,20 @@ test('a go answer frees the session working its gated task until that task close
   assert.ok(file('After the reopen').asked, 'a reopen does not bring the spent go back');
 });
 
+test('a go-ahead its thread took back carries no permission, and what waited for it is told so', () => {
+  const { db, S, first, other, file } = bypassLine();
+  const { id } = q.register(db, { kind: 'go', name: 'the moves', projectDir: 'C:/r', session: 's1', blocking: true, ask: 'Shall I make the moves?', pick: 'a', gates: [first.id], runs: [{ step: 'Move the work' }],
+    options: [{ type: 'a', option: 'Go', then: 'it moves', go: true }, { type: 'b', option: 'Hold', then: 'nothing moves' }] }, S, { strict: false, inherit: false });
+  t.parkTrack(db, { track: other.id, reason: 'publishes on the go', unparkWhen: 'question-answered ' + id }, S);
+  const due = w.createRecord(db, { name: 'the announcement', description: 'd', workstream: 'WS-1', wake: 'question-answered ' + id, unplaced: 'no track takes it' }, S);
+  const back = q.takeBack(db, { id, reason: 'the plan changed' }, S);
+  assert.deepEqual([back.freed.includes(first.id), back.takenBack.noGo, q.show(db, id, null).takenBack.noGo], [true, true, true]);
+  for (const one of [first.id, other.id, due.id]) assert.match(String(w.readRecord(db, one).journal), /no go was given/, one);
+  assert.ok(file('After the take-back').asked, 'a move is still asked');
+  w.reopenRecord(db, { id }, { by: 'user:s1' });
+  assert.ok(file('While it waits again').asked);
+});
+
 test("another session's running task is asked with no switch, and moves under one", () => {
   const { db, S, line, other } = bypassLine();
   const theirs = task(db, line.id, 'Running elsewhere');

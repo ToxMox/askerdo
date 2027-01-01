@@ -164,7 +164,7 @@ const outcomes: Record<TypedAnswer["state"], (row: TypedAnswer) => string> = {
     "not saved, because the message " + (why === "mention" ? "had other words" : "asked something") + ". Send just " + token + " to answer",
   missing: () => "not saved. No open question here has that number",
   "missing-option": () => "not saved. That question has no such answer",
-  "needs-words": () => "not saved. Add what is off, in the same message",
+  "needs-words": () => "not saved. Say what is wrong, in the same message",
   unconfirmed: () => "not confirmed. Check the question before you send it again",
 };
 // What the board did with each answer typed in this message.

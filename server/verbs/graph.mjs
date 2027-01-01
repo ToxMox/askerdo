@@ -3,7 +3,7 @@
    derived is computed from the tables when read and never stored. */
 import { readTx, tx } from '../db.mjs';
 import { KEY_ORDERS, actorOf, dayOf, isKey, labelOf, logVerb, putRecord } from '../records.mjs';
-import { labelGates, labelNamed, resolveRecord } from './labels.mjs';
+import { holdsSql, labelGates, labelNamed, resolveRecord } from './labels.mjs';
 import { shortName } from '../web/graph.mjs';
 import { byNumber } from '../web/picture-model.mjs';
 import { HEARD_MS, leadRun, workersOf } from './runs.mjs';
@@ -146,7 +146,7 @@ export function loadGraph(db, seeds) {
       JOIN links l ON l.type = 'gates' AND l."to" = t.value
       UNION SELECT json_extract(o.value, '$.task'), json_extract(o.value, '$.from') FROM json_each(?) o) x
       JOIN records q ON q.key = x.q AND q.kind = 'question'
-      WHERE coalesce(q.status, '') NOT IN (${ENDED_QUESTION.map((s) => "'" + s + "'").join(', ')})`).all(J, JSON.stringify(labelGates(db, keys)))) {
+      WHERE ${holdsSql('q', 'x.task')}`).all(J, JSON.stringify(labelGates(db, keys)))) {
     const n = nodes.get(q.task);
     if (n && !n.gates.includes(q.label)) n.gates.push(q.label);
   }
@@ -315,7 +315,7 @@ function waitsNamed(db, g, n) {
     out.push(named(d.id, d.name) + (d.track === n.track ? '' : d.track ? ' on ' + trackLabel(g, d.track) : ' in the inbox'));
   }
   /* a gate is an open question, so an ended record that once held its label never names it */
-  const title = (q) => { const e = resolveRecord(db, q, { kinds: ['question'] }); return e && !ENDED_QUESTION.includes(e.fields.status) ? e.fields.name : ''; };
+  const title = (q) => { const e = resolveRecord(db, q, { kinds: ['question'] }); return e && (!ENDED_QUESTION.includes(e.fields.status) || e.fields.stuck) ? e.fields.name : ''; };
   for (const q of n.gates) out.push(named(q, title(q)));
   return out.length ? 'after ' + out.join('; ') : '';
 }

@@ -44,7 +44,7 @@ async function facts(base, key, want, { say, every, patience }) {
 }
 
 // `to` gets the files. `list` is the copy's own list of T3 versions, which learns this one, or stays as it was.
-export async function readyWindow(builder, want, { root, to, list, say = () => {}, every = 10000, patience = PATIENCE }) {
+export async function readyWindow(builder, want, { root, to, list, say = () => {}, had: told = () => {}, every = 10000, patience = PATIENCE }) {
   const [, address, key] = ADDRESS.exec(builder) ?? [];
   if (!address) throw new Error('The builder set on this ' + its.pc + ' has no address and key.');
   const base = address.replace(/\/+$/, ''), pack = join(root, 'ready.tgz'), known = readFileSync(list, 'utf8');
@@ -65,6 +65,7 @@ export async function readyWindow(builder, want, { root, to, list, say = () => {
         if ((had += bytes.length) > size) break;
         hash.update(bytes);
         writeSync(file, bytes);
+        told(had, size);
       }
     } finally { closeSync(file); }
     if (had !== size || hash.digest('hex') !== sha256) throw new Error('The window arrived damaged.');

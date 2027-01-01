@@ -59,7 +59,7 @@ This page is built from the CLI's help by `node scripts/build.mjs`, so it matche
 ```text
 askerdo register
   register a question in its shape; left out, the track is the one the session holds and the workstream is that track's (else the workstream of the tasks it works, else the subscribed one)
-  stdin: JSON payload (docs/question-hub.md, "Registration"): kind (look, choice, go or general), name, ask, blocking, the kind's fields and its answers
+  stdin: JSON payload (docs/question-hub.md, "Registration"): kind (look, choice, go, todo or general), name, ask, blocking, the kind's fields and its answers
   --json: print JSON
 ```
 
@@ -93,11 +93,12 @@ askerdo drop <question id>
 
 ```text
 askerdo take-back <question id>
-  the session that asked it takes back its own unanswered question: a duplicate, one filed wrongly or one that no longer matters. It is no answer, and what waits on the question goes on waiting
+  the session that asked it takes back its own unanswered question: a duplicate, one filed wrongly, one that no longer matters or one it saw settled itself. It is no answer, and what waited on it goes on, or waits on --stands. A go-ahead taken back gives no go
   --reason <value>: why, one line the user reads (required)
   --stands <value>: your open question that stands in its place, which takes over what waits on this one
   --session <value>: your own session id
   --json: print JSON
+  --done: a to do you saw done: it also settles an earlier one on the same task that went wrong
 ```
 
 ### snooze

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { inHandHistory, maskSecrets, rightNowModel } from '../../lib/mod-core.mjs';
-import { goWords, lookAnswers, pointsOf } from '../../server/ask-shape.mjs';
+import { fixedAnswers, goWords, hasFixedAnswers, pointsOf } from '../../server/ask-shape.mjs';
 import { isKey } from '../../lib/record-ids.mjs';
 import { placementChoice } from './ui/transcript.ts';
 
@@ -122,13 +122,13 @@ export function historyOptions(row) {
     return choice?.options.map(o => o.type === row.goOption ?
       { ...o, option: placementChoice(o.option, row.gates) } : o) ?? null;
   }
-  if (!['look', 'go', 'general'].includes(row.kind) || row.reversal ||
+  if (!['look', 'go', 'todo', 'general'].includes(row.kind) || row.reversal ||
       (row.placement && !(row.trackPlacement && row.kind === 'general')) ||
       (row.gates !== undefined && (!Array.isArray(row.gates) || row.gates.length > 32 || !row.gates.every(taskId))) ||
       [row.revisits, row.reverses].some(ids => ids != null && (!Array.isArray(ids) || ids.length)) ||
       !title(row) || !readable(row.ask) || !Array.isArray(row.options) || row.options.length > 6) return null;
-  // A look's verdicts are the board's own. Anything else stored on one is not a look this panel answers.
-  if (row.kind === 'look' && !lookAnswers(row.options)) return null;
+  // The board's own two answers. Anything else stored on a look or a to do is not one this panel answers.
+  if (fixedAnswers(row.kind) && !hasFixedAnswers(row.kind, row.options)) return null;
   if (row.kind === 'go' && (row.options.length < 2 || row.options.length > 4)) return null;
   return choiceOptions(row);
 }
@@ -240,6 +240,11 @@ function preview(row, hidden) {
           optional(step.note) && (step.oneWay === undefined || step.oneWay === true))) return;
     detail.steps = shape.runs.map(step => ({ text: step.step, ...(step.note && { note: step.note }),
       ...(step.oneWay && { oneWay: true }) }));
+  } else if (kind === 'todo') {
+    if (!fields(shape, [...common, 'where', 'why', 'steps']) || !optional(shape.where) || !optional(shape.why) || !listOf(shape.steps, 10, line)) return;
+    if (shape.where) detail.where = shape.where;
+    if (shape.why) detail.why = shape.why;
+    detail.steps = shape.steps.map(text => ({ text }));
   } else {
     if (!fields(shape, [...common, 'why', 'steps']) || !line(shape.why) || !lines(shape.steps, 10)) return;
     detail.why = shape.why;
@@ -273,7 +278,7 @@ export function describeDecisions(view, rows, queue = rows, heldGates = false, l
   for (const row of rows) {
     const { id, kind, gates = [] } = row;
     if (row.track !== view.id || row.status !== 'open' || keys.has(row.key) ||
-        !title(row) || !['choice', 'go', 'look', 'general'].includes(kind) ||
+        !title(row) || !['choice', 'go', 'look', 'todo', 'general'].includes(kind) ||
         !Array.isArray(gates) || gates.length > 32 || Object.keys(gates).length !== gates.length ||
         new Set(gates).size !== gates.length ||
         !gates.every(task => typeof task === 'string' && waits(task, id))) continue;

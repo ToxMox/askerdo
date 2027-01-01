@@ -75,7 +75,7 @@ import { noteHolder, noteWaits } from '../../lib/sender-words.mjs'
 import { answeredPick, answerToken, isEarlierAnswer } from '../../lib/answer-token.mjs'
 import { LINK_VERB, captureCommit, headsOf, repoCandidates, shaHint } from '../../lib/commit-capture.mjs'
 import { inboxLines, wakeIn } from '../../server/handoff-text.mjs'
-import { answerLetters, legacyOf } from '../../server/ask-shape.mjs'
+import { answerLetters, legacyOf, todoAsGeneral, wordsNeeded } from '../../server/ask-shape.mjs'
 import { asleepWake, settles } from '../../server/web/draw.mjs'
 import { handoffCurrency, stepChanges, stepTool } from '../../lib/mod-core.mjs'
 import { AGENTS_COUNT, AGENTS_LINE, AGENT_LINE, CARD_COUNT, CARD_LINE, NOW_AT, NOW_LINE, NOW_TICK, agentLive, countLive, faultHoldBook, liveSetsBook, partCard, partsLive, statusFrame, statusRow, wordLink } from './status.tsx'
@@ -6756,9 +6756,10 @@ const boardTools = ($: any): any => createBoardTools({
       if (stands && (!s || stands === id)) return { deny: 'stands names no other open question of this session. Nothing was taken back.' }
       q.status = 'dropped'
       q.back = a.reason
+      if (a.done) q.seen = true
       q.note = a.reason
       await localSave($, sid, e)
-      return { json: { id, name: q.payload.name, takenBack: { reason: a.reason, ...(stands ? { stands: { id: stands } } : {}) } } }
+      return { json: { id, name: q.payload.name, takenBack: { reason: a.reason, ...(q.payload.kind === 'go' || keptGo(q) ? { noGo: true } : {}), ...(stands ? { stands: { id: stands } } : {}) } } }
     })
   },
   keptBroughtBack: async (id: string) => {
@@ -6766,7 +6767,7 @@ const boardTools = ($: any): any => createBoardTools({
     const r = await localBroughtBack($, id)
     return r.filed ? { id: r.filed } : { done: r.ok ? { result: r.text } : { deny: 'undo refused: ' + r.text } }
   },
-  tookBack: async (j: any) => { await tookBackCards($, j, (j.takenBack && j.takenBack.reason) || '') },
+  tookBack: async (j: any) => { await tookBackCards($, j, (j.takenBack && j.takenBack.reason) || '', !!(j.takenBack && j.takenBack.noGo)) },
   broughtBack: async (j: any) => { await tookBackCards($, j, null) },
   answeredAlone: (x: any) => { toolTold.push(x); if (toolTold.length > 20) toolTold.shift() },
   turnCommands: () => turnCommands(current.steps.map((s) => s.call)),
@@ -9259,7 +9260,7 @@ function toldNow(q: any, s: any): boolean {
   if (s.takenBack) {
     if (q.takenBack) return false
     const t = s.takenBack
-    q.ended = 'Taken back: ' + String(t.reason || '').replace(/[.\s]+$/, '') + '.'
+    q.ended = (t.noGo ? 'Closed by the thread, no go given: ' : 'Taken back: ') + String(t.reason || '').replace(/[.\s]+$/, '') + '.'
     q.takenBack = true
     delete q.snoozed
     return true
@@ -9314,7 +9315,7 @@ function followRun($: any): Promise<boolean> {
 /* Per session in the store's `local`: n, the last label; at, the last touch (pruned after a
    week); qs, the kept questions; said, answers not yet told; renamed, the board labels to
    tell at the next prompt; filed, label -> the board's id and key once filed */
-type LocalQ = { label: string; payload: any; created: string; status: 'open' | 'answered' | 'dropped'; pick?: string | null; note?: string; back?: string; use?: string; version?: number }
+type LocalQ = { label: string; payload: any; created: string; status: 'open' | 'answered' | 'dropped'; pick?: string | null; note?: string; back?: string; seen?: boolean; use?: string; version?: number }
 type LocalEntry = { n: number; at: number; qs: LocalQ[]; said: any[]; renamed: string[]; filed: Record<string, { id: string; key?: string }> }
 const local: { sid?: string; entry?: LocalEntry; chain: Promise<unknown>; filing?: Promise<void>; failed: Set<string> } = { chain: Promise.resolve(), failed: new Set() }
 
@@ -9427,13 +9428,13 @@ async function localReword($: any, sid: string, raw: any, useId?: string, notes:
 }
 
 /* The cards that told a question say it was taken back, or stand open again (reason null). */
-async function tookBackCards($: any, j: any, reason: string | null): Promise<void> {
+async function tookBackCards($: any, j: any, reason: string | null, noGo = false): Promise<void> {
   await loadTold($)
   for (const [u, q] of [...told]) {
     if (!q || !(j.key && q.key ? q.key === j.key : q.id === j.id) || changedStub(q)) continue
-    toldNow(q, reason === null ? { status: 'open' } : { status: 'dropped', takenBack: { reason } })
+    toldNow(q, reason === null ? { status: 'open' } : { status: 'dropped', takenBack: { reason, noGo } })
     /* the Questions tab lists what this session took back, newest first */
-    if (reason !== null) q.takenBack = { sid: mem.id, at: Date.now(), reason }
+    if (reason !== null) q.takenBack = { sid: mem.id, at: Date.now(), reason, ...(noGo ? { noGo } : {}) }
     await keepTold($, u, q)
   }
   touch('board')
@@ -9460,7 +9461,7 @@ async function localBroughtBack($: any, label: string): Promise<{ ok: boolean; t
 /* what this session took back, for the Questions tab */
 function tookBackRows(): any[] {
   const rows = [...told.values()].filter((q: any) => q && q.takenBack && q.takenBack.sid && q.takenBack.sid === mem.id && !changedStub(q))
-  return [...new Map(rows.map((q: any) => [q.id, { id: q.id, name: String(q.name || ''), reason: String(q.takenBack.reason || ''), at: q.takenBack.at }])).values()]
+  return [...new Map(rows.map((q: any) => [q.id, { id: q.id, name: String(q.name || ''), reason: (q.takenBack.noGo ? 'No go given. ' : '') + String(q.takenBack.reason || ''), at: q.takenBack.at }])).values()]
     .sort((a: any, b: any) => b.at - a.at).slice(0, 5)
 }
 
@@ -9476,7 +9477,7 @@ async function bringBack($: any, id: string): Promise<{ ok: boolean; text: strin
   if (!r.ok) return { ok: false, text: failed('Bringing back ' + id, r) }
   await tookBackCards($, r.json || { id }, null)
   kick($, true)
-  return { ok: true, text: undoneQuestion({ id: (r.json && r.json.id) || id, name: r.json && r.json.name }) }
+  return { ok: true, text: undoneQuestion({ id, ...r.json }) }
 }
 
 /* An answer (or a drop) of the user's to a kept question, recorded in the store and told as
@@ -9491,6 +9492,8 @@ async function localAnswer($: any, label: string, letter: string, note: string |
     if (q.status !== 'open') return { ok: false, text: label + ' was already ' + q.status + (q.pick ? ': ' + token(label, q.pick) : '') + '.' }
     const letters = answerLetters(q.payload)
     if (letter && !letters.includes(letter)) return { ok: false, text: label + ' has no option ' + letter + (letters.length ? '; its tokens are ' + letters.map((l: string) => token(label, l)).join(', ') : '') + '.' }
+    const say = drop || note ? '' : wordsNeeded(q.payload.kind, letter)
+    if (say) return { ok: false, text: token(label, letter) + ' needs words with it: ' + say + ' in the note. Nothing was saved.' }
     q.status = drop ? 'dropped' : 'answered'
     q.pick = drop ? null : letter || null
     if (note) q.note = note
@@ -9549,7 +9552,7 @@ async function fileAll($: any): Promise<void> {
     const id = r.json.id
     let lost = ''
     if (q.status !== 'open') {
-      const how = q.back ? ['take-back', id, '--reason', q.back] : q.status === 'dropped' ? ['drop', id] : ['answer', id, ...(q.pick ? ['--pick', q.pick] : [])]
+      const how = q.back ? ['take-back', id, '--reason', q.back, ...(q.seen ? ['--done'] : [])] : q.status === 'dropped' ? ['drop', id] : ['answer', id, ...(q.pick ? ['--pick', q.pick] : [])]
       /* a kept go's answer is the user's (a press, or a message answerTool checked) */
       const users = q.status === 'answered' && keptGo(q)
       const a = await cli($, [...how, ...(q.note && !q.back ? ['--note', q.note] : []), users ? '--user' : '--session', sid, '--json'])
@@ -9566,7 +9569,7 @@ async function fileAll($: any): Promise<void> {
       if (t) {
         /* an answer the board refused leaves the card open, to be answered there */
         const { local: _l, answered: _a, ended: _e, ...rest } = t
-        const now: any = { ...rest, id, key: r.json.key, name: r.json.name || t.name, ask: r.json.ask || t.ask, boardUrl: r.json.boardUrl, workstream: r.json.workstream || t.workstream, was: q.label }
+        const now: any = { ...(r.json.sentAs ? todoAsGeneral(rest) : rest), id, key: r.json.key, name: r.json.name || t.name, ask: r.json.ask || t.ask, boardUrl: r.json.boardUrl, workstream: r.json.workstream || t.workstream, was: q.label }
         if (q.status === 'answered' && !lost) now.answered = q.pick ? token(id, q.pick) : String(q.note || '').slice(0, 80)
         if (q.back) { if (!lost) now.ended = t.ended; else delete now.takenBack }
         else if (q.status === 'dropped' && !lost) now.ended = 'Dropped ' + id + (q.note ? ': ' + q.note : '') + '.'

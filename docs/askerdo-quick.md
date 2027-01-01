@@ -41,6 +41,7 @@ local (`L1`) until it engages.
 |`look`|finished work the user looks at|`where`, `try` (`{do, expect}` items), optional `checked`, `offscreen`; no options, no pick: the board gives a, Looks right, and b, Something is off|
 |`choice`|one of two to six options|`options` (each `{type, option, then, catch}`), `pick`, `because` (why the pick)|
 |`go`|a go-ahead on a run of steps|`runs` (`{step, note, oneWay}` in order), optional `checked`, `unchecked`; `options` (go, a partial go, hold) with `then`, `pick`|
+|`todo`|something only the user can do|`steps` (1 to 10 lines, in order), optional `where`, `why`; no options, no pick: the board gives a, Done, and b, Something went wrong|
 |`general`|anything else|`why` (at most three sentences), optional `steps`, `options` (none means a free answer), `pick`|
 
 - Optional on every kind: `waits` and `undo` (the top line's facts,
@@ -56,10 +57,12 @@ local (`L1`) until it engages.
   worded `task-completes T-n`, `track-ends TR-n` or `question-answered
   Q-n` is a linked wake: any ending of that record wakes it.
 - **Take back your own:** a question you asked twice, asked by mistake or
-  no longer need: `take-back Q106 --reason "asked twice" --stands Q107
+  no longer need, or a to do you saw done: `take-back Q106 --reason "asked twice" --stands Q107
   --session <own-id>` (the mod's `take_back` tool). Say it in the reply;
-  the user can bring it back. What waits on it moves to `--stands`, and
-  without one the call is refused: reword the question instead.
+  the user can bring it back. What waited on it waits on `--stands`, or
+  without one goes on. `--done` marks a to do you saw done, which also
+  settles an earlier one on the task that went wrong. A go-ahead taken back gives no go: nothing it
+  listed may run on it, so ask anew for a step that needs one.
 - **Fix one, never re-register:** `question edit Q106` (`--workstream`,
   `--track`, `--pick`, `--add-gate`, or the whole reworded payload on
   stdin, which wakes a snoozed question and says what it waited on); `surface Q106 --session <own-id>` before telling one you did

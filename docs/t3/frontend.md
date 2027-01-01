@@ -100,6 +100,8 @@ Each surface has its own module, so a change to one leaves the others alone. [`m
 |[useProject.ts](../../integration/t3/ui/useProject.ts)|The project page, read in any connected thread|
 |[useFollow.ts](../../integration/t3/ui/useFollow.ts)|Scrolls to what a link asked for and focuses it, once for each press|
 |[ConnectionStatus.tsx](../../integration/t3/ui/ConnectionStatus.tsx)|Board connection badge, its details and the dismissible notices|
+|[pcNews.ts](../../integration/t3/ui/pcNews.ts)|What the window's own computer says, on any thread: a newer AskerDo, the update at work, the screens for a new T3, and which of the two notices is up|
+|[buildNotice.tsx](../../integration/t3/ui/buildNotice.tsx), [ReleaseNotice.tsx](../../integration/t3/ui/ReleaseNotice.tsx)|Both notices as T3's own while the panel is closed, and the update's display at the top of the panel|
 |[useSinceLook.ts](../../integration/t3/ui/useSinceLook.ts)|What changed since the last visit to Now or Activity|
 |[useDock.ts](../../integration/t3/ui/useDock.ts)|Whether the panel is open, what it shows and where focus returns|
 |[system.ts](../../integration/t3/ui/system.ts)|What this computer's system is called and which keys and commands it has, from [system-words.mjs](../../integration/t3/system-words.mjs)|

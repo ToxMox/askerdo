@@ -5,14 +5,14 @@ import { WEB } from '../paths.mjs';
 import { graphOf, shortTitle } from './graph.mjs';
 import { clockOf, dayOf, isKey, labelOf, unguardHeadings } from '../records.mjs';
 import {
-  canonLabel, labelGates, loadEntry, parseLegacyToken, resolveLabel, resolveLegacy, resolveRecord, shownFront,
+  canonLabel, holdsSql, labelGates, loadEntry, parseLegacyToken, resolveLabel, resolveLegacy, resolveRecord, shownFront,
 } from '../verbs/labels.mjs';
 import { readiness, shownWorkers } from '../verbs/graph.mjs';
 import { growthLines } from '../verbs/kickoff.mjs';
 import { waitingOf } from '../handoff-text.mjs';
 import { cardsCited, procedureCards, tasksCiting } from '../verbs/procedures.mjs';
 import { answeredPick, parseOptions, questionSections } from '../verbs/questions.mjs';
-import { kindOf, shapeOf } from '../ask-shape.mjs';
+import { endedWord, kindOf, shapeOf } from '../ask-shape.mjs';
 import { HITS_MAX, search, termsOf } from '../verbs/search.mjs';
 import { lastSeq } from '../verbs/snapshot.mjs';
 import { NEWEST_FIRST, stallDays, trackView, workstreamView } from '../verbs/tracks.mjs';
@@ -42,7 +42,7 @@ function lastMoved(db, key, fields) {
   return best;
 }
 
-/* Open questions gating each task, by task key. */
+/* The questions holding each task, by task key. */
 function gatesOf(db, keys) {
   const out = new Map();
   if (!keys.length) return out;
@@ -50,7 +50,7 @@ function gatesOf(db, keys) {
       JOIN links l ON l.type = 'gates' AND l."to" = t.value
       UNION SELECT json_extract(o.value, '$.task'), json_extract(o.value, '$.from') FROM json_each(?) o) x
       JOIN records q ON q.key = x.q AND q.kind = 'question'
-      WHERE coalesce(q.status, '') NOT IN ('answered', 'dropped')`).all(JSON.stringify(keys), JSON.stringify(labelGates(db, keys)))) {
+      WHERE ${holdsSql('q', 'x.task')}`).all(JSON.stringify(keys), JSON.stringify(labelGates(db, keys)))) {
     const list = out.get(q.task) || [];
     if (!list.includes(q.label)) list.push(q.label);
     out.set(q.task, list);
@@ -228,7 +228,7 @@ function trackQuestions(db, trackKey, taskKeys) {
   }
   for (const r of db.stmt("SELECT key FROM records WHERE kind = 'question' AND (track = ? OR json_extract(fields, '$.track') = ?)").all(trackKey, trackKey)) keys.add(r.key);
   return [...keys].map((k) => loadEntry(db, k)).filter(Boolean)
-    .map((e) => ({ id: e.label, key: e.key, name: e.front.name, status: e.front.status === 'dropped' && e.front.takenBack ? 'taken back' : e.front.status, chosen: chosenOf(db, e), created: e.front.created,
+    .map((e) => ({ id: e.label, key: e.key, name: e.front.name, status: endedWord(e.front), chosen: chosenOf(db, e), created: e.front.created,
       gates: gatedBy(db, e.key) }))
     .sort((a, b) => (b.status === 'open') - (a.status === 'open') || String(b.created).localeCompare(String(a.created)));
 }
@@ -380,8 +380,8 @@ export function recordModel(db, key) {
       out.neededBy = neededOf(db, [e.key], home).get(e.key) || [];
       /* a gate names the task by key, or by a label from before the cutover that meant this task */
       out.gatedBy = db.stmt(`SELECT DISTINCT q.key, q.label, q.title, json_extract(q.fields, '$.blocking') AS blocking FROM
-        (SELECT "from" AS f FROM links WHERE "to" = ? AND type = 'gates' UNION SELECT value FROM json_each(?)) x
-        CROSS JOIN records q ON q.key = x.f WHERE q.kind = 'question' AND coalesce(q.status, '') NOT IN ('answered', 'dropped') ORDER BY q.label`)
+        (SELECT "from" AS f FROM links WHERE "to" = ?1 AND type = 'gates' UNION SELECT value FROM json_each(?2)) x
+        CROSS JOIN records q ON q.key = x.f WHERE q.kind = 'question' AND ${holdsSql('q', '?1')} ORDER BY q.label`)
         .all(e.key, JSON.stringify(labelGates(db, [e.key]).map((x) => x.from)))
         .map((q) => ({ ...q, blocking: q.blocking === 1 || q.blocking === true || q.blocking === 'true' }));
       out.procedures = cardsCited(db, e.front.refs);

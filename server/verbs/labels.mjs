@@ -4,6 +4,7 @@
 import {
   DAY_RE, STAMP_RE, addDays, dayOf, getMeta, isKey, labelOf, setMeta, stampDay,
 } from '../records.mjs';
+import { asksGo } from '../ask-shape.mjs';
 import { shortName } from '../web/graph.mjs';
 import { spelledWake } from '../web/draw.mjs';
 
@@ -183,6 +184,9 @@ function holdersOf(db, label) {
 }
 
 export const isAwaiting = (f) => ['open', 'snoozed'].includes(f.status);
+/* SQL, true while question `q` holds the task `task`: it has not ended, or it is a to do that went wrong (`stuck`) */
+export const holdsSql = (q, task) => `(coalesce(${q}.status, '') NOT IN ('answered', 'dropped') OR EXISTS (SELECT 1 FROM json_each(${q}.fields, '$.stuck') WHERE value = ${task}))`;
+
 const isOpen = (e) => (e.kind === 'question' ? isAwaiting(e.front) : !(ENDED[e.kind] || []).includes(e.front.status));
 
 /* A record's status with its day, the way every message tells two holders apart. */
@@ -282,7 +286,7 @@ export function strList(raw, key) {
 
 /* question, workstreams, tracks and tasks: a decision's links */
 const REF_SCALARS = ['workstream', 'track', 'supersededBy', 'question'];
-const REF_LISTS = ['gates', 'revisits', 'cites', 'refs', 'workstreams', 'tracks', 'tasks'];
+const REF_LISTS = ['gates', 'stuck', 'revisits', 'cites', 'refs', 'workstreams', 'tracks', 'tasks'];
 
 /* Lines are named by their names, never by a resting TR-n alone. */
 export function lineName(db, key) {
@@ -313,9 +317,10 @@ export function shownFront(db, front, memo = new Map()) {
   if (out.snooze && typeof out.snooze === 'object' && typeof out.snooze.wakeOn === 'string') {
     out.snooze = { ...out.snooze, wakeOn: lab(out.snooze.wakeOn) };
   }
+  delete out.freed;
   if (out.takenBack && typeof out.takenBack === 'object') {
     const { at, reason, stands } = out.takenBack;
-    out.takenBack = { at, reason, ...(stands ? { stands: lab(stands) } : {}) };
+    out.takenBack = { at, reason, ...(asksGo(out) ? { noGo: true } : {}), ...(stands ? { stands: lab(stands) } : {}) };
   }
   const ended = out.status === 'snoozed' && !(out.snooze || {}).wakeOn ? wordsEnded(db, out.snooze) : '';
   if (ended) out.snooze = { ...out.snooze, ended };

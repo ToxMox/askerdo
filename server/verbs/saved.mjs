@@ -76,8 +76,8 @@ function undoQuestion(db, e, session, actor) {
   const declined = !e.front.takenBack && e.front.status === 'dropped'
     && (db.stmt("SELECT actor FROM activity WHERE record = ? AND verb = 'drop' ORDER BY seq DESC LIMIT 1").get(e.key) || {}).actor === 'user:' + session;
   if (!declined && (!e.front.takenBack || e.front.session !== session)) throw new UsageError('nothing to undo under ' + e.label + ', which is ' + e.front.status);
-  reopenQuestion(db, { id: e.key }, by);
-  return { id: e.label, key: e.key, kind: 'question', name: e.front.name, state: 'undone', broughtBack: true };
+  const { again, left } = reopenQuestion(db, { id: e.key }, by);
+  return { id: e.label, key: e.key, kind: 'question', name: e.front.name, state: 'undone', broughtBack: true, ...(again ? { again } : {}), ...(left ? { left } : {}) };
 }
 
 function undoNote(db, e, at, session, ctx) {

@@ -125,7 +125,7 @@ test('the mod section carries the ask tool in hub mode only, and names its check
   assert.ok(side('desktop').includes('the mod hides it under the card') && side('desktop').includes('the answers with their tokens'));
   /* the ask tool takes a kind and names that kind's fields, never the free gist or crux */
   const asking = hub.match(/\*\*Asking\.\*\*[^\n]*/)[0];
-  assert.deepEqual(toolsFor('the user').find((t) => t.name === 'ask').inputSchema.properties.kind.enum, ['look', 'choice', 'go', 'general']);
+  assert.deepEqual(toolsFor('the user').find((t) => t.name === 'ask').inputSchema.properties.kind.enum, ['look', 'choice', 'go', 'todo', 'general']);
   assert.ok(!/\b(gist|crux|getsYou|whyPick)\b/.test(asking));
   assert.ok(side('terminal').includes('the mod hides nothing'));
   /* T3's texts are the builder's with what T3 lacks swapped out: each swap still finds its source, and

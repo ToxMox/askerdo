@@ -7,7 +7,7 @@ import type { CheckedFinish, FinishSetup } from "./finishSetup";
 import { reviewMinutes, type ReviewMinutes, type ReviewSelection } from "./reviewSelection";
 import { isAskerDoStyleText, styleRequest, type StyleAttachment } from "./styleRecord";
 import { amber, primary, sky, success, violet } from "./palette";
-import { ReleaseNotice } from "./ReleaseNotice";
+import { KeptRelease } from "./ReleaseNotice";
 import { VersionCheck } from "./VersionNotice";
 import type { Connection } from "./view";
 import type { LocalVersion } from "./localVersion";
@@ -365,8 +365,8 @@ function ReplyStyle({ request, attachment, draft }: { request: string | null | u
   </Topic>;
 }
 
-export function GuideView({ styleNote, attachment, workRequest, version, release, review, finish, draft, working }: {
-  version?: LocalVersion | undefined; release?: Connection["release"];
+export function GuideView({ styleNote, attachment, workRequest, version, review, finish, draft, working }: {
+  version?: LocalVersion | undefined;
   styleNote: string | undefined; workRequest?: string | undefined;
   attachment?: StyleAttachment | undefined;
   review?: ReviewSelection | null | undefined;
@@ -408,7 +408,7 @@ export function GuideView({ styleNote, attachment, workRequest, version, release
         </Topic>
         <FirstSetup />
         {!onMac && <CodexHooks />}
-        {release && <ReleaseNotice release={release} kept />}
+        <KeptRelease />
         {version && <Topic title="Local installation" icon={SquareTerminal} tone={sky.ink}><VersionCheck version={version} /></Topic>}
         {workRequest && <WorkPreference key={workRequest} request={workRequest} draft={draft} />}
         {review !== undefined && <Topic title="Check one turn before it ends" icon={ShieldCheck} tone={sky.ink}>

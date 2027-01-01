@@ -59,12 +59,13 @@ harmless, collisions are not.
 
 Every question is asked in the shape of its kind (the contract's
 Question shapes rule), and its file holds the same block the reply
-told, under the title. The four kinds:
+told, under the title. The five kinds:
 
 - `look`: the user looks at finished work and says whether it is right.
 - `choice`: the user picks one of two to six options.
 - `go`: the user approves a run of steps, part of it, or holds it.
-- `general`: anything that fits none of the three.
+- `todo`: the user does something only they can do, and says it is done.
+- `general`: anything that fits none of the four.
 
 Template, a choice:
 

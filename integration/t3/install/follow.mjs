@@ -15,7 +15,7 @@ import { endTree, its, mac } from './system.mjs';
 import { offered } from './ready.mjs';
 import { ownPackages } from './updates.mjs';
 
-const HOUR = 3600000, MINUTE = 60000, GRACE = 20 * MINUTE, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 3000;
+const HOUR = 3600000, MINUTE = 60000, GRACE = 20 * MINUTE, ROOM = 8e9, READY_ROOM = 2e9, BEAT = 2000;
 // How the programs that download say it: pnpm in Windows' words, the browser's in Node's.
 const LOST = /^(?:T3's packages|The test browser): FAILED[^]*?(?:client error|dns error|os error 1\d{4}\b|\b(?:ENOTFOUND|EAI_AGAIN|ECONN\w+|ETIMEDOUT|ENETUNREACH)\b)|^The tools for the build could not be downloaded/m;
 const self = 'integration/t3/install/follow.mjs';
@@ -103,7 +103,7 @@ export async function follow(at, data, running) {
   const failed = text => note({ state: 'failed', text, tries: tries + 1, again: Date.now() + Math.min(24, 2 ** tries) * HOUR });
   if (was?.package && (was.t3 === data.current.panel.release.slice(1) || was.id !== id)) rmSync(was.package, { force: true });
   // The build names the part it is at, for the notice in T3.
-  let ended = '', child, doing = same && was.state === 'waiting' && !was.older ? 'waiting' : 'look', output;
+  let ended = '', child, got, own, doing = same && was.state === 'waiting' && !was.older ? 'waiting' : 'look', output;
   note({ state: 'making', step: doing });
   const stop = () => endTree(child.pid), makes = wanted === 'on', from = builder();
   const copy = join(root, 'askerdo'), log = join(root, 'build.log');
@@ -127,17 +127,19 @@ export async function follow(at, data, running) {
     try {
       for (const part of [...(ready ? ['ready'] : []), ...(makes ? ['source', 'window'] : [])]) {
         if (part === 'source' && !room(ROOM)) return failed('The drive has less than 8 GB free.');
+        own = part !== 'ready';
+        got = undefined;
         child = spawn(at.node, [join(copy, self), part, root], { cwd: root, windowsHide: true, stdio: ['ignore', out, out, 'ipc'],
           // T3's packages reach Windows' limit of 260 letters, so nothing is put between. What stays behind goes with `tidy`.
           env: { ...process.env, TEMP: root, TMP: root, ...(mac && { TMPDIR: root }) } });
-        child.on('message', said => { doing = said.step; output = said.output ?? output; });
+        child.on('message', said => { doing = said.step; output = said.output ?? output; got = said.total && { had: said.had, total: said.total }; });
         const over = new Promise(done => { child.on('error', () => done(1)); child.on('close', done); });
         let code;
         while ((code = await Promise.race([over, wait(BEAT, 'on')])) === 'on') {
           ended = !mine() ? 'other' : !follows() ? 'off' : stamp() !== t3 || moved() ? 'newer' : '';
           if (ended) { stop(); await over; return; }
-          // The next sign of life is 3 seconds away, so one that Windows refuses does not matter.
-          try { note({ state: 'making', step: doing }, 0); } catch { /* the next one */ }
+          // The next sign of life is 2 seconds away, so one that Windows refuses does not matter.
+          try { note({ state: 'making', step: doing, own, ...got }, 0); } catch { /* the next one */ }
         }
         // A ready made window is the whole work. Without one, this PC makes its own.
         if (part === 'ready') { if (code === 0) break; if (!makes) return failed('The finished window could not be used.'); doing = 'source'; gone(join(root, 's')); continue; }
@@ -167,12 +169,15 @@ export async function follow(at, data, running) {
   }
 }
 
+// At most one word a second.
+const often = (tell, last = 0) => (...said) => { if (Date.now() - last >= 1000) { last = Date.now(); tell(...said); } };
+
 // One part of the build, in a process of its own, because the list of T3 versions is read as a process starts.
 async function part(name, root) {
   // T3 or a game goes first. Everything started from here takes this priority too.
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
   const { t3, version, commit, made, native: helpers, node, packages, builder: from } = JSON.parse(readFileSync(join(root, 'work.json'), 'utf8'));
-  const cache = join(root, 'cache'), store = join(root, 'packages'), say = text => console.log(text), at = step => process.send?.({ step });
+  const cache = join(root, 'cache'), store = join(root, 'packages'), say = text => console.log(text), at = (step, more) => process.send?.({ step, ...more });
   const { NODE, PNPM, pnpmTool, seal, signedNode, typeTools } = await import('./package.mjs'), { timed } = await import('../release/panel-checks.mjs');
   const { adopt, sourceArchive } = await import('./nightly.mjs');
   if (name === 'source') {
@@ -189,7 +194,7 @@ async function part(name, root) {
   if (name === 'ready') {
     at('ready');
     const { readyWindow } = await import('./ready.mjs');
-    front = await timed('The ready made window', () => readyWindow(from, { commit, t3 }, { root, to: join(stage, 'panel'), list, say }));
+    front = await timed('The ready made window', () => readyWindow(from, { commit, t3 }, { root, to: join(stage, 'panel'), list, say, had: often((had, total) => at('ready', { had, total })) }));
     cpSync(copy, join(stage, 'app'), { recursive: true });
   } else {
     const { fit } = await import('../release/frontend.mjs'), { commit: source } = JSON.parse(readFileSync(list, 'utf8')).at(-1);

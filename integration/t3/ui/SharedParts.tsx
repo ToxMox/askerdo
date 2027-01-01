@@ -18,6 +18,16 @@ export function Meter({ value, mark, warn = false, tone = "usage", label }: {
   </div>;
 }
 
+// Work in steps that says how far it is: the steps before are full, and the one at work moves by what is known of it, from 0 to 1.
+export function SegmentBar({ at, of, within = 0, label }: { at: number; of: number; within?: number; label: string }) {
+  return <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={of} aria-valuenow={at + within} aria-valuetext={"Step " + (at + 1) + " of " + of} className="flex gap-0.5">
+    {Array.from({ length: of }, (_, i) => <span key={i} className="relative h-1 flex-1 overflow-hidden rounded-full bg-foreground/15">
+      {i === at && <span className={"absolute inset-0 animate-pulse opacity-40 motion-reduce:animate-none " + sky.fill} />}
+      {i <= at && <span className={"absolute inset-y-0 start-0 rounded-full transition-[width] duration-700 motion-reduce:transition-none " + sky.fill} style={{ width: (i < at ? 100 : within * 100) + "%" }} />}
+    </span>)}
+  </span>;
+}
+
 // Leave the label out where the state is also written beside the dot.
 export function StateDot({ state, size = "normal", label }: { state: WorkState; size?: "small" | "normal"; label?: string }) {
   return <span role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}

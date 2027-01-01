@@ -247,8 +247,8 @@ export function Workspace({ dock, logo, model, effort, branch, title, working, c
         badge={connection && !example && <ConnectionBadge connection={connection} open={details} controls={connectionId}
           trigger={toggleAccess} toggle={() => expand(!details)} />} />
       {details && connection && !example && <ConnectionDetails id={connectionId} failed={project?.failed} connection={connection} recheck={recheck} />}
-      {!example && <ReleaseNotice release={connection?.release} />}
-      {!example && <VersionNotice version={version} follows={connection && ["draft", "checking"].includes(connection.kind) ? null : connection?.follows} />}
+      {!example && <ReleaseNotice />}
+      {!example && <VersionNotice version={version} />}
       {!example && connection && <ConnectionNotices connection={connection} />}
       {!example && <AwayLine why={connection?.warning ? connection.title : "The board is not answering"} />}
       {example && <SampleBar example={example} update={dock.update} go={dock.go} />}
@@ -273,7 +273,7 @@ export function Workspace({ dock, logo, model, effort, branch, title, working, c
           compactions={() => dock.go("Activity", { section: "compactions" })} />}
       </section>}
       <section {...keepScroll("help", page === "help")} aria-label="Help" id={ids + "Help"} hidden={page !== "help"} className={scrollArea}>
-        <GuideView version={version} release={connection?.release} review={page === "help" ? connection?.review : undefined} finish={page === "help" ? connection?.finish : undefined}
+        <GuideView version={version} review={page === "help" ? connection?.review : undefined} finish={page === "help" ? connection?.finish : undefined}
           styleNote={boardPanel?.styleNote ?? styleNote} attachment={styleAttachment} workRequest={workRequest} draft={draftRequest} working={working} />
       </section>
       </div>

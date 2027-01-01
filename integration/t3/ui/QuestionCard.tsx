@@ -1,4 +1,4 @@
-import { AlarmClock, Check, ChevronRight, CircleCheck, CornerUpLeft, Eye, History, Hourglass, Layers, MessageCircleQuestion,
+import { AlarmClock, Check, ChevronRight, CircleCheck, CornerUpLeft, Eye, Hand, History, Hourglass, Layers, MessageCircleQuestion,
   MessagesSquare, Moon, PencilLine, Play, RefreshCw, Send, ShieldAlert, Split, Star, Trash2, TriangleAlert, Undo2, X, type LucideIcon } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DeskAway, useAway, WriteButton } from "./Away";
@@ -6,7 +6,7 @@ import { wholeFlags } from "./format";
 import { Tooltip } from "./HoverCard";
 import { amber, primary, recommended, sky, success, touch, violet } from "./palette";
 import { QuestionAge } from "./QuestionCards";
-import { answeredCard, deliveryOf, earlierNote, free, lacks, NOTE_MAX, sendAnswers, setAside, slotOf, takeBack, talk, token, unsaidNote, waitsFor, where as route,
+import { answeredCard, deliveryOf, earlierNote, free, lacks, NOTE_MAX, saysWhat, sendAnswers, setAside, slotOf, takeBack, talk, token, unsaidNote, waitsFor, where as route,
   type AskCard, type Desk, type Draft, type Outcome } from "./questionDesk";
 import type { ProjectClient } from "./project";
 import { RecordNumber } from "./RecordLink";
@@ -21,6 +21,7 @@ const kinds: Record<AskCard["kind"], { name: string; icon: LucideIcon; hint: str
   choice: { name: "Choice", icon: Split, hint: "Pick one of these answers" },
   go: { name: "Go-ahead", icon: Play, hint: "These steps start only when you say so" },
   look: { name: "Look", icon: Eye, hint: "Finished work for you to try" },
+  todo: { name: "To do", icon: Hand, hint: "Something only you can do" },
   general: { name: "Question", icon: MessageCircleQuestion, hint: "Answer in your own words" },
 };
 const frame = "@container/ask min-w-0 rounded-xl border bg-card text-[length:var(--ask-body,0.8125rem)] leading-5 text-foreground outline-none whitespace-normal wrap-anywhere focus-visible:ring-2 focus-visible:ring-ring ";
@@ -189,7 +190,7 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
   const group = held ? state.held.flatMap(receipt => desk.cards.find(row => row.receipt === receipt) ?? []) : [];
   const where = route(card, host);
   const { detail, prior, grants, waiting } = card;
-  const steps = { look: "Try these", go: "A go runs, in order", general: "Steps", choice: "Steps" }[card.kind];
+  const steps = { look: "Try these", go: "A go runs, in order", todo: "Steps", general: "Steps", choice: "Steps" }[card.kind];
   const points = detail?.points ?? (detail?.why ? [{ label: "Why", text: detail.why }] : []);
   const asked = !!draft.pick && !note.trim();
   const permits = grants && grants.pick === pick;
@@ -229,7 +230,7 @@ export function QuestionCard({ desk, card, place, outcome, change, cancel, close
     event.stopPropagation();
     press(event.key);
   }
-  const words = free(card) ? "Your answer" : card.kind === "look" && pick === "b" ? "What is off?" : "Add a note";
+  const words = free(card) ? "Your answer" : pick === "b" && saysWhat[card.kind] ? (card.kind === "look" ? "What is off?" : "What went wrong?") : "Add a note";
   const left = NOTE_MAX - note.length;
   return <article ref={root} tabIndex={-1} data-askerdo-board-question={card.id} data-askerdo-card-place={place} aria-labelledby={uid} aria-busy={saving || undefined} onKeyDown={key}
     className={frame + touch + (card.blocking && !change ? " border-amber-500/40" : " border-border") + (place === "panel" ? "" : " shadow-sm")}>
@@ -372,8 +373,8 @@ export function QuestionSlot({ desk, id, place, close, sent, mark, fold, bare, c
     }
     if (slot!.at === "asleep") { const { row } = slot!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Moon} title="Asleep" detail={status || row.wakes}
       actions={<WriteButton className={quiet} onClick={() => void wake(desk, row).then(say)}><AlarmClock aria-hidden="true" className="size-3.5" />Wake it now</WriteButton>} />; }
-    if (slot!.at === "dropped" && slot!.row.takenBack) { const { row, client } = slot!, { reason, stands } = row.takenBack!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Undo2} title="Taken back" note={reason}
-      detail={status || (stands ? stands.id + (stands.name ? " (" + stands.name + ")" : "") + " stands in its place." : "The thread that asked it needs no answer.")}
+    if (slot!.at === "dropped" && slot!.row.takenBack) { const { row, client } = slot!, { reason, stands, noGo } = row.takenBack!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Undo2} title={noGo ? "Closed by the thread, no go given" : "Taken back"} note={reason}
+      detail={status || (stands ? stands.id + (stands.name ? " (" + stands.name + ")" : "") + " stands in its place." : "The thread that asked it closed it, so nothing waits on it now.")}
       actions={<WriteButton className={quiet} onClick={() => void reopenDropped(desk, client, row).then(say)}><CornerUpLeft aria-hidden="true" className="size-3.5" />Bring it back</WriteButton>} />; }
     if (slot!.at === "dropped") { const { row, client } = slot!; return <Settled {...same} name={row.name} kind={row.kind ?? "general"} ask={row.ask} tone={muted} icon={Trash2} title="Dropped" detail={status || "It is closed with no answer."}
       actions={<WriteButton className={quiet} onClick={() => void reopenDropped(desk, client, row).then(say)}><Undo2 aria-hidden="true" className="size-3.5" />Undo</WriteButton>} />; }

@@ -248,7 +248,7 @@ function contractFamily() {
     'contract.decision': {
       kind: 'bool', def: true, label: 'Question shapes', takes: 'reply',
       line: 'A question comes in the shape of its kind, with a token to answer.',
-      changes: 'A look, a choice, a go-ahead and a general question each have their own layout, with the answers as a list: each has a short token you answer with, what happens and its catch. Off, a question the session writes itself gives its options in prose.',
+      changes: 'A look, a choice, a go-ahead, a to do and a general question each have their own layout, with the answers as a list: each has a short token you answer with, what happens and its catch. Off, a question the session writes itself gives its options in prose.',
       example: { kind: 'pair', a: ['Off', 'Either put the tab first, near Home, or last, keeping the order.'], b: ['On', 'Choice: where should the tab go?\na  first  near Home\nb  last  keeps the order\nAnswer with a or b.'] },
     },
     'contract.diff': {

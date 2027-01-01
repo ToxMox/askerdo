@@ -7,7 +7,7 @@ import {
   KEY_ORDERS, QUIET_LISTS, actorOf, addNote, changesOf, clockOf, guardHeadings, isKey, kebab, labelOf, logRow, mintKey, pcOfCall, putRecord, sessionWords, unguardHeadings,
 } from '../records.mjs';
 import {
-  UsageError, LABEL_KINDS, alsoNamed, endingStamps, historyItem, labelNamed, loadEntry, pickLabel, refsFor, relabelIfArchived, resolveRecord, shownFront, strList, theQuestion, theRecord,
+  UsageError, LABEL_KINDS, alsoNamed, endingStamps, historyItem, holdsSql, labelNamed, loadEntry, pickLabel, refsFor, relabelIfArchived, resolveRecord, shownFront, strList, theQuestion, theRecord,
 } from './labels.mjs';
 import { knowledgeInProject, knowledgeInWs, reopenQuestion, wakeLinked } from './questions.mjs';
 import { APPROVED } from './placement-seam.mjs';
@@ -1638,13 +1638,13 @@ export function heldTask(db, input = {}) {
   });
 }
 
-/* The still-undecided questions that gate a task, through the links index. */
+/* The questions that hold a task, through the links index. */
 export function waitsOn(db, id) {
   const hit = resolveRecord(db, id, { kinds: ['task'] });
   const want = hit ? hit.key : String(id).toUpperCase();
   return db.stmt(`SELECT r.label AS id, r.title AS name, r.status, json_extract(r.fields, '$.blocking') AS blocking
-    FROM links l JOIN records r ON r.key = l."from" WHERE l.type = 'gates' AND l."to" = ? AND r.kind = 'question'
-    AND r.status IN ('open', 'snoozed')`).all(want)
+    FROM links l JOIN records r ON r.key = l."from" WHERE l.type = 'gates' AND l."to" = ?1 AND r.kind = 'question'
+    AND ${holdsSql('r', '?1')}`).all(want)
     .map((r) => ({ id: r.id, name: r.name, status: r.status, blocking: r.blocking === 1 }))
     .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 }

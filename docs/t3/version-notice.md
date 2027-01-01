@@ -1,6 +1,6 @@
 # T3 version notice
 
-The open AskerDo panel in T3's desktop app, on Windows and on a Mac, compares the running T3 with the release its frontend was mounted for. It reads what T3 has already given the window, so this comparison needs no file or request. What to do about it is in [After a T3 update](install.md#after-a-t3-update). The notice of a new AskerDo is another one, above it: [A new AskerDo version](install.md#a-new-askerdo-version).
+The open AskerDo panel in T3's desktop app, on Windows and on a Mac, compares the running T3 with the release its frontend was mounted for. It reads what T3 has already given the window, so this comparison needs no file or request. What to do about it is in [After a T3 update](install.md#after-a-t3-update). The notice of a new AskerDo is another one, above it: [A new AskerDo version](install.md#a-new-askerdo-version). While an update of AskerDo is at work, only that one shows.
 
 |T3 on this computer|Panel|Guide, Local installation|
 |-|-|-|

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-31
+
+- **A question can ask you to do something.** A To do says where and lists the steps, with two answers: **Done** lets waiting work go on, **Something went wrong** takes your words and keeps it waiting. Before, such a request came as a question with nothing but an answer field. A board from before this version gets it as a general question with the same two answers.
+- **A thread closes its own questions when they no longer matter.** It could not while a task waited on one, so you had to answer a card that was already settled. It now can for every unanswered question it asked, and the card says who closed it and why. A go-ahead it closes gives no permission, and everything that waited on it says so.
+- **Bringing a question back puts everything back as it was.** A track that its closing opened is parked again and a question that woke sleeps again, unless someone has worked on them since. The result names what was left.
+- **T3 says a new AskerDo version is out whichever thread is open.** The notice came with a thread's own data, so a new thread and one of another computer never showed it. It now also shows with the AskerDo panel closed, always for the computer the window runs on.
+- **An update shows how far it is, from the press to the end.** One notice says which step it is at and how many there are, how much is downloaded and what comes next. It goes on after T3's window reloads, counts the newest T3 screens, and ends by saying the version is installed or what went wrong.
+- **"Something is off" needs your words.** The board and the command line saved it without any, and then took the words for a second answer. They now ask for them before anything is saved.
+
 ## 0.12.1 - 2026-12-31
 
 - **Going back after an update leads to the AskerDo version before.** After an update and the window for a newer T3 that follows it, "go back" led to the same version again, and the older one was gone. A window for another T3 now keeps the way back to the version before, wherever that install is stopped.

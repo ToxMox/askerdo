@@ -280,7 +280,8 @@ THE SHAPES. A question is asked in the shape of its kind:
 | `look` | 👀 Look | look at finished work and say whether it is right | `where` (one line), `try` (1 to 10 `{do, expect}`: an action, and what the user should see), optional `checked` (up to 6 lines) and `offscreen` (up to 4 lines: what the user cannot see from here, and why). No `options` and no `pick` |
 | `choice` | 🔀 Choice | pick one of two to six options | `options` (2 to 6, each with `then`, most with `catch`), `because` (one line: why the pick; required with a lettered pick) |
 | `go` | ▶️ Go-ahead | approve a run of steps, part of it, or hold | `runs` (1 to 12 `{step, note, oneWay}` in order; `oneWay: true` on a step that cannot be taken back), optional `checked` (up to 6) and `unchecked` (up to 4), `options` (2 to 4, each with `then`: usually go, a partial go, hold) |
-| `general` | 💬 Question | anything that fits none of the three | `why` (at most 3 plain sentences: why it came up and what decides it), optional `steps` (1 to 10 lines to do before answering), `options` (0 to 6, `then` optional; none means a free answer) |
+| `todo` | ✋ To do | do something only the user can do (a sign-in, a press, a cable) | `steps` (1 to 10 plain lines, in order), optional `where` (one line) and `why` (at most 3 plain sentences). No `options` and no `pick` |
+| `general` | 💬 Question | anything that fits none of the four | `why` (at most 3 plain sentences: why it came up and what decides it), optional `steps` (1 to 10 lines to do before answering), `options` (0 to 6, `then` optional; none means a free answer) |
 
 An answer, an item of `options`, is `{type, option, then, catch, go}`:
 `type` one lowercase letter (below), `option` the answer in the user's
@@ -291,7 +292,14 @@ none), and `go` only on the yes answer of a planned set of moves (A go
 question, below). `pick` is the recommended letter, or `null` when there
 is none on purpose; a look takes none, since the board gives every look
 the same two answers: a, Looks right (nothing more to do), and b, Something
-is off (the words say what, and the work goes on with it).
+is off (the words say what, and the work goes on with it). A to do's two
+are a, Done (what waited goes on), and b, Something went wrong (the words
+say what). Neither b is saved without words: `answer` refuses it and says what
+is missing. Only Done lets go of the tasks a to do gates: after any other
+answer they still wait, until the answer is changed to Done, a to do on the
+same task asked after that answer is done, or the gate is removed
+(`question edit`). One that was asked beside it asks for something else, so
+its Done settles nothing but itself.
 
 The top line's two facts are `waits` (what waits on the answer) and
 `undo` (how hard the answer is to undo). Left out, the board derives
@@ -451,7 +459,7 @@ typed or pasted.
 | `register` | issue a label and write the question; the registering session is its first subscriber | payload on stdin |
 | `answer <id>` | fill the Answer section, whose head carries the composed token, flip status, tell every subscriber but the caller | `--pick <token>` takes the composed token `106b`, the bare letter `b`, or, for a question registered before the cut, its stored type, and records the stored letter; a composed token whose number names another question is refused. `--note "why"`, `--session <own-id>`. `--user <session-id>` records the user's own chip press in that session: the actor is `user:<id>`, so no subscriber is skipped and that session hears it too. The plugin sends it on the user's press or `/askerdo` token; a session never does, and the mod refuses a session's shell call that carries it. `--amend` CORRECTS an answered question instead of refusing it (Answering, below) |
 | `drop <id>` | record the decline, flip status, the same telling | `--note`, `--session`, `--user` |
-| `take-back <id>` | the asking session takes back its own unanswered question (Taking back, below) | `--reason "why"` (required, one line), `--stands Q-n` (the duplicate that stays open), `--session <own-id>` |
+| `take-back <id>` | the asking session takes back its own unanswered question (Taking back, below) | `--reason "why"` (required, one line), `--stands Q-n` (the duplicate that stays open), `--done` (a to do the session saw done), `--session <own-id>` |
 | `snooze <id>` | defer visibility with a wake condition | AT LEAST ONE of `--until YYYY-MM-DD`, `--trigger "text"` (a wake form, `task-completes T-n`, `track-ends TR-n` or `question-answered Q-n`, is stored as the linked wake it spells; other words wake nothing by themselves) and `--wake-on <ref>[:<status>]` (Snoozing, below); any two or three combine and whichever fires first wakes it. `--user` |
 | `wake <id>` | snoozed back to open | |
 | `question edit <id>` | move a question to another workstream or track, set or fix its recommended pick while it is open or snoozed, and name the tasks it gates. Its status, its name and its prose are NOT here: they have their own verbs | `--workstream WS-n`, `--clear-workstream`, `--track TR-n` (an old `P-n` or `TH-n` names the track it became), `--clear-track`, `--pick <letter>`, `--clear-pick`, `--add-gate T-n`, `--remove-gate T-n` (both repeatable), `--session <own-id>` |
@@ -746,20 +754,40 @@ of moves) has the tray's bypass and the Task placement setting beside it.
 ## Taking back
 
 A session takes back a question it asked itself while it is unanswered:
-one asked twice, asked by mistake or no longer needed. It is never the
-user's answer. The question's status is `dropped` with the front key
-`takenBack` (`by`, `at`, `reason`, `stands`, what it `was` and what it
-`moved`), its history line reads taken back, and nothing starts because
-of it. A task it gates, and a track, task or question that waits for its
-answer, would be let go, so the call is refused unless `--stands` names
-another open question of the same session, which takes them over (never a
-go or a placement question). A placement question taken back files
+one asked twice, asked by mistake, no longer needed or seen settled. It
+is never the user's answer. The question's status is `dropped` with the
+front key `takenBack` (`by`, `at`, `reason`, `stands`, what it `was` and
+what it `moved`), and its history line reads taken back. A task it
+gates, and a track, task or question that waits for its answer, wait on
+`--stands`, another open question of the same session (never a go or a
+placement question), or with none named go on, each gated task noting
+who took the question back and why. A go-ahead, or a question with an
+answer marked `go`, taken back gives no go: nothing it listed may run on
+it, no move it would have carried is allowed, it reads closed by the
+thread, no go given, and a note on each gated task, and on each parked track
+and inbox task that waited for its answer, says to ask anew for a step that
+needs one. A placement question taken back files
 nothing. An answer the user gives at the same moment wins: `answer` on a
 question taken back opens it again and records the answer.
 
 The card and the Questions tab say Taken back with the reason, and
 **Bring it back** (or `undo Q-n`) opens it as it was: its gates come back
-from the question that stood, and a snoozed one sleeps again.
+from the question that stood, a task that went on waits on it again, and a
+snoozed one sleeps again. A track its end unparked is parked again and a
+question it woke sleeps again, each as it waited (front key `freed`). One
+someone acted on since is left as it is, and the undo names it in one line. The
+same holds for a dropped question reopened and a placement answer undone.
+
+A to do whose result the session has seen itself is closed the same way with
+`--done` (`done` in the tool), its reason saying what the session saw. That
+settles an earlier to do that went wrong as the user's Done does, and bringing
+it back gives the earlier one its hold again (kept in `takenBack.settled`).
+Without `--done` a to do taken back settles nothing but itself.
+
+A board that does not know the kind refuses a to do, so the CLI files it as a
+general question with the same steps and two answers and says so; there
+either answer lets go, which the second one and the pasted block say. A caller that does not say it draws the kind (the
+`x-askerdo-kinds` header) reads a to do as that same general question.
 
 ## Answering
 

@@ -29,6 +29,7 @@ import { installedCommand, treeHashes } from './files.mjs';
 import { powershell } from './powershell.mjs';
 import { builderLines, endBuild, follow, followLines } from './follow.mjs';
 import { installNewest } from './newest.mjs';
+import { progress } from './progress.mjs';
 import { newerRelease } from '../../../lib/t3-release.mjs';
 import { copyText, inWords, its, mac, networkNote, press, runPackage, signIn, signInNote, usersOf } from './system.mjs';
 import { appAround, bestPackage, sources } from './updates.mjs';
@@ -446,12 +447,15 @@ async function install(flags) {
     say('This ' + its.pc);
     show(pc.lines);
     if (pc.lines.some(line => line.state === 'stop')) stop('', 'Nothing was installed or changed.');
+    const shown = progress(at, { version: manifest.version, t3: manifest.panel.release.slice(1), running: pc.t3, approved: data.approved });
+    if (flags.only !== 'check') shown.part('read');
     const invite = await chooseBoard(pc, flags);
     // Every installed file is read once, and many updates leave many files.
     if (pc.receipt) say('', 'Reading the installed panel. This can take a few minutes.');
     const plan = await planOf(data, pc, manifest, invite, stage);
     if (data.current?.id === manifest.id && plan.same && !plan.waits && !plan.other.length && !invite && !(flags.connect && !connects()) && pc.ownNode && !Object.values(plan.broken).includes(true)) {
       const open = (await chatHealth()).problems;
+      shown.done();
       say('', 'This version is already installed.' + (open.length ? '' : ' Nothing needs to change.'));
       return await nextSteps(pc, flags, true, open);
     }
@@ -483,6 +487,7 @@ async function install(flags) {
     data.pending = { id: record.id, panel: record.panel, over: pc.receipt?.selected ?? null, ...(window && { window: record }) };
     store(data);
     say('Copying AskerDo');
+    shown.part('copy');
     installNode(stage, pc, manifest);
     const runs = await ownServer(at);
     // A folder a running server watches cannot be replaced.
@@ -492,6 +497,7 @@ async function install(flags) {
     }
     installHelpers(stage, manifest);
     say('Switching the panel');
+    shown.part('switch');
     const live = (plan.broken.panel ? repairBuild : deployBuild)({ path: join(stage, 'panel'), release: manifest.panel.release, selected: manifest.panel.digest }, at.local, manifest.panel.digest, hashed, window && past.panel.digest !== data.current.panel.digest);
 
     const hooks = nodeForHooks(pc);
@@ -515,10 +521,12 @@ async function install(flags) {
     // The version is in place. What fails from here is named and can be repeated.
     changed = false;
     say('Setting up your threads');
+    shown.part('threads');
     const open = await connect(data, { answer, invite, plan, stopped });
     delete data.unfinished;
     store(data);
     prune(data);
+    shown.done();
     say('', name(record) + ' is installed.');
     if (answer === 'o' && !data.own.chats) say('Left out, as you chose: Codex and Antigravity threads do not have AskerDo. To add it later run ' + inShell('setup'));
     await nextSteps({ ...pc, board: pc.board || invite }, flags, false, open);

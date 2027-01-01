@@ -1,10 +1,10 @@
 /* Question shapes by kind: the fields each kind takes, one reading of any sent or stored
    question, the gist an older reader finds, and the block a reply pastes. Pure: the hooks module loads it. */
 
-export const KINDS = Object.freeze(['look', 'choice', 'go', 'general']);
-export const KIND_WORDS = Object.freeze({ look: 'Look', choice: 'Choice', go: 'Go-ahead', general: 'Question' });
+export const KINDS = Object.freeze(['look', 'choice', 'go', 'todo', 'general']);
+export const KIND_WORDS = Object.freeze({ look: 'Look', choice: 'Choice', go: 'Go-ahead', todo: 'To do', general: 'Question' });
 export const KIND_EMOJI = Object.freeze({
-  look: String.fromCodePoint(0x1F440), choice: String.fromCodePoint(0x1F500), go: String.fromCodePoint(0x25B6, 0xFE0F), general: String.fromCodePoint(0x1F4AC),
+  look: String.fromCodePoint(0x1F440), choice: String.fromCodePoint(0x1F500), go: String.fromCodePoint(0x25B6, 0xFE0F), todo: String.fromCodePoint(0x270B), general: String.fromCodePoint(0x1F4AC),
 });
 const WARN = String.fromCodePoint(0x26A0, 0xFE0F);
 
@@ -13,13 +13,35 @@ export const LOOK_ANSWERS = Object.freeze([
   Object.freeze({ type: 'a', option: 'Looks right', then: 'Nothing more to do.' }),
   Object.freeze({ type: 'b', option: 'Something is off', then: 'Write what is off, and the work goes on with it.' }),
 ]);
-/* a look stored before a change of the words beside its answers is the same look */
-export const lookAnswers = (options) => Array.isArray(options) && options.length === LOOK_ANSWERS.length && LOOK_ANSWERS.every((a, i) => options[i]?.type === a.type && options[i].option === a.option);
+/* a to do asks for the user's hands: it is done, or it went wrong and they say how */
+export const TODO_ANSWERS = Object.freeze([
+  Object.freeze({ type: 'a', option: 'Done', then: 'What waited goes on.' }),
+  Object.freeze({ type: 'b', option: 'Something went wrong', then: 'Write what went wrong. What waits goes on waiting.' }),
+]);
+const FIXED = Object.freeze({ look: LOOK_ANSWERS, todo: TODO_ANSWERS });
+/* the answers the board supplies for a kind, which takes no options of its own; null for the other kinds */
+export const fixedAnswers = (kind) => (Object.hasOwn(FIXED, kind) ? FIXED[kind] : null);
+/* a question stored before a change of the words beside its answers has the same answers */
+export const hasFixedAnswers = (kind, options) => { const fixed = fixedAnswers(kind); return !!fixed && Array.isArray(options) && options.length === fixed.length && fixed.every((a, i) => options[i]?.type === a.type && options[i].option === a.option); };
+/* the answer that says something is wrong, which means nothing without the user's words */
+const NEEDS_WORDS = Object.freeze({ look: 'say what is off', todo: 'say what went wrong' });
+export const wordsNeeded = (kind, letter) => (letter === 'b' && Object.hasOwn(NEEDS_WORDS, kind) ? NEEDS_WORDS[kind] : '');
 
-export const KIND_REQUIRED = 'kind is required: look, choice, go or general';
+/* what a to do's answer other than Done leaves waiting (server/verbs/questions.mjs settleTodo) */
+export const stuckLine = (r) => (!r || !Array.isArray(r.stuck) || !r.stuck.length ? '' : ' ' + r.stuck.join(', ') + (r.stuck.length > 1 ? ' go' : ' goes') + ' on waiting until ' + r.id + ' is answered Done or a new To do that gates ' + (r.stuck.length > 1 ? 'them' : 'it') + ' is done.');
+/* how a question ended: its status, or its own thread's act (takenBack) */
+export const endedWord = (q) => (!q?.takenBack || q.status !== 'dropped' ? q?.status : asksGo(q) ? NO_GO : 'taken back');
+/* a question whose answer can be a permission; one its own thread closed gave none */
+export const asksGo = (q) => !!q && (q.kind === 'go' || !!q.goOption);
+export const NO_GO = 'closed by the thread, no go given';
+
+const KINDS_SAID = 'look, choice, go, todo or general';
+export const KIND_REQUIRED = 'kind is required: ' + KINDS_SAID;
+/* how a board from before a kind refuses it (lib/cli-commands.mjs sends the question again as a general one) */
+export const KIND_UNKNOWN = /kind is one of [a-z, ]+/;
 
 /* the fields each kind takes beside the shared ones */
-const KIND_FIELDS = Object.freeze({ look: ['where', 'try', 'checked', 'offscreen'], choice: ['because'], go: ['runs', 'checked', 'unchecked'], general: ['why', 'steps'] });
+const KIND_FIELDS = Object.freeze({ look: ['where', 'try', 'checked', 'offscreen'], choice: ['because'], go: ['runs', 'checked', 'unchecked'], todo: ['where', 'steps', 'why'], general: ['why', 'steps'] });
 export const SHAPE_KEYS = Object.freeze(['kind', 'waits', 'undo', ...new Set(Object.values(KIND_FIELDS).flat())]);
 
 /* the free fields the shapes replace, each refusal naming the field that takes its job */
@@ -41,7 +63,7 @@ const OLD_OPTION = Object.freeze({
 
 /* this build's counts, where the mocks' longest real lines sit; past them a note, never a refusal */
 const ASK_WORDS = 25, NAME_WORDS = 10, WHY_SENTENCES = 3, LINE_CHARS = 200;
-const COUNTS = Object.freeze({ choice: [2, 6], go: [2, 4], general: [0, 6], try: [1, 10], runs: [1, 12], steps: 10, checked: 6, offscreen: 4, unchecked: 4 });
+const COUNTS = Object.freeze({ choice: [2, 6], go: [2, 4], general: [0, 6], try: [1, 10], todo: [1, 10], runs: [1, 12], steps: 10, checked: 6, offscreen: 4, unchecked: 4 });
 
 const flat = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
@@ -61,7 +83,7 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
   const errors = [], notes = [];
   if (!isObj(p)) return { errors: ['a question is an object: kind, name, ask, blocking and the kind\'s fields'], notes };
   const kind = p.kind;
-  if (!KINDS.includes(kind)) return { errors: [kind === undefined ? KIND_REQUIRED : 'kind is one of look, choice, go or general'], notes };
+  if (!KINDS.includes(kind)) return { errors: [kind === undefined ? KIND_REQUIRED : 'kind is one of ' + KINDS_SAID], notes };
   const long = (at, v) => { if (typeof v === 'string' && flat(v).length > LINE_CHARS) notes.push(at + ' runs ' + flat(v).length + ' characters (a line reads in ' + LINE_CHARS + ' or fewer); stored as sent'); };
   const lacks = (k, what) => notes.push(k + ' is missing, which the user judges the question by: ' + what);
   const line = (k, need, what) => {
@@ -92,6 +114,10 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
     });
   };
 
+  const plainWhy = () => {
+    if (isText(p.why) && sentences(p.why) > WHY_SENTENCES) notes.push('why runs ' + sentences(p.why) + ' sentences (at most ' + WHY_SENTENCES + ' plain ones); stored as sent');
+  };
+
   if (!ignoreLegacy) for (const [f, use] of Object.entries(OLD_FIELDS)) if (p[f] !== undefined) errors.push(f + ' is not a field: ' + use);
   const own = KIND_FIELDS[kind];
   for (const f of SHAPE_KEYS.slice(3)) {
@@ -116,17 +142,25 @@ export function checkShape(p, { ignoreLegacy = false } = {}) {
     if (Array.isArray(p.runs)) p.runs.forEach((r, i) => { if (isObj(r) && r.oneWay !== undefined && typeof r.oneWay !== 'boolean') errors.push('runs[' + i + '].oneWay is true or false'); });
     lines('checked', COUNTS.checked, 'what is checked');
     lines('unchecked', COUNTS.unchecked, 'what is not checked or not reviewed');
+  } else if (kind === 'todo') {
+    line('where', false, 'one line: where the user does it');
+    if (!linesOf(p.steps).length) lacks('steps', 'what to do, one line each');
+    lines('steps', COUNTS.todo[1], 'what the user does, one line each');
+    plainWhy();
   } else if (kind === 'general') {
     if (!isText(p.why)) lacks('why', 'at most three plain sentences on why the question came up and what decides it');
-    else if (sentences(p.why) > WHY_SENTENCES) notes.push('why runs ' + sentences(p.why) + ' sentences (at most ' + WHY_SENTENCES + ' plain ones); stored as sent');
+    plainWhy();
     lines('steps', COUNTS.steps, 'things to do or check before answering');
   }
 
-  /* the answers: none on a look; then on every choice and go answer */
+  /* the answers: none on a look or a to do; then on every choice and go answer */
   const letters = [];
   if (kind === 'look') {
     if (!ignoreLegacy && p.options !== undefined) errors.push('a look takes no options: the board supplies its two verdicts, looks right and something is off');
     if (!ignoreLegacy && p.pick !== undefined && p.pick !== null) errors.push('a look takes no pick: the user judges the work unprompted');
+  } else if (kind === 'todo') {
+    if (!ignoreLegacy && p.options !== undefined) errors.push('a todo takes no options: the board supplies its two answers, done and something went wrong');
+    if (!ignoreLegacy && p.pick !== undefined && p.pick !== null) errors.push('a todo takes no pick: only the user knows how it went');
   } else {
     const [min, max] = COUNTS[kind];
     const opts = p.options === undefined ? [] : p.options;
@@ -179,6 +213,7 @@ export function storedShape(p) {
   }
   if (kind === 'choice' && isText(p.because)) out.because = flat(p.because);
   if (kind === 'go') out.runs = (Array.isArray(p.runs) ? p.runs : []).filter(isObj).map((r) => ({ step: flat(r.step), ...(isText(r.note) ? { note: flat(r.note) } : {}), ...(r.oneWay === true ? { oneWay: true } : {}) }));
+  if (kind === 'todo') { if (isText(p.where)) out.where = flat(p.where); if (isText(p.why)) out.why = flat(p.why); out.steps = linesOf(p.steps); }
   if (kind === 'general') { out.why = flat(p.why); if (linesOf(p.steps).length) out.steps = linesOf(p.steps); }
   for (const k of ['checked', 'offscreen', 'unchecked']) if (KIND_FIELDS[kind].includes(k) && linesOf(p[k]).length) out[k] = linesOf(p[k]);
   return out;
@@ -225,12 +260,13 @@ export function shapeOf(q) {
   else if (kind === 'go') {
     body = { runs: (Array.isArray(f('runs')) ? f('runs') : []).filter(isObj).map((r) => ({ step: flat(r.step), note: flat(r.note), oneWay: r.oneWay === true })),
       checked: linesOf(f('checked')), unchecked: linesOf(f('unchecked')) };
-  } else if (kind === 'general') body = { why: isText(f('why')) ? [flat(f('why'))] : [], steps: linesOf(f('steps')) };
+  } else if (kind === 'todo') body = { where: flat(f('where')), why: isText(f('why')) ? [flat(f('why'))] : [], steps: linesOf(f('steps')) };
+  else if (kind === 'general') body = { why: isText(f('why')) ? [flat(f('why'))] : [], steps: linesOf(f('steps')) };
   else body = { why: linesOf(src.gist), decides: flat(src.crux), stakes: linesOf(src.stakes), steps: [] };
   body.board = linesOf(f('board'));
   const opts = (Array.isArray(src.options) ? src.options : []).filter((o) => isObj(o) && LETTER.test(o.type || ''));
-  const answers = kind === 'look' && !opts.length
-    ? LOOK_ANSWERS.map((a) => ({ type: a.type, option: a.option, then: a.then, catch: '' }))
+  const answers = fixedAnswers(kind) && !opts.length
+    ? fixedAnswers(kind).map((a) => ({ type: a.type, option: a.option, then: a.then, catch: '' }))
     : opts.map((o) => {
       const a = { type: o.type, option: flat(o.option), then: flat(o.then ?? o.getsYou), catch: legacy ? catchOf(o.costsYou, o.undo) : flat(o.catch ?? o.costsYou) };
       if (o.go === true) a.go = true;
@@ -240,7 +276,7 @@ export function shapeOf(q) {
       }
       return a;
     });
-  const pick = kind === 'look' ? null : letterOf(src.pick) || null;
+  const pick = fixedAnswers(kind) ? null : letterOf(src.pick) || null;
   return { kind: kind || 'general', legacy, ask: flat(src.ask), name: flat(src.name), blocking: src.blocking === true, facts: factsOf(src), body, answers, pick };
 }
 
@@ -266,7 +302,7 @@ export function pointsOf(why) {
   return parts.slice(1).reduce((out, x, i) => (i % 2 ? (out.at(-1).text = x, out) : [...out, { label: x, text: '' }]), []);
 }
 
-/* the answers' letters, a look's two included */
+/* the answers' letters, the board's own two included */
 export const answerLetters = (q) => shapeOf(q).answers.map((a) => a.type);
 
 const numbered = (list) => list.map((x, i) => (i + 1) + '. ' + x).join('\n');
@@ -298,6 +334,7 @@ export function gistOf(shape, kind) {
     const points = pointsOf(s.why);
     if (points.length) out.push(...points.map((x) => '**' + x.label + ':** ' + x.text));
     else if (flat(s.why)) out.push(flat(s.why));
+    if (k === 'todo' && flat(s.where)) out.push('**Where:** ' + flat(s.where));
     if (linesOf(s.steps).length) out.push('**Steps:**', numbered(linesOf(s.steps)));
   }
   out.push(...linesOf(s.board));
@@ -313,8 +350,21 @@ export function legacyOf(p) {
   return {
     gist: gistOf(storedShape(p), kind) || s.ask,
     options: s.answers.map((a) => ({ type: a.type, option: a.option, then: a.then, ...(a.catch ? { catch: a.catch } : {}), getsYou: a.then, costsYou: a.catch, ...(a.go ? { go: true } : {}) })),
-    ...(kind === 'look' ? { pick: null } : {}),
+    ...(fixedAnswers(kind) ? { pick: null } : {}),
   };
+}
+
+/* A to do for an AskerDo from before the kind: a general question with the same steps and the two answers.
+   Takes a record with its shape, for an older caller of this board, or a sent payload, for an older board: there any
+   answer lets go of what waits, so b says that. */
+const WRONG_LETS_GO = 'Write what went wrong. What waits goes on after this answer too.';
+export function todoAsGeneral(q) {
+  const f = fieldOf(q), where = flat(f('where'));
+  const parts = { why: [flat(f('why')), where && 'Where: ' + stopped(where)].filter(Boolean).join(' '), steps: linesOf(f('steps')) };
+  const { where: _w, why: _y, steps: _s, ...rest } = q;
+  if (!isObj(q.shape)) return { ...rest, kind: 'general', ...parts, options: TODO_ANSWERS.map((a) => ({ ...a, ...(a.type === 'b' && { then: WRONG_LETS_GO }) })), pick: null };
+  const { where: _sw, ...shape } = q.shape;
+  return { ...rest, kind: 'general', shape: { ...shape, ...parts } };
 }
 
 /* the heading that opens the block, labels it on the phone and is where the desktop cuts from */
@@ -374,6 +424,10 @@ export function shapeBlock(q, letters) {
   } else if (s.kind === 'go') {
     parts.push(steps('A go runs, in order', b.runs.map((r) => runLine(r) + (r.oneWay ? ' ' + WARN + ' **Cannot be taken back.**' : ''))),
       labelled('Checked', b.checked), labelled('Not checked', b.unchecked));
+  } else if (s.kind === 'todo') {
+    if (b.why.length) parts.push('**Why:** ' + b.why.join(' '));
+    if (b.where) parts.push('**Where:** ' + capital(b.where));
+    parts.push(steps('Steps', b.steps));
   } else if (s.kind === 'general') {
     const points = pointsOf(b.why.join(' '));
     if (points.length) parts.push(...points.map((x) => '**' + x.label + ':** ' + x.text));

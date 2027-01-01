@@ -228,7 +228,7 @@ export function labelText(db, s, memo) {
 export const KEY_ORDERS = Object.freeze({
   question: ['id', 'key', 'name', 'ask', 'topic', 'status', 'blocking', 'created', 'updated', 'asked', 'pick', 'crux', 'kind', 'shape',
     'project', 'projectDir', 'projectRepo', 'workstream', 'track', 'gates', 'revisits', 'cites', 'labels', 'refs', 'mission', 'session',
-    'pc', 'placement', 'goOption', 'subscribers', 'snooze', 'wokeBy', 'legacy', 'evidence', 'answered', 'takenBack', 'legacyId', 'labelHistory'],
+    'pc', 'placement', 'goOption', 'subscribers', 'snooze', 'wokeBy', 'legacy', 'evidence', 'answered', 'stuck', 'takenBack', 'freed', 'legacyId', 'labelHistory'],
   workstream: ['id', 'key', 'name', 'status', 'outcome', 'projects', 'projectRepos', 'created', 'updated', 'closed', 'labels', 'refs',
     'profiles', 'profileDrops', 'outcomes', 'handoff', 'subscribers', 'legacyId', 'labelHistory'],
   /* plans, threads and a task's plan and ordinal: the raw import reads them until the track merge */
@@ -253,7 +253,7 @@ export const KEY_MAPS = Object.freeze({ workstream: ['outcomes'], plan: ['steps'
 /* Each kind's list keys (the old store's WORK_KINDS arrays, a question's FRONT_LISTS);
    the plan and thread rows here and in KEY_MAPS serve the raw import until the merge. */
 export const KEY_LISTS = Object.freeze({
-  question: ['subscribers', 'evidence', 'gates', 'revisits', 'cites', 'labels', 'refs', 'labelHistory'],
+  question: ['subscribers', 'evidence', 'gates', 'revisits', 'cites', 'labels', 'refs', 'stuck', 'labelHistory'],
   workstream: ['projects', 'projectRepos', 'labels', 'refs', 'profiles', 'profileDrops', 'subscribers', 'labelHistory'],
   plan: ['labels', 'refs', 'profiles', 'profileDrops', 'subscribers', 'labelHistory'],
   task: ['labels', 'refs', 'profiles', 'profileDrops', 'serves', 'subscribers', 'claimants', 'labelHistory'],
@@ -305,7 +305,7 @@ export function excerpt(text) {
 /* ---- the activity row ---- */
 
 /* a placement question's draft is the filing itself: its answer's row says what came of it */
-const CHANGE_SKIP = ['id', 'key', 'name', 'updated', 'answered', 'closed', 'subscribers', 'claimants', 'evidence', 'legacyId', 'labelHistory', 'placement'];
+const CHANGE_SKIP = ['id', 'key', 'name', 'updated', 'answered', 'closed', 'subscribers', 'claimants', 'evidence', 'legacyId', 'labelHistory', 'placement', 'freed'];
 
 export function snoozeFlat(v) {
   if (!v || typeof v !== 'object') return null;

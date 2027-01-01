@@ -30,10 +30,11 @@ T3's own Update button and pill show T3's part. Then a notice of T3's kind comes
 |4 of 5|The saved thread in the hidden browser, and the rest of the type check|
 |5 of 5|The package is made and installs itself|
 
-- **For a finished window** there are no steps to count: it says that it is taking the finished screens. While none is there yet, it says that the new screens are not out yet and come in by themselves.
-- **The step comes from the build.** `follow.mjs` writes it into `build.json` as each part begins. The local server hands it out on the panel's route `build`, and [buildNotice.tsx](../../integration/t3/ui/buildNotice.tsx) asks for it every 2 seconds during a build and every 10 seconds otherwise.
+- **For a finished window** there are no steps to count: it says that it is taking the finished screens, and how many megabytes of them are here. While none is there yet, it says that the new screens are not out yet and come in by themselves.
+- **The step comes from the build.** `follow.mjs` writes it into `build.json` as each part begins. The local server hands it out on the panel's route `build`, which names no thread, and [pcNews.ts](../../integration/t3/ui/pcNews.ts) asks for it every 2 seconds during a build and every 10 seconds otherwise. [buildNotice.tsx](../../integration/t3/ui/buildNotice.tsx) draws it.
 - **Closed, it stays closed** for that T3 version, in every window. After the reload a window that showed it says for 6 seconds that AskerDo's screens match the new T3.
 - **When the build stops without a window,** the notice goes away. The [one line](version-notice.md) in the panel says why, when there is something to say.
+- **During an update of AskerDo** this notice stays away. The screens for the new T3 are then the last step of [that update's own notice](install.md#a-new-askerdo-version), so only one of the two is up at a time.
 - **Another PC's build is not told.** A window on this PC tells only of this PC's build, also while it shows a thread of another PC.
 
 It is not part of T3's update pill, because T3 locks its Update button while anything runs there, and the pill names only T3's own servers.

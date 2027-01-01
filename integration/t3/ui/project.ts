@@ -20,7 +20,7 @@ export type ProjectDetail = {
 };
 export type ProjectQuestion = {
   // title: the name as a card heads it, when that is shorter.
-  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "general"; blocking: boolean;
+  id: string; version: number; name: string; title?: string; kind: "choice" | "go" | "look" | "todo" | "general"; blocking: boolean;
   askedAt?: number;
   from: { track?: string; trackName?: string; pc?: string; project?: string; thisChat: boolean };
   // Tasks that wait on the answer.
@@ -148,7 +148,6 @@ export type ProjectClient = {
   pickUp(track: ProjectTrack): Promise<PickupReply>;
   activity(scope: "project" | "all"): Promise<ActivityRow[]>;
   // Installs this newer AskerDo on this PC. A second press finds the first one at work.
-  update(version: string): Promise<unknown>;
   look(since: LookCursor | null): Promise<(LookCursor & { new: number; started: number; done: number }) | undefined>;
 };
 

@@ -14,7 +14,7 @@ import { taskRequest, trackPlacement, trackReferences, trackWorkerId } from '../
 import { answer, drop, register, shownByKey, snooze, wake } from './questions.mjs';
 import { REFUSED, readHandoff, resumeTrack, trackKickoff, writeHandoff } from './handoffs.mjs';
 import { legAfter } from '../session-name.mjs';
-import { lookAnswers } from '../ask-shape.mjs';
+import { hasFixedAnswers } from '../ask-shape.mjs';
 import { panelOverrideDecide } from './override.mjs';
 
 const validNote = note => typeof note === 'string' && note && note === note.trim() && note.length <= 512 &&
@@ -81,7 +81,7 @@ function applyReviewed(db, track, payload, input, held, actor, opts) {
   if (look) {
     if (q.pick != null || (!changing && pick !== 'a' && pick !== 'b') || (pick === 'b' && note === undefined) ||
         Object.keys(shape).some(name => !LOOK_SHAPE.includes(name)) ||
-        !lookAnswers(q.options)) throw new UsageError(invalid);
+        !hasFixedAnswers('look', q.options)) throw new UsageError(invalid);
   } else if (!changing && (free ? pick !== undefined || !note :
       typeof pick !== 'string' || !/^[a-f]$/.test(pick) || !q.options.some(o => o.type === pick))) {
     throw new UsageError(invalid);
@@ -177,7 +177,7 @@ function amendReviewed(db, track, payload, input, held, actor, opts) {
       typeof shape !== 'object' || Array.isArray(shape) || !Array.isArray(q.options)) throw new UsageError(invalid);
   const free = kind === 'general' && !q.options.length;
   if (kind === 'look' ? q.pick != null || (pick !== 'a' && pick !== 'b') || (pick === 'b' && note === undefined) ||
-        Object.keys(shape).some(name => !LOOK_SHAPE.includes(name)) || !lookAnswers(q.options) :
+        Object.keys(shape).some(name => !LOOK_SHAPE.includes(name)) || !hasFixedAnswers('look', q.options) :
       free ? pick !== undefined || !note :
         typeof pick !== 'string' || !/^[a-f]$/.test(pick) || !q.options.some(o => o.type === pick))
     throw new UsageError(invalid);

@@ -2,7 +2,7 @@
 // the call and these elements to T3's file, so what AskerDo needs from that file is the list in Chat.
 import { createContext, use, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { activeStep, backgroundRows } from "./agents";
-import { useBuildNotice } from "./buildNotice";
+import { useNotices } from "./buildNotice";
 import { builtFor, nativeBoard, nativeFinish, styleNote as defaultStyle, workRequest } from "./built";
 import { Commands, Rings, Strip } from "./chatSlots";
 import { draftReview } from "./handoffBatch";
@@ -74,7 +74,7 @@ export function useAskerDo({ routeThreadRef, embedded, activeThread, serverThrea
   const owner = useWindow(), page = owner.document;
   const { environmentId } = routeThreadRef, route = threadKey(routeThreadRef);
   const saved = serverThread !== null, primary = usePrimaryId();
-  useBuildNotice(doorHere(primary));
+  useNotices(doorHere(primary));
   const here = activeThread ? threadRef(activeThread.environmentId, activeThread.id) : null;
   const shown = !!here && threadKey(here) === route;
   const files = useMay(here?.environmentId ?? null, "files"), reads = useMay(here?.environmentId ?? null, "read"), operates = useMay(environmentId, "operate");

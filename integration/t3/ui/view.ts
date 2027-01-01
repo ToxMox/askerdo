@@ -1,7 +1,7 @@
 import type { ReviewSelection } from "./reviewSelection";
 import type { FinishSetup } from "./finishSetup";
 import type { ReplyTrace } from "./replyTrail";
-import type { Letting, Over, Release, ThreadView } from "./thread.ts";
+import type { Letting, Over, ThreadView } from "./thread.ts";
 import { sys } from "./system.ts";
 
 // This tuple identifies a view. T3's filesystem read permission authorizes access.
@@ -66,7 +66,7 @@ export function threadConnection(fixed: "draft" | "unscoped" | undefined, view: 
   const words = notice ? { label: base === messages.paired || base === messages.missing ? "Needs attention" : base.label, title: base === messages.paired ? "Something is in the way" : base.title, detail: notice } :
     view?.reader?.state === "off" && kind === "paired" ? { ...base, detail: base.detail + " " + unread } :
     view?.reader?.state === "elsewhere" && kind === "paired" ? { ...base, detail: base.detail + " " + (view.reader.says ?? "") } : base;
-  return { kind, ...words, ...(view?.follows && { follows: view.follows }), ...(view?.release && { release: view.release as Release & { update?: () => Promise<unknown> } }), warning: !!notice || !!blocked || kind === "away" || kind === "off" || kind === "update" };
+  return { kind, ...words, warning: !!notice || !!blocked || kind === "away" || kind === "off" || kind === "update" };
 }
 export type Connection = ReturnType<typeof threadConnection> & {
   finishedTrack?: { id: string; name: string; handoff?: "waiting" | "parked" | undefined; dismiss(): void } | undefined;

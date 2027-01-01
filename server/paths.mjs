@@ -17,6 +17,11 @@ export const ADMIN_SECRET_FILE = 'admin-secret';
 export const DEFAULT_CONTAINER = 'askerdo';
 export const containerName = (v) => (/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(String(v ?? '').trim()) ? String(v).trim() : null);
 
+/* The question kinds a caller can draw beyond the first four. A board answers a caller that names none as an AskerDo
+   from before them reads it: a to do reaches it as a general question (server/api.mjs). */
+export const KINDS_HEADER = 'x-askerdo-kinds';
+export const KINDS_DRAWN = 'todo';
+
 export const API = '/api/v1';
 export const COOKIE = 'askerdo_web';
 

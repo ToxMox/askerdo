@@ -24,7 +24,8 @@ import { CHIPS, chipHere } from '../lib/mac-chips.mjs';
 import { buildDue, buildOf, startUpdateWatch, t3Follow, updateWatch, windowFollows } from '../lib/t3-update.mjs';
 import { pcDir } from '../lib/node-helpers.mjs';
 import { packageHome, packageNode, programFilesOf } from '../lib/places.mjs';
-import { newReleases, releaseFile, releaseOf, updateFile } from '../lib/t3-release.mjs';
+import { newReleases, releaseFile, releaseOf, stepsOf, updatedFile, updateFile } from '../lib/t3-release.mjs';
+import { createThreads, PANEL } from '../lib/t3-thread.mjs';
 import { tempDir } from './helpers/sandbox.mjs';
 import { image } from './helpers/t3-native-image.mjs';
 
@@ -104,10 +105,42 @@ test('a press on Update starts one update, takes only the file the release promi
   assert.equal(second.here().state, 'working');
   // Cut off, it says so and can be tried again.
   writeFileSync(updateFile(local), JSON.stringify({ version: '0.12.0', state: 'working', step: 'install', pid: process.pid, at: Date.now() - 3600000 }));
-  assert.equal((await window()).here().state, 'failed');
+  const failed = await window(), early = newReleases(home, env, { owned: () => false });
+  t.after(() => early.stop());
+  assert.deepEqual([failed.here().state, early.here().state], ['failed', 'failed']);
+  const config = join(pcDir(env), 'config.json');
+  mkdirSync(dirname(config), { recursive: true });
+  writeFileSync(config, JSON.stringify({ t3NewVersion: 'off' }));
+  assert.deepEqual([failed.here(), early.here()], [undefined, undefined], 'with new versions turned off nothing is said of one');
+  rmSync(config);
   writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.12.0' } }));
   assert.equal((await window()).here(), undefined);
   assert.ok(!existsSync(updateFile(local)), 'installed by hand, nothing of the failed one stays');
+
+  // The window asks what this PC does, whichever thread is open. The setup of the new version says its own parts, and the
+  // T3 screens that follow belong to the same update, also for a server that started on the way.
+  const askedFor = async () => { const one = await window(), threads = createThreads({ board: () => null, dir: join(home, 'threads'), releases: () => one }); return async () => (await threads.request('build', { v: PANEL })).release; };
+  const screens = t3(6720), steps = stepsOf({ plugin: false, screens: true }), own = more => writeFileSync(updatedFile(local), JSON.stringify({ version: '0.12.0', t3: t3(6656), pid: process.pid, at: Date.now(), steps, screens, part: 2, of: 4, ...more }));
+  const builds = more => writeFileSync(join(base, 'build.json'), JSON.stringify({ t3: screens, id, at: Date.now(), ...more }));
+  assert.deepEqual([steps.length, stepsOf({ plugin: true, screens: false }).includes('screens')], [4, false]);
+  writeFileSync(updateFile(local), JSON.stringify({ version: '0.12.0', state: 'working', step: 'install', pid: process.pid, at: Date.now() }));
+  own();
+  const asked = await askedFor(), at = async () => { const { state, step, part, of } = await asked(); return [state, step, part, of]; };
+  assert.deepEqual([await at(), (await asked()).steps], [['working', 'install', 2, 4], steps], 'an update that an earlier version began has its steps too');
+  rmSync(updateFile(local));
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.12.0', panel: { release: 'v' + t3(6656) } } }));
+  own({ done: Date.now() });
+  assert.deepEqual((await at()).slice(0, 2), ['working', 'screens']);
+  builds({ state: 'making', step: 'ready', own: false, had: 1, total: 2 });
+  assert.deepEqual([await at(), (await asked()).had], [['working', 'screens', 2, 3], 1]);
+  // Screens that are not out end the update too, and it says so.
+  builds({ state: 'waiting', waits: 1, again: Date.now() + 3600000 });
+  assert.deepEqual([(await asked()).state, (await asked()).waits], ['installed', screens]);
+  own({ done: Date.now() });
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ current: { id, version: '0.12.0', panel: { release: 'v' + screens } } }));
+  assert.deepEqual([(await asked()).state, (await asked()).says], ['installed', undefined]);
+  own({ done: Date.now() - 2 * 86400000 });
+  assert.equal(await asked(), null, 'and not for ever');
 
   const server = createServer((asked, answer) => answer.end(bytes)), file = join(home, name);
   await new Promise(done => server.listen(0, '127.0.0.1', done));

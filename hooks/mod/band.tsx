@@ -17,7 +17,7 @@ import {
 export type ChipState = 'pending' | 'done' | 'failed'
 export type BandAnswer = { letter: string; token: string; option: string; gets?: string; catch?: string; undo?: string; state?: ChipState; error?: string }
 /* what kind of answer a question wants, a field apart from a call row's own kind (BandCall) */
-export type QuestionKind = 'look' | 'choice' | 'go' | 'general'
+export type QuestionKind = 'look' | 'choice' | 'go' | 'todo' | 'general'
 /* fact: the row's dim fact; lead: the hover card's lines for the kind (an older question's crux or gist) */
 export type BandQuestion = {
   id: string; name: string; ask?: string; crux?: string; gist?: string; reverses?: string; blocking: boolean; pick: string | null; answers: BandAnswer[]; born?: number; version?: number
@@ -144,16 +144,17 @@ const kindWord = (q: BandQuestion) => (KIND_WORDS as any)[q.kind as string] || '
 /* the text card's kind line: the word and what waits on the answer */
 const kindSaid = (q: BandQuestion) => (q.kind ? [kindWord(q), q.facts && q.facts.waits].filter(Boolean).join(' · ') : '')
 /* the hover card's lead by kind, labelled as the block labels it; an older question's crux, else its gist lines */
-const LEAD_SAY: Record<string, string> = { look: 'Where', choice: 'Why my pick', go: 'A go runs' }
+const LEAD_SAY: Record<string, string> = { look: 'Where', choice: 'Why my pick', go: 'A go runs', todo: 'Steps' }
 /* a question asked in a kind leads with its kind's lines alone, even none; an older one with its crux or gist */
 const newLead = (q: BandQuestion) => !!(q.kind && !q.legacy && Array.isArray(q.lead))
-/* a go's runs past the three its lead names */
-const moreRuns = (q: BandQuestion) => (q.kind === 'go' && q.shape && Array.isArray(q.shape.runs) ? Math.max(0, q.shape.runs.length - (q.lead || []).length) : 0)
+/* a go's runs, or a to do's steps, past the three its lead names */
+const inOrder = (q: BandQuestion) => q.kind === 'go' || q.kind === 'todo'
+const moreRuns = (q: BandQuestion) => { const all = inOrder(q) && q.shape && (q.kind === 'go' ? q.shape.runs : q.shape.steps); return Array.isArray(all) ? Math.max(0, all.length - (q.lead || []).length) : 0 }
 function leadWords(q: BandQuestion): string[] {
   if (!newLead(q)) return q.crux ? [q.crux] : gistWords(q.gist)
   const lead = q.lead as string[]
   if (!lead.length) return []
-  if (q.kind === 'go') return [LEAD_SAY.go + ':', ...lead.map((l, i) => (i + 1) + '. ' + l), ...(moreRuns(q) ? ['and ' + moreRuns(q) + ' more'] : [])]
+  if (inOrder(q)) return [LEAD_SAY[q.kind as string] + ':', ...lead.map((l, i) => (i + 1) + '. ' + l), ...(moreRuns(q) ? ['and ' + moreRuns(q) + ' more'] : [])]
   const say = LEAD_SAY[q.kind as string]
   return say ? [say + ': ' + lead.join(' ')] : lead
 }
@@ -181,7 +182,7 @@ function questionCard(els: any, q: BandQuestion, now?: number): any[] {
     </Box> : null,
     q.ask ? <Box key={'qc-ask-' + q.id}><Text wrap="wrap">{q.ask}</Text></Box> : null,
     lead.length ? <Box key={'qc-lead-' + q.id} flexDirection="column">
-      {q.kind === 'go' ? [<Text key="qc-lead-say" bold wrap="wrap">{say}</Text>, ...lead.map((l, i) => <Text key={'qc-lead-' + i} wrap="wrap">{(i + 1) + '. ' + l}</Text>),
+      {inOrder(q) ? [<Text key="qc-lead-say" bold wrap="wrap">{say}</Text>, ...lead.map((l, i) => <Text key={'qc-lead-' + i} wrap="wrap">{(i + 1) + '. ' + l}</Text>),
         more ? <Text key="qc-lead-more" color="inactive" wrap="wrap">{'and ' + more + ' more'}</Text> : null].filter(Boolean)
         : <Text wrap="wrap">{say ? <Text bold>{say + ': '}</Text> : null}{lead.join(' ')}</Text>}
     </Box>

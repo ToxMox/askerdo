@@ -7,8 +7,9 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { backup, check, exportTo, optimizeBoard } from './maint.mjs';
 import { lastCheck, timingSummary } from './timings.mjs';
-import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, HEARD_MS, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
+import { ADMIN_HEADER, ADMIN_SECRET_FILE, API, COOKIE, DEFAULT_CONTAINER, HEARD_MS, KINDS_HEADER, PROTOCOL, PROTOCOL_HEADER, WEB, containerName, protocolMessage } from './paths.mjs';
 import { tx } from './db.mjs';
+import { todoAsGeneral } from './ask-shape.mjs';
 import { clockOf, labelOf, logVerb, stampNow } from './records.mjs';
 import { loadRecord } from './verbs/graph.mjs';
 import { dropPcMap } from './verbs/pc-maps.mjs';
@@ -366,8 +367,14 @@ const isPage = (path) => path === '/' || ['/ws/', '/r/', '/override/'].some((p) 
 
 const BUSY = 'the board is busy: this read took over 5 s; try again';
 
+/* A reply for a caller that draws no to do (KINDS_HEADER): each one reads as a general question */
+const TODO = '"kind":"todo"';
+const asGeneral = (v) => (Array.isArray(v) ? v.map(asGeneral) : !v || typeof v !== 'object' ? v
+  : Object.fromEntries(Object.entries(v.kind !== 'todo' ? v : v.shape && typeof v.shape === 'object' ? todoAsGeneral(v) : { ...v, kind: 'general' }).map(([k, x]) => [k, asGeneral(x)])));
+const forCaller = (res, text) => (res.drawsTodo !== false || !text.includes(TODO) ? text : JSON.stringify(asGeneral(JSON.parse(text))) + '\n');
+
 function send(res, status, body, headers = {}) {
-  const text = JSON.stringify(body) + '\n';
+  const text = forCaller(res, JSON.stringify(body) + '\n');
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), ...headers });
   res.end(text);
 }
@@ -551,6 +558,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
       timing(label, performance.now() - t, 503);
       return undefined;
     }
+    text = forCaller(res, text);
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
     res.end(text);
     timing(label, performance.now() - t, 200);
@@ -602,7 +610,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
     if (!Number.isInteger(after) || after < 0 || after > top || top - after > GAP_MAX) {
       const ws = runVerb(db, 'workingSet', {}, at);
       client.cursor = ws.seq;
-      res.write(frame('snapshot', ws, ws.seq));
+      res.write(frame('snapshot', res.drawsTodo === false ? asGeneral(ws) : ws, ws.seq));
     } else {
       for (const r of db.stmt('SELECT seq, line, pc FROM activity WHERE seq > ? AND seq <= ? ORDER BY seq').all(after, top)) {
         res.write(frame('activity', eventOf(db, r), r.seq));
@@ -665,6 +673,7 @@ export function createApi({ db, dataDir = null, archiveDir, timingsFile, backups
   async function handle(req, res) {
     const url = new URL(req.url, 'http://board');
     const path = url.pathname;
+    res.drawsTodo = String(req.headers[KINDS_HEADER] || '').split(/[\s,]+/).includes('todo');
     try {
       if (path === '/health' && req.method === 'GET') {
         return send(res, 200, { ok: true, protocol: PROTOCOL, seq: lastSeq(db), version, commit, container: named });

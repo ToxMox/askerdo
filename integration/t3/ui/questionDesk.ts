@@ -163,11 +163,13 @@ export function gatesOf(panel: Panel | undefined, desk: Desk | undefined): Gate[
 
 export const token = (id: string, pick: string) => id.replace(/^Q/, "") + pick;
 export const free = (card: AskCard) => !card.options.length;
+// The b of these kinds means nothing without the user's words.
+export const saysWhat: Partial<Record<AskCard["kind"], string>> = { look: "Say what is off.", todo: "Say what went wrong." };
 // Why the answer cannot go yet, in the user's words, or nothing.
 export function lacks(card: AskCard, { pick, note }: Draft): string | undefined {
   if (free(card)) return note.trim() ? undefined : "Write your answer first.";
   if (!pick) return "Pick an answer first.";
-  if (card.kind === "look" && pick === "b" && !note.trim()) return "Say what is off.";
+  if (saysWhat[card.kind] && pick === "b" && !note.trim()) return saysWhat[card.kind];
 }
 export function talkMessage(card: AskCard, { pick, note }: Draft) {
   const quote = (s: string) => JSON.stringify(s);

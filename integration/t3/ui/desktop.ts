@@ -15,13 +15,13 @@ export type Choice = {
   waiting?: Task[];
   prior?: { why: string; rulings: Array<{ id: string; name: string; quote: string; declined: string[] }> };
   look?: NonNullable<Decision["detail"]>;
-  review?: { kind: "go" | "general" } & NonNullable<Decision["detail"]>;
+  review?: { kind: "go" | "todo" | "general" } & NonNullable<Decision["detail"]>;
 };
 
 export type TextQuestion = Pick<Choice, "id" | "blocking" | "name">;
 export type Decision = {
   id: string;
-  kind: "choice" | "go" | "look" | "general";
+  kind: "choice" | "go" | "look" | "todo" | "general";
   gates: string[];
   // Equality only. A visible preview can be reissued with identical text.
   revisionTag?: string;
